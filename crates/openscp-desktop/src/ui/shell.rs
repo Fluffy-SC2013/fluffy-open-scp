@@ -2,6 +2,9 @@ use super::*;
 #[cfg(all(feature = "shell-smoke", debug_assertions))]
 #[path = "smoke.rs"]
 mod smoke;
+#[cfg(all(feature = "shell-smoke", debug_assertions, windows))]
+#[path = "window_smoke.rs"]
+mod window_smoke;
 use gpui_component::{
     Icon, IconName, Theme, ThemeMode,
     input::{Input, InputState},
@@ -30,6 +33,8 @@ mod library;
 mod map_cities;
 #[path = "navigation.rs"]
 mod navigation;
+#[path = "notices.rs"]
+mod notices;
 #[path = "numeric_labels.rs"]
 mod numeric_labels;
 #[path = "packages.rs"]
@@ -44,6 +49,8 @@ mod studio_tools;
 mod support;
 #[path = "variant.rs"]
 mod variant;
+#[path = "window_controls.rs"]
+mod window_controls;
 #[path = "workbench.rs"]
 mod workbench;
 use library::{Buffer, Desk};
@@ -105,7 +112,7 @@ impl Palette {
         }
     }
 }
-fn needs_model_pipelines(path: &std::path::Path) -> bool {
+pub(super) fn needs_model_pipelines(path: &std::path::Path) -> bool {
     path.file_name()
         .is_some_and(|s| s.eq_ignore_ascii_case("asset.lot.json"))
         || path.extension().is_some_and(|ext| {
@@ -139,6 +146,42 @@ mod launch_tests {
 fn preferences() -> Option<PathBuf> {
     Some(service::Paths::system().ok()?.local.join("native-ui.json"))
 }
+fn apply_controls(p: Palette, cx: &mut App) {
+    // Match src/styles/tokens.css on both initial launch and theme changes.
+    // gpui-component paints inputs, menus, popovers and switches from Theme.
+    let theme = Theme::global_mut(cx);
+    theme.font_family = "Segoe UI".into();
+    theme.font_size = px(13.);
+    theme.mono_font_family = "Consolas".into();
+    let t = &mut theme.colors;
+    t.background = rgb(if p.dark { p.bg } else { p.surface }).into();
+    t.foreground = rgb(p.ink).into();
+    t.border = rgb(p.line).into();
+    t.input = t.border;
+    t.muted = rgb(p.hover).into();
+    t.muted_foreground = rgb(p.muted).into();
+    t.accent = rgb(p.active).into();
+    t.accent_foreground = t.foreground;
+    t.primary = rgb(p.primary).into();
+    t.primary_foreground = rgb(0xffffff).into();
+    t.primary_hover = rgb(if p.dark { 0x086ce3 } else { 0x044fba }).into();
+    t.primary_active = t.primary_hover;
+    t.ring = t.primary;
+    t.secondary = rgb(p.surface).into();
+    t.secondary_hover = t.muted;
+    t.secondary_active = t.accent;
+    t.secondary_foreground = t.foreground;
+    t.popover = t.secondary;
+    t.popover_foreground = t.foreground;
+    t.list = t.secondary;
+    t.list_head = t.secondary;
+    t.list_even = t.background;
+    t.list_hover = t.muted;
+    t.list_active = t.accent;
+    t.list_active_border = t.primary;
+    t.selection = rgba(0x0878fe55).into();
+    cx.set_global(p);
+}
 pub fn init(cx: &mut App) {
     let saved = preferences()
         .and_then(|p| std::fs::read(p).ok())
@@ -159,7 +202,7 @@ pub fn init(cx: &mut App) {
         None,
         cx,
     );
-    cx.set_global(Palette::new(Locale(en), dark));
+    apply_controls(Palette::new(Locale(en), dark), cx);
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Page {
@@ -170,7 +213,6 @@ pub(super) enum Page {
     Runtime,
     Rendering,
     Engine,
-    Search,
     Docs,
     Notes,
     Packages,
@@ -189,7 +231,6 @@ pub(super) enum Page {
 impl Page {
     fn title(self, l: Locale) -> &'static str {
         match self {
-            Self::Search => l.t("搜索", "Search"),
             Self::Maps => l.t("地图面板", "Map panel"),
             Self::Raster => l.t("Raster 绘制", "Raster painting"),
             Self::Overrides => l.t("复写检测", "Override detection"),
@@ -217,7 +258,8 @@ impl Page {
 pub(super) struct Shell {
     page: Page,
     dashboard: dashboard::Dashboard,
-    navigation: navigation::Navigation,
+    pub(super) notices: notices::Notices,
+    pub(super) navigation: navigation::Navigation,
     analysis: analysis::Analysis,
     tools: studio_tools::Tools,
     tabs: Vec<Page>,
@@ -225,6 +267,11 @@ pub(super) struct Shell {
     compact: bool,
     pub(super) services: Option<Arc<Services>>,
     pub(super) working: bool,
+    // Supersede page reads without cancelling explicit writes. Old reads
+    // cannot clear a newer operation's busy state or install stale forms.
+    read_generation: u64,
+    pub(super) reading: bool,
+    pending_refresh: bool,
     support: support::Support,
     camera: camera::CameraDesk,
     desk: Desk,
@@ -253,6 +300,7 @@ impl Shell {
         Self {
             page: Page::Overview,
             dashboard: Default::default(),
+            notices: Default::default(),
             navigation: navigation::Navigation::new(w, cx),
             analysis: analysis::Analysis::new(w, cx),
             tools: studio_tools::Tools::new(w, cx),
@@ -261,6 +309,9 @@ impl Shell {
             compact: false,
             services: None,
             working: false,
+            read_generation: 0,
+            reading: false,
+            pending_refresh: false,
             support: support::Support::new(w, cx),
             camera: camera::CameraDesk::default(),
             desk: Desk::default(),
@@ -276,7 +327,7 @@ impl Shell {
         }
     }
     pub(super) fn text_changed(&self, cx: &App) -> bool {
-        self.buffer.as_ref().is_some_and(|b| b.changed(cx))
+        self.buffer.as_ref().is_some_and(|b| b.changed(cx)) || self.desk.documents_changed(cx)
     }
 }
 fn stack() -> Div {
@@ -350,7 +401,10 @@ fn item(
                 .text_color(rgb(p.brand))
                 .font_weight(FontWeight::SEMIBOLD)
         })
-        .hover(move |d| d.bg(rgb(if active { p.active } else { p.hover })))
+        .hover(move |d| {
+            d.bg(rgb(if active { p.active } else { p.hover }))
+                .text_color(rgb(p.ink))
+        })
         .on_click(cx.listener(move |s, _, w, cx| act(s, w, cx)))
 }
 fn scroll(id: &'static str) -> Stateful<Div> {
@@ -395,16 +449,9 @@ impl Studio {
             Some(w),
             cx,
         );
-        cx.set_global(Palette::new(self.language, dark));
+        apply_controls(Palette::new(self.language, dark), cx);
         self.preferences(cx);
         cx.notify()
-    }
-    pub(crate) fn open_initial(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        // A direct terrain/image launch only needs the single-sample canvas.
-        // Do not block its first present on building and facade shader creation.
-        self.prepare_graphics(needs_model_pipelines(&path), cx);
-        self.navigate(Page::Editor, cx);
-        self.load(path, Open::Auto, cx);
     }
     pub(crate) fn start(&mut self, cx: &mut Context<Self>) {
         self.start_services(None, || Services::system().map(Arc::new), cx);
@@ -428,7 +475,7 @@ impl Studio {
                 match r {
                     Ok(app) => {
                         s.shell.services = Some(app);
-                        if let Some(path) = scene {
+                        if let Some(path) = scene.filter(|_| !s.shell.pending_refresh) {
                             s.load(path, Open::Auto, cx);
                         } else {
                             s.refresh(cx)
@@ -459,15 +506,21 @@ impl Studio {
         self.shell.working = true;
         self.failed = None;
         self.saved = false;
+        let generation = self.shell.read_generation;
         let task = cx.background_executor().spawn(async move { op(&app) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
+                if s.shell.read_generation != generation {
+                    return;
+                }
                 s.shell.working = false;
+                s.shell.reading = false;
                 match result {
                     Ok(value) => apply(s, value, cx),
                     Err(e) => s.failed = Some(error_text(e)),
                 }
+                s.resume_refresh(cx);
                 cx.notify()
             });
         })
@@ -475,12 +528,11 @@ impl Studio {
         cx.notify()
     }
     pub(super) fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
-        if matches!(
-            page,
-            Page::Packages | Page::Maps | Page::Raster | Page::Editor
-        ) {
-            self.prepare_graphics(matches!(page, Page::Editor | Page::Packages), cx);
+        if page != Page::Feedback {
+            self.cancel_feedback_login();
         }
+        self.shell.navigation.searching = false;
+        self.shell.notices.open = false;
         if page != Page::Editor {
             if self.drag.take().is_some()
                 && let Some(ed) = self.editor.as_mut()
@@ -507,8 +559,10 @@ impl Studio {
         cx.notify()
     }
     fn go(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
-        if self.shell.working || self.busy {
-            return;
+        if self.shell.reading {
+            self.shell.read_generation += 1;
+            self.shell.working = false;
+            self.shell.reading = false;
         }
         self.focus.focus(w);
         self.failed = None;
@@ -516,8 +570,18 @@ impl Studio {
         self.navigate(page, cx);
         self.refresh(cx)
     }
+    fn resume_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.shell.pending_refresh && !self.shell.working {
+            let failure = self.failed.take();
+            self.refresh(cx);
+            if failure.is_some() {
+                self.failed = failure;
+            }
+        }
+    }
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.shell.page == Page::Editor {
+        self.shell.pending_refresh = self.shell.working;
+        if self.shell.working || self.shell.page == Page::Editor {
             return;
         }
         if self.shell.services.is_none() {
@@ -529,13 +593,15 @@ impl Studio {
             Page::Overview => self.load_dashboard(cx),
             Page::Maps | Page::Raster => self.list_sources(cx),
             Page::Overrides => self.load_roots(cx),
-            Page::Camera | Page::Knowledge | Page::Rendering | Page::Engine | Page::Search => {}
+            Page::Camera | Page::Knowledge | Page::Rendering | Page::Engine => {}
             Page::Workflow => self.load_flow(cx),
             Page::Files => self.fetch_files(cx),
             Page::Actions => self.fetch_jobs(cx),
             Page::Packages => self.scan_packages(cx),
+            Page::Projects => self.refresh_projects(cx),
             _ => self.read_desk(cx),
         }
+        self.shell.reading = self.shell.working;
     }
     fn content(&self, p: Palette, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let page = self.shell.page;
@@ -544,10 +610,9 @@ impl Studio {
         }
         let l = self.language;
         let body = match page {
-            Page::Feedback => self.feedback_view(p, cx),
+            Page::Feedback => self.feedback_view(p, w, cx),
             Page::Distribution => self.distribution_view(p, cx),
             Page::Knowledge | Page::Rendering | Page::Engine => self.knowledge_view(p, w, cx),
-            Page::Search => self.search_view(p, cx),
             Page::Overrides => self.override_view(p, cx),
             Page::Runtime => self.logs_view(p, cx),
             Page::Maps | Page::Raster => self.source_view(p, cx),
@@ -569,74 +634,97 @@ impl Studio {
                     }))
             }
             Page::Actions => self.actions_view(p, cx),
-            Page::Packages => self.packages_view(p, cx),
+            Page::Packages => self.packages_view(p, w, cx),
             Page::Activity => self.activity_view(p, cx),
             Page::Editor => unreachable!(),
         };
         stack()
             .flex_1()
-            .gap_3()
-            .p_3()
-            .child(
-                row()
-                    .justify_between()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(18.))
-                            .child(page.title(l)),
-                    )
-                    .when(page == Page::Overview, |d| {
-                        d.child(
-                            row()
-                                .child(
-                                    ctl(
-                                        "open-docs",
-                                        l.t("打开文档", "Open documents"),
+            .when(
+                !matches!(
+                    page,
+                    Page::Docs
+                        | Page::Notes
+                        | Page::Packages
+                        | Page::Maps
+                        | Page::Raster
+                        | Page::Settings
+                        | Page::Feedback
+                        | Page::Knowledge
+                        | Page::Rendering
+                        | Page::Engine
+                        | Page::Overrides
+                ),
+                |d| {
+                    d.gap(px(12.)).py(px(12.)).px(px(16.)).child(
+                        row()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(18.))
+                                    .child(page.title(l)),
+                            )
+                            .when(page == Page::Overview, |d| {
+                                d.child(
+                                    row()
+                                        .child(
+                                            ctl(
+                                                "open-docs",
+                                                l.t("打开文档", "Open documents"),
+                                                false,
+                                                cx,
+                                                |s, w, cx| s.go(Page::Docs, w, cx),
+                                            )
+                                            .child(
+                                                Icon::default()
+                                                    .path("lucide/BookOpen.svg")
+                                                    .size(px(16.)),
+                                            )
+                                            .flex_row_reverse(),
+                                        )
+                                        .child(
+                                            ctl(
+                                                "open-dbpf",
+                                                l.t("打开 package", "Open package"),
+                                                true,
+                                                cx,
+                                                |s, w, cx| s.go(Page::Packages, w, cx),
+                                            )
+                                            .child(
+                                                Icon::default()
+                                                    .path("lucide/Package.svg")
+                                                    .size(px(16.)),
+                                            )
+                                            .flex_row_reverse(),
+                                        ),
+                                )
+                            })
+                            .when(
+                                !matches!(
+                                    page,
+                                    Page::Overview
+                                        | Page::Camera
+                                        | Page::Workflow
+                                        | Page::Knowledge
+                                        | Page::Rendering
+                                        | Page::Engine
+                                ),
+                                |d| {
+                                    d.child(ctl(
+                                        "refresh",
+                                        l.t("刷新", "Refresh"),
                                         false,
                                         cx,
-                                        |s, w, cx| s.go(Page::Docs, w, cx),
-                                    )
-                                    .child(Icon::new(IconName::BookOpen).size(px(15.)))
-                                    .flex_row_reverse(),
-                                )
-                                .child(
-                                    ctl(
-                                        "open-dbpf",
-                                        l.t("打开 package", "Open package"),
-                                        true,
-                                        cx,
-                                        |s, _, cx| s.pick_package(cx),
-                                    )
-                                    .child(Icon::new(IconName::Inbox).size(px(15.)))
-                                    .flex_row_reverse(),
-                                ),
-                        )
-                    })
-                    .when(
-                        !matches!(
-                            page,
-                            Page::Overview
-                                | Page::Camera
-                                | Page::Workflow
-                                | Page::Knowledge
-                                | Page::Rendering
-                                | Page::Engine
-                                | Page::Search
-                        ),
-                        |d| {
-                            d.child(ctl(
-                                "refresh",
-                                l.t("刷新", "Refresh"),
-                                false,
-                                cx,
-                                |s, _, cx| s.refresh(cx),
-                            ))
-                        },
+                                        |s, _, cx| s.refresh(cx),
+                                    ))
+                                },
+                            )
+                            .pb_2()
+                            .border_b_1()
+                            .border_color(rgb(p.line)),
                     )
-                    .pb_2()
-                    .border_b_1()
-                    .border_color(rgb(p.line)),
+                },
             )
             .child(body)
             .when(self.failed.is_some(), |d| {
@@ -658,6 +746,8 @@ impl Studio {
 }
 impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.mount_override_folder(w, cx);
+        self.mount_picked_root(w, cx);
         self.mount_buffer(w, cx);
         self.mount_camera(w, cx);
         self.mount_variant(w, cx);
@@ -665,15 +755,21 @@ impl Render for Studio {
         let l = self.language;
         let tabs = self.tabs_view(p, cx);
         let top = row()
-            .h(px(34.))
-            .pr_2()
+            .h(px(31.))
             .flex_none()
             .bg(rgb(p.surface))
             .border_b_1()
             .border_color(rgb(p.line))
             .child(tabs)
             .when(self.shell.working || self.busy, |d| {
-                d.child(muted(p, l.t("正在处理…", "Working…")))
+                d.child(muted(
+                    p,
+                    if self.closing {
+                        l.t("写入完成后关闭…", "Closing after write…")
+                    } else {
+                        l.t("正在处理…", "Working…")
+                    },
+                ))
             })
             .child(self.tab_actions(p, cx));
         stack()
@@ -681,11 +777,25 @@ impl Render for Studio {
             .track_focus(&self.focus)
             .font_family("Segoe UI")
             .text_size(px(13.))
+            .line_height(px(18.))
             .bg(rgb(p.bg))
             .text_color(rgb(p.ink))
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                if s.shell.notices.open && e.keystroke.key == "escape" {
+                    s.shell.notices.open = false;
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                if s.shell.navigation.searching {
+                    s.command_key(&e.keystroke.key, w, cx);
+                    return;
+                }
                 let command = e.keystroke.modifiers.control || e.keystroke.modifiers.platform;
-                if command && e.keystroke.key == "tab" {
+                if e.keystroke.key == "f11" || (e.keystroke.key == "escape" && w.is_fullscreen()) {
+                    w.toggle_fullscreen();
+                    cx.stop_propagation();
+                } else if command && e.keystroke.key == "tab" {
                     cx.stop_propagation();
                     s.cycle_tabs(e.keystroke.modifiers.shift, w, cx)
                 } else if command && e.keystroke.key == "w" {
@@ -694,8 +804,6 @@ impl Render for Studio {
                 } else if command && e.keystroke.key == "k" {
                     cx.stop_propagation();
                     s.show_search(w, cx)
-                } else if s.shell.page == Page::Search && e.keystroke.key == "escape" {
-                    s.go(s.shell.navigation.back, w, cx)
                 } else if s.shell.page == Page::Editor
                     && (s.focus.is_focused(w) || s.coordinate.is_some())
                 {
@@ -711,9 +819,10 @@ impl Render for Studio {
                     .flex_1()
                     .min_h_0()
                     .when(
-                        !(self.shell.page == Page::Editor
-                            && self.focus_view
-                            && self.editor.is_some()),
+                        !self.shell.compact
+                            && !(self.shell.page == Page::Editor
+                                && self.focus_view
+                                && self.editor.is_some()),
                         |d| d.child(self.sidebar(p, cx)),
                     )
                     .child(
@@ -724,5 +833,11 @@ impl Render for Studio {
                             .child(self.content(p, w, cx)),
                     ),
             )
+            .when(self.shell.notices.open, |d| {
+                d.child(self.notices_panel(p, cx))
+            })
+            .when(self.shell.navigation.searching, |d| {
+                d.child(self.command_overlay(p, w, cx))
+            })
     }
 }

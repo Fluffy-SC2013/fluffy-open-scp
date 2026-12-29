@@ -31,6 +31,11 @@ impl Studio {
         let (app, root) = isolated();
         self.shell.services = Some(app);
         self.go(Page::Overview, w, cx);
+        #[cfg(windows)]
+        if std::env::var_os("OPENSCP_WINDOW_SMOKE").is_some(){
+            self.check_window(w,cx);
+            return;
+        }
         cx.spawn_in(w, async move |this, cx| {
             let mut step = 0;
             let review=std::env::var("OPENSCP_SMOKE_REVIEW").unwrap_or_default();
@@ -47,7 +52,7 @@ impl Studio {
                     .await;
                 let done = this
                     .update_in(cx, |s, w, cx| {
-                        if s.busy || s.shell.working || s.shell.desk.pending.is_some() {
+                        if s.busy || s.shell.working || s.shell.analysis.scanning || s.shell.desk.pending.is_some() {
                             return false;
                         }
                         // A completed camera read or save schedules the new form
@@ -58,7 +63,7 @@ impl Studio {
                         }
                         // The asynchronous request can finish in the same tick,
                         // before GPUI has painted the newly installed document.
-                        if matches!(step, 127 | 128 | 133 | 137 | 148 | 154 | 156 | 158 | 167 | 170 | 174 | 183 | 190) && s.failed.is_none() && s.viewport.is_none() {
+                        if matches!(step, 127 | 128 | 133 | 137 | 148 | 154 | 156 | 158 | 167 | 170 | 174 | 183 | 190 | 195) && s.failed.is_none() && s.viewport.is_none() {
                             cx.notify();
                             return false;
                         }
@@ -261,7 +266,7 @@ impl Studio {
                                 s.go(Page::Overrides,w,cx)
                             }
                             45=>{
-                                s.shell.analysis.roots=vec![root.display().to_string()];
+                                s.shell.analysis.game.update(cx,|input,cx|input.set_value(root.display().to_string(),w,cx));
                                 s.scan_overrides(cx)
                             }
                             46=>{
@@ -793,8 +798,92 @@ impl Studio {
                                 let ed=s.editor.as_ref().unwrap();
                                 let Content::Scene{building:Some(_),props:Some(props),floor:Some(_),..}=&ed.doc.content else{panic!("missing direct scene sources")};
                                 assert_eq!(props.count(),17);
-                                assert!(!ed.changed());
+                                assert!(!ed.changed() && ed.camera.perspective);
+                                s.focus.focus(w);
+                                w.defer(cx,|w,cx|{w.dispatch_keystroke(Keystroke::parse("p").unwrap(),cx);});
                             }
+                            191=>{
+                                let ed=s.editor.as_ref().unwrap();
+                                assert!(!ed.camera.perspective && !ed.geometry_dirty && !ed.changed());
+                                s.action(Action::Perspective(true),w,cx)
+                            }
+                            192=>assert!(s.editor.as_ref().unwrap().camera.perspective),
+                            193=>{
+                                s.shell.target=field(w,cx,"Behavior editor");
+                                s.shell.description=field(w,cx,"Local smoke");
+                                s.shell.project.kind=0;
+                                s.create_project(cx)
+                            }
+                            194=>{
+                                let project=s.shell.project.selected.as_ref().unwrap();
+                                assert_eq!(project.name,"Behavior editor");
+                                let folder=PathBuf::from(project.folder_path.as_ref().unwrap()).canonicalize().unwrap();
+                                assert!(folder.starts_with(root.parent().unwrap().canonicalize().unwrap()));
+                                let file=folder.join("asset.lot.json");
+                                assert!(!file.exists());
+                                let fixture=serde_json::json!({
+                                    "editor":{"workbench":{"writes":["terrain"],"modelRemoved":true,"custom":{"keep":19}}},
+                                    "units":[{"kind":"prop","bin":3,"transform":{"matrix":[1,0,0,0,1,0,0,0,1,4,5,6]}}]
+                                });
+                                std::fs::write(file,fixture.to_string()).unwrap();
+                                s.open_project_view("asset.lot.json",w,cx)
+                            }
+                            195=>{
+                                assert!(s.editor.as_ref().unwrap().doc.project());
+                                s.go(Page::Workflow,w,cx)
+                            }
+                            196=>s.open_behavior(cx),
+                            197=>{
+                                assert!(s.shell.flow.behavior.is_some() && !s.shell.flow.changed(cx));
+                                s.add_behavior("building-info",cx);
+                                s.add_behavior("park",cx);
+                                s.add_behavior("park",cx);
+                                assert!(s.shell.flow.changed(cx));
+                                s.change_language(cx)
+                            }
+                            198=>s.save_flow(cx),
+                            199=>{
+                                let data=s.shell.flow.behavior.as_ref().unwrap().authored();
+                                assert_eq!(data["logic"]["nodes"].as_array().unwrap().len(),3);
+                                assert_eq!(data["logic"]["edges"].as_array().unwrap().len(),3);
+                                assert_eq!(data["logic"]["params"]["leaf-park-1"]["residentCapacity"],90);
+                                assert!(!s.shell.flow.changed(cx));
+                                s.set_recipe_mode(true,cx);
+                                s.toggle_recipe("office",true,cx);
+                                s.toggle_recipe("tourism",true,cx);
+                                s.change_language(cx)
+                            }
+                            200=>s.save_flow(cx),
+                            201=>{
+                                let data=s.shell.flow.behavior.as_ref().unwrap().authored();
+                                assert!(!s.shell.flow.changed(cx));
+                                let pair=serde_json::json!([{"kind":"commercial"},{"kind":"office"}]);
+                                assert_eq!(data["megaTower"]["floors"],pair);
+                                let Content::Scene{json,..}=&s.editor.as_ref().unwrap().doc.content else{panic!()};
+                                assert_eq!(json["editor"]["workbench"]["megaTower"]["floors"],pair);
+                                assert_eq!(json["editor"]["workbench"]["logic"],data["logic"]);
+                                assert_eq!(json["editor"]["workbench"]["custom"]["keep"],19);
+                                s.set_recipe_mode(false,cx);
+                                s.save_flow(cx)
+                            }
+                            202=>{
+                                assert!(!s.shell.flow.changed(cx));
+                                let ed=s.editor.as_mut().unwrap();
+                                ed.cycle_unit(1);
+                                assert_eq!(ed.selected, Some(0));
+                                ed.translate(glam::Vec3::Y);
+                                ed.finish();
+                                ed.doc.save(None).unwrap();
+                                let file=PathBuf::from(s.shell.project.selected.as_ref().unwrap().folder_path.as_ref().unwrap()).join("asset.lot.json");
+                                let scene:serde_json::Value=serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+                                assert_eq!(scene["units"][0]["transform"]["matrix"][10],6.0);
+                                let wb=&scene["editor"]["workbench"];
+                                assert!(wb.get("megaTower").is_none());
+                                assert_eq!(wb["logic"]["params"]["info-1"]["workers"],25);
+                                assert_eq!(wb["writes"],serde_json::json!(["terrain","props:3"]));
+                                assert_eq!(wb["custom"]["keep"],19);
+                            }
+                            203..=215=>s.smoke_workspace(step,w,cx),
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
                                 w.remove_window();

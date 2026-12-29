@@ -1,0 +1,95 @@
+//! Windows uses a client title bar. Only the unused middle of Navbar is a
+//! caption hit target. Native controls must remain clickable in fullscreen.
+use super::*;
+use gpui_component::tooltip::Tooltip;
+
+#[cfg(windows)]
+pub(super) fn hwnd(w: &Window) -> windows::Win32::Foundation::HWND {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(w).unwrap().as_raw() else {
+        unreachable!()
+    };
+    windows::Win32::Foundation::HWND(handle.hwnd.get() as _)
+}
+
+#[cfg(windows)]
+fn toggle_zoom(w: &Window) {
+    use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, ShowWindowAsync};
+    if w.is_fullscreen() {
+        w.toggle_fullscreen()
+    } else if w.is_maximized() {
+        // GPUI 0.2.2 zoom() always issues SW_MAXIMIZE on Windows.
+        unsafe {
+            let _ = ShowWindowAsync(hwnd(w), SW_RESTORE);
+        }
+    } else {
+        w.zoom_window()
+    }
+}
+#[cfg(not(windows))]
+fn toggle_zoom(w: &Window) {
+    if w.is_fullscreen() {
+        w.toggle_fullscreen()
+    } else {
+        w.zoom_window()
+    }
+}
+
+pub(super) fn controls(p: Palette, w: &Window, cx: &Context<Studio>) -> Div {
+    let l = p.language;
+    let restore = w.is_maximized() || w.is_fullscreen();
+    let mut buttons = row().gap_0().h_full().flex_none().ml(px(12.));
+    for (id, icon, title) in [
+        (
+            "minimize",
+            IconName::WindowMinimize,
+            l.t("最小化", "Minimize"),
+        ),
+        (
+            "maximize",
+            if restore {
+                IconName::WindowRestore
+            } else {
+                IconName::WindowMaximize
+            },
+            if restore {
+                l.t("还原", "Restore")
+            } else {
+                l.t("最大化", "Maximize")
+            },
+        ),
+        ("close", IconName::WindowClose, l.t("关闭", "Close")),
+    ] {
+        buttons = buttons.child(
+            row()
+                .id(id)
+                .w(px(46.))
+                .h_full()
+                .flex_none()
+                .justify_center()
+                .text_color(rgb(p.muted))
+                .hover(move |d| {
+                    if id == "close" {
+                        d.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff))
+                    } else {
+                        d.bg(rgb(p.hover)).text_color(rgb(p.ink))
+                    }
+                })
+                .tooltip(move |w, cx| Tooltip::new(title).build(w, cx))
+                .child(Icon::new(icon).size(px(12.)))
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    cx.stop_propagation();
+                    match id {
+                        "minimize" => w.minimize_window(),
+                        "maximize" => toggle_zoom(w),
+                        _ => {
+                            if s.close(w, cx) {
+                                w.remove_window()
+                            }
+                        }
+                    }
+                })),
+        );
+    }
+    buttons
+}

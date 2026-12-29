@@ -1,21 +1,41 @@
 use super::*;
-use gpui_component::tooltip::Tooltip;
-pub(super) struct Navigation {
+use gpui_component::{
+    menu::{ContextMenuExt, PopupMenuItem},
+    tooltip::Tooltip,
+};
+#[derive(Clone, Copy)]
+enum Target {
+    Page(Page),
+    Project(usize),
+    Package(usize),
+}
+pub(in crate::ui) struct Navigation {
+    pub(in crate::ui) searching: bool,
+    selected: usize,
+    results: ScrollHandle,
     pub back: Page,
     pub query: Entity<InputState>,
     logo: Arc<gpui::Image>,
-    more: bool,
 }
 impl Navigation {
     pub fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
         let query = field(w, cx, "");
-        cx.subscribe(&query, |_, _, _: &gpui_component::input::InputEvent, cx| {
-            cx.notify()
-        })
+        cx.subscribe(
+            &query,
+            |s, _, event: &gpui_component::input::InputEvent, cx| {
+                if matches!(event, gpui_component::input::InputEvent::Change) {
+                    s.shell.navigation.selected = 0;
+                    s.shell.navigation.results.set_offset(point(px(0.), px(0.)));
+                }
+                cx.notify()
+            },
+        )
         .detach();
         Self {
             back: Page::Overview,
-            more: false,
+            searching: false,
+            selected: 0,
+            results: ScrollHandle::new(),
             query,
             logo: Arc::new(gpui::Image::from_bytes(
                 gpui::ImageFormat::Png,
@@ -47,7 +67,6 @@ const SECTIONS: &[Section] = &[
             (Page::Projects, IconName::Building2),
             (Page::Overrides, IconName::Inspector),
             (Page::Maps, IconName::Map),
-            (Page::Editor, IconName::Frame),
             (Page::Raster, IconName::Palette),
         ],
     ),
@@ -73,6 +92,7 @@ const SECTIONS: &[Section] = &[
         "更多工具",
         "More tools",
         &[
+            (Page::Editor, IconName::Frame),
             (Page::Camera, IconName::Eye),
             (Page::Distribution, IconName::FolderOpen),
             (Page::Activity, IconName::ChartPie),
@@ -99,7 +119,7 @@ fn symbol(
                 l.t("切换深色主题", "Use dark theme")
             }
         }
-        "events" => Page::Activity.title(l),
+        "events" => l.t("通知", "Notifications"),
         "full-screen" => l.t("切换全屏", "Toggle full screen"),
         "settings" => Page::Settings.title(l),
         "close-others" => l.t("关闭其他页签", "Close other tabs"),
@@ -116,19 +136,38 @@ fn symbol(
         .cursor_pointer()
         .text_color(rgb(p.muted))
         .hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.ink)))
-        .child(Icon::new(name).size(px(16.)))
+        .child(match id {
+            "close-tabs" => Icon::default().path("lucide/Trash2.svg").size(px(14.)),
+            "close-others" => Icon::default().path("lucide/ListFilter.svg").size(px(14.)),
+            "full-screen" => Icon::default()
+                .path(if matches!(name, IconName::Minimize) {
+                    "lucide/Shrink.svg"
+                } else {
+                    "lucide/Expand.svg"
+                })
+                .size(px(16.)),
+            _ => Icon::new(name).size(px(16.)),
+        })
         .on_click(cx.listener(move |s, _, w, cx| f(s, w, cx)))
 }
-fn tab_icon(page: Page) -> IconName {
-    if page == Page::Search {
-        return IconName::Search;
-    }
-    SECTIONS
-        .iter()
-        .flat_map(|s| s.2.iter())
-        .find(|(p, _)| *p == page)
-        .map(|(_, icon)| icon.clone())
-        .unwrap_or(IconName::File)
+fn nav_icon(page: Page, fallback: IconName) -> Icon {
+    let name = match page {
+        Page::Overview => "LayoutDashboard",
+        Page::Docs => "Layers",
+        Page::Notes => "StickyNote",
+        Page::Packages => "Package",
+        Page::Projects => "Rocket",
+        Page::Overrides => "Shield",
+        Page::Maps => "Map",
+        Page::Raster | Page::Rendering => "Image",
+        Page::Runtime => "Activity",
+        Page::Settings => "Settings",
+        Page::Knowledge => "FilePen",
+        Page::Engine => "Boxes",
+        Page::Feedback => "MessageSquare",
+        _ => return Icon::new(fallback),
+    };
+    Icon::default().path(format!("lucide/{name}.svg"))
 }
 fn adjacent(tabs: &[Page], page: Page, back: bool) -> Page {
     let n = tabs.len();
@@ -167,7 +206,11 @@ impl Studio {
         cx.notify()
     }
     pub(super) fn close_tab(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
-        if page == Page::Overview || self.shell.working || self.busy {
+        if page == Page::Overview
+            || self.changed_tab(page, cx)
+            || (matches!(page, Page::Docs | Page::Notes | Page::Files)
+                && self.shell.text_changed(cx))
+        {
             return;
         }
         let Some(i) = self.shell.tabs.iter().position(|v| *v == page) else {
@@ -197,12 +240,32 @@ impl Studio {
         let l = p.language;
         let mut tabs = row()
             .id("tabs")
-            .gap_0()
+            .gap(px(2.))
             .overflow_x_scroll()
             .track_scroll(&self.shell.tab_scroll)
             .flex_1()
             .min_w_0();
-        for &page in &self.shell.tabs {
+        let closable = |page: Page| {
+            page != Page::Overview
+                && !self.changed_tab(page, cx)
+                && !(matches!(page, Page::Docs | Page::Notes | Page::Files)
+                    && self.shell.text_changed(cx))
+        };
+        for (idx, &page) in self.shell.tabs.iter().enumerate() {
+            let owner = cx.weak_entity();
+            let left = self.shell.tabs[..idx].iter().any(|v| closable(*v));
+            let right = self.shell.tabs[idx + 1..].iter().any(|v| closable(*v));
+            let actions = [
+                (l.t("重新加载", "Reload"), true),
+                (l.t("关闭当前页签", "Close tab"), closable(page)),
+                (l.t("关闭左侧页签", "Close tabs to the left"), left),
+                (l.t("关闭右侧页签", "Close tabs to the right"), right),
+                (l.t("关闭其他页签", "Close other tabs"), left || right),
+                (
+                    l.t("关闭全部页签", "Close all tabs"),
+                    left || right || closable(page),
+                ),
+            ];
             let selected = self.shell.page == page;
             let dirty = self.changed_tab(page, cx);
             let title = page.title(l);
@@ -214,26 +277,30 @@ impl Studio {
             tabs = tabs.child(
                 row()
                     .id(("tab", page as usize))
-                    .gap_1()
-                    .h(px(33.))
-                    .pl_3()
-                    .pr_2()
+                    .relative()
+                    .max_w(px(220.))
+                    .gap(px(8.))
+                    .h(px(30.))
+                    .px(px(12.))
                     .cursor_pointer()
                     .flex_none()
                     .text_size(px(12.))
-                    .border_b_2()
-                    .border_color(rgb(if selected { p.primary } else { p.surface }))
                     .text_color(rgb(if selected { p.ink } else { p.muted }))
-                    .when(selected, |tab| {
-                        tab.bg(rgb(p.bg)).font_weight(FontWeight::SEMIBOLD)
-                    })
+                    .when(selected, |tab| tab.font_weight(FontWeight::SEMIBOLD))
                     .hover(move |tab| tab.bg(rgb(p.hover)).text_color(rgb(p.ink)))
-                    .child(
-                        Icon::new(tab_icon(page))
-                            .size(px(14.))
-                            .text_color(rgb(if selected { p.brand } else { p.muted })),
-                    )
-                    .child(div().px_1().child(title))
+                    .child(div().min_w_0().truncate().child(title))
+                    .when(selected, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left(px(6.))
+                                .right(px(6.))
+                                .h(px(2.))
+                                .rounded(px(2.))
+                                .bg(rgb(p.primary)),
+                        )
+                    })
                     .when(dirty, |tab| {
                         tab.child(div().rounded_full().size(px(6.)).bg(rgb(p.brand)))
                     })
@@ -244,7 +311,7 @@ impl Studio {
                                 .flex()
                                 .justify_center()
                                 .items_center()
-                                .size(px(18.))
+                                .size(px(20.))
                                 .rounded_sm()
                                 .text_color(rgb(p.muted))
                                 .hover(move |d| d.bg(rgb(p.active)).text_color(rgb(p.ink)))
@@ -271,76 +338,152 @@ impl Studio {
                         if s.shell.page != page {
                             s.go(page, w, cx)
                         }
-                    })),
+                    }))
+                    .context_menu(move |mut menu, _, _| {
+                        for (op, (text, enabled)) in actions.iter().copied().enumerate() {
+                            let owner = owner.clone();
+                            if op == 1 {
+                                menu = menu.separator();
+                            }
+                            menu = menu.item(PopupMenuItem::new(text).disabled(!enabled).on_click(
+                                move |_, w, cx| {
+                                    let _ = owner.update(cx, |s, cx| {
+                                        let Some(index) =
+                                            s.shell.tabs.iter().position(|v| *v == page)
+                                        else {
+                                            return;
+                                        };
+                                        match op {
+                                            0 => s.go(page, w, cx),
+                                            1 => s.close_tab(page, w, cx),
+                                            2 | 3 => {
+                                                let targets = if op == 2 {
+                                                    s.shell.tabs[..index].to_vec()
+                                                } else {
+                                                    s.shell.tabs[index + 1..].to_vec()
+                                                };
+                                                s.go(page, w, cx);
+                                                for tab in targets {
+                                                    s.close_tab(tab, w, cx)
+                                                }
+                                            }
+                                            4 => {
+                                                s.go(page, w, cx);
+                                                s.keep_tabs(true, cx);
+                                            }
+                                            _ => {
+                                                s.keep_tabs(false, cx);
+                                                s.go(Page::Overview, w, cx);
+                                            }
+                                        }
+                                    });
+                                },
+                            ));
+                        }
+                        menu
+                    }),
             );
         }
         tabs
     }
-    pub(super) fn title_bar(
-        &self,
-        p: Palette,
-        _: &Window,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
+    pub(super) fn title_bar(&self, p: Palette, w: &Window, cx: &Context<Self>) -> Div {
         let l = self.language;
-        gpui_component::TitleBar::new()
+        let narrow = w.viewport_size().width <= px(720.);
+        row()
+            .h(px(36.))
+            .w_full()
+            .flex_none()
+            .gap_0()
+            .pl(px(if narrow { 12. } else { 16. }))
             .bg(rgb(p.surface))
+            .border_b_1()
             .border_color(rgb(p.line))
+            .child(symbol("menu", IconName::Menu, p, cx, |s, _, cx| {
+                s.shell.compact = !s.shell.compact;
+                cx.notify()
+            }))
             .child(
                 row()
+                    .id("home")
+                    .ml(px(6.))
+                    .gap(px(8.))
+                    .flex_none()
+                    .cursor_pointer()
+                    .child(img(self.shell.navigation.logo.clone()).size(px(25.)))
+                    .when(!narrow, |d| {
+                        d.child(div().font_weight(FontWeight::SEMIBOLD).child("OpenSCP"))
+                    })
+                    .on_click(cx.listener(|s, _, w, cx| s.go(Page::Overview, w, cx))),
+            )
+            .child(
+                row()
+                    .id("drag-region")
+                    .h_full()
                     .flex_1()
                     .min_w_0()
-                    .pl_2()
-                    .pr_3()
-                    .child(symbol(
-                        "menu",
-                        if self.shell.compact {
-                            IconName::PanelLeftOpen
-                        } else {
-                            IconName::PanelLeftClose
-                        },
-                        p,
-                        cx,
-                        |s, _, cx| {
-                            s.shell.compact = !s.shell.compact;
-                            cx.notify()
-                        },
-                    ))
+                    .overflow_hidden()
+                    .window_control_area(WindowControlArea::Drag)
+                    .when(!narrow, |d| {
+                        d.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .pl(px(12.))
+                                .ml(px(13.))
+                                .border_l_1()
+                                .border_color(rgb(p.line))
+                                .text_color(rgb(p.muted))
+                                .child(self.shell.page.title(l)),
+                        )
+                    }),
+            )
+            .child(
+                row()
+                    .flex_none()
+                    .gap(px(if narrow { 2. } else { 6. }))
                     .child(
                         row()
-                            .id("home")
+                            .id("find")
+                            .h(px(28.))
+                            .justify_center()
+                            .gap(px(7.))
                             .cursor_pointer()
-                            .child(img(self.shell.navigation.logo.clone()).size(px(22.)))
-                            .child(heading("OpenSCP"))
-                            .on_click(cx.listener(|s, _, w, cx| s.go(Page::Overview, w, cx))),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .pl_3()
-                            .ml_1()
-                            .border_l_1()
-                            .border_color(rgb(p.line))
+                            .rounded(px(3.))
                             .text_color(rgb(p.muted))
-                            .child(self.shell.page.title(l)),
+                            .hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.ink)))
+                            .child(Icon::new(IconName::Search).size(px(16.)))
+                            .when(narrow, |d| d.w(px(28.)))
+                            .when(!narrow, |d| {
+                                d.mr(px(5.))
+                                    .px(px(8.))
+                                    .border_1()
+                                    .border_color(rgb(p.line))
+                                    .child(l.t("搜索", "Search"))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .px(px(4.))
+                                            .rounded(px(4.))
+                                            .bg(rgb(p.hover))
+                                            .border_1()
+                                            .border_color(rgb(p.line))
+                                            .child("Ctrl K"),
+                                    )
+                            })
+                            .on_click(cx.listener(|s, _, w, cx| s.show_search(w, cx))),
                     )
                     .child(
-                        ctl("find", l.t("搜索", "Search"), false, cx, |s, w, cx| {
-                            s.show_search(w, cx)
-                        })
-                        .h(px(23.))
-                        .text_color(rgb(p.muted))
-                        .child(Icon::new(IconName::Search).size(px(13.)))
-                        .child(muted(p, "Ctrl K").px_1().rounded_sm().bg(rgb(p.hover))),
-                    )
-                    .child(
-                        ctl("language", l.t("EN", "中文"), false, cx, |s, _, cx| {
-                            s.change_language(cx)
-                        })
-                        .border_0()
-                        .text_color(rgb(p.muted)),
+                        row()
+                            .id("language")
+                            .px(px(9.))
+                            .h(px(28.))
+                            .cursor_pointer()
+                            .rounded(px(3.))
+                            .text_color(rgb(p.muted))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.ink)))
+                            .child(l.t("EN", "中"))
+                            .on_click(cx.listener(|s, _, _, cx| s.change_language(cx))),
                     )
                     .child(symbol(
                         "theme",
@@ -353,12 +496,40 @@ impl Studio {
                         cx,
                         move |s, w, cx| s.theme(!p.dark, w, cx),
                     ))
-                    .child(symbol("events", IconName::Bell, p, cx, |s, w, cx| {
-                        s.go(Page::Activity, w, cx)
-                    }))
+                    .child(
+                        symbol("events", IconName::Bell, p, cx, |s, _, cx| {
+                            s.shell.notices.toggle();
+                            cx.notify()
+                        })
+                        .relative()
+                        .when(self.shell.notices.unread() > 0, |d| {
+                            let n = self.shell.notices.unread();
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .right_0()
+                                    .top_0()
+                                    .px(px(3.))
+                                    .text_size(px(10.))
+                                    .line_height(px(14.))
+                                    .rounded_full()
+                                    .bg(rgb(0xef4444))
+                                    .text_color(rgb(0xffffff))
+                                    .child(if n > 9 {
+                                        "9+".to_owned()
+                                    } else {
+                                        n.to_string()
+                                    }),
+                            )
+                        }),
+                    )
                     .child(symbol(
                         "full-screen",
-                        IconName::Maximize,
+                        if w.is_fullscreen() {
+                            IconName::Minimize
+                        } else {
+                            IconName::Maximize
+                        },
                         p,
                         cx,
                         |_, w, _| w.toggle_fullscreen(),
@@ -367,43 +538,24 @@ impl Studio {
                         s.go(Page::Settings, w, cx)
                     })),
             )
+            .child(window_controls::controls(p, w, cx))
     }
     pub(super) fn sidebar(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = self.language;
-        let compact = self.shell.compact;
-        let mut list = scroll("navigation").gap_0();
-        for (i, &(zh, en, pages)) in SECTIONS.iter().enumerate() {
-            if i == SECTIONS.len() - 1 {
+        let mut list = scroll("navigation").gap_0().pt(px(15.));
+        for (i, &(zh, en, pages)) in SECTIONS.iter().enumerate().take(SECTIONS.len() - 1) {
+            if i > 0 {
                 list = list.child(
-                    item("more", false, cx, |s, _, cx| {
-                        s.shell.navigation.more = !s.shell.navigation.more;
-                        cx.notify()
-                    })
-                    .mt_2()
-                    .text_color(rgb(p.muted))
-                    .child(
-                        Icon::new(if self.shell.navigation.more {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(px(15.)),
-                    )
-                    .tooltip(move |w, cx| Tooltip::new(l.t(zh, en)).build(w, cx))
-                    .when(!compact, |d| d.child(l.t(zh, en))),
-                );
-                if !self.shell.navigation.more {
-                    continue;
-                }
-            } else if i > 0 && !compact {
-                list = list.child(
-                    muted(p, l.t(zh, en))
+                    div()
+                        .text_color(rgb(if p.dark { 0x78899f } else { 0x52667d }))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(11.))
-                        .px_2()
-                        .mt_3()
-                        .mb_1()
-                        .flex_none(),
+                        .line_height(px(18.))
+                        .px(px(8.))
+                        .mt(px(if i == 1 { 18. } else { 16. }))
+                        .mb(px(7.))
+                        .flex_none()
+                        .child(l.t(zh, en).to_uppercase()),
                 )
             }
             for (page, name) in pages {
@@ -415,144 +567,269 @@ impl Studio {
                             s.go(page, w, cx)
                         }
                     })
-                    .h(px(32.))
-                    .when(compact, |v| {
-                        v.justify_center()
-                            .tooltip(move |w, cx| Tooltip::new(page.title(l)).build(w, cx))
-                    })
+                    .h(px(34.))
+                    .px(px(8.))
+                    .gap(px(8.))
+                    .rounded(px(3.))
                     .text_color(rgb(if active { p.ink } else { p.muted }))
-                    .child(
-                        Icon::new(name.clone())
-                            .size(px(16.))
-                            .text_color(rgb(if active { p.brand } else { p.muted })),
-                    )
-                    .when(!compact, |d| {
-                        d.child(div().min_w_0().truncate().child(page.title(l)))
-                    }),
+                    .child(nav_icon(page, name.clone()).size(px(16.)))
+                    .child(div().min_w_0().truncate().child(page.title(l))),
                 );
             }
         }
         stack()
             .h_full()
-            .w(px(if compact { 50. } else { 244. }))
+            .w(px(244.))
             .flex_none()
             .border_r_1()
             .border_color(rgb(p.line))
             .bg(rgb(p.side))
-            .px_2()
-            .py_3()
+            .px(px(8.))
+            .py(px(12.))
             .child(list)
     }
     pub(super) fn tab_actions(&self, p: Palette, cx: &Context<Self>) -> Div {
         row()
             .border_l_1()
             .border_color(rgb(p.line))
-            .pl_1()
+            .px(px(8.))
+            .gap(px(2.))
+            .flex_none()
             .child(symbol(
                 "close-others",
                 IconName::SortDescending,
                 p,
                 cx,
                 |s, _, cx| {
-                    if s.shell.working || s.busy {
-                        return;
-                    }
                     s.keep_tabs(true, cx);
                 },
             ))
             .child(symbol("close-tabs", IconName::Delete, p, cx, |s, w, cx| {
-                if !s.shell.working && !s.busy {
-                    s.keep_tabs(false, cx);
-                    s.go(Page::Overview, w, cx)
-                }
+                s.keep_tabs(false, cx);
+                s.go(Page::Overview, w, cx)
             }))
     }
     pub(super) fn show_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.shell.working || self.busy {
-            return;
-        }
-        if self.shell.page != Page::Search {
-            self.shell.navigation.back = self.shell.page
-        }
-        self.go(Page::Search, w, cx);
-        self.shell
-            .navigation
-            .query
-            .update(cx, |v, cx| v.focus(w, cx))
+        let nav = &mut self.shell.navigation;
+        nav.back = self.shell.page;
+        self.shell.notices.open = false;
+        nav.searching = true;
+        nav.selected = 0;
+        nav.results.set_offset(point(px(0.), px(0.)));
+        nav.query.update(cx, |v, cx| {
+            v.set_value("", w, cx);
+            v.set_placeholder(
+                self.language.t(
+                    "搜索页面、项目和最近打开的 package",
+                    "Search pages, projects, and recent packages",
+                ),
+                w,
+                cx,
+            );
+            v.focus(w, cx)
+        });
+        cx.notify()
     }
-    pub(super) fn search_view(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let l = self.language;
-        let input = &self.shell.navigation.query;
-        let query = val(input, cx).trim().to_lowercase();
-        let matches = |v: &str| v.to_lowercase().contains(&query);
-        let mut list = scroll("search-results");
-        let mut count = 0;
+    fn results(&self, cx: &App) -> Vec<(Target, String, String)> {
+        let q = val(&self.shell.navigation.query, cx).trim().to_lowercase();
+        let matches = |v: &str| q.is_empty() || v.to_lowercase().contains(&q);
+        let mut list = Vec::new();
         for (_, _, pages) in SECTIONS {
-            for (page, icon) in *pages {
-                let page = *page;
-                if matches(page.title(Locale(false))) || matches(page.title(Locale(true))) {
-                    list = list.child(
-                        item(("result", page as usize), false, cx, move |s, w, cx| {
-                            s.go(page, w, cx)
-                        })
-                        .child(Icon::new(icon.clone()).size(px(15.)))
-                        .child(page.title(l)),
-                    );
-                    count += 1
+            for (page, _) in *pages {
+                let route = match page {
+                    Page::Overview => "/",
+                    Page::Docs => "/workspace",
+                    Page::Notes => "/notes",
+                    Page::Packages => "/packages",
+                    Page::Projects => "/studio",
+                    Page::Overrides => "/studio/diagnostics",
+                    Page::Maps => "/studio/map",
+                    Page::Raster => "/studio/raster",
+                    Page::Runtime => "/runtime-observer",
+                    Page::Settings => "/settings",
+                    Page::Knowledge => "/knowledge/file-types",
+                    Page::Rendering => "/knowledge/rendering",
+                    Page::Engine => "/knowledge/engine",
+                    Page::Feedback => "/feedback",
+                    Page::Camera => "/studio/camera",
+                    _ => page.title(self.language),
+                };
+                if matches(route)
+                    || matches(page.title(Locale(true)))
+                    || matches(page.title(Locale(false)))
+                {
+                    list.push((
+                        Target::Page(*page),
+                        page.title(self.language).to_owned(),
+                        route.to_owned(),
+                    ))
                 }
             }
         }
-        for (i, v) in self
+        for (idx, v) in self
             .shell
             .desk
             .projects
             .iter()
             .enumerate()
             .filter(|(_, v)| matches(&v.name))
+            .take(20)
         {
-            let project = v.clone();
-            list = list.child(
-                item(("search-project", i), false, cx, move |s, w, cx| {
-                    let v = project.clone();
-                    s.guard(w, cx, move |s, _, cx| s.choose_project(v, cx))
-                })
-                .child(Icon::new(IconName::Folder))
-                .child(v.name.clone()),
-            );
-            count += 1
+            list.push((Target::Project(idx), v.name.clone(), v.rel_path.clone()));
         }
-        for (i, v) in self
+        for (idx, v) in self
             .shell
             .dashboard
             .history
             .iter()
             .enumerate()
             .filter(|(_, v)| matches(&v.path))
+            .take(20)
         {
-            let path = v.path.clone();
-            list = list.child(
-                item(("search-package", i), false, cx, move |s, _, cx| {
-                    s.browse(path.clone(), cx)
-                })
-                .child(Icon::new(IconName::Inbox))
-                .child(v.path.clone()),
-            );
-            count += 1
+            list.push((
+                Target::Package(idx),
+                v.path
+                    .rsplit(['\\', '/'])
+                    .next()
+                    .unwrap_or(&v.path)
+                    .to_owned(),
+                v.path.clone(),
+            ));
         }
-        panel(p)
-            .flex_1()
-            .child(muted(
-                p,
-                l.t(
-                    "搜索页面、项目和最近打开的 package",
-                    "Search pages, projects and recent packages",
-                ),
-            ))
-            .child(Input::new(input))
-            .when(count == 0, |d| {
-                d.child(muted(p, l.t("无匹配结果", "No matches")))
-            })
-            .child(list)
+        list
+    }
+    fn choose_result(&mut self, target: Target, w: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_search(w, cx);
+        match target {
+            Target::Page(page) => self.go(page, w, cx),
+            Target::Project(i) => {
+                if let Some(project) = self.shell.desk.projects.get(i).cloned() {
+                    self.guard(w, cx, move |s, _, cx| s.choose_project(project.clone(), cx));
+                }
+            }
+            Target::Package(i) => {
+                if let Some(pkg) = self.shell.dashboard.history.get(i) {
+                    self.browse(pkg.path.clone(), cx)
+                }
+            }
+        }
+    }
+    fn dismiss_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.shell.navigation.searching = false;
+        self.focus.focus(w);
+        cx.notify()
+    }
+    pub(super) fn command_key(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if key == "escape" {
+            self.dismiss_search(w, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if !matches!(key, "up" | "down" | "enter") {
+            return;
+        }
+        cx.stop_propagation();
+        let results = self.results(cx);
+        let nav = &mut self.shell.navigation;
+        match key {
+            "up" => nav.selected = nav.selected.saturating_sub(1),
+            "down" => nav.selected = (nav.selected + 1).min(results.len().saturating_sub(1)),
+            _ => {
+                if let Some((target, _, _)) = results.get(nav.selected) {
+                    self.choose_result(*target, w, cx)
+                }
+                return;
+            }
+        }
+        nav.results.scroll_to_item(nav.selected);
+        cx.notify()
+    }
+    pub(super) fn command_overlay(&self, p: Palette, w: &Window, cx: &Context<Self>) -> Div {
+        let l = self.language;
+        let nav = &self.shell.navigation;
+        let results = self.results(cx);
+        let mut list = scroll("search-results")
+            .track_scroll(&nav.results)
+            .p(px(8.))
+            .gap_0();
+        if results.is_empty() {
+            list = list.child(
+                muted(p, l.t("无匹配结果", "No results"))
+                    .py(px(26.))
+                    .text_center(),
+            )
+        }
+        for (i, (target, name, path)) in results.into_iter().enumerate() {
+            list = list.child(
+                stack()
+                    .id(("command", i))
+                    .flex_none()
+                    .p(px(8.))
+                    .gap(px(3.))
+                    .rounded(px(3.))
+                    .cursor_pointer()
+                    .when(nav.selected == i, |d| d.bg(rgb(p.hover)))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(name),
+                    )
+                    .child(muted(p, path).truncate())
+                    .on_hover(cx.listener(move |s, over: &bool, _, cx| {
+                        if *over && s.shell.navigation.selected != i {
+                            s.shell.navigation.selected = i;
+                            cx.notify()
+                        }
+                    }))
+                    .on_click(cx.listener(move |s, _, w, cx| s.choose_result(target, w, cx))),
+            );
+        }
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .justify_center()
+            .pt((w.viewport_size().height * 0.14).min(px(120.)))
+            .bg(rgba(0x06091573))
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, _, w, cx| s.dismiss_search(w, cx)),
+            )
+            .child(
+                panel(p)
+                    .w(px(640.).min(w.viewport_size().width - px(32.)))
+                    .h(px(480.).min(w.viewport_size().height - px(80.)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .shadow_lg()
+                    .p_0()
+                    .gap_0()
+                    .overflow_hidden()
+                    .child(
+                        row()
+                            .px(px(15.))
+                            .py(px(13.))
+                            .border_b_1()
+                            .border_color(rgb(p.line))
+                            .child(Icon::new(IconName::Search).size(px(18.)))
+                            .child(Input::new(&nav.query).appearance(false)),
+                    )
+                    .child(list)
+                    .child(
+                        muted(
+                            p,
+                            l.t(
+                                "↑ ↓ 选择    Enter 打开    Esc 关闭",
+                                "↑ ↓ Select    Enter Open    Esc Close",
+                            ),
+                        )
+                        .border_t_1()
+                        .border_color(rgb(p.line))
+                        .py(px(8.))
+                        .px(px(15.)),
+                    ),
+            )
     }
 }
 

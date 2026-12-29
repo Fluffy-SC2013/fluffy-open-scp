@@ -2,11 +2,14 @@
 mod light_controls;
 #[path = "ui/lot_controls.rs"]
 mod lot_controls;
+#[path = "ui/opening.rs"]
+mod opening;
 #[path = "ui/route_controls.rs"]
 mod route_controls;
 #[path = "ui/scene_controls.rs"]
 mod scene_controls;
 mod shell;
+pub(crate) use opening::Opening;
 #[path = "ui/terrain_controls.rs"]
 mod terrain_controls;
 use super::{
@@ -32,6 +35,7 @@ enum Action {
     Save(bool),
     Fit,
     Display(bool),
+    Perspective(bool),
     Time(f32),
     Power(bool),
     Relief(bool),
@@ -73,7 +77,7 @@ pub struct Studio {
     coordinate: Option<scene_controls::Coordinate>,
     outline: UniformListScrollHandle,
     preview_clock: light_controls::Clock,
-    #[cfg(debug_assertions)]
+    opening_since: Option<std::time::Instant>,
     loading_since: Option<std::time::Instant>,
     lot_sheets: crate::lot_preview::SheetCache,
     viewport: Option<Viewport>,
@@ -85,11 +89,22 @@ pub struct Studio {
     navigation_drag: Option<(MouseButton, Vec2)>,
     shell_test: bool,
     busy: bool,
+    loading: bool,
+    closing: bool,
     failed: Option<String>,
     saved: bool,
     discard: bool,
     smoke: bool,
     smoke_frames: u8,
+}
+async fn warm_graphics(models: bool) -> anyhow::Result<Gpu> {
+    let gpu = Gpu::new().await?;
+    if models {
+        gpu.precompile()
+    } else {
+        gpu.precompile_canvas()
+    }
+    Ok(gpu)
 }
 fn xy(p: Point<Pixels>) -> Vec2 {
     Vec2::new(p.x.into(), p.y.into())
@@ -108,7 +123,7 @@ impl Studio {
             coordinate: None,
             outline: Default::default(),
             preview_clock: light_controls::clock(cx),
-            #[cfg(debug_assertions)]
+            opening_since: None,
             loading_since: None,
             lot_sheets: Default::default(),
             viewport: None,
@@ -120,24 +135,58 @@ impl Studio {
             navigation_drag: None,
             shell_test: false,
             busy: false,
+            loading: false,
+            closing: false,
             failed: None,
             saved: false,
             discard: false,
             smoke_frames: 0,
-            smoke: cfg!(debug_assertions) && std::env::var_os("OPENSCP_DESKTOP_SMOKE").is_some(),
+            smoke: std::env::var("OPENSCP_DESKTOP_SMOKE").as_deref() == Ok("1")
+                && std::env::args_os().nth(1).is_some(),
         }
     }
     fn changed(&self) -> bool {
         self.editor.as_ref().is_some_and(Editor::changed)
     }
+    fn writing(&self) -> bool {
+        self.busy && !self.loading
+            || self.shell.working && !self.shell.reading && self.shell.services.is_some()
+    }
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.busy || self.shell.working {
+        if self.writing() {
+            // Never drop a close request or terminate halfway through a write.
+            if !self.closing {
+                self.closing = true;
+                cx.notify();
+                cx.spawn_in(window, async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(40))
+                            .await;
+                        let wait = this.update_in(cx, |s, w, cx| {
+                            if s.writing() {
+                                return true;
+                            }
+                            s.closing = false;
+                            cx.notify();
+                            if s.failed.is_none() && s.close(w, cx) {
+                                w.remove_window();
+                            }
+                            false
+                        });
+                        if !matches!(wait, Ok(true)) {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
             return false;
         }
-        if !self.finish_coordinate(cx) {
-            return false;
-        }
-        if (self.changed() || self.shell.text_changed(cx) || self.shell.other_changed(cx))
+        if (!self.finish_coordinate(cx)
+            || self.changed()
+            || self.shell.text_changed(cx)
+            || self.shell.other_changed(cx))
             && !self.discard
         {
             self.confirm(Action::Close, window, cx);
@@ -159,7 +208,13 @@ impl Studio {
             if let Ok(1) = answer.await {
                 let _ = this.update_in(cx, |s, w, cx| {
                     s.discard = true;
-                    s.action(action, w, cx);
+                    if matches!(action, Action::Close) {
+                        if s.close(w, cx) {
+                            w.remove_window();
+                        }
+                    } else {
+                        s.action(action, w, cx);
+                    }
                     s.discard = false
                 });
             }
@@ -167,9 +222,7 @@ impl Studio {
         .detach()
     }
     pub fn load(&mut self, path: PathBuf, mode: Open, cx: &mut Context<Self>) {
-        let scene = path
-            .file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case("asset.lot.json"));
+        let scene = opening::is_scene(&path);
         if scene && self.shell.services.is_none() && !self.smoke {
             return self.start_services(
                 Some(path),
@@ -216,19 +269,10 @@ impl Studio {
         )
     }
     // A plain dashboard launch doesn't need a second graphics device.
-    // Once the user opens a content browser, overlap DX12 initialization
-    // with package indexing or decoding. Always join on a background worker.
+    // Start DX12 only for an actual canvas, in parallel with decoding.
     fn prepare_graphics(&mut self, models: bool, cx: &mut Context<Self>) {
         if self.gpu.is_none() && self.graphics_task.is_none() {
-            self.graphics_task = Some(cx.background_executor().spawn(async move {
-                let gpu = Gpu::new().await?;
-                if models {
-                    gpu.precompile()
-                } else {
-                    gpu.precompile_canvas()
-                }
-                Ok(gpu)
-            }));
+            self.graphics_task = Some(cx.background_executor().spawn(warm_graphics(models)));
         }
     }
     fn request(
@@ -237,11 +281,15 @@ impl Studio {
         op: impl FnOnce() -> anyhow::Result<Loaded> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
+        if self.busy {
+            return;
+        }
         self.busy = true;
+        self.loading = true;
+        self.navigate(Page::Editor, cx);
         self.failed = None;
         self.saved = false;
         cx.notify();
-        #[cfg(debug_assertions)]
         let started = std::time::Instant::now();
         self.prepare_graphics(true, cx);
         let mut initializing = self.graphics_task.take();
@@ -262,6 +310,7 @@ impl Studio {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
                 s.busy = false;
+                s.loading = false;
                 match result {
                     Ok((loaded, gpu, prepared, initializing)) => {
                         s.graphics_task = initializing;
@@ -269,7 +318,6 @@ impl Studio {
                         if let Some(gpu) = gpu {
                             s.gpu = Some(gpu)
                         }
-                        s.navigate(Page::Editor, cx);
                         s.viewport = None;
                         s.coordinate = None;
                         s.drag = None;
@@ -282,8 +330,8 @@ impl Studio {
                             Loaded::Doc(doc) => {
                                 let mut ed = Editor::new(doc);
                                 ed.time_of_day = s.preview_clock.read(cx).value().start();
-                                #[cfg(debug_assertions)]
                                 if s.smoke {
+                                    let started = s.opening_since.take().unwrap_or(started);
                                     s.loading_since = Some(started);
                                     eprintln!(
                                         "OpenSCP document prepared {:?} {}",
@@ -429,6 +477,7 @@ impl Studio {
                 ed.finish();
                 match a {
                     Action::FocusView => self.focus_view = !self.focus_view,
+                    Action::Perspective(on) => ed.camera.perspective = on,
                     Action::Display(white) => ed.white_model = white,
                     Action::Time(hour) => {
                         ed.time_of_day = hour;
@@ -445,11 +494,7 @@ impl Studio {
                         if ed.tool == Tool::Route {
                             ed.geometry_dirty = true
                         }
-                        ed.camera = Camera::default();
-                        if ed.doc.has_models() {
-                            ed.camera.pitch = 0.92;
-                            ed.camera.yaw = 0.6
-                        }
+                        ed.camera = Camera::framed(&ed.doc, ed.camera.perspective);
                         ed.tool = Tool::Pan;
                         ed.cursor = None
                     }
@@ -522,11 +567,7 @@ impl Studio {
                             if view.min_element() > 0. {
                                 ed.camera.zoom = ed.camera.zoom.max(2.);
                                 ed.camera.pan = Vec2::ZERO;
-                                ed.camera.pan = -ed
-                                    .camera
-                                    .matrix(view)
-                                    .transform_point3(units[i].position / ed.doc.extent)
-                                    .truncate();
+                                ed.camera.pivot = units[i].position / ed.doc.extent;
                             }
                         }
                     }
@@ -604,7 +645,7 @@ impl Studio {
                     self.outline.scroll_to_item(i, ScrollStrategy::Center);
                 }
             }
-            Tool::Move => ed.translate(ed.camera.translate_on_plane(delta, view, ed.doc.extent)),
+            Tool::Move => ed.drag_unit(delta, view),
             _ => {
                 if let Some(point) = ed.cursor {
                     let from = if down {
@@ -679,21 +720,26 @@ impl Studio {
         cx.notify()
     }
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) -> anyhow::Result<()> {
+        if self.shell.navigation.searching || self.shell.notices.open || self.loading {
+            if let Some(view) = &mut self.viewport {
+                view.hide()
+            }
+            return Ok(());
+        }
         self.bounds = bounds;
         let Some(ed) = self.editor.as_mut() else {
             return Ok(());
         };
         if self.viewport.is_none() {
-            self.viewport = Some(Viewport::new(
-                window,
-                self.gpu.clone().unwrap(),
-                ed,
-                self.prepared.take(),
-            )?)
+            // A raster can be created and exported with no DX12 device. Its
+            // previous document can still exist during a page transition.
+            let Some(gpu) = self.gpu.clone() else {
+                return Ok(());
+            };
+            self.viewport = Some(Viewport::new(window, gpu, ed, self.prepared.take())?)
         }
         let viewport = self.viewport.as_mut().unwrap();
         viewport.draw(bounds, window, ed)?;
-        #[cfg(debug_assertions)]
         if viewport.presented
             && let Some(start) = self.loading_since.take()
         {
@@ -789,6 +835,20 @@ fn tools(
         .when(!matches!(ed.doc.content, Content::Texture(_)), |d| {
             d.child(b(Tool::Orbit, l.t("旋转视角", "Orbit")))
         });
+    if ed.doc.has_models() {
+        side = side.child(
+            row()
+                .justify_between()
+                .child(caption(l.t("透视投影  ·  P", "Perspective  ·  P")))
+                .child(
+                    gpui_component::switch::Switch::new("perspective-view")
+                        .checked(ed.camera.perspective)
+                        .on_click(cx.listener(|s, on: &bool, w, cx| {
+                            s.action(Action::Perspective(*on), w, cx)
+                        })),
+                ),
+        );
+    }
     match &ed.doc.content {
         Content::Height {
             project, ground, ..
@@ -1446,6 +1506,10 @@ impl Studio {
                 "scene.writes" | "scene.bin" | "scene.matrix" => {
                     l.t("场景编辑数据无效", "Invalid scene editing data")
                 }
+                "startup.worker" => l.t(
+                    "无法准备文件或图形设备，请重新打开。",
+                    "Could not prepare the file or graphics device. Reopen to retry.",
+                ),
                 "output.type" => l.t(
                     "场景副本请使用 .json，图像请使用 .png",
                     "Use .json for scenes and .png for images",
@@ -1512,6 +1576,7 @@ impl Studio {
             if let Some(ed) = self.editor.as_ref() {
                 let key = e.keystroke.key.as_str();
                 let command = match key {
+                    "p" if ed.doc.has_models() => Action::Perspective(!ed.camera.perspective),
                     "w" if ed.doc.has_models() => Action::Display(!ed.white_model),
                     "f12" if e.keystroke.modifiers.shift => Action::FocusView,
                     "escape" if self.focus_view => Action::FocusView,

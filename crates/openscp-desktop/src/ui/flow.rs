@@ -4,11 +4,14 @@ use serde_json::json;
 use service::workflow::{self, Graph, Snapshot};
 #[path = "flow_art.rs"]
 mod art;
+#[path = "behavior.rs"]
+mod behavior;
 #[path = "flow_board.rs"]
 mod board;
 
 #[derive(Default)]
 pub(super) struct Flow {
+    pub behavior: Option<behavior::Behaviors>,
     pub special: Option<special::Desk>,
     pub cities: Option<map_cities::Layout>,
     pub variant: Option<variant::Variant>,
@@ -74,7 +77,8 @@ impl Flow {
         *self = Self::default();
     }
     pub fn changed(&self, cx: &App) -> bool {
-        self.cities.as_ref().is_some_and(|v| v.changed(cx))
+        self.behavior.as_ref().is_some_and(|v| v.changed(cx))
+            || self.cities.as_ref().is_some_and(|v| v.changed(cx))
             || self.variant.as_ref().is_some_and(|v| v.changed(cx))
             || self.special.as_ref().is_some_and(|d| d.changed(cx))
             || self.filters.as_ref().is_some_and(|d| d.changed(cx))
@@ -179,6 +183,7 @@ impl Studio {
     pub(super) fn graph_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
         let f = &mut self.shell.flow;
         if self.shell.working
+            || f.behavior.is_some()
             || f.cities.is_some()
             || f.show_images
             || !f.doc.as_ref().is_some_and(|d| !d.graph.nodes.is_empty())
@@ -308,6 +313,9 @@ impl Studio {
     pub(super) fn save_flow(&mut self, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
+        }
+        if self.shell.flow.behavior.is_some() {
+            return self.save_behavior(cx);
         }
         if self.shell.flow.cities.is_some() {
             return self.save_cities(cx);
@@ -468,6 +476,9 @@ impl Studio {
             .child(ctl("actions", "Actions", false, cx, |s, w, cx| {
                 s.go(Page::Actions, w, cx)
             }));
+        if flow.behavior.is_some() {
+            return self.behavior_view(top, p, cx);
+        }
         if flow.cities.is_some() {
             return self.cities_view(p, cx, top);
         }
@@ -488,6 +499,15 @@ impl Studio {
         };
         let g = &state.graph;
         let kind = state.metadata["mod_type"].as_str().unwrap_or_default();
+        if kind == "assets" {
+            top = top.child(ctl(
+                "asset-behavior",
+                l.t("建筑行为", "Building behavior"),
+                false,
+                cx,
+                |s, _, cx| s.open_behavior(cx),
+            ))
+        }
         if g.nodes.is_empty() {
             let mut card = panel(p).child(heading(l.t("初始化工作流", "Initialize workflow")));
             for (mode, title) in [

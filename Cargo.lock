@@ -5608,6 +5608,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bytemuck",
+ "chrono",
  "dbpf 0.12.0",
  "glam",
  "gpui",

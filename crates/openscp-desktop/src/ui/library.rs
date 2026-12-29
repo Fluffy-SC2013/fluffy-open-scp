@@ -1,8 +1,22 @@
 use super::*;
+#[path = "documents.rs"]
+mod documents;
+#[path = "markdown.rs"]
+mod markdown;
+#[path = "notes.rs"]
+mod notes;
+#[path = "settings_page.rs"]
+mod settings_page;
+#[cfg(all(feature = "shell-smoke", debug_assertions))]
+#[path = "workspace_smoke.rs"]
+mod workspace_smoke;
 use service::{ResourceAnnotation, ResourceAnnotationInput, activity::*};
 #[derive(Default)]
 pub(super) struct Desk {
     preview: bool,
+    tabs: documents::Documents,
+    annotations: notes::Notes,
+    legacy: Option<LegacySyncStatus>,
     pub projects: Vec<ModProjectView>,
     pub groups: Vec<service::ModProjectGroup>,
     docs: Vec<WorkspaceEntry>,
@@ -12,6 +26,7 @@ pub(super) struct Desk {
     game: Option<String>,
     workspace: Option<String>,
     candidates: Vec<GameDirectoryStatus>,
+    setup: settings_page::Setup,
     pub pending: Option<Draft>,
     sync: Option<(LegacySyncStatus, LegacySyncStatus)>,
 }
@@ -30,6 +45,7 @@ impl File {
         }
     }
 }
+#[derive(Clone)]
 pub(super) struct Draft {
     file: File,
     path: String,
@@ -62,6 +78,7 @@ impl Draft {
         }
     }
 }
+#[derive(Clone)]
 pub(super) struct Buffer {
     original: Draft,
     pub(super) input: Entity<InputState>,
@@ -77,7 +94,20 @@ impl Buffer {
 }
 impl Studio {
     pub(super) fn mount_buffer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.shell.page == Page::Notes && self.shell.desk.annotations.query.is_none() {
+            let query = field(w, cx, "");
+            cx.subscribe(&query, |_, _, _: &gpui_component::input::InputEvent, cx| {
+                cx.notify()
+            })
+            .detach();
+            self.shell.desk.annotations.query = Some(query);
+        }
+        let mut drafts = std::mem::take(&mut self.shell.desk.tabs.restore);
+        let restoring = !drafts.is_empty();
         if let Some(d) = self.shell.desk.pending.take() {
+            drafts.push(d)
+        }
+        for d in drafts {
             self.shell.desk.preview = false;
             let input = cx.new(|cx| {
                 let state = InputState::new(w, cx);
@@ -103,16 +133,35 @@ impl Studio {
                     _ => String::new(),
                 },
             );
-            self.shell.buffer = Some(Buffer {
+            let buffer = Buffer {
                 original: d,
                 input,
                 title,
                 topic,
-            });
+            };
+            if matches!(buffer.original.file, File::Markdown) {
+                cx.subscribe(
+                    &buffer.input,
+                    |_, _, _: &gpui_component::input::InputEvent, cx| cx.notify(),
+                )
+                .detach();
+                self.shell.desk.tabs.install(buffer.clone());
+                if !restoring {
+                    self.shell.desk.tabs.select_new();
+                    self.shell.desk.tabs.persist()
+                }
+            }
+            if !restoring {
+                self.shell.buffer = Some(buffer)
+            }
+        }
+        if restoring {
+            self.shell.desk.tabs.select_restored()
         }
     }
     pub(super) fn read_desk(&mut self, cx: &mut Context<Self>) {
         let page = self.shell.page;
+        let restore = !self.shell.desk.tabs.loaded;
         self.service(
             cx,
             move |a| {
@@ -134,16 +183,40 @@ impl Studio {
                     }
                     if matches!(page, Page::Docs) {
                         fetch!(docs, workspace_list(s));
+                        desk.workspace = workspace_get(s).await?.root_path;
+                        desk.legacy = Some(workspace_legacy_status(s).await?);
+                        if restore {
+                            desk.tabs
+                                .read(a, desk.workspace.as_deref(), &desk.docs)
+                                .await;
+                        }
                     }
                     if matches!(page, Page::Notes) {
                         fetch!(notes, annotations_list(s, None));
+                        match service::effect_annotations::effect_annotations_list(s, None).await {
+                            Ok(effects) => desk.annotations.effects = effects,
+                            Err(e) => errors.push(error_text(e)),
+                        }
                     }
                     if matches!(page, Page::Activity | Page::Runtime) {
                         fetch!(events, activity_list_events(s, Some(500)));
                         fetch!(recent, activity_list_packages(s, Some(50)));
                     }
                     if page == Page::Settings {
-                        desk.game = settings_get(s).await?.game_data_path;
+                        desk.setup.loaded = true;
+                        match settings_get(s).await {
+                            Ok(status) => {
+                                desk.setup.ready = settings_page::ready(&status);
+                                desk.game = status.game_data_path;
+                            }
+                            Err(e) => desk.setup.error = Some(e),
+                        }
+                        match game_directory_detect(s).await {
+                            Ok(scan) => {
+                                desk.candidates = settings_page::candidates(scan.candidates)
+                            }
+                            Err(_) => desk.setup.scan_failed = true,
+                        }
                         desk.workspace = workspace_get(s).await?.root_path;
                         desk.sync = Some((
                             workspace_legacy_status(s).await?,
@@ -153,24 +226,33 @@ impl Studio {
                     Ok((desk, errors))
                 })
             },
-            move |s, (desk, errors), _| {
+            move |s, (desk, errors), cx| {
                 let d = &mut s.shell.desk;
                 if matches!(page, Page::Projects) {
                     d.projects = desk.projects;
                     d.groups = desk.groups
                 }
                 if matches!(page, Page::Docs) {
-                    d.docs = desk.docs
+                    d.docs = desk.docs;
+                    d.workspace = desk.workspace.clone();
+                    d.legacy = desk.legacy;
+                    if restore && !d.tabs.loaded {
+                        d.tabs = desk.tabs
+                    }
                 }
                 if matches!(page, Page::Notes) {
-                    d.notes = desk.notes
+                    d.notes = desk.notes;
+                    d.annotations.effects = desk.annotations.effects
                 }
                 if matches!(page, Page::Activity | Page::Runtime) {
+                    s.shell.analysis.set_saved_events(&desk.events, cx);
                     d.events = desk.events;
                     d.recent = desk.recent
                 }
                 if page == Page::Settings {
                     d.game = desk.game;
+                    d.candidates = desk.candidates;
+                    d.setup = desk.setup;
                     d.workspace = desk.workspace;
                     d.sync = desk.sync
                 }
@@ -213,6 +295,9 @@ impl Studio {
                 })
             },
             move |s, _, cx| {
+                if !game {
+                    s.shell.desk.tabs = Default::default()
+                }
                 if !game
                     && matches!(
                         s.shell.buffer.as_ref().map(|b| &b.original.file),
@@ -226,135 +311,7 @@ impl Studio {
         )
     }
     pub(super) fn settings_view(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let l = self.language;
-        let d = &self.shell.desk;
-        let mut page = scroll("settings").gap_3().child(
-            panel(p)
-                .child(heading(l.t("外观", "Appearance")))
-                .child(
-                    row()
-                        .child(muted(p, l.t("主题", "Theme")).w(px(108.)))
-                        .child(ctl(
-                            "light",
-                            l.t("浅色", "Light"),
-                            !p.dark,
-                            cx,
-                            |s, w, cx| s.theme(false, w, cx),
-                        ))
-                        .child(ctl(
-                            "dark",
-                            l.t("深色", "Dark"),
-                            p.dark,
-                            cx,
-                            |s, w, cx| s.theme(true, w, cx),
-                        )),
-                )
-                .child(
-                    row()
-                        .child(muted(p, l.t("界面语言", "Language")).w(px(108.)))
-                        .child(ctl("zh", "简体中文", !l.0, cx, |s, _, cx| {
-                            if s.language.0 {
-                                s.change_language(cx)
-                            }
-                        }))
-                        .child(ctl("en", "English", l.0, cx, |s, _, cx| {
-                            if !s.language.0 {
-                                s.change_language(cx)
-                            }
-                        })),
-                ),
-        );
-        for (game, name, path) in [
-            (true, l.t("游戏数据目录", "Game data folder"), &d.game),
-            (false, l.t("文档工作区", "Document workspace"), &d.workspace),
-        ] {
-            let mut section = panel(p)
-                .child(heading(name))
-                .child(muted(
-                    p,
-                    path.clone()
-                        .unwrap_or_else(|| l.t("尚未配置", "Not configured").to_owned()),
-                ))
-                .child(
-                    row()
-                        .child(ctl(
-                            ("choose", game as usize),
-                            l.t("选择目录", "Choose folder"),
-                            false,
-                            cx,
-                            move |s, w, cx| s.guard(w, cx, move |s, _, cx| s.pick_folder(game, cx)),
-                        ))
-                        .when(game, |r| {
-                            r.child(ctl(
-                                "detect",
-                                l.t("自动检测", "Detect"),
-                                false,
-                                cx,
-                                |s, _, cx| {
-                                    s.service(
-                                        cx,
-                                        |a| a.block_on(game_directory_detect(&a.state)),
-                                        |s, v, _| s.shell.desk.candidates = v.candidates,
-                                    )
-                                },
-                            ))
-                        }),
-                );
-            if game {
-                for (i, c) in d.candidates.iter().enumerate() {
-                    let path = c.path.clone();
-                    section = section.child(
-                        item(("candidate", i), false, cx, move |s, _, cx| {
-                            s.set_folder(true, path.clone(), cx)
-                        })
-                        .child(c.path.clone()),
-                    )
-                }
-            }
-            page = page.child(section)
-        }
-        if let Some((docs, mods)) = &d.sync {
-            for (i, info) in [docs, mods].into_iter().enumerate() {
-                if info.can_sync {
-                    page = page.child(
-                        panel(p)
-                            .child(heading(format!(
-                                "{} · {}",
-                                l.t("历史目录", "Previous folder"),
-                                info.pending_count
-                            )))
-                            .child(muted(p, info.legacy_dir.clone().unwrap_or_default()))
-                            .child(ctl(
-                                ("sync", i),
-                                l.t("合并到内部目录", "Merge into managed folder"),
-                                false,
-                                cx,
-                                move |s, w, cx| {
-                                    s.guard(w, cx, move |s, _, cx| {
-                                        s.service(
-                                            cx,
-                                            move |a| {
-                                                a.block_on(async {
-                                                    if i == 0 {
-                                                        workspace_sync_legacy(&a.state).await
-                                                    } else {
-                                                        studio_sync_legacy(&a.state).await
-                                                    }
-                                                })
-                                            },
-                                            |s, _, cx| {
-                                                s.shell.buffer = None;
-                                                s.read_desk(cx)
-                                            },
-                                        )
-                                    })
-                                },
-                            )),
-                    )
-                }
-            }
-        }
-        stack().flex_1().child(page)
+        self.settings_page(p, cx)
     }
     pub(super) fn activity_view(&self, p: Palette, _: &Context<Self>) -> Div {
         let l = self.language;
@@ -388,7 +345,14 @@ impl Studio {
         if self.shell.working {
             return;
         }
-        if !self.shell.text_changed(cx) {
+        // Markdown tabs own their buffers independently of the project or
+        // annotation editor and survive opening a different kind of file.
+        if !self
+            .shell
+            .buffer
+            .as_ref()
+            .is_some_and(|b| !matches!(b.original.file, File::Markdown) && b.changed(cx))
+        {
             return proceed(self, w, cx);
         }
         let l = self.language;
@@ -496,7 +460,12 @@ impl Studio {
         )
     }
     pub(super) fn save_text(&mut self, cx: &mut Context<Self>) {
-        let Some(b) = &self.shell.buffer else { return };
+        let source = if self.shell.page == Page::Docs {
+            self.shell.desk.tabs.current()
+        } else {
+            self.shell.buffer.as_ref()
+        };
+        let Some(b) = source else { return };
         let file = b.original.file.clone();
         let relative_path = b.original.path.clone();
         let content = val(&b.input, cx);
@@ -564,76 +533,19 @@ impl Studio {
                 })
             },
             |s, d, cx| {
-                if let Some(b) = &mut s.shell.buffer {
+                if matches!(d.file, File::Markdown) {
+                    s.shell.desk.tabs.saved(d.clone());
+                    if let Some(b) = &mut s.shell.buffer
+                        && matches!(b.original.file, File::Markdown)
+                        && b.original.path == d.path
+                    {
+                        b.original = d
+                    }
+                } else if let Some(b) = &mut s.shell.buffer {
                     b.original = d
                 }
                 if s.shell.page == Page::Notes {
                     s.read_desk(cx)
-                }
-                s.saved = true;
-            },
-        )
-    }
-    pub(super) fn organize_doc(&mut self, rename: bool, cx: &mut Context<Self>) {
-        let Some(b) = &self.shell.buffer else { return };
-        let relative_path = b.original.path.clone();
-        if !matches!(b.original.file, File::Markdown) {
-            return;
-        }
-        if b.changed(cx) {
-            self.failed = Some(
-                self.language
-                    .t("请先保存文档", "Save the document first")
-                    .into(),
-            );
-            cx.notify();
-            return;
-        }
-        let dest = val(&self.shell.name, cx);
-        if rename && !dest.to_ascii_lowercase().ends_with(".md") {
-            self.failed = Some(
-                self.language
-                    .t("新名称需要以 .md 结尾", "The new name must end in .md")
-                    .into(),
-            );
-            cx.notify();
-            return;
-        }
-        let path = PathBuf::from(&relative_path);
-        let next = if rename {
-            path.with_file_name(&dest)
-        } else {
-            PathBuf::from(&dest).join(path.file_name().unwrap_or_default())
-        };
-        self.service(
-            cx,
-            move |a| {
-                a.block_on(async {
-                    if rename {
-                        workspace_rename(
-                            &a.state,
-                            RenameRequest {
-                                relative_path,
-                                new_name: dest,
-                            },
-                        )
-                        .await
-                    } else {
-                        workspace_move(
-                            &a.state,
-                            MoveRequest {
-                                relative_path,
-                                target_directory: dest,
-                            },
-                        )
-                        .await
-                    }
-                })
-            },
-            move |s, entries, _| {
-                s.shell.desk.docs = entries;
-                if let Some(b) = &mut s.shell.buffer {
-                    b.original.path = next.display().to_string().replace('\\', "/");
                 }
                 s.saved = true;
             },
@@ -667,84 +579,27 @@ impl Studio {
     pub(super) fn library_view(&self, p: Palette, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let page = self.shell.page;
         let l = self.language;
-        let mut side = panel(p).w(px(270.)).flex_none().p_3();
-        let mut list = scroll("documents");
+        if page == Page::Docs {
+            return self.documents_view(p, w, cx);
+        }
         if page == Page::Notes {
-            side = side.child(heading(page.title(l)));
-            for (i, n) in self.shell.desk.notes.iter().enumerate() {
-                let note = n.clone();
-                list = list.child(
-                    item(
-                        ("note", i),
-                        self.shell.buffer.as_ref().is_some_and(
-                            |b| matches!(&b.original.file,File::Note(active) if active.id==n.id),
-                        ),
-                        cx,
-                        move |s, w, cx| {
-                            let n = note.clone();
-                            s.guard(w, cx, move |s, _, cx| s.open_note(n, cx))
-                        },
-                    )
-                    .child(muted(p, n.topic.clone()))
-                    .child(div().truncate().child(n.title.clone())),
-                )
-            }
-        } else {
-            side = side
-                .child(muted(p, l.t("相对路径", "Relative path")))
-                .child(Input::new(&self.shell.name))
-                .child(
-                    row()
-                        .child(ctl(
-                            "new-file",
-                            l.t("新建文件", "New file"),
-                            true,
-                            cx,
-                            |s, w, cx| s.guard(w, cx, |s, _, cx| s.create_entry(false, cx)),
-                        ))
-                        .when(page == Page::Docs, |r| {
-                            r.child(ctl(
-                                "folder",
-                                l.t("新建目录", "New folder"),
-                                false,
-                                cx,
-                                |s, _, cx| s.create_entry(true, cx),
-                            ))
-                        }),
-                );
-            if page == Page::Docs
-                && self
-                    .shell
-                    .buffer
-                    .as_ref()
-                    .is_some_and(|b| matches!(&b.original.file, File::Markdown))
-            {
-                side = side
-                    .child(muted(
-                        p,
-                        l.t(
-                            "在上方输入新文件名或目标目录",
-                            "Enter a new filename or target folder above",
-                        ),
-                    ))
-                    .child(
-                        row()
-                            .child(ctl(
-                                "rename",
-                                l.t("重命名", "Rename"),
-                                false,
-                                cx,
-                                |s, _, cx| s.organize_doc(true, cx),
-                            ))
-                            .child(ctl(
-                                "move",
-                                l.t("移动到目录", "Move to folder"),
-                                false,
-                                cx,
-                                |s, _, cx| s.organize_doc(false, cx),
-                            )),
-                    );
-            }
+            return self.notes_view(p, w, cx);
+        }
+        let mut side = panel(p)
+            .w(px(270.))
+            .flex_none()
+            .p_3()
+            .child(muted(p, l.t("相对路径", "Relative path")))
+            .child(Input::new(&self.shell.name))
+            .child(ctl(
+                "new-file",
+                l.t("新建文件", "New file"),
+                true,
+                cx,
+                |s, w, cx| s.guard(w, cx, |s, _, cx| s.create_entry(false, cx)),
+            ));
+        let mut list = scroll("documents");
+        {
             let project = self
                 .shell
                 .project
@@ -844,6 +699,17 @@ impl Studio {
                 )
             }
         }
+        div()
+            .flex()
+            .gap_2()
+            .min_h_0()
+            .flex_1()
+            .child(side.child(list))
+            .child(self.text_panel(p, w, cx))
+    }
+    fn text_panel(&self, p: Palette, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let page = self.shell.page;
+        let l = p.language;
         let mut right = panel(p).flex_1();
         if let Some(b) = self
             .shell
@@ -949,12 +815,31 @@ impl Studio {
                 },
             ))
         }
-        div()
-            .flex()
-            .gap_2()
-            .min_h_0()
-            .flex_1()
-            .child(side.child(list))
-            .child(right)
+        right
     }
+}
+
+fn lucide(name: &str) -> Icon {
+    Icon::default().path(format!("lucide/{name}.svg"))
+}
+fn tool(
+    id: impl Into<ElementId>,
+    tip: &'static str,
+    icon: Icon,
+    p: Palette,
+    cx: &Context<Studio>,
+    action: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
+) -> Stateful<Div> {
+    row()
+        .id(id)
+        .flex_none()
+        .size(px(26.))
+        .justify_center()
+        .cursor_pointer()
+        .rounded_sm()
+        .text_color(rgb(p.muted))
+        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).build(w, cx))
+        .hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.ink)))
+        .child(icon.size(px(14.)))
+        .on_click(cx.listener(move |s, _, w, cx| action(s, w, cx)))
 }

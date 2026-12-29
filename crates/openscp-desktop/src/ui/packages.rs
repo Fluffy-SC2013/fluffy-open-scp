@@ -1,4 +1,17 @@
 use super::*;
+#[path = "packages/inspect.rs"]
+mod details;
+#[path = "packages/explorer.rs"]
+mod explorer;
+#[path = "packages/mesh.rs"]
+mod mesh;
+#[path = "packages/notes.rs"]
+mod notes;
+#[path = "packages/rows.rs"]
+mod rows;
+#[path = "packages/workspace.rs"]
+mod workspace;
+use workspace::Workspace;
 #[path = "media.rs"]
 mod media;
 #[path = "property.rs"]
@@ -7,11 +20,12 @@ mod property;
 mod resource_preview;
 use package::{ExportFormat as Format, TgiDto as Tgi};
 pub(super) struct Browser {
+    notes: Option<notes::Sheet>,
     edit: Option<property::PropertyDraft>,
     preview: Option<resource_preview::Preview>,
     media: Option<media::Panel>,
     regions: Vec<sc_properties::region_map::RegionSummary>,
-    files: Vec<PackageFile>,
+    workspace: Workspace,
     pub(super) current: Option<package::OpenPackageResponse>,
     query: Entity<InputState>,
     filter: Option<u32>,
@@ -24,14 +38,25 @@ pub(super) struct Browser {
 }
 impl Browser {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
+        let query = field(w, cx, "");
+        cx.subscribe(
+            &query,
+            |s, _, event: &gpui_component::input::InputEvent, cx| {
+                if matches!(event, gpui_component::input::InputEvent::Change) {
+                    s.defer_package_query(cx);
+                }
+            },
+        )
+        .detach();
         Self {
+            notes: None,
             edit: None,
             preview: None,
             media: None,
             regions: vec![],
-            files: vec![],
+            workspace: Workspace::new(),
             current: None,
-            query: field(w, cx, ""),
+            query,
             filter: None,
             selected: None,
             hex: None,
@@ -51,6 +76,7 @@ impl Browser {
         self.hex = None;
         self.props = None;
         self.stats = None;
+        self.workspace.mesh_targets = None;
         self.formats = false
     }
     fn selected(&self) -> Option<(u64, Tgi)> {
@@ -58,12 +84,6 @@ impl Browser {
             self.current.as_ref()?.package.package_id,
             self.selected.clone()?,
         ))
-    }
-}
-fn collect_files(folders: Vec<GameFolder>, out: &mut Vec<PackageFile>) {
-    for f in folders {
-        out.extend(f.files);
-        collect_files(f.children, out)
     }
 }
 fn key(t: &Tgi) -> String {
@@ -86,28 +106,6 @@ impl Studio {
         })
         .detach()
     }
-    pub(super) fn scan_packages(&mut self, cx: &mut Context<Self>) {
-        if self.shell.browser.edit.is_some() {
-            return;
-        }
-        if self.shell.browser.current.is_some() {
-            let b = &self.shell.browser;
-            return self.page_resources(0, b.filter, cx);
-        }
-        self.service(
-            cx,
-            |a| {
-                a.block_on(async {
-                    let mut files = vec![];
-                    if let Some(root) = settings_get(&a.state).await?.game_data_path {
-                        collect_files(list_game_tree(DirectoryRequest { root }).await?, &mut files);
-                    }
-                    Ok(files)
-                })
-            },
-            |s, v, _| s.shell.browser.files = v,
-        )
-    }
     pub(super) fn browse(&mut self, path: String, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
@@ -128,24 +126,33 @@ impl Studio {
         self.shell.browser.edit = None;
         let raster = self.shell.page == Page::Raster;
         self.navigate(Page::Packages, cx);
-        let old = self
-            .shell
-            .browser
-            .current
-            .as_ref()
-            .map(|b| b.package.package_id);
+        if let Some(id) = self.shell.browser.workspace.handle(&path) {
+            self.activate_browser(id, raster, cx);
+            return;
+        }
         self.service(
             cx,
             move |a| {
                 a.block_on(async {
-                    let opened =
-                        package::open_package(&a.state, package::OpenPackageRequest { path })
-                            .await?;
-                    if let Some(id) = old
-                        && id != opened.package.package_id
-                    {
-                        package::close_package(&a.state, id).await?
-                    }
+                    // The prop editor and the file explorer share one pool. Follow
+                    // stores/gamePackages.ts: evict editor-only registrations solely
+                    // when an attempted open reaches the package limit.
+                    let open = || {
+                        package::open_package(
+                            &a.state,
+                            package::OpenPackageRequest { path: path.clone() },
+                        )
+                    };
+                    let opened = match open().await {
+                        Err(e)
+                            if e.code == "limit_exceeded"
+                                && e.message.contains("too many open packages") =>
+                        {
+                            let _ = package::release_prop_model_packages(&a.state).await;
+                            open().await?
+                        }
+                        other => other?,
+                    };
                     let file = a.package(opened.package.package_id)?;
                     let regions = if file.entries().iter().any(|v| v.id.type_id == 0x03e4_21f0) {
                         sc_properties::region_map::list_regions(&file)
@@ -156,38 +163,9 @@ impl Studio {
                 })
             },
             move |s, (v, regions), cx| {
-                let b = &mut s.shell.browser;
-                b.clear(cx);
-                b.regions = regions;
-                b.current = Some(v);
-                b.filter = None;
-                b.selected = None;
-                if raster {
-                    s.page_resources(0, Some(studio_tools::RASTER), cx)
-                }
-            },
-        )
-    }
-    pub(super) fn close_browser(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self
-            .shell
-            .browser
-            .current
-            .as_ref()
-            .map(|v| v.package.package_id)
-        else {
-            return;
-        };
-        self.service(
-            cx,
-            move |a| a.block_on(package::close_package(&a.state, id)),
-            |s, _, cx| {
-                let b = &mut s.shell.browser;
-                b.clear(cx);
-                b.current = None;
-                b.selected = None;
-                b.filter = None;
-                s.scan_packages(cx)
+                let id = v.package.package_id;
+                s.shell.browser.workspace.remember(v, regions);
+                s.activate_browser(id, raster, cx)
             },
         )
     }
@@ -209,11 +187,13 @@ impl Studio {
         self.service(
             cx,
             move |a| a.block_on(package::list_resources(&a.state, request)),
-            move |s, v, _| {
+            move |s, v, cx| {
                 let b = &mut s.shell.browser;
                 b.filter = filter;
                 if let Some(current) = &mut b.current {
-                    current.resources = v
+                    current.resources = v;
+                    b.workspace.rows = UniformListScrollHandle::new();
+                    s.browser_names(cx)
                 }
             },
         )
@@ -234,6 +214,8 @@ impl Studio {
         let b = &mut self.shell.browser;
         b.clear(cx);
         b.selected = Some(t.clone());
+        b.workspace.preview_mode = props;
+        b.workspace.hex_scroll = UniformListScrollHandle::new();
         if props {
             let lang = self.language.t("zh-CN", "en-US").to_owned();
             self.service(
@@ -307,14 +289,17 @@ impl Studio {
         let (Some(v), Some(t)) = (&b.current, &b.selected) else {
             return;
         };
+        self.browser_note(v.package.path.clone(), t.clone(), cx)
+    }
+    fn browser_note(&mut self, path: String, t: Tgi, cx: &mut Context<Self>) {
         self.open_note(
             service::ResourceAnnotation {
                 id: 0,
-                package_path: v.package.path.clone(),
+                package_path: path,
                 type_id: t.type_id,
                 group_id: t.group,
                 instance: t.instance,
-                title: key(t),
+                title: key(&t),
                 topic: self.language.t("资源", "Resource").into(),
                 content: String::new(),
                 created_at: 0,
@@ -428,420 +413,5 @@ impl Studio {
             }
         })
         .detach();
-    }
-    pub(super) fn packages_view(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let l = self.language;
-        let b = &self.shell.browser;
-        if b.edit.is_some() {
-            return self.property_view(p, cx);
-        }
-        let mut top = row().child(ctl(
-            "open-package",
-            l.t("打开资源包", "Open package"),
-            true,
-            cx,
-            |s, _, cx| s.pick_package(cx),
-        ));
-        let Some(v) = &b.current else {
-            let mut files = scroll("packages-list");
-            for (i, f) in b.files.iter().enumerate() {
-                let path = f.path.clone();
-                files = files.child(
-                    item(("package", i), false, cx, move |s, _, cx| {
-                        s.browse(path.clone(), cx)
-                    })
-                    .h(px(48.))
-                    .child(
-                        stack()
-                            .flex_1()
-                            .child(heading(f.name.clone()))
-                            .child(muted(p, f.path.clone()).truncate()),
-                    )
-                    .child(muted(p, format!("{:.2} MiB", f.size as f64 / 1048576.))),
-                )
-            }
-            if b.files.is_empty() {
-                files = files.child(muted(
-                    p,
-                    l.t(
-                        "打开本地资源包，或在设置中选择游戏数据目录。",
-                        "Open a local package or select a game data folder in Settings.",
-                    ),
-                ))
-            }
-            return panel(p).flex_1().child(top).child(files);
-        };
-        let r = &v.resources;
-        let filter = b.filter;
-        top = top
-            .child(ctl(
-                "close-package",
-                l.t("关闭", "Close"),
-                false,
-                cx,
-                |s, _, cx| s.close_browser(cx),
-            ))
-            .child(muted(p, v.package.path.clone()).flex_1().truncate())
-            .child(ctl(
-                "stats",
-                l.t("统计", "Statistics"),
-                false,
-                cx,
-                |s, _, cx| s.stats(cx),
-            ));
-        let mut left = panel(p).w(px(328.)).flex_none().p_3().gap_2().child(
-            row()
-                .child(div().flex_1().child(Input::new(&b.query)))
-                .child(ctl(
-                    "query",
-                    l.t("检索", "Search"),
-                    false,
-                    cx,
-                    move |s, _, cx| s.page_resources(0, filter, cx),
-                )),
-        );
-        if !b.regions.is_empty() {
-            let id = v.package.package_id;
-            let mut regions = row()
-                .id("regions")
-                .flex_wrap()
-                .flex_none()
-                .max_h(px(104.))
-                .overflow_y_scroll()
-                .child(muted(p, l.t("地区", "Regions")));
-            for (i, region) in b.regions.iter().enumerate() {
-                let group = region.group;
-                let label = if l.0 {
-                    &region.display_name_en
-                } else {
-                    &region.display_name
-                };
-                let name = label.clone().unwrap_or_else(|| region.numeric_id.clone());
-                regions = regions.child(ctl(
-                    ("region", i),
-                    name.clone(),
-                    false,
-                    cx,
-                    move |s, w, cx| {
-                        let name = name.clone();
-                        s.confirm_view(w, cx, move |s, cx| {
-                            let Some(app) = s.shell.services.clone() else {
-                                return;
-                            };
-                            s.request(
-                                false,
-                                move || {
-                                    let file = app
-                                        .package(id)
-                                        .map_err(|e| anyhow::anyhow!(error_text(e)))?;
-                                    document::Document::region(&file, group, name).map(Loaded::Doc)
-                                },
-                                cx,
-                            )
-                        })
-                    },
-                ))
-            }
-            left = left.child(regions)
-        }
-        let mut types = row()
-            .id("types")
-            .flex_wrap()
-            .flex_none()
-            .max_h(px(104.))
-            .overflow_y_scroll()
-            .child(ctl(
-                "all-types",
-                l.t("全部", "All"),
-                filter.is_none(),
-                cx,
-                |s, _, cx| s.page_resources(0, None, cx),
-            ));
-        for (i, t) in r.type_counts.iter().enumerate() {
-            let id = t.type_id;
-            types = types.child(ctl(
-                ("type", i),
-                format!("{} · {}", t.name, t.count),
-                filter == Some(id),
-                cx,
-                move |s, _, cx| s.page_resources(0, Some(id), cx),
-            ))
-        }
-        let mut list = scroll("entries");
-        for (i, e) in r.items.iter().enumerate() {
-            let t = e.tgi.clone();
-            list = list.child(
-                item(
-                    ("resource", i),
-                    b.selected.as_ref().is_some_and(|v| key(v) == key(&t)),
-                    cx,
-                    move |s, _, cx| {
-                        s.inspect(
-                            t.clone(),
-                            0,
-                            t.type_id == sc_properties::PROPERTY_RESOURCE_TYPE,
-                            cx,
-                        )
-                    },
-                )
-                .text_size(px(12.))
-                .font_family("Consolas")
-                .child(key(&e.tgi)),
-            )
-        }
-        let prev = r.offset.saturating_sub(r.limit);
-        let next = r.offset + r.items.len();
-        left = left.child(types).child(list).child(
-            row()
-                .justify_between()
-                .child(ctl("prev", "‹", false, cx, move |s, _, cx| {
-                    s.page_resources(prev, filter, cx)
-                }))
-                .child(muted(
-                    p,
-                    format!("{}–{} / {}", (r.offset + 1).min(r.total), next, r.total),
-                ))
-                .when(next < r.total, |d| {
-                    d.child(ctl("next", "›", false, cx, move |s, _, cx| {
-                        s.page_resources(next, filter, cx)
-                    }))
-                }),
-        );
-        let mut right = panel(p).flex_1().overflow_hidden();
-        if let Some(t) = &b.selected {
-            let a = t.clone();
-            let c = t.clone();
-            let view =
-                (t.type_id == studio_tools::RASTER).then_some(rw4::raster::RasterView::Quantized);
-            right = right.child(heading(key(t))).child(
-                row()
-                    .flex_wrap()
-                    .child(ctl(
-                        "hex",
-                        l.t("字节", "Hex"),
-                        false,
-                        cx,
-                        move |s, _, cx| s.inspect(a.clone(), 0, false, cx),
-                    ))
-                    .child(ctl(
-                        "preview-text",
-                        l.t("文本", "Text"),
-                        matches!(b.preview, Some(resource_preview::Preview::Text { .. })),
-                        cx,
-                        |s, _, cx| s.preview_resource(true, None, cx),
-                    ))
-                    .child(ctl(
-                        "preview-image",
-                        l.t("图像", "Image"),
-                        matches!(b.preview, Some(resource_preview::Preview::Image { .. })),
-                        cx,
-                        move |s, _, cx| s.preview_resource(false, view, cx),
-                    ))
-                    .when(t.type_id == sc_properties::PROPERTY_RESOURCE_TYPE, |d| {
-                        d.child(ctl(
-                            "prop",
-                            l.t("属性", "Properties"),
-                            false,
-                            cx,
-                            move |s, _, cx| s.inspect(c.clone(), 0, true, cx),
-                        ))
-                    })
-                    .when(media::supported(t.type_id), |d| {
-                        d.child(ctl(
-                            "preview-media",
-                            if t.type_id == 0x3768_40D7 {
-                                l.t("视频", "Video")
-                            } else {
-                                l.t("音频", "Audio")
-                            },
-                            b.media.is_some(),
-                            cx,
-                            |s, w, cx| s.open_media(w, cx),
-                        ))
-                    })
-                    .when(!media::supported(t.type_id), |d| {
-                        d.child(ctl(
-                            "graphics",
-                            l.t("在视图中打开", "Viewport"),
-                            true,
-                            cx,
-                            |s, w, cx| s.confirm_view(w, cx, |s, cx| s.viewport_resource(cx)),
-                        ))
-                    })
-                    .child(ctl(
-                        "annotate",
-                        l.t("批注", "Annotate"),
-                        false,
-                        cx,
-                        |s, w, cx| s.guard(w, cx, |s, _, cx| s.note(cx)),
-                    ))
-                    .child(ctl(
-                        "export",
-                        l.t("导出", "Export"),
-                        false,
-                        cx,
-                        |s, _, cx| {
-                            s.shell.browser.formats = !s.shell.browser.formats;
-                            cx.notify()
-                        },
-                    )),
-            );
-            if b.formats {
-                let mut formats = row().flex_wrap();
-                for (i, format) in [
-                    Format::Raw,
-                    Format::Obj,
-                    Format::Glb,
-                    Format::Png,
-                    Format::Jpg,
-                    Format::Gif,
-                    Format::Tga,
-                    Format::Dds,
-                    Format::Wav,
-                    Format::Mp3,
-                    Format::Ogg,
-                    Format::Flac,
-                    Format::Vp6,
-                    Format::Mp4,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    if !media::show_format(t.type_id, format) {
-                        continue;
-                    }
-                    let ext = format!("{format:?}").to_ascii_lowercase();
-                    formats = formats.child(ctl(
-                        ("format", i),
-                        ext.to_uppercase(),
-                        false,
-                        cx,
-                        move |s, _, cx| s.export_file(format, &ext, cx),
-                    ))
-                }
-                right = right.child(formats)
-            }
-        }
-        if let Some(v) = &b.export {
-            right = right.child(muted(
-                p,
-                format!(
-                    "{}   {}   {}",
-                    match v.phase.as_str() {
-                        "succeeded" => l.t("已导出", "Exported"),
-                        "failed" => l.t("导出失败", "Export failed"),
-                        "queued" => l.t("等待导出", "Queued"),
-                        _ => l.t("导出中", "Exporting"),
-                    },
-                    v.output_path,
-                    v.error.as_deref().unwrap_or_default()
-                ),
-            ))
-        }
-        if let Some(media) = &b.media {
-            return stack().flex_1().gap_3().child(top).child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .flex_1()
-                    .min_h_0()
-                    .child(left)
-                    .child(right.child(media.display(p, cx))),
-            );
-        }
-        if let Some(preview) = &b.preview {
-            return stack().flex_1().gap_3().child(top).child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .flex_1()
-                    .min_h_0()
-                    .child(left)
-                    .child(right.child(preview.display(p, cx))),
-            );
-        }
-        let mut details = scroll("details").overflow_x_scroll();
-        if let Some(data) = &b.hex {
-            let a = data.tgi.clone();
-            let c = a.clone();
-            let prev = data
-                .offset
-                .saturating_sub(package::RESOURCE_BYTES_MAX as u64);
-            let next = data.offset + data.bytes.len() as u64;
-            right = right.child(
-                row()
-                    .when(data.offset > 0, |d| {
-                        d.child(ctl("hex-prev", "‹", false, cx, move |s, _, cx| {
-                            s.inspect(a.clone(), prev, false, cx)
-                        }))
-                    })
-                    .child(muted(
-                        p,
-                        format!("{}–{next} / {} B", data.offset, data.total_length),
-                    ))
-                    .when(next < data.total_length, |d| {
-                        d.child(ctl("hex-next", "›", false, cx, move |s, _, cx| {
-                            s.inspect(c.clone(), next, false, cx)
-                        }))
-                    }),
-            );
-            for (i, bytes) in data.bytes.chunks(16).enumerate() {
-                let value = bytes
-                    .iter()
-                    .map(|n| format!("{n:02X}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                details = details.child(
-                    div()
-                        .font_family("Consolas")
-                        .whitespace_nowrap()
-                        .flex_none()
-                        .text_size(px(13.))
-                        .child(format!("{:08X}   {value}", data.offset + i as u64 * 16)),
-                )
-            }
-        } else if let Some(data) = &b.props {
-            right = right.child(row().child(ctl(
-                "edit-properties",
-                l.t("编辑属性", "Edit properties"),
-                true,
-                cx,
-                |s, w, cx| s.edit_properties(w, cx),
-            )));
-            for e in &data.entries {
-                details = details.child(
-                    stack()
-                        .py_1()
-                        .gap_1()
-                        .child(heading(
-                            e.name.clone().unwrap_or_else(|| format!("{:08X}", e.hash)),
-                        ))
-                        .child(muted(p, format!("{} · {}", e.type_name, e.value))),
-                )
-            }
-        } else if let Some(stats) = &b.stats {
-            for e in &stats.extensions {
-                details = details.child(
-                    row()
-                        .justify_between()
-                        .child(e.ext.clone())
-                        .child(muted(p, format!("{}   ·   {} B", e.count, e.stored_size))),
-                )
-            }
-        } else {
-            details = details.child(muted(
-                p,
-                l.t("选择一个资源查看内容", "Select a resource to inspect it"),
-            ))
-        }
-        stack().flex_1().gap_3().child(top).child(
-            div()
-                .flex()
-                .gap_2()
-                .flex_1()
-                .min_h_0()
-                .child(left)
-                .child(right.child(details)),
-        )
     }
 }

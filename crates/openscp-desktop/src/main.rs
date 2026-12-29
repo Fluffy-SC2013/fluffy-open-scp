@@ -1,4 +1,5 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
+mod assets;
 mod document;
 mod edit;
 mod gpu;
@@ -21,15 +22,35 @@ fn main() {
         std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1");
     }
     let initial = std::env::args_os().nth(1).map(PathBuf::from);
-    #[cfg(debug_assertions)]
     let start = std::time::Instant::now();
+    let measure =
+        cfg!(debug_assertions) || std::env::var("OPENSCP_DESKTOP_SMOKE").as_deref() == Ok("1");
+    let isolated = cfg!(all(feature = "shell-smoke", debug_assertions))
+        && initial.as_deref() == Some(std::path::Path::new("--isolated-smoke"));
+    let opening = initial.filter(|_| !isolated).map(ui::Opening::begin);
 
     Application::new()
-        .with_assets(gpui_component_assets::Assets)
+        .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             ui::init(cx);
-            let bounds = Bounds::centered(None, size(px(1240.), px(800.)), cx);
+            // Preserve the original 1280 x 800 restore size, limited by the
+            // display in logical pixels. Let Windows fit smaller work areas.
+            let display = cx
+                .primary_display()
+                .map(|d| d.bounds().size)
+                .unwrap_or(size(px(1366.), px(900.)));
+            let initial_size = size(
+                px(1280.).min(display.width * 0.95),
+                px(800.).min(display.height * 0.9),
+            );
+            let bounds = Bounds::centered(None, initial_size, cx);
+            let initial_bounds = if initial_size.width < px(1280.) || initial_size.height < px(800.)
+            {
+                WindowBounds::Maximized(bounds)
+            } else {
+                WindowBounds::Windowed(bounds)
+            };
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {
                     cx.quit()
@@ -38,8 +59,11 @@ fn main() {
             .detach();
             cx.open_window(
                 WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(920.), px(610.))),
+                    window_bounds: Some(initial_bounds),
+                    window_min_size: Some(size(
+                        px(960.).min(initial_size.width),
+                        px(600.).min(initial_size.height),
+                    )),
                     titlebar: Some(TitlebarOptions {
                         title: Some("OpenSCP".into()),
                         ..gpui_component::TitleBar::title_bar_options()
@@ -54,15 +78,16 @@ fn main() {
                     });
                     let weak = view.downgrade();
                     window.defer(cx, move |window, cx| {
-                        #[cfg(debug_assertions)]
-                        eprintln!("OpenSCP window created: {:?}", start.elapsed());
+                        if measure {
+                            eprintln!("OpenSCP window created: {:?}", start.elapsed());
+                        }
                         #[cfg(all(feature = "shell-smoke", debug_assertions))]
-                        if initial.as_deref() == Some(std::path::Path::new("--isolated-smoke")) {
+                        if isolated {
                             let _ = weak.update(cx, |s, cx| s.smoke_shell(window, cx));
                             return;
                         }
                         let _ = window;
-                        if let Some(path) = initial {
+                        if let Some(path) = opening {
                             let _ = weak.update(cx, |s, cx| s.open_initial(path, cx));
                         } else {
                             let _ = weak.update(cx, |s, cx| s.start(cx));

@@ -9,6 +9,7 @@ license.workspace = true
 shell-smoke = []
 
 [dependencies]
+chrono = "0.4"
 sha2 = "0.10"
 sc-audio = { path = "../sc-audio" }
 sc-store = { path = "../sc-store" }

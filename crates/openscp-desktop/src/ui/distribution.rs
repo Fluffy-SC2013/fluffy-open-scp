@@ -261,6 +261,7 @@ impl Studio {
                     Ok(result) => apply(s, result, w, cx),
                     Err(e) => s.failed = Some(localized_error(&error_text(e), s.language)),
                 }
+                s.resume_refresh(cx);
                 cx.notify()
             });
         })

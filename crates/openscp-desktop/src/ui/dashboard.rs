@@ -1,4 +1,18 @@
 use super::*;
+use gpui_component::tooltip::Tooltip;
+#[path = "dashboard_charts.rs"]
+mod charts;
+#[path = "dashboard_recent.rs"]
+mod recent;
+#[path = "dashboard_timings.rs"]
+mod timings;
+
+fn symbol(name: &str, size: f32) -> Icon {
+    Icon::default()
+        .path(format!("lucide/{name}.svg"))
+        .size(px(size))
+}
+
 use service::activity::*;
 use service::stats::{ExtensionStat, PackageStatisticsRequest, PackageStatisticsResponse};
 use std::collections::HashSet;
@@ -8,13 +22,17 @@ pub(super) struct Dashboard {
     pub events: Vec<service::ActivityEvent>,
     pub operations: Vec<sc_store::Operation>,
     telemetry: Option<sc_store::RenderTelemetrySummary>,
+    telemetry_error: Option<String>,
+    expanded: bool,
+    loaded: bool,
+    charts: charts::Charts,
     pub assets: usize,
     pub stats: Option<PackageStatisticsResponse>,
     pub scanning: bool,
     generation: u64,
     unavailable: Option<String>,
 }
-fn number(n: u64) -> String {
+pub(super) fn number(n: u64) -> String {
     let s = n.to_string();
     let mut r = String::new();
     for (i, c) in s.chars().enumerate() {
@@ -137,18 +155,10 @@ fn title(p: Palette, label: impl Into<SharedString>) -> Div {
     muted(p, label).font_weight(FontWeight::SEMIBOLD)
 }
 impl Dashboard {
-    fn latest(&self) -> Vec<&service::ActivityEvent> {
-        let mut items: Vec<_> = self
-            .events
-            .iter()
-            .filter(|v| v.topic == "runtime.key_event")
-            .collect();
-        items.sort_by_key(|event| std::cmp::Reverse(event.created_at));
-        items
-    }
-    fn metrics(&self, p: Palette, cx: &Context<Studio>) -> Div {
+    fn metrics(&self, p: Palette, narrow: bool, cx: &Context<Studio>) -> Div {
         let l = p.language;
         let mut tiles = row().gap_3().flex_none();
+        let mut rows = stack().gap_3().flex_none();
         let resources = self
             .history
             .iter()
@@ -163,25 +173,25 @@ impl Dashboard {
             (
                 "Packages",
                 self.history.len() as u64,
-                IconName::Inbox,
+                "Package",
                 Page::Packages,
             ),
             (
                 l.t("资源", "Resources"),
                 resources,
-                IconName::GalleryVerticalEnd,
+                "Database",
                 Page::Packages,
             ),
             (
                 l.t("资产", "Assets"),
                 self.assets as u64,
-                IconName::Building2,
+                "Boxes",
                 Page::Projects,
             ),
             (
                 l.t("失败任务", "Failed tasks"),
                 failures as u64,
-                IconName::CircleX,
+                "CircleAlert",
                 Page::Activity,
             ),
         ]
@@ -189,6 +199,10 @@ impl Dashboard {
         .enumerate()
         {
             let accent = if p.dark { 0xffbf00 } else { 0xb35c00 };
+            if i == 2 && narrow {
+                rows = rows.child(tiles);
+                tiles = row().gap_3().flex_none();
+            }
             tiles = tiles.child(
                 card(p)
                     .id(("summary", i))
@@ -203,33 +217,68 @@ impl Dashboard {
                             .justify_between()
                             .text_color(rgb(if i == 3 { accent } else { p.muted }))
                             .child(muted(p, label))
-                            .child(Icon::new(icon).size(px(17.))),
+                            .child(symbol(icon, 18.)),
                     )
                     .child(value(number(n)).when(i == 3, |d| d.text_color(rgb(accent)))),
             );
         }
-        tiles
+        rows.child(tiles)
     }
     fn logs(&self, p: Palette, wide: bool, cx: &Context<Studio>) -> Div {
         let l = p.language;
-        let events = self.latest();
-        let latest = events
-            .first()
-            .map(|v| v.message.clone())
-            .unwrap_or_else(|| l.t("还没有观测事件", "No observed events yet").to_owned());
+        let mut count = 0;
+        let latest = self
+            .events
+            .iter()
+            .filter(|e| e.topic == "runtime.key_event")
+            .inspect(|_| count += 1)
+            .max_by_key(|e| e.created_at);
+        let mut detail = stack().flex_1().gap_1();
+        if let Some(event) = latest {
+            let name = l.t("游戏事件", "Game event");
+            let label = event
+                .payload
+                .as_ref()
+                .and_then(|v| v["eventID"].as_i64())
+                .map(|id| format!("{name} {id}"))
+                .unwrap_or_else(|| name.to_string());
+            let date = chrono::DateTime::from_timestamp_millis(event.created_at)
+                .map(|t| {
+                    t.with_timezone(&chrono::Local)
+                        .format(l.t("%-m月%-d日 %H:%M:%S", "%b %-d, %H:%M:%S"))
+                        .to_string()
+                })
+                .unwrap_or_default();
+            detail = detail
+                .child(muted(p, l.t("最近事件", "Latest event")))
+                .child(heading(label))
+                .child(muted(p, date));
+        } else {
+            detail = detail
+                .child(div().child(l.t("还没有观测事件", "No observed events yet")))
+                .child(muted(
+                    p,
+                    l.t(
+                        "在日志监控台打开日志文件，查看已有的游戏事件。",
+                        "Open a log file in the log console to review game events.",
+                    ),
+                ));
+        }
         let info = row()
             .gap_3()
             .flex_1()
+            .min_w_0()
             .child(
                 row()
+                    .flex_none()
                     .size(px(40.))
                     .rounded(px(4.))
                     .bg(rgb(p.bg))
                     .border_1()
                     .border_color(rgb(p.line))
                     .justify_center()
-                    .text_color(rgb(0x0878fe))
-                    .child(Icon::new(IconName::SquareTerminal).size(px(20.))),
+                    .text_color(rgb(p.primary))
+                    .child(symbol("Terminal", 20.)),
             )
             .child(
                 stack()
@@ -237,70 +286,82 @@ impl Dashboard {
                     .child(heading(l.t("游戏运行日志", "Game runtime logs")))
                     .child(muted(
                         p,
-                        l.t("游戏事件与捕获记录。", "Game events and saved records."),
+                        l.t("游戏事件与捕获记录。", "Game events and capture history."),
                     )),
             );
-        card(p)
-            .px_5()
-            .py_3()
-            .gap_3()
-            .child(
-                row()
-                    .gap_4()
-                    .child(info)
-                    .child(
-                        stack()
-                            .gap_1()
-                            .pl_4()
-                            .border_l_1()
-                            .border_color(rgb(p.line))
-                            .child(muted(p, l.t("近期已保存事件", "Recent saved events")))
-                            .child(heading(events.len().to_string())),
-                    )
-                    .when(wide, |d| {
-                        d.child(
-                            stack()
-                                .flex_1()
-                                .gap_1()
-                                .child(div().truncate().child(latest))
-                                .child(muted(
-                                    p,
-                                    l.t(
-                                        "查看已保存的事件和已有日志文件。",
-                                        "Browse saved events and existing log files.",
-                                    ),
-                                )),
-                        )
-                    })
-                    .child(ctl(
-                        "logs",
-                        l.t("打开日志监控台  →", "Open log console  →"),
-                        false,
-                        cx,
-                        |s, w, cx| s.go(Page::Runtime, w, cx),
-                    )),
-            )
-            .child(
-                row()
-                    .pt_2()
-                    .border_t_1()
-                    .border_color(rgb(p.line))
-                    .text_color(rgb(p.muted))
-                    .child(Icon::new(IconName::Inbox).size(px(13.)))
-                    .child(muted(
-                        p,
-                        l.t(
-                            "打开日志文件不会更改已保存的事件。",
-                            "Opening a log file preserves saved events.",
-                        ),
-                    )),
-            )
+        let saved = stack()
+            .gap_1()
+            .pl_4()
+            .border_l_1()
+            .border_color(rgb(p.line))
+            .child(muted(p, l.t("近期已保存事件", "Recently saved events")))
+            .child(heading(count.to_string()).text_color(rgb(p.muted)));
+        let open = ctl(
+            "logs",
+            l.t("打开日志监控台", "Open log console"),
+            false,
+            cx,
+            |s, w, cx| s.go(Page::Runtime, w, cx),
+        )
+        .h(px(35.))
+        .px_3()
+        .child(symbol("ArrowRight", 15.));
+        let content = if wide {
+            row()
+                .gap_4()
+                .child(info)
+                .child(saved.w(relative(0.185)))
+                .child(detail)
+                .child(open)
+        } else {
+            stack()
+                .gap_3()
+                .child(row().child(info).child(saved))
+                .child(row().child(detail).child(open))
+        };
+        card(p).px_5().pt_4().pb_2().gap_4().child(content).child(
+            row()
+                .pt_2()
+                .border_t_1()
+                .border_color(rgb(p.line))
+                .text_color(rgb(p.muted))
+                .child(symbol("Database", 13.))
+                .child(muted(
+                    p,
+                    l.t(
+                        "打开日志文件不会更改已保存的事件。",
+                        "Opening a log file preserves saved events.",
+                    ),
+                )),
+        )
     }
-    fn statistics(&self, p: Palette, wide: bool) -> Div {
+
+    fn statistics(&self, p: Palette, wide: bool, medium: bool, cx: &Context<Studio>) -> Div {
         let l = p.language;
-        let mut section=stack().gap_3().flex_none().child(row().justify_between()
- .child(stack().gap_1().flex_1().child(heading(l.t("Package 统计","Package statistics")).text_size(px(16.))).child(muted(p,l.t("按资源类型、覆盖率、容量与压缩效率拆开的互补指标（历史打开的 package）。","Type, coverage, capacity and compression of previously opened packages."))))
- .child(muted(p,l.t("历史打开","History")).bg(rgb(p.surface)).border_1().border_color(rgb(p.line)).px_3().py_2().rounded_full()));
+        let description = l.t(
+            "按资源类型、覆盖率、容量与压缩效率拆开的互补指标（历史打开的 package）。",
+            "Resource types, coverage, size and compression of previously opened packages.",
+        );
+        let scope = muted(p, l.t("历史打开", "History"))
+            .font_weight(FontWeight::SEMIBOLD)
+            .bg(rgb(p.surface))
+            .border_1()
+            .border_color(rgb(p.line))
+            .px_3()
+            .py_2()
+            .rounded_full();
+        let title_row = stack()
+            .gap_1()
+            .flex_1()
+            .child(heading(l.t("Package 统计", "Package statistics")).text_size(px(16.)))
+            .child(muted(p, description));
+        let mut section = stack().gap_3().flex_none().child(
+            row()
+                .items_start()
+                .justify_between()
+                .child(title_row)
+                .child(scope),
+        );
         if let Some(error) = &self.unavailable {
             return section.child(muted(p, error.clone()).text_color(rgb(p.danger)));
         }
@@ -318,64 +379,48 @@ impl Dashboard {
             )));
         };
         let t = &stats.totals;
-        let counts = ranks(&stats.extensions, false);
-        let sizes = ranks(&stats.extensions, true);
-        let max = counts.first().map_or(1, |e| e.1).max(1);
-        let mut bars = card(p)
+        let sizes = &self.charts.sizes;
+        let bars = card(p)
             .flex_1()
-            .child(title(p, l.t("资源类型构成", "Resource types")))
+            .child(title(p, l.t("资源类型构成", "Resource type mix")))
             .child(
                 row()
+                    .items_baseline()
                     .child(value(compact(t.entry_count)))
-                    .child(muted(p, l.t("文件数", "files"))),
-            );
-        for (label, count) in counts.iter().take(8) {
-            let share = trim(format!("{:.1}", percent(*count, t.entry_count)));
-            bars = bars.child(
-                row()
-                    .gap_2()
-                    .child(
-                        div()
-                            .w(px(62.))
-                            .text_right()
-                            .truncate()
-                            .child((*label).to_owned()),
-                    )
-                    .child(track(p, color(label, p), *count as f64 / max as f64, 14.))
-                    .child(muted(p, format!("{} · {share}%", number(*count))).w(px(115.))),
-            );
-        }
-        bars = bars
-            .child(
-                row()
-                    .ml(px(70.))
-                    .mr(px(123.))
-                    .justify_between()
-                    .children((0..=4).map(|i| muted(p, compact(max * i / 4)))),
+                    .child(muted(p, l.t("文件数", "Files"))),
             )
-            .child(
-                muted(
-                    p,
-                    l.t(
-                        "按资源数量降序 · 标签显示数量与占比",
-                        "Ranked by count · Labels show count and share",
-                    ),
-                )
-                .pt_3(),
-            );
+            .child(charts::bars(p, &self.charts.counts, t.entry_count))
+            .child(muted(
+                p,
+                l.t(
+                    "按资源数量排序 · 标签显示数量与占比",
+                    "Ranked by resource count · Labels show count and share",
+                ),
+            ));
         let covered = percent(t.known_decompressed, t.decompressed_size);
+        let tone = if covered >= 90. {
+            if p.dark { 0x50de74 } else { 0x127331 }
+        } else if covered >= 70. {
+            if p.dark { 0xffbf00 } else { 0xb35c00 }
+        } else {
+            p.danger
+        };
         let coverage = card(p)
             .child(title(p, l.t("可识别覆盖", "Recognized coverage")))
             .child(
-                row().child(value(format!("{covered:.2}%"))).child(
-                    div()
-                        .text_size(px(12.))
-                        .px_2()
-                        .rounded_full()
-                        .text_color(rgb(if p.dark { 0x50de74 } else { 0x127331 }))
-                        .bg(rgb(if p.dark { 0x133d32 } else { 0xe4faea }))
-                        .child(l.t("可识别", "Known")),
-                ),
+                row()
+                    .items_baseline()
+                    .flex_wrap()
+                    .child(value(format!("{covered:.2}%")))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .px_2()
+                            .rounded_full()
+                            .text_color(rgb(tone))
+                            .bg(Hsla::from(rgb(tone)).opacity(0.16))
+                            .child(l.t("可识别", "Known")),
+                    ),
             )
             .child(row().child(track(p, 0x4edf6a, covered / 100., 10.)))
             .child(
@@ -391,13 +436,12 @@ impl Dashboard {
                     "Known bytes / total uncompressed bytes",
                 ),
             ));
-        section = section.child(if wide {
-            div()
-                .flex()
-                .items_start()
-                .gap_3()
-                .child(bars)
-                .child(stack().w(relative(0.327)).child(coverage))
+        section = section.child(if medium {
+            div().flex().items_start().gap_3().child(bars).child(
+                stack()
+                    .w(relative(if wide { 0.327 } else { 0.385 }))
+                    .child(coverage),
+            )
         } else {
             stack().gap_3().child(bars.flex_none()).child(coverage)
         });
@@ -411,52 +455,72 @@ impl Dashboard {
         } else {
             "—".into()
         };
-        let mut rank = card(p)
-            .flex_1()
-            .child(title(p, l.t("体积主导类型", "Largest types")));
-        for (name, n) in sizes.iter().take(4) {
-            rank = rank.child(
+        let readings = |label: &'static str, n: String, sub: String| {
+            card(p).flex_1().child(title(p, label)).child(
                 row()
-                    .child(div().size(px(8.)).rounded(px(2.)).bg(rgb(color(name, p))))
-                    .child(div().flex_1().truncate().child((*name).to_owned()))
-                    .child(muted(
-                        p,
-                        format!("{:.1}%", percent(*n, t.decompressed_size)),
-                    )),
+                    .items_baseline()
+                    .flex_wrap()
+                    .child(value(n))
+                    .child(muted(p, sub)),
             )
-        }
-        let mut cards = div().flex().gap_3().when(!wide, |d| d.flex_col());
-        cards = cards
-            .child(
-                card(p)
-                    .flex_1()
-                    .child(title(p, l.t("资源条目", "Entries")))
-                    .child(value(compact(t.entry_count)))
-                    .child(muted(p, format!("{} packages", stats.packages.len()))),
-            )
-            .child(
-                card(p)
-                    .flex_1()
-                    .child(title(p, l.t("解压容量", "Uncompressed")))
-                    .child(value(bytes(t.decompressed_size)))
-                    .child(muted(p, l.t("解压后", "After expansion"))),
-            )
-            .child(
-                card(p)
-                    .flex_1()
-                    .child(title(p, l.t("压缩倍率", "Compression")))
-                    .child(value(ratio))
-                    .child(muted(p, l.t("打包体积 / 解压体积", "Packed / expanded")))
-                    .child(row().child(track(
-                        p,
-                        0x65b5ff,
-                        percent(packed, t.decompressed_size) / 100.,
-                        8.,
-                    )))
-                    .child(row().child(track(p, 0x748196, 1., 8.))),
-            )
-            .child(rank);
-        section = section.child(cards);
+        };
+        let across = if l.0 {
+            format!("across {} packages", stats.packages.len())
+        } else {
+            format!("跨 {} 个 package", stats.packages.len())
+        };
+        let entries = readings(
+            l.t("资源条目", "Resource entries"),
+            compact(t.entry_count),
+            across,
+        )
+        .child(charts::spark(p, &self.charts.entries, false));
+        let capacity = readings(
+            l.t("解压容量", "Uncompressed size"),
+            bytes(t.decompressed_size),
+            l.t("解压后", "Uncompressed").into(),
+        )
+        .child(charts::spark(p, &self.charts.capacity, true));
+        let compression=readings(l.t("压缩倍率","Compression"),ratio,l.t("打包体积 / 解压体积","Packed / uncompressed").into())
+            .child(row().child(muted(p,l.t("打包后","Packed")).w(px(65.))).child(track(p,0x65b5ff,percent(packed,t.decompressed_size)/100.,8.)))
+            .child(row().child(muted(p,l.t("解压后","Expanded")).w(px(65.))).child(track(p,0x748196,1.,8.)))
+            .child(muted(p,l.t("倍率越低，压缩程度越高。条形对照打包与解压体积。","Lower ratios indicate stronger compression. Bars compare packed and expanded sizes.")));
+        let heavy = sizes.first();
+        let rank = readings(
+            l.t("体积主导类型", "Largest resource type"),
+            heavy.map(|e| e.0.clone()).unwrap_or_else(|| "—".into()),
+            heavy
+                .map(|e| bytes(e.1))
+                .unwrap_or_else(|| l.t("无数据", "No data").into()),
+        )
+        .child(charts::ranking(p, sizes, t.decompressed_size));
+        let cards = if wide {
+            div()
+                .flex()
+                .gap_3()
+                .flex_none()
+                .child(entries)
+                .child(capacity)
+                .child(compression)
+                .child(rank)
+        } else if medium {
+            stack()
+                .gap_3()
+                .flex_none()
+                .child(div().flex().gap_3().child(entries).child(capacity))
+                .child(div().flex().gap_3().child(compression).child(rank))
+        } else {
+            stack()
+                .gap_3()
+                .flex_none()
+                .child(entries.flex_none())
+                .child(capacity.flex_none())
+                .child(compression.flex_none())
+                .child(rank.flex_none())
+        };
+        section = section
+            .child(cards)
+            .child(charts::breakdown(p, stats, self.expanded, cx));
         if !stats.failed.is_empty() {
             section = section.child(
                 muted(
@@ -489,8 +553,12 @@ impl Studio {
                         .filter_map(|v| v.folder_path.as_ref())
                         .filter(|path| PathBuf::from(path).join("asset.lot.json").is_file())
                         .count();
-                    let telemetry =
-                        service::render_telemetry::render_telemetry_summary(s, None).await?;
+                    let telemetry = service::render_telemetry::render_telemetry_summary(s, None)
+                        .await
+                        .map(|mut summary| {
+                            summary.stages.sort_by(|a, b| b.avg_ms.total_cmp(&a.avg_ms));
+                            summary
+                        });
                     Ok((history, operations, events, assets, projects, telemetry))
                 })
             },
@@ -502,7 +570,12 @@ impl Studio {
                 dashboard.operations = operations;
                 dashboard.events = events;
                 dashboard.assets = assets;
-                dashboard.telemetry = Some(telemetry);
+                dashboard.loaded = true;
+                dashboard.telemetry_error = None;
+                match telemetry {
+                    Ok(t) => dashboard.telemetry = Some(t),
+                    Err(e) => dashboard.telemetry_error = Some(error_text(e)),
+                }
                 if changed {
                     s.refresh_statistics(cx)
                 }
@@ -524,6 +597,7 @@ impl Studio {
             .map(|v| v.path.clone())
             .collect();
         d.stats = None;
+        d.charts = charts::Charts::default();
         d.unavailable = None;
         d.scanning = !paths.is_empty();
         if !d.scanning {
@@ -534,6 +608,10 @@ impl Studio {
                 a.handle(),
                 PackageStatisticsRequest { paths },
             ))
+            .map(|stats| {
+                let charts = charts::Charts::new(&stats);
+                (stats, charts)
+            })
         });
         cx.spawn(async move |this, cx| {
             let stats = task.await;
@@ -544,7 +622,10 @@ impl Studio {
                 }
                 d.scanning = false;
                 match stats {
-                    Ok(stats) => d.stats = Some(stats),
+                    Ok((stats, charts)) => {
+                        d.stats = Some(stats);
+                        d.charts = charts;
+                    }
                     Err(e) => d.unavailable = Some(error_text(e)),
                 }
                 cx.notify()
@@ -553,56 +634,46 @@ impl Studio {
         .detach()
     }
     pub(super) fn overview(&self, p: Palette, w: &Window, cx: &Context<Self>) -> Div {
-        let wide = f32::from(w.viewport_size().width) >= 1100. || self.shell.compact;
+        let viewport = f32::from(w.viewport_size().width);
+        let available = viewport - if self.shell.compact { 32. } else { 276. };
+        let wide = available >= 920.;
+        let medium = available >= 650.;
         let d = &self.shell.dashboard;
-        let l = self.language;
-        let mut recent = card(p).child(heading(l.t("最近打开", "Recently opened")));
-        for (i, m) in d.history.iter().enumerate() {
-            let path = m.path.clone();
-            recent = recent.child(
-                item(("history", i), false, cx, move |s, _, cx| {
-                    s.browse(path.clone(), cx)
-                })
-                .child(div().flex_1().truncate().child(m.path.clone()))
-                .child(muted(p, number(m.entry_count.max(0) as u64))),
-            );
-        }
-        let mut render = card(p).child(heading(l.t("渲染统计", "Render timings")));
-        if let Some(summary) = &d.telemetry {
-            render = render.child(muted(
-                p,
-                format!(
-                    "{} {}  ·  {} {}",
-                    summary.window_days,
-                    l.t("天", "days"),
-                    summary.total_count,
-                    l.t("个样本", "samples")
-                ),
-            ));
-            for stage in &summary.stages {
-                render = render.child(
-                    row()
-                        .child(div().flex_1().child(stage.stage.clone()))
-                        .child(muted(
-                            p,
-                            format!(
-                                "{}    P50  {:.1} ms    P95  {:.1} ms",
-                                stage.count, stage.p50_ms, stage.p95_ms
-                            ),
-                        )),
-                )
+        let mut page = scroll("overview").gap_3().pb_4();
+        if !d.loaded && self.shell.working {
+            let mut metrics = row().gap_3().flex_none();
+            for _ in 0..4 {
+                metrics = metrics.child(
+                    card(p)
+                        .flex_1()
+                        .child(
+                            div()
+                                .w(relative(0.65))
+                                .h(px(12.))
+                                .rounded(px(3.))
+                                .bg(rgb(p.line)),
+                        )
+                        .child(
+                            div()
+                                .w(relative(0.45))
+                                .h(px(30.))
+                                .rounded(px(3.))
+                                .bg(rgb(p.line)),
+                        ),
+                );
             }
+            page = page
+                .child(metrics)
+                .child(muted(p, p.language.t("加载中…", "Loading…")));
+        } else {
+            page = page
+                .child(d.metrics(p, viewport <= 850., cx))
+                .child(d.logs(p, available >= 835., cx))
+                .child(d.statistics(p, wide, medium, cx))
+                .child(d.timings(p, cx))
+                .child(d.recent(p, medium, cx));
         }
-        stack().flex_1().child(
-            scroll("overview")
-                .gap_3()
-                .pb_4()
-                .child(d.metrics(p, cx))
-                .child(d.logs(p, wide, cx))
-                .child(d.statistics(p, wide))
-                .child(render)
-                .child(recent),
-        )
+        stack().flex_1().child(page)
     }
 }
 #[cfg(test)]

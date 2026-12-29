@@ -1,0 +1,569 @@
+//! Parameter controls mirror logicGraph.ts and the per-leaf editors.
+//! Missing optional numbers are inherited. Opening the form never fills
+//! defaults into an existing project or replaces nested sibling properties.
+use super::*;
+#[path = "behavior_templates.rs"]
+mod templates;
+type Text = &'static str;
+type Choice = (Text, Text, Text);
+#[derive(Clone, Copy)]
+enum Format {
+    Integer(i64, i64),
+    Amount,
+    Decimal(f64, f64),
+    String,
+    Schedule,
+    Switch(bool),
+    Choice(&'static [Choice]),
+}
+#[derive(Clone, Copy)]
+struct Spec {
+    key: Text,
+    title: Text,
+    fmt: Format,
+}
+const MODES: &[Choice] = &[
+    ("inherit", "继承", "Inherit"),
+    ("explicit", "自定义", "Custom"),
+];
+const COMMERCIAL: &[Choice] = &[
+    ("ground-mall-mixed-v1", "混合商场", "Mixed mall"),
+    ("ground-megatower-mall-w2-v1", "商场 W2", "Mall W2"),
+    ("ground-commercial-w1-v1", "商业 W1", "Retail W1"),
+    ("ground-commercial-w2-v1", "商业 W2", "Retail W2"),
+    ("ground-commercial-w3-v1", "商业 W3", "Retail W3"),
+];
+const RESIDENCE: &[Choice] = &[
+    ("ground-residence-w1-v1", "住宅 W1", "Residential W1"),
+    ("ground-residence-w1-d3-v1", "高密度 W1", "Dense W1"),
+    ("ground-residence-w2-v1", "住宅 W2", "Residential W2"),
+    ("ground-residence-w3-v1", "住宅 W3", "Residential W3"),
+    ("copan-residence-v1", "科潘", "Copan"),
+    ("megatower-residence-v1", "巨塔", "MegaTower"),
+];
+fn specs(k: &str, v: &Value, l: Locale) -> Vec<Spec> {
+    use Format::*;
+    let spec = |key, title, fmt| Spec { key, title, fmt };
+    let n = |key: &'static str, title| {
+        let fmt = match k {
+            "casino" | "controlnet" => Integer(0, 10_000),
+            "park" => Integer(1, 100_000),
+            "commercial" => Integer(if key.starts_with("goods") { 1 } else { 0 }, 100_000),
+            "residence" if key == "happinessCapacity" => Integer(1, 1_100_000),
+            "residence" if key == "happinessInitial" => Integer(0, 1_100_000),
+            "residence" | "office" => Integer(0, 100_000),
+            "landvalue" => Decimal(-100_000., 100_000.),
+            "tourism" if key == "attraction" || key.starts_with("income") => Decimal(0., 100_000.),
+            "tourism" => Integer(if key == "shoppers" { 1 } else { 0 }, 100_000),
+            _ => Integer(0, 16_777_216),
+        };
+        spec(key, title, fmt)
+    };
+    let level = |key, title| spec(key, title, Integer(1, 3));
+    let jobs = [
+        n("jobsW1", l.t("岗位 W1", "Jobs W1")),
+        n("jobsW2", l.t("岗位 W2", "Jobs W2")),
+        n("jobsW3", l.t("岗位 W3", "Jobs W3")),
+    ];
+    let income = [
+        n("incomeW1", l.t("收入 W1", "Income W1")),
+        n("incomeW2", l.t("收入 W2", "Income W2")),
+        n("incomeW3", l.t("收入 W3", "Income W3")),
+    ];
+    let mut list = match k {
+        INFO => vec![
+            n("workers", l.t("劳工总数", "Total workers")),
+            n("w1", l.t("低收入劳工 W1", "Low wealth W1")),
+            n("w2", l.t("中收入劳工 W2", "Medium wealth W2")),
+            n("w3", l.t("高收入劳工 W3", "High wealth W3")),
+            spec("schedule", l.t("八班排班", "Eight shifts"), Schedule),
+        ],
+        CORE => {
+            let mut modes = vec![spec(
+                "composition",
+                l.t("行为组合", "Composition"),
+                Choice(&[
+                    ("shared", "共享", "Shared"),
+                    ("independent-v1", "独立组件", "Independent"),
+                ]),
+            )];
+            for (kind, mode, title, amount, rate) in [
+                (
+                    "power",
+                    "power.mode",
+                    l.t("电力", "Power"),
+                    "power.amount",
+                    "power.rate",
+                ),
+                (
+                    "water",
+                    "water.mode",
+                    l.t("用水", "Water"),
+                    "water.amount",
+                    "water.rate",
+                ),
+                (
+                    "garbage",
+                    "garbage.mode",
+                    l.t("垃圾", "Garbage"),
+                    "garbage.amount",
+                    "garbage.rate",
+                ),
+            ] {
+                modes.push(spec(mode, title, Choice(MODES)));
+                if v[kind]["mode"] == "explicit" {
+                    modes.push(spec(amount, l.t("每次用量", "Amount per cycle"), Amount));
+                    if kind == "garbage" {
+                        continue;
+                    }
+                    modes.push(spec(
+                        rate,
+                        l.t("间隔（模拟分钟）", "Interval (ticks)"),
+                        Integer(1, 16_777_216),
+                    ))
+                }
+            }
+            modes
+        }
+        "education" => vec![
+            spec(
+                "capacity",
+                l.t("学生容量", "Capacity"),
+                Integer(1, 16_777_216),
+            ),
+            spec("walkPath", l.t("步行路径", "Walk path"), Switch(true)),
+            spec("servicePath", l.t("服务路径", "Service path"), Switch(true)),
+            spec(
+                "pedestrianPath",
+                l.t("行人路径", "Pedestrian path"),
+                Switch(false),
+            ),
+            spec(
+                "presentationPackage",
+                l.t("展示包", "Presentation package"),
+                String,
+            ),
+            spec(
+                "presentationUnit",
+                l.t("展示单元", "Presentation unit"),
+                String,
+            ),
+            spec("boardInstance", l.t("面板实例", "Board instance"), String),
+            spec(
+                "signatureBundles",
+                l.t("特征行为包", "Signature bundles"),
+                String,
+            ),
+            spec("removeBundles", l.t("移除行为包", "Remove bundles"), String),
+            spec("titleOverride", l.t("自定义标题", "Custom title"), String),
+        ],
+        "tourism" => vec![
+            spec(
+                "tourismProfile",
+                l.t("观光模板", "Tourism profile"),
+                Choice(&[
+                    ("native-tourism-v1", "原版观光", "Native tourism"),
+                    ("", "旧版模板", "Legacy template"),
+                ]),
+            ),
+            spec("lodging", l.t("提供住宿", "Lodging"), Switch(false)),
+            n("attraction", l.t("吸引力", "Attraction")),
+            n("shoppers", l.t("购物者", "Shoppers")),
+            n("quotaW1", l.t("配额 W1", "Quota W1")),
+            n("quotaW2", l.t("配额 W2", "Quota W2")),
+            n("quotaW3", l.t("配额 W3", "Quota W3")),
+            spec(
+                "templateInstance",
+                l.t("模板实例", "Template instance"),
+                String,
+            ),
+        ],
+        "residence" => vec![
+            spec(
+                "residenceProfile",
+                l.t("住宅模板", "Residence profile"),
+                Choice(RESIDENCE),
+            ),
+            spec("population", l.t("人口", "Population"), Integer(1, 100_000)),
+            n("residentWorkers", l.t("居民劳工", "Resident workers")),
+            n("residentShoppers", l.t("居民购物者", "Resident shoppers")),
+            n("residentChildren", l.t("儿童", "Children")),
+            n("happinessInitial", l.t("初始幸福度", "Initial happiness")),
+            n("happinessCapacity", l.t("幸福度上限", "Happiness capacity")),
+        ],
+        "commercial" => vec![
+            spec(
+                "commercialProfile",
+                l.t("商业模板", "Commercial profile"),
+                Choice(COMMERCIAL),
+            ),
+            n("shoppersW1", l.t("购物者 W1", "Shoppers W1")),
+            n("shoppersW2", l.t("购物者 W2", "Shoppers W2")),
+            n("shoppersW3", l.t("购物者 W3", "Shoppers W3")),
+            n("goodsW1", l.t("商品 W1", "Goods W1")),
+            n("goodsW2", l.t("商品 W2", "Goods W2")),
+            n("goodsW3", l.t("商品 W3", "Goods W3")),
+            n("shoppers", l.t("购物者合计", "Total shoppers")),
+            n("goods", l.t("商品合计", "Total goods")),
+        ],
+        "office" => vec![
+            n("allocation.w1", l.t("分配岗位 W1", "Allocated jobs W1")),
+            n("allocation.w2", l.t("分配岗位 W2", "Allocated jobs W2")),
+            n("allocation.w3", l.t("分配岗位 W3", "Allocated jobs W3")),
+        ],
+        "hotel" => vec![
+            spec("rooms", l.t("房间数", "Rooms"), Integer(1, 1000)),
+            level("wealth", l.t("收入档", "Wealth level")),
+        ],
+        "park" => vec![
+            n("residentCapacity", l.t("居民容量", "Resident capacity")),
+            n("childrenCapacity", l.t("儿童容量", "Children capacity")),
+            n("visitBudget", l.t("访问预算", "Visit budget")),
+        ],
+        "landvalue" => vec![
+            spec(
+                "landValueProfile",
+                l.t("地价模板", "Land value profile"),
+                Choice(&[
+                    ("copan-land-value-v1", "科潘", "Copan"),
+                    ("", "旧版模板", "Legacy template"),
+                ]),
+            ),
+            n("value", l.t("地价", "Land value")),
+            level("wealth", l.t("收入档", "Wealth level")),
+            n("value2", l.t("第二地价", "Second land value")),
+            level("wealth2", l.t("第二收入档", "Second wealth level")),
+        ],
+        "fusion-power" => vec![
+            spec(
+                "requiresControlNet",
+                l.t("需要控制网", "Requires ControlNet"),
+                Switch(true),
+            ),
+            spec(
+                "chargeCapacity",
+                l.t("充电容量", "Charge capacity"),
+                Integer(1, 10_000_000),
+            ),
+            spec(
+                "generationAmount",
+                l.t("发电量", "Generation"),
+                Integer(1, 10_000_000),
+            ),
+        ],
+        "controlnet" => vec![
+            spec("weightW1", l.t("权重 W1", "Weight W1"), Integer(0, 100)),
+            spec("weightW2", l.t("权重 W2", "Weight W2"), Integer(0, 100)),
+            spec("weightW3", l.t("权重 W3", "Weight W3"), Integer(0, 100)),
+        ],
+        "tree" => vec![spec(
+            "enabled",
+            l.t("启用绿化", "Enable trees"),
+            Switch(true),
+        )],
+        "casino" => vec![
+            n("capacityW1", l.t("容量 W1", "Capacity W1")),
+            n("capacityW2", l.t("容量 W2", "Capacity W2")),
+            n("capacityW3", l.t("容量 W3", "Capacity W3")),
+        ],
+        _ => vec![],
+    };
+    if matches!(k, "tourism" | "casino") {
+        list.extend(income)
+    }
+    if k == "controlnet" {
+        list.extend(jobs)
+    }
+    if k == "park" {
+        list.extend(
+            [
+                n("landValue", l.t("旧版地价", "Legacy land value")),
+                n("landWealth", l.t("旧版收入档", "Legacy wealth")),
+                n("landValue2", l.t("旧版第二地价", "Legacy second value")),
+                n("landWealth2", l.t("旧版第二收入档", "Legacy second wealth")),
+                n("attraction", l.t("旧版吸引力", "Legacy attraction")),
+            ]
+            .into_iter()
+            .filter(|s| v.get(s.key).is_some()),
+        )
+    }
+    list.retain(|s| match k {
+        "commercial" => s.key.starts_with("goodsW") || s.key.starts_with("shoppersW"),
+        "residence"
+            if !v["residenceProfile"]
+                .as_str()
+                .is_some_and(|p| p.starts_with("ground-residence-")) =>
+        {
+            matches!(s.key, "population" | "residenceProfile")
+        }
+        "landvalue" if !v["landValueProfile"].is_null() => matches!(s.key, "value" | "value2"),
+        "tourism" if !v["tourismProfile"].is_null() => {
+            !matches!(s.key, "templateInstance" | "tourismProfile")
+        }
+        _ => true,
+    });
+    list
+}
+fn get<'a>(v: &'a Value, key: &str) -> &'a Value {
+    if let Some((a, b)) = key.split_once('.') {
+        &v[a][b]
+    } else {
+        &v[key]
+    }
+}
+fn set(v: &mut Value, key: &str, mut value: Value) {
+    if !v.is_null() && !v.is_object() {
+        return;
+    }
+    templates::patch(v, key, &mut value);
+    if let Some((a, b)) = key.split_once('.') {
+        if v[a].is_null() || v[a].is_object() {
+            if a == "allocation" && value.is_null() {
+                if let Some(m) = v[a].as_object_mut() {
+                    m.remove(b);
+                }
+            } else {
+                v[a][b] = value
+            }
+        }
+    } else if value.as_str() == Some("") && key.ends_with("Profile") {
+        if let Some(m) = v.as_object_mut() {
+            m.remove(key);
+        }
+    } else {
+        v[key] = value
+    }
+}
+fn display(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        Value::Array(list) => list
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => v.to_string(),
+    }
+}
+impl Spec {
+    fn parse(self, text: &str, l: Locale) -> Result<Value, String> {
+        let input = text.trim();
+        if matches!(self.fmt, Format::String) {
+            return Ok(json!(text));
+        }
+        if input.is_empty() {
+            return Ok(Value::Null);
+        }
+        match self.fmt {
+            Format::Schedule => {
+                let data = input
+                    .split([',', '，', ' ', '\t'])
+                    .filter(|s| !s.is_empty())
+                    .filter_map(|s| s.parse::<u16>().ok().filter(|i| *i <= 999))
+                    .collect::<Vec<_>>();
+                if data.len() != 8
+                    || input
+                        .split([',', '，', ' ', '\t'])
+                        .filter(|s| !s.is_empty())
+                        .count()
+                        != 8
+                {
+                    return Err(l
+                        .t(
+                            "请输入 8 个 0 到 999 之间的整数，用逗号分隔。",
+                            "Enter eight integers from 0 to 999, separated by commas.",
+                        )
+                        .into());
+                }
+                Ok(json!(data))
+            }
+            Format::Integer(min, max) => input
+                .parse::<i64>()
+                .ok()
+                .filter(|n| (min..=max).contains(n))
+                .map(|n| json!(n))
+                .ok_or_else(|| {
+                    format!(
+                        "{}  ·  {min} – {max}",
+                        l.t("请输入范围内的整数", "Expected an integer in range")
+                    )
+                }),
+            Format::Decimal(min, max) => input
+                .parse::<f64>()
+                .ok()
+                .filter(|n| (min..=max).contains(n))
+                .map(|n| json!(n))
+                .ok_or_else(|| {
+                    format!(
+                        "{}  ·  {min} – {max}",
+                        l.t("请输入范围内的数值", "Expected a value in range")
+                    )
+                }),
+            Format::Amount => input
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && *v >= 1.)
+                .map(|n| json!(n))
+                .ok_or_else(|| l.t("用量至少为 1。", "Amount must be at least 1.").into()),
+            _ => Err(l.t("参数无效。", "Invalid parameter.").into()),
+        }
+    }
+}
+pub(super) struct Edit {
+    spec: Spec,
+    original: String,
+    input: Entity<InputState>,
+}
+impl Edit {
+    pub(super) fn changed(&self, cx: &App) -> bool {
+        val(&self.input, cx) != self.original
+    }
+    pub(super) fn apply(&self, current: &Value, cx: &App, l: Locale) -> Result<Value, String> {
+        let mut updated = current.clone();
+        set(
+            &mut updated,
+            self.spec.key,
+            self.spec.parse(&val(&self.input, cx), l)?,
+        );
+        Ok(updated)
+    }
+}
+fn patch(s: &mut Studio, cx: &mut Context<Studio>, key: &str, value: Value) {
+    s.edit_behavior(cx, |b, _| {
+        b.mutate(|d| set(&mut d.data["logic"]["params"][&d.selected], key, value))
+    })
+}
+pub(super) fn form(b: &Behaviors, k: &str, busy: bool, p: Palette, cx: &Context<Studio>) -> Div {
+    let l = p.language;
+    let params = &b.draft.data["logic"]["params"][&b.draft.selected];
+    let info = nodes(&b.draft.data)
+        .iter()
+        .find(|n| n["kind"] == INFO)
+        .map(|n| &b.draft.data["logic"]["params"][id(n)])
+        .unwrap_or(&Value::Null);
+    let fallback = templates::fallback(k, params, info);
+    let mut result = stack().gap_1();
+    if let Some(problem) = templates::issue(k, params, &fallback, l) {
+        result = result.child(muted(p, problem).text_color(rgb(p.danger)))
+    }
+    if k == "commercial" {
+        result = result.child(muted(
+            p,
+            format!(
+                "{}   {}",
+                l.t("购物者总数", "Total shoppers"),
+                templates::total(
+                    &fallback,
+                    &fallback,
+                    &["shoppersW1", "shoppersW2", "shoppersW3"]
+                )
+            ),
+        ))
+    }
+    for (i, spec) in specs(k, params, l).into_iter().enumerate() {
+        let key = spec.key;
+        let value = get(params, key);
+        let line = row()
+            .min_h(px(34.))
+            .flex_none()
+            .child(div().w(px(158.)).flex_none().child(spec.title));
+        let line = match spec.fmt {
+            Format::Switch(default) => line.child(
+                Switch::new(("behavior-switch", i))
+                    .checked(value.as_bool().unwrap_or(default))
+                    .disabled(busy)
+                    .on_click(cx.listener(move |s, checked: &bool, _, cx| {
+                        patch(s, cx, key, json!(*checked))
+                    })),
+            ),
+            Format::Choice(options) => {
+                let mut choices = row().flex_wrap().flex_1();
+                for (j, &(choice, zh, en)) in options.iter().enumerate() {
+                    let current = value.as_str().unwrap_or(if key.ends_with(".mode") {
+                        "inherit"
+                    } else if key == "composition" {
+                        "shared"
+                    } else {
+                        ""
+                    });
+                    choices = choices.child(ctl(
+                        ("behavior-option", i * 16 + j),
+                        l.t(zh, en),
+                        choice == current,
+                        cx,
+                        move |s, _, cx| patch(s, cx, key, json!(choice)),
+                    ))
+                }
+                line.child(choices)
+            }
+            _ => {
+                if let Some(e) = &b.edit
+                    && e.spec.key == key
+                {
+                    line.child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .child(Input::new(&e.input).disabled(busy)),
+                    )
+                    .child(ctl(
+                        "behavior-apply",
+                        l.t("应用", "Apply"),
+                        true,
+                        cx,
+                        |s, _, cx| s.edit_behavior(cx, |_, _| {}),
+                    ))
+                    .child(ctl(
+                        "behavior-cancel",
+                        l.t("取消", "Cancel"),
+                        false,
+                        cx,
+                        |s, _, cx| {
+                            if !s.shell.working
+                                && let Some(b) = s.shell.flow.behavior.as_mut()
+                            {
+                                b.edit = None;
+                                s.failed = None;
+                                cx.notify()
+                            }
+                        },
+                    ))
+                } else {
+                    let text = display(value);
+                    let content = if text.is_empty() {
+                        let hint = display(get(&fallback, key));
+                        muted(p, format!("{}   {}", l.t("默认", "Default"), hint))
+                    } else {
+                        div().child(text).truncate()
+                    };
+                    line.child(
+                        item(("behavior-input", i), false, cx, move |s, w, cx| {
+                            let mut ready = false;
+                            s.edit_behavior(cx, |_, _| ready = true);
+                            if ready && let Some(b) = s.shell.flow.behavior.as_mut() {
+                                let original = display(get(
+                                    &b.draft.data["logic"]["params"][&b.draft.selected],
+                                    key,
+                                ));
+                                let input = field(w, cx, original.clone());
+                                input.update(cx, |v, cx| v.focus(w, cx));
+                                b.edit = Some(Edit {
+                                    spec,
+                                    input,
+                                    original,
+                                });
+                            }
+                        })
+                        .flex_1()
+                        .min_w_0()
+                        .bg(rgb(p.bg))
+                        .child(content),
+                    )
+                }
+            }
+        };
+        result = result.child(line)
+    }
+    result
+}

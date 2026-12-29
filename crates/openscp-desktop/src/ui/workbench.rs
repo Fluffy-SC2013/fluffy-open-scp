@@ -1,5 +1,7 @@
 use super::*;
 use service::asset_build_m1::events::StageEventKind;
+#[path = "projects.rs"]
+mod projects;
 #[derive(Default)]
 pub(super) struct Project {
     pub selected: Option<ModProjectView>,
@@ -8,6 +10,7 @@ pub(super) struct Project {
     pub kind_name: String,
     pub camera: bool,
     pub(super) kind: usize,
+    catalog: projects::Catalog,
     group: Option<i64>,
     creating: bool,
     editing: Option<ModProjectView>,
@@ -36,6 +39,9 @@ fn flatten(nodes: Vec<CodeTreeNode>, out: &mut Vec<CodeTreeNode>) {
 }
 impl Studio {
     pub(super) fn choose_project(&mut self, p: ModProjectView, cx: &mut Context<Self>) {
+        self.choose_project_page(p, Page::Files, cx)
+    }
+    fn choose_project_page(&mut self, p: ModProjectView, page: Page, cx: &mut Context<Self>) {
         if self.shell.project.selected.as_ref().map(|v| v.id) != Some(p.id) {
             if self.flow_guard(cx) {
                 return;
@@ -44,6 +50,7 @@ impl Studio {
             let generation = self.shell.project.generation + 1;
             self.shell.project = Project {
                 selected: Some(p),
+                catalog: std::mem::take(&mut self.shell.project.catalog),
                 generation,
                 ..Default::default()
             };
@@ -52,8 +59,8 @@ impl Studio {
             }
         }
         self.shell.project.creating = false;
-        self.navigate(Page::Files, cx);
-        self.fetch_files(cx)
+        self.navigate(page, cx);
+        self.fetch_files_for(page, cx)
     }
     pub(super) fn create_project(&mut self, cx: &mut Context<Self>) {
         if self.flow_guard(cx) {
@@ -73,6 +80,9 @@ impl Studio {
         )
     }
     pub(super) fn fetch_files(&mut self, cx: &mut Context<Self>) {
+        self.fetch_files_for(Page::Files, cx)
+    }
+    fn fetch_files_for(&mut self, page: Page, cx: &mut Context<Self>) {
         let Some(project) = self
             .shell
             .project
@@ -118,11 +128,14 @@ impl Studio {
                     ))
                 })
             },
-            |s, (entries, map, camera, truncated, kind), _| {
+            move |s, (entries, map, camera, truncated, kind), cx| {
                 s.shell.project.kind_name = kind;
                 s.shell.project.entries = entries;
                 s.shell.project.map = map;
                 s.shell.project.camera = camera;
+                if s.shell.page == page && page == Page::Actions {
+                    s.fetch_jobs(cx)
+                }
                 if truncated {
                     s.failed = Some(
                         s.language
@@ -244,324 +257,6 @@ impl Studio {
             },
         )
     }
-    fn group_controls(&self, cx: &Context<Self>) -> Div {
-        let l = self.language;
-        let mut controls = stack()
-            .gap_2()
-            .child(Input::new(&self.shell.group_input))
-            .child(ctl(
-                "add-group",
-                l.t("新建分组", "Create group"),
-                false,
-                cx,
-                |s, _, cx| {
-                    let name = val(&s.shell.group_input, cx);
-                    s.service(
-                        cx,
-                        move |a| {
-                            a.block_on(mod_group_create(&a.state, ModGroupNameRequest { name }))
-                        },
-                        |s, g, cx| {
-                            s.shell.project.group = Some(g.id);
-                            s.read_desk(cx)
-                        },
-                    )
-                },
-            ));
-        if let Some(id) = self.shell.project.group {
-            controls = controls.child(
-                row()
-                    .child(ctl(
-                        "rename-group",
-                        l.t("重命名", "Rename"),
-                        false,
-                        cx,
-                        move |s, _, cx| {
-                            let name = val(&s.shell.group_input, cx);
-                            s.service(
-                                cx,
-                                move |a| {
-                                    a.block_on(mod_group_rename(
-                                        &a.state,
-                                        ModGroupRenameRequest { id, name },
-                                    ))
-                                },
-                                |s, _, cx| s.read_desk(cx),
-                            )
-                        },
-                    ))
-                    .child(ctl(
-                        "delete-group",
-                        l.t("删除", "Delete"),
-                        false,
-                        cx,
-                        move |_, w, cx| {
-                            let q = w.prompt(
-                                PromptLevel::Warning,
-                                l.t("删除当前分组？", "Delete the selected group?"),
-                                None,
-                                &[l.t("取消", "Cancel"), l.t("删除", "Delete")],
-                                cx,
-                            );
-                            cx.spawn(async move |this, cx| {
-                                if let Ok(1) = q.await {
-                                    let _ = this.update(cx, |s, cx| {
-                                        s.service(
-                                            cx,
-                                            move |a| {
-                                                a.block_on(mod_group_delete(
-                                                    &a.state,
-                                                    ModGroupIdRequest { id },
-                                                ))
-                                            },
-                                            |s, _, cx| {
-                                                s.shell.project.group = None;
-                                                s.read_desk(cx)
-                                            },
-                                        )
-                                    });
-                                }
-                            })
-                            .detach();
-                        },
-                    )),
-            );
-        }
-        controls
-    }
-    pub(super) fn projects_view(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let l = self.language;
-        let d = &self.shell.desk;
-        let selection = self.shell.project.group;
-        let mut groups = scroll("groups").child(
-            item("all", selection.is_none(), cx, |s, _, cx| {
-                s.shell.project.group = None;
-                cx.notify()
-            })
-            .child(l.t("全部项目", "All projects")),
-        );
-        for (i, g) in d.groups.iter().enumerate() {
-            let id = g.id;
-            groups = groups.child(
-                item(("group", i), selection == Some(id), cx, move |s, _, cx| {
-                    s.shell.project.group = Some(id);
-                    cx.notify()
-                })
-                .child(g.name.clone()),
-            )
-        }
-        let side = panel(p)
-            .w(px(198.))
-            .p_3()
-            .child(heading(l.t("项目分组", "Project groups")))
-            .child(groups)
-            .child(self.group_controls(cx));
-        let mut body = panel(p).flex_1();
-        if let Some(pr) = &self.shell.project.editing {
-            let mut status = row().child(muted(p, l.t("状态", "Status")));
-            for (id, label) in [
-                ("active", l.t("开发中", "Active")),
-                ("released", l.t("已发布", "Released")),
-                ("archived", l.t("已归档", "Archived")),
-            ] {
-                status = status.child(ctl(id, label, pr.status == id, cx, move |s, _, cx| {
-                    if let Some(pr) = &mut s.shell.project.editing {
-                        pr.status = id.into()
-                    }
-                    cx.notify()
-                }))
-            }
-            body = body
-                .child(heading(l.t("项目资料", "Project details")))
-                .child(muted(p, l.t("名称", "Name")))
-                .child(Input::new(&self.shell.target))
-                .child(muted(p, l.t("描述", "Description")))
-                .child(Input::new(&self.shell.description))
-                .child(status)
-                .child(muted(
-                    p,
-                    l.t(
-                        "左侧选择所属分组，选择全部项目可取消分组。",
-                        "Choose a group at left or All projects to ungroup.",
-                    ),
-                ))
-                .child(
-                    row()
-                        .child(ctl(
-                            "save-details",
-                            l.t("保存", "Save"),
-                            true,
-                            cx,
-                            |s, _, cx| s.save_project_details(cx),
-                        ))
-                        .child(ctl(
-                            "cancel-details",
-                            l.t("取消", "Cancel"),
-                            false,
-                            cx,
-                            |s, _, cx| {
-                                s.shell.project.editing = None;
-                                cx.notify()
-                            },
-                        )),
-                )
-        } else if self.shell.project.creating {
-            let mut form = scroll("new-project")
-                .gap_3()
-                .child(heading(l.t("新建项目", "Create project")));
-            for (label, f) in [
-                (l.t("名称", "Name"), &self.shell.target),
-                (l.t("作者", "Author"), &self.shell.author),
-                (l.t("描述", "Description"), &self.shell.description),
-            ] {
-                form = form.child(
-                    row()
-                        .child(muted(p, label).w(px(78.)))
-                        .child(div().flex_1().child(Input::new(f))),
-                )
-            }
-            let mut kinds = row().flex_wrap().gap_2();
-            for (i, (_, zh, en)) in KINDS.iter().enumerate() {
-                kinds = kinds.child(ctl(
-                    ("kind", i),
-                    l.t(zh, en),
-                    i == self.shell.project.kind,
-                    cx,
-                    move |s, _, cx| {
-                        s.shell.project.kind = i;
-                        cx.notify()
-                    },
-                ))
-            }
-            body = body.child(
-                form.child(muted(p, l.t("项目类型", "Project type")))
-                    .child(kinds)
-                    .child(
-                        row()
-                            .child(ctl(
-                                "create",
-                                l.t("创建并打开", "Create and open"),
-                                true,
-                                cx,
-                                |s, w, cx| s.guard(w, cx, |s, _, cx| s.create_project(cx)),
-                            ))
-                            .child(ctl(
-                                "cancel",
-                                l.t("取消", "Cancel"),
-                                false,
-                                cx,
-                                |s, _, cx| {
-                                    s.shell.project.creating = false;
-                                    cx.notify()
-                                },
-                            )),
-                    ),
-            )
-        } else {
-            let mut projects = scroll("projects");
-            let mut total = 0;
-            for (i, v) in d
-                .projects
-                .iter()
-                .enumerate()
-                .filter(|(_, v)| selection.is_none() || selection == v.group_id)
-            {
-                total += 1;
-                let pr = v.clone();
-                let edit = v.clone();
-                projects = projects.child(
-                    item(
-                        ("project", i),
-                        self.shell
-                            .project
-                            .selected
-                            .as_ref()
-                            .is_some_and(|a| a.id == v.id),
-                        cx,
-                        move |s, w, cx| {
-                            let p = pr.clone();
-                            s.guard(w, cx, move |s, _, cx| s.choose_project(p, cx))
-                        },
-                    )
-                    .h(px(52.))
-                    .child(
-                        stack()
-                            .flex_1()
-                            .child(heading(v.name.clone()).truncate())
-                            .child(
-                                muted(
-                                    p,
-                                    v.description
-                                        .clone()
-                                        .filter(|x| !x.is_empty())
-                                        .unwrap_or_else(|| v.rel_path.clone()),
-                                )
-                                .truncate(),
-                            ),
-                    )
-                    .child(muted(
-                        p,
-                        if v.folder_exists {
-                            match v.status.as_str() {
-                                "active" => l.t("开发中", "Active"),
-                                "released" => l.t("已发布", "Released"),
-                                "archived" => l.t("已归档", "Archived"),
-                                other => other,
-                            }
-                            .to_owned()
-                        } else {
-                            l.t("目录缺失", "Missing folder").into()
-                        },
-                    ))
-                    .child(ctl(
-                        ("details", i),
-                        l.t("资料", "Details"),
-                        false,
-                        cx,
-                        move |s, w, cx| {
-                            cx.stop_propagation();
-                            if s.shell.working {
-                                return;
-                            }
-                            s.shell.project.group = edit.group_id;
-                            s.shell.project.editing = Some(edit.clone());
-                            s.shell.target = field(w, cx, edit.name.clone());
-                            s.shell.description =
-                                field(w, cx, edit.description.clone().unwrap_or_default());
-                            cx.notify()
-                        },
-                    ))
-                    .child("›"),
-                )
-            }
-            body = body
-                .child(
-                    row()
-                        .justify_between()
-                        .child(heading(format!("{}  ·  {total}", l.t("项目", "Projects"))))
-                        .child(ctl(
-                            "create-project",
-                            l.t("新建项目", "New project"),
-                            true,
-                            cx,
-                            |s, w, cx| {
-                                s.shell.target = field(w, cx, "");
-                                s.shell.description = field(w, cx, "");
-                                s.shell.project.creating = true;
-                                cx.notify()
-                            },
-                        )),
-                )
-                .child(projects);
-        }
-        div()
-            .flex()
-            .gap_2()
-            .min_h_0()
-            .flex_1()
-            .child(side)
-            .child(body)
-    }
     pub(super) fn fetch_jobs(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self
             .shell
@@ -625,9 +320,23 @@ impl Studio {
             cx,
             move |a| {
                 let r = a.enqueue(root.clone(), Some(project.name));
-                Ok((a.queue().list(&root), r.err()))
+                Ok((a.queue().list(&root), r))
             },
-            |s, (jobs, e), cx| {
+            |s, (jobs, result), cx| {
+                if let Ok(response) = &result {
+                    let id = response
+                        .get("jobId")
+                        .or_else(|| response.get("id"))
+                        .and_then(|v| v.as_str());
+                    if let Some(job) = jobs
+                        .iter()
+                        .find(|job| Some(job.id.as_str()) == id)
+                        .or_else(|| jobs.first())
+                    {
+                        s.track_build(job, cx);
+                    }
+                }
+                let e = result.err();
                 s.shell.project.detail = None;
                 s.jobs(jobs, cx);
                 s.failed = e.map(error_text)
