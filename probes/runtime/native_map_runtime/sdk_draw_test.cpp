@@ -651,6 +651,13 @@ static void checkSectionReadback(IDirect3DDevice9* dev){
         }
         if(page->reader.id)++imported;
         checkPagedPixels(dev,t.Get(),color);
+        // Each mip was rendered and read back before the next EndScene.
+        // A completed import must retire even for a long-lived texture
+        // with no subsequent upload, relock, destruction or device reset.
+        if(page->reader.id){
+            pages::Guard guard(pages::transferLock);
+            assert(!pages::flight);
+        }
         assert(dev->SetTexture(0,nullptr)==S_OK);
         D3DLOCKED_RECT again{};
         assert(t->LockRect(0,&again,nullptr,0)==S_OK && !page->reader.id);
@@ -662,7 +669,7 @@ static void checkSectionReadback(IDirect3DDevice9* dev){
     pages::nextRaster.drop();
     pages::collectUpload();
     sdk_va::streaming=prior;
-    printf("PASS section uploads %u/2 direct, 12 CPU/GPU levels, relock and bound fallback\n",imported);
+    printf("PASS section uploads %u/2 direct, 12 CPU/GPU levels, EndScene retirement, relock and bound fallback\n",imported);
 }
 #endif
 #endif
