@@ -64,9 +64,14 @@ struct History {
     timeout: bool,
     helper_exited: bool,
     reuse_risk: bool,
+    unrelated: bool,
 }
 #[cfg(any(windows, test))]
 impl History {
+    fn drained_failure(&self) -> bool {
+        self.timeout && self.helper_exited && !self.unrelated
+    }
+
     fn parse(log: &str, pid: u32, exe: &str) -> Self {
         let mut state = Self::default();
         let (mut game, mut pending) = (false, false);
@@ -88,6 +93,7 @@ impl History {
                 game = s
                     .split_once(']')
                     .is_some_and(|(p, _)| p.eq_ignore_ascii_case(exe));
+                state.unrelated |= !game;
                 pending = false;
                 state.helper_exited = false;
                 state.timeout = false;
@@ -206,7 +212,9 @@ mod tests {
         assert!(!h.helper_exited);
         let drained = format!("{log}PID: 42 EAGEP.exe : Disconnected\n");
         let late = parse(&drained, 42);
-        assert!(late.timeout && late.helper_exited);
+        assert!(late.drained_failure());
+        let mixed = format!("PID: 42 Got exePath=[D:\\Other.exe]\n{drained}");
+        assert!(!parse(&mixed, 42).drained_failure());
         assert!(!parse(&format!("{drained}{start}"), 42).helper_exited);
         assert!(!parse(&format!("{drained}PID: 42 Got exePath=[D:\\Other.exe]"), 42).timeout);
         assert!(!parse(&format!("{start}PID: 42 EAGEP.exe : Disconnected\nPID: 42 EAGEP didn't respond in time\n"),42).helper_exited);

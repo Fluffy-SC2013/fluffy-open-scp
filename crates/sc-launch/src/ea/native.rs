@@ -343,13 +343,13 @@ impl Watch {
             self.pid,
             path.trim_start_matches(r"\\?\"),
         );
-        Ok(h.timeout && h.helper_exited)
+        Ok(h.drained_failure())
     }
     /// Call on a background executor only while the original launch is
     /// unconfirmed. A terminal result consumes this cursor.
     pub fn poll(&mut self) -> super::Handoff {
         use super::Handoff::*;
-        if self.start.elapsed() >= Duration::from_secs(90) || self.pid == 0 {
+        if self.start.elapsed() >= super::recurring::HANDOFF_WATCH || self.pid == 0 {
             return Finished;
         }
         if !self.failed().unwrap_or(false) || !matches!(processes(), Ok((false, true))) {

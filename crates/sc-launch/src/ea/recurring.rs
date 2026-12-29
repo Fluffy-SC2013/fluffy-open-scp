@@ -1,6 +1,10 @@
 //! A previous launch can succeed with very little headroom.
 //! Never infer a late handoff from log size, service age or exit alone.
 
+// Overlapping EA retries can take over 100s to drain. Leave room for
+// the 30s reconnect and polling before Dawn's 180s launch deadline.
+pub(super) const HANDOFF_WATCH: std::time::Duration = std::time::Duration::from_secs(140);
+
 fn timestamp(line: &str) -> Option<(&str, u32)> {
     let (date, time) = line
         .split_once('[')?
@@ -27,7 +31,8 @@ fn timestamp(line: &str) -> Option<(&str, u32)> {
 }
 
 // Require repeated timeouts on two *other* service instances for the
-// same executable, plus a completed, marginal handoff on the current one.
+// same executable, plus a completed handoff on the current one. A client
+// reconnect after the helper exited also reuses the old service session.
 // Only service-local evidence can signal a failed launch to Watch.
 pub(super) fn risky(log: &str, current: u32, exe: &str) -> bool {
     let mut first_failure = None;
@@ -35,8 +40,10 @@ pub(super) fn risky(log: &str, current: u32, exe: &str) -> bool {
     let mut session = None;
     let mut matching = false;
     let mut pending = None;
-    let mut slow = false;
+    let mut elapsed = None;
     let mut exited = false;
+    let mut desktop_left = false;
+    let mut reconnected = false;
     let mut other_game = false;
     for line in log.lines() {
         let Some((_, tail)) = line.split_once("PID:") else {
@@ -49,46 +56,55 @@ pub(super) fn risky(log: &str, current: u32, exe: &str) -> bool {
         else {
             continue;
         };
+        let launch = tail.split_once("Got exePath=[");
+        let helper = tail.contains(r"\EAGEP.exe], args=");
+        if session != Some(pid) || launch.is_some() || helper {
+            pending = None;
+            elapsed = None;
+            exited = false;
+            desktop_left = false;
+            reconnected = false;
+        }
         if session != Some(pid) {
             session = Some(pid);
             matching = false;
-            pending = None;
-            slow = false;
-            exited = false;
             other_game = false;
         }
-        if let Some((_, s)) = tail.split_once("Got exePath=[") {
+        if let Some((_, s)) = launch {
             matching = s
                 .split_once(']')
                 .is_some_and(|(path, _)| path.eq_ignore_ascii_case(exe));
             other_game |= !matching;
-            pending = None;
-            slow = false;
-            exited = false;
-        } else if tail.contains(r"\EAGEP.exe], args=") {
+        } else if helper {
             pending = if matching { timestamp(line) } else { None };
-            slow = false;
-            exited = false;
         } else if tail.contains("EAGEP didn't respond in time") {
             if pending.take().is_some() && pid != current {
                 recurring |= *first_failure.get_or_insert(pid) != pid;
             }
-            slow = false;
+            elapsed = None;
         } else if tail.contains("IPC - Connection Changed: EAGEP.exe : Connected") {
-            slow = pending
+            elapsed = pending
                 .take()
                 .zip(timestamp(line))
-                .is_some_and(|((d1, t1), (d2, t2))| {
-                    // Local EA stops waiting after ~3500ms. Reserve the last
-                    // half second only for installations with recurring failures.
-                    d1 == d2 && (3000..=3600).contains(&t2.saturating_sub(t1))
-                });
+                .filter(|((d1, _), (d2, _))| d1 == d2)
+                .and_then(|((_, t1), (_, t2))| t2.checked_sub(t1))
+                .filter(|ms| (1..=3600).contains(ms));
             exited = false;
         } else if tail.contains("IPC - Connection Changed: EAGEP.exe : Disconnected") {
-            exited = slow;
+            exited = elapsed.is_some();
+        } else if tail.contains("IPC - Connection Changed: EADesktop.exe : Disconnected") {
+            desktop_left = exited;
+            reconnected = false;
+        } else if tail.contains("IPC - Connection Changed: EADesktop.exe : Connected") {
+            reconnected = desktop_left && exited;
         }
     }
-    session == Some(current) && recurring && !other_game && matching && slow && exited
+    session == Some(current)
+        && recurring
+        && !other_game
+        && matching
+        && exited
+        && elapsed.is_some_and(|ms| ms >= 3000 || reconnected)
 }
 
 #[cfg(test)]
@@ -128,6 +144,34 @@ mod tests {
             8,
             EXE
         ));
+    }
+    #[test]
+    fn desktop_reconnect_after_a_completed_game_on_a_recurring_service() {
+        let fail = |pid| attempt(pid, &format!("PID: {pid} EAGEP didn't respond in time"));
+        let prior = fail(5) + &fail(6);
+        let ok = attempt(
+            7,
+            "[2026-01-01T04:32:04.952Z] PID: 7 IPC - Connection Changed: EAGEP.exe : Connected",
+        );
+        let exit = "PID: 7 IPC - Connection Changed: EAGEP.exe : Disconnected\n";
+        let left = "PID: 7 IPC - Connection Changed: EADesktop.exe : Disconnected\n";
+        let back = "PID: 7 IPC - Connection Changed: EADesktop.exe : Connected\n";
+        let log = format!("{prior}{ok}{exit}{left}{back}");
+        assert!(risky(&log, 7, EXE));
+        assert!(!risky(&log.replace("04.952", "bad"), 7, EXE));
+        assert!(!risky(&log.replace("PID: 5", "PID: 6"), 7, EXE));
+        for event in [left, back, exit] {
+            assert!(!risky(&log.replace(event, ""), 7, EXE));
+        }
+        assert!(!risky(&format!("{prior}{ok}{left}{exit}{back}"), 7, EXE));
+        assert!(!risky(&format!("{log}{ok}{exit}"), 7, EXE));
+        assert!(!risky(&format!("{log}PID: 8 ready"), 8, EXE));
+    }
+    #[test]
+    fn overlapping_retries_can_drain_before_recovery_deadline() {
+        let watch = HANDOFF_WATCH.as_secs();
+        assert!(watch > 109 + 2 + 2);
+        assert!(watch + 30 + 2 < 180);
     }
     #[test]
     #[ignore = "read-only service log fixture with explicit time boundary"]
