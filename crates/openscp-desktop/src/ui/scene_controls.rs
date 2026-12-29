@@ -47,23 +47,23 @@ pub(super) fn controls(
             ed.show_building,
             Action::ShowBuilding,
         ));
-        if ed.show_building {
-            side = side.child(
-                row()
-                    .child(button(
-                        l.t("精细", "Detailed"),
-                        !ed.white_model,
-                        Action::Display(false),
-                        cx,
-                    ))
-                    .child(button(
-                        l.t("白模", "White"),
-                        ed.white_model,
-                        Action::Display(true),
-                        cx,
-                    )),
-            )
-        }
+    }
+    if ed.doc.has_models() {
+        side = side.child(
+            row()
+                .child(button(
+                    l.t("精细", "Detailed"),
+                    !ed.white_model,
+                    Action::Display(false),
+                    cx,
+                ))
+                .child(button(
+                    l.t("白模", "White"),
+                    ed.white_model,
+                    Action::Display(true),
+                    cx,
+                )),
+        )
     }
     if let Content::Scene {
         props: Some(props), ..

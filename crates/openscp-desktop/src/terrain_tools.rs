@@ -1,10 +1,13 @@
 //! Sampling and smoothing operate on the authoritative CPU height buffer.
 //! No viewport readback, resampling of the whole map or persistent state.
+#[path = "terrain_flatten.rs"]
+mod flatten;
 use super::{Content, Editor, Rect, Tool, Vec2};
 
 #[derive(Default)]
 pub struct TerrainTools {
     reference: Option<u16>,
+    area: flatten::Area,
     // Three rows of horizontal binomial sums, reused across dabs.
     rows: Vec<f32>,
 }

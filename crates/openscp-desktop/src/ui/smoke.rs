@@ -52,11 +52,11 @@ impl Studio {
                         }
                         // The asynchronous request can finish in the same tick,
                         // before GPUI has painted the newly installed document.
-                        if matches!(step, 121 | 122 | 127 | 131 | 142 | 148 | 150 | 152 | 161 | 164 | 168) && s.failed.is_none() && s.viewport.is_none() {
+                        if matches!(step, 127 | 128 | 133 | 137 | 148 | 154 | 156 | 158 | 167 | 170 | 174 | 183) && s.failed.is_none() && s.viewport.is_none() {
                             cx.notify();
                             return false;
                         }
-                        if matches!(step,135..=139) && s.failed.is_none() && !s.variant_mounted(){
+                        if matches!(step,141..=145) && s.failed.is_none() && !s.variant_mounted(){
                             cx.notify();
                             return false;
                         }
@@ -365,98 +365,98 @@ impl Studio {
                                 s.show_artwork(cx)
                             }
                             75=>s.change_language(cx),
-                            760=>s.open_cities(cx),
-                            761=>{
+                            76=>s.open_cities(cx),
+                            77=>{
                                 let form=&mut s.shell.flow.cities.as_mut().unwrap().form;
                                 form.select("/nameZh".to_owned(),w,cx,s.language).unwrap();
                                 form.set_text("测试地区",w,cx);
                                 s.save_flow(cx)
                             }
-                            762=>{
+                            78=>{
                                 assert_eq!(s.shell.flow.cities.as_ref().unwrap().form.value["nameZh"],"测试地区");
                                 s.change_language(cx)
                             }
-                            763=>{s.change_language(cx);s.load_flow(cx)}
-                            764=>s.open_cities(cx),
-                            765=>assert_eq!(s.shell.flow.cities.as_ref().unwrap().form.value["nameZh"],"测试地区"),
-                            76=>{
+                            79=>{s.change_language(cx);s.load_flow(cx)}
+                            80=>s.open_cities(cx),
+                            81=>assert_eq!(s.shell.flow.cities.as_ref().unwrap().form.value["nameZh"],"测试地区"),
+                            82=>{
                                 let dir=PathBuf::from(std::env::var("OPENSCP_DESKTOP_GRAPHICS").unwrap());
                                 let path=dir.parent().unwrap().to_string_lossy().to_string();
                                 s.service(cx,move|a|a.block_on(settings_set_game_directory(&a.state,GameDirectoryRequest{path})),|_,_,_|{})
                             }
-                            77=>{
+                            83=>{
                                 s.shell.target=field(w,cx,"Native roads");
                                 s.shell.project.kind=2;
                                 s.create_project(cx)
                             }
-                            78=>s.go(Page::Workflow,w,cx),
-                            79=>s.road(RoadAction::Create(0,false),cx),
-                            80=>s.road(RoadAction::Recipe(1),cx),
-                            81=>s.road(RoadAction::Width(0.1),cx),
-                            82=>s.road(RoadAction::Mirror(true),cx),
-                            83=>s.road(RoadAction::Create(1,true),cx),
-                            84=>s.shell.flow.special.as_mut().unwrap().form.select("/unitCost".into(),w,cx,s.language).unwrap(),
-                            85=>{
+                            84=>s.go(Page::Workflow,w,cx),
+                            85=>s.road(RoadAction::Create(0,false),cx),
+                            86=>s.road(RoadAction::Recipe(1),cx),
+                            87=>s.road(RoadAction::Width(0.1),cx),
+                            88=>s.road(RoadAction::Mirror(true),cx),
+                            89=>s.road(RoadAction::Create(1,true),cx),
+                            90=>s.shell.flow.special.as_mut().unwrap().form.select("/unitCost".into(),w,cx,s.language).unwrap(),
+                            91=>{
                                 s.shell.flow.special.as_ref().unwrap().form.set_text("12.5",w,cx);
                                 s.save_flow(cx)
                             }
-                            86=>{
+                            92=>{
                                 let v=&s.shell.flow.special.as_ref().unwrap().form.value;
                                 assert_eq!(v["unitCost"],12.5);
                                 assert_eq!(v["width"],3.1);
                                 s.load_flow(cx)
                             }
-                            87=>{
+                            93=>{
                                 assert_eq!(s.shell.flow.special.as_ref().unwrap().form.value["unitCost"],12.5);
                                 s.shell.target=field(w,cx,"Native numeric");
                                 s.shell.project.kind=6;
                                 s.create_project(cx)
                             }
-                            88=>s.go(Page::Workflow,w,cx),
-                            89=>s.numeric_begin("00B1B104:09878A01:1A90129D","Coal plant",w,cx),
-                            90=>s.numeric_update(false,cx),
-                            91=>{
+                            94=>s.go(Page::Workflow,w,cx),
+                            95=>s.numeric_begin("00B1B104:09878A01:1A90129D","Coal plant",w,cx),
+                            96=>s.numeric_update(false,cx),
+                            97=>{
                                 let f=&mut s.shell.flow.special.as_mut().unwrap().form;
                                 assert!(f.value["constructionCost"].is_number());
                                 f.select("/constructionCost".into(),w,cx,s.language).unwrap()
                             }
-                            92=>{
+                            98=>{
                                 s.shell.flow.special.as_ref().unwrap().form.set_text("40042",w,cx);
                                 s.save_flow(cx)
                             }
-                            93=>s.numeric_update(true,cx),
-                            94=>{
+                            99=>s.numeric_update(true,cx),
+                            100=>{
                                 assert_eq!(s.shell.flow.special.as_ref().unwrap().form.value["constructionCost"],40042.);
                                 s.change_language(cx)
                             }
-                            95=>s.change_language(cx),
-                            96=>{
+                            101=>s.change_language(cx),
+                            102=>{
                                 s.shell.target=field(w,cx,"Native filters");
                                 s.shell.project.kind=4;
                                 s.create_project(cx)
                             }
-                            97=>s.go(Page::Workflow,w,cx),
-                            98=>s.save_flow(cx),
-                            99=>{
+                            103=>s.go(Page::Workflow,w,cx),
+                            104=>s.save_flow(cx),
+                            105=>{
                                 assert!(s.shell.flow.filters.as_ref().unwrap().collection.is_some());
                                 s.filter_command(filters::Operation::Add,cx)
                             }
-                            100=>s.filter_command(filters::Operation::Base(2),cx),
-                            101=>s.filter_adjust(0,0.5,cx),
-                            102=>s.filter_image(root.join("cover.png"),cx),
-                            103=>{
+                            106=>s.filter_command(filters::Operation::Base(2),cx),
+                            107=>s.filter_adjust(0,0.5,cx),
+                            108=>s.filter_image(root.join("cover.png"),cx),
+                            109=>{
                                 let f=s.shell.flow.filters.as_mut().unwrap();
                                 if f.running{return false}
                                 assert!(f.graded.is_some());
                                 f.form.select("/en".into(),w,cx,s.language).unwrap()
                             }
-                            104=>{
+                            110=>{
                                 s.shell.flow.filters.as_ref().unwrap().form.set_text("Warm city",w,cx);
                                 s.save_flow(cx)
                             }
-                            105=>s.filter_command(filters::Operation::Paths,cx),
-                            106=>s.save_flow(cx),
-                            107=>{
+                            111=>s.filter_command(filters::Operation::Paths,cx),
+                            112=>s.save_flow(cx),
+                            113=>{
                                 let data=&s.shell.flow.filters.as_ref().unwrap().collection.as_ref().unwrap().document;
                                 let entry=&data["entries"][0];
                                 assert_eq!(entry["names"]["en"],"Warm city");
@@ -465,56 +465,56 @@ impl Studio {
                                 assert!(data["preview"].as_str().unwrap().ends_with(".png"));
                                 s.change_language(cx)
                             }
-                            108=>s.change_language(cx),
-                            109=>{
+                            114=>s.change_language(cx),
+                            115=>{
                                 s.shell.target=field(w,cx,"Native EcoMaps");
                                 s.shell.project.kind=3;
                                 s.create_project(cx)
                             }
-                            110=>s.go(Page::Workflow,w,cx),
-                            111=>{
+                            116=>s.go(Page::Workflow,w,cx),
+                            117=>{
                                 let terrain=PathBuf::from(std::env::var("OPENSCP_DESKTOP_GRAPHICS").unwrap()).with_file_name("SimCity_RegionTerrain0.package");
                                 s.source_fields(serde_json::json!({"packagePath":terrain,"group":"A0B60DDE"}),cx)
                             }
-                            112=>{
+                            118=>{
                                 let d=s.shell.flow.fields.doc.as_ref().unwrap();
                                 let i=d.sites.iter().position(|site|site.uid=="1031").unwrap();
                                 s.choose_grid(i,0,resources::Mode::Paint,cx);
                                 s.field_stamp(Vec2::splat(0.42),true,cx);
                                 s.field_stamp(Vec2::splat(0.45),false,cx)
                             }
-                            113=>{
+                            119=>{
                                 assert_eq!(s.shell.flow.fields.doc.as_ref().unwrap().count(),2);
                                 s.field_history(false,cx)
                             }
-                            114=>{
+                            120=>{
                                 assert_eq!(s.shell.flow.fields.doc.as_ref().unwrap().count(),0);
                                 s.field_history(true,cx)
                             }
-                            115=>s.save_flow(cx),
-                            116=>{
+                            121=>s.save_flow(cx),
+                            122=>{
                                 assert!(!s.shell.flow.changed(cx));
                                 s.load_flow(cx)
                             }
-                            117=>{
+                            123=>{
                                 assert_eq!(s.shell.flow.fields.doc.as_ref().unwrap().count(),2);
                                 s.change_language(cx)
                             }
-                            118=>s.change_language(cx),
-                            119=>{
+                            124=>s.change_language(cx),
+                            125=>{
                                 s.shell.target=field(w,cx,"Painted Lot");
                                 s.shell.project.kind=0;
                                 s.create_project(cx)
                             }
-                            120=>s.open_lot(w,cx),
-                            121=>{
+                            126=>s.open_lot(w,cx),
+                            127=>{
                                 assert!(s.editor.as_ref().is_some_and(|v|v.doc.lot.is_some()));
                                 assert!(s.viewport.is_some());
                                 s.action(Action::Lot(crate::edit::LotAction::Use(2)),w,cx);
                                 s.action(Action::Lot(crate::edit::LotAction::Color([182,109,90])),w,cx);
                                 s.action(Action::Lot(crate::edit::LotAction::Raised(true)),w,cx);
                             }
-                            122=>{
+                            128=>{
                                 let ed=s.editor.as_mut().unwrap();
                                 assert!(ed.doc.lot_atlas.is_some(), "missing shared Lot atlas");
                                 ed.radius=30;
@@ -523,10 +523,10 @@ impl Studio {
                                 assert!(ed.changed());
                                 s.action(Action::Undo,w,cx)
                             }
-                            123=>s.action(Action::Redo,w,cx),
-                            124=>s.action(Action::Save(false),w,cx),
-                            125=>{assert!(!s.editor.as_ref().unwrap().changed());s.open_lot(w,cx)}
-                            126=>{
+                            129=>s.action(Action::Redo,w,cx),
+                            130=>s.action(Action::Save(false),w,cx),
+                            131=>{assert!(!s.editor.as_ref().unwrap().changed());s.open_lot(w,cx)}
+                            132=>{
                                 let ed=s.editor.as_mut().unwrap();
                                 assert_eq!(ed.lot_slot,2);
                                 ed.sample_lot(Vec2::new(250.,260.));
@@ -540,71 +540,71 @@ impl Studio {
                                     Ok(Loaded::Doc(document::entry(&file,index)?))
                                 },cx)
                             }
-                            127=>{
+                            133=>{
                                 assert!(s.viewport.is_some());
                                 assert!(matches!(s.editor.as_ref().unwrap().doc.content,Content::Mesh(_)));
                                 s.action(Action::Display(true),w,cx)
                             }
-                            128=>{
+                            134=>{
                                 let ed=s.editor.as_mut().unwrap();
                                 assert!(ed.white_model&&!ed.geometry_dirty&&ed.dirty.is_none()&&!ed.changed());
                                 ed.camera.yaw+=0.5;
                                 ed.camera.zoom_at(Vec2::ZERO,90.);
                                 s.action(Action::Display(false),w,cx)
                             }
-                            129=>{
+                            135=>{
                                 assert!(!s.editor.as_ref().unwrap().white_model);
                                 s.go(Page::Overview,w,cx)
                             }
-                            130=>s.go(Page::Editor,w,cx),
-                            131=>{assert!(s.viewport.is_some());s.change_language(cx)}
-                            132=>s.change_language(cx),
-                            133=>{
+                            136=>s.go(Page::Editor,w,cx),
+                            137=>{assert!(s.viewport.is_some());s.change_language(cx)}
+                            138=>s.change_language(cx),
+                            139=>{
                                 s.shell.project.kind=7;
                                 s.shell.target=field(w,cx,"Native variant");
                                 s.create_project(cx)
                             }
-                            134=>s.go(Page::Workflow,w,cx),
-                            135=>s.variant_select("1A90129D",cx),
-                            136=>s.register_variant(cx),
-                            137=>{
+                            140=>s.go(Page::Workflow,w,cx),
+                            141=>s.variant_select("1A90129D",cx),
+                            142=>s.register_variant(cx),
+                            143=>{
                                 assert_eq!(s.shell.flow.variant.as_ref().unwrap().document()["vanillaVariant"]["unit"],"00B1B104:40E0C000:94C243EB");
                                 s.variant_title("Native plant",w,cx);
                                 s.save_flow(cx)
                             }
-                            138=>s.load_flow(cx),
-                            139=>{
+                            144=>s.load_flow(cx),
+                            145=>{
                                 assert_eq!(s.shell.flow.variant.as_ref().unwrap().document()["vanillaVariant"]["title"],"Native plant");
                                 s.change_language(cx)
                             }
-                            140=>s.change_language(cx),
-                            141=>s.request(false,move||{
+                            146=>s.change_language(cx),
+                            147=>s.request(false,move||{
                                 let path=PathBuf::from(std::env::var("OPENSCP_DESKTOP_GRAPHICS")?).with_file_name("SimCity_Game.package");
                                 let file=dbpf::Package::open(path)?;
                                 let index=file.entries().iter().position(|v|v.id.type_id==0x2f4e681b&&v.id.instance==0x4de9912b).unwrap();
                                 Ok(Loaded::Doc(document::entry(&file,index)?))
                             },cx),
-                            142=>{
+                            148=>{
                                 let ed=s.editor.as_ref().unwrap();
                                 let Content::Mesh(mesh)=&ed.doc.content else{unreachable!()};
                                 assert!(mesh.parts.iter().any(|p| p.facade.is_some()));
                                 assert!(ed.powered&&!ed.relief);
                                 s.action(Action::Time(22.),w,cx)
                             }
-                            143=>s.action(Action::Power(false),w,cx),
-                            144=>s.action(Action::Relief(true),w,cx),
-                            145=>{
+                            149=>s.action(Action::Power(false),w,cx),
+                            150=>s.action(Action::Relief(true),w,cx),
+                            151=>{
                                 let ed=s.editor.as_ref().unwrap();
                                 assert!(ed.time_of_day==22.&&!ed.powered&&ed.relief&&!ed.changed());
                                 s.change_language(cx)
                             }
-                            146=>s.change_language(cx),
-                            147|149=>{
+                            152=>s.change_language(cx),
+                            153|155=>{
                                 if let Some(path)=std::env::var_os("OPENSCP_NATIVE_PROJECT"){
                                     s.load(path.into(),Open::Auto,cx)
                                 }
                             }
-                            148|150=>{
+                            154|156=>{
                                 if std::env::var_os("OPENSCP_NATIVE_PROJECT").is_some(){
                                     let ed=s.editor.as_mut().unwrap();
                                     assert!(matches!(ed.doc.content,Content::Height{..})&&ed.doc.project()&&!ed.changed());
@@ -614,8 +614,8 @@ impl Studio {
                                     assert_eq!(s.editor.as_ref().unwrap().camera.pitch,0.78)
                                 }
                             }
-                            151=>s.open_project_view("asset.lot.json",w,cx),
-                            152=>{
+                            157=>s.open_project_view("asset.lot.json",w,cx),
+                            158=>{
                                 let ed=s.editor.as_ref().unwrap();
                                 let Content::Scene{units,building,..}=&ed.doc.content else{unreachable!()};
                                 assert!(building.is_some());
@@ -625,7 +625,7 @@ impl Studio {
                                 s.action(Action::ChooseUnit(i),w,cx);
                                 s.action(Action::FocusUnit,w,cx)
                             }
-                            153=>{
+                            159=>{
                                 s.begin_coordinate(0,w,cx);
                                 s.coordinate_text("-12.375",w,cx);
                                 assert!(s.finish_coordinate(cx));
@@ -635,38 +635,38 @@ impl Studio {
                                 s.action(Action::Undo,w,cx);
                                 s.action(Action::Rotate(5.),w,cx)
                             }
-                            154=>s.action(Action::ScaleUnit(1.1),w,cx),
-                            155=>{
+                            160=>s.action(Action::ScaleUnit(1.1),w,cx),
+                            161=>{
                                 s.action(Action::Undo,w,cx);
                                 s.action(Action::Undo,w,cx);
                                 assert!(!s.editor.as_ref().unwrap().changed());
                                 s.action(Action::ShowUnits(false),w,cx)
                             }
-                            156=>s.action(Action::Display(true),w,cx),
-                            157=>{
+                            162=>s.action(Action::Display(true),w,cx),
+                            163=>{
                                 s.action(Action::Display(false),w,cx);
                                 s.action(Action::ShowBuilding(false),w,cx);
                                 s.action(Action::ShowUnits(true),w,cx)
                             }
-                            158=>{
+                            164=>{
                                 let ed=s.editor.as_ref().unwrap();
                                 let Content::Scene{units,..}=&ed.doc.content else{unreachable!()};
                                 let i=units.iter().position(|u|u.family=="paths").unwrap();
                                 s.action(Action::ChooseUnit(i),w,cx);
                                 s.action(Action::Nudge(Vec3::new(0.1,0.,0.)),w,cx)
                             }
-                            159=>s.action(Action::Save(false),w,cx),
-                            160=>s.open_project_view("asset.lot.json",w,cx),
-                            161=>{
+                            165=>s.action(Action::Save(false),w,cx),
+                            166=>s.open_project_view("asset.lot.json",w,cx),
+                            167=>{
                                 let ed=s.editor.as_ref().unwrap();
                                 let Content::Scene{json,building,..}=&ed.doc.content else{unreachable!()};
                                 assert!(building.is_some()&&!ed.changed());
                                 assert_eq!(json["editor"]["workbench"]["writes"],serde_json::json!(["paths"]));
                                 s.change_language(cx)
                             }
-                            162=>s.change_language(cx),
-                            163=>s.open_lot(w,cx),
-                            164=>{
+                            168=>s.change_language(cx),
+                            169=>s.open_lot(w,cx),
+                            170=>{
                                 let ed=s.editor.as_mut().unwrap();
                                 let lot=ed.doc.lot.as_ref().unwrap();
                                 assert!(lot.can_apply&&lot.fresh&&!lot.applied);
@@ -676,15 +676,15 @@ impl Studio {
                                 s.action(Action::Lot(crate::edit::LotAction::Use(2)),w,cx);
                                 s.action(Action::Lot(crate::edit::LotAction::Apply),w,cx)
                             }
-                            165=>{
+                            171=>{
                                 let ed=s.editor.as_mut().unwrap();
                                 ed.line(Vec2::splat(96.),Vec2::splat(320.));
                                 ed.finish();
                                 s.action(Action::Save(false),w,cx)
                             }
-                            166=>assert!(!s.editor.as_ref().unwrap().changed()),
-                            167=>s.open_project_view("asset.lot.json",w,cx),
-                            168=>{
+                            172=>assert!(!s.editor.as_ref().unwrap().changed()),
+                            173=>s.open_project_view("asset.lot.json",w,cx),
+                            174=>{
                                 let ed=s.editor.as_ref().unwrap();
                                 let Content::Scene{floor:Some(floor),building:Some(_),json,..}=&ed.doc.content else{unreachable!()};
                                 assert_eq!(json["editor"]["workbench"]["writes"],serde_json::json!(["paths"]));
@@ -692,24 +692,91 @@ impl Studio {
                                 assert_eq!(&floor.mask[index..index+4],&[0,0,255,0]);
                                 s.action(Action::ShowGround(false),w,cx)
                             }
-                            169=>s.action(Action::ShowGround(true),w,cx),
-                            170=>{
+                            175=>s.action(Action::ShowGround(true),w,cx),
+                            176=>{
                                 let ed=s.editor.as_ref().unwrap();
                                 let Content::Scene{props:Some(props),..}=&ed.doc.content else{panic!("expected resolved prop models")};
                                 eprintln!("Scene instances={} unique models={}",props.count(),props.templates.len());
                                 assert!(ed.show_props && props.count()>0 && ed.show_ground && !ed.changed());
                                 s.action(Action::ShowProps(false),w,cx)
                             }
-                            171=>{
+                            177=>{
                                 let ed=s.editor.as_ref().unwrap();
                                 assert!(!ed.show_props && !ed.geometry_dirty && ed.show_ground);
                                 s.action(Action::ShowProps(true),w,cx);
                                 s.action(Action::Display(true),w,cx)
                             }
-                            172=>{
+                            178=>{
                                 let ed=s.editor.as_ref().unwrap();
                                 assert!(ed.show_props && ed.white_model && !ed.geometry_dirty && !ed.changed());
                                 s.action(Action::Display(false),w,cx)
+                            }
+                            179=>{
+                                s.focus.focus(w);
+                                w.defer(cx,|w,cx| {w.dispatch_keystroke(Keystroke::parse("w").unwrap(),cx);})
+                            }
+                            180=>{
+                                assert!(s.editor.as_ref().unwrap().white_model);
+                                w.defer(cx,|w,cx|{w.dispatch_keystroke(Keystroke::parse("shift-f12").unwrap(),cx);})
+                            }
+                            181=>{
+                                assert!(s.focus_view&&s.viewport.is_some());
+                                w.defer(cx,|w,cx|{w.dispatch_keystroke(Keystroke::parse("escape").unwrap(),cx);})
+                            }
+                            182=>{
+                                assert!(!s.focus_view&&s.viewport.is_some()&&s.editor.as_ref().unwrap().white_model);
+                                s.action(Action::New(true),w,cx)
+                            }
+                            183=>{
+                                let ed=s.editor.as_mut().unwrap();
+                                assert!(!ed.doc.project()&&ed.doc.size==[1024;2]);
+                                ed.cursor=Some(Vec2::splat(512.));
+                                ed.sample_terrain();
+                                assert!(ed.tool==Tool::Level && ed.terrain.reference().is_some());
+                                s.action(Action::Select(Tool::Flatten),w,cx)
+                            }
+                            184=>{
+                                let ed=s.editor.as_mut().unwrap();
+                                ed.line(Vec2::splat(430.), Vec2::splat(430.));
+                                ed.line(Vec2::splat(430.), Vec2::splat(520.));
+                                assert!(ed.flatten_pending()&&!ed.flatten_vertices().is_empty())
+                            }
+                            185=>{
+                                let ed=s.editor.as_mut().unwrap();
+                                ed.finish();
+                                assert!(ed.changed() && ed.can_undo() && ed.flatten_error().is_none());
+                                s.change_language(cx)
+                            }
+                            186=>{
+                                s.action(Action::Undo,w,cx);
+                                assert!(!s.editor.as_ref().unwrap().changed());
+                                // A naturally flat patch can be unchanged after u16 rounding.
+                                // Give the filter a known sharp ridge and verify both undos.
+                                s.action(Action::Select(Tool::Raise),w,cx);
+                                s.action(Action::Strength(16),w,cx);
+                                let ed=s.editor.as_mut().unwrap();
+                                ed.line(Vec2::splat(420.),Vec2::splat(420.));
+                                ed.finish();
+                                assert!(ed.changed());
+                                s.action(Action::Select(Tool::Smooth),w,cx)
+                            }
+                            187=>{
+                                let ed=s.editor.as_mut().unwrap();
+                                let height=|ed:&Editor|match &ed.doc.content{
+                                    Content::Height{data,..}=>data[420*1024+420],_=>unreachable!()
+                                };
+                                let raised=height(ed);
+                                ed.line(Vec2::splat(420.),Vec2::splat(420.));
+                                assert!(height(ed)<raised);
+                                ed.finish();
+                                assert!(ed.changed() && ed.can_undo());
+                                s.action(Action::Undo,w,cx)
+                            }
+                            188=>{
+                                assert!(s.editor.as_ref().unwrap().changed());
+                                s.action(Action::Undo,w,cx);
+                                assert!(!s.editor.as_ref().unwrap().changed());
+                                s.change_language(cx)
                             }
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
@@ -717,7 +784,7 @@ impl Studio {
                                 return true;
                             }
                         }
-                        step = match step {75=>760,765=>76,_=>step+1};
+                        step += 1;
                         cx.notify();
                         false
                     })

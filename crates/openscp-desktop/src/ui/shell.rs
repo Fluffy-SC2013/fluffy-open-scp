@@ -652,6 +652,10 @@ impl Render for Studio {
                     s.show_search(w, cx)
                 } else if s.shell.page == Page::Search && e.keystroke.key == "escape" {
                     s.go(s.shell.navigation.back, w, cx)
+                } else if s.shell.page == Page::Editor
+                    && (s.focus.is_focused(w) || s.coordinate.is_some())
+                {
+                    s.editor_key(e, w, cx)
                 } else if s.shell.page == Page::Workflow && s.focus.is_focused(w) {
                     s.graph_key(e, cx)
                 }
@@ -662,7 +666,12 @@ impl Render for Studio {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(self.sidebar(p, cx))
+                    .when(
+                        !(self.shell.page == Page::Editor
+                            && self.focus_view
+                            && self.editor.is_some()),
+                        |d| d.child(self.sidebar(p, cx)),
+                    )
                     .child(
                         stack()
                             .flex_1()

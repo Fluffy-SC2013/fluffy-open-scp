@@ -223,6 +223,18 @@ fn bounds(w: u32, h: u32) -> Result<()> {
     Ok(())
 }
 impl Document {
+    pub fn has_models(&self) -> bool {
+        matches!(
+            self.content,
+            Content::Mesh(_)
+                | Content::Scene {
+                    building: Some(_),
+                    ..
+                }
+                | Content::Scene { props: Some(_), .. }
+        )
+    }
+
     pub fn decode(name: String, bytes: &[u8], mode: Open) -> Result<Self> {
         Self::decode_resource(name, bytes, mode, None, None)
     }

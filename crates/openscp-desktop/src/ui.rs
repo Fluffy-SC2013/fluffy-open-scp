@@ -50,6 +50,7 @@ enum Action {
     ShowProps(bool),
     ShowBuilding(bool),
     FocusUnit,
+    FocusView,
     ScaleUnit(f32),
     Rotate(f32),
     MoveStep(f32),
@@ -80,6 +81,7 @@ pub struct Studio {
     package: Option<Package>,
     bounds: Bounds<Pixels>,
     drag: Option<Vec2>,
+    pub(super) focus_view: bool,
     navigation_drag: Option<(MouseButton, Vec2)>,
     shell_test: bool,
     busy: bool,
@@ -114,6 +116,7 @@ impl Studio {
             package: None,
             bounds: Default::default(),
             drag: None,
+            focus_view: false,
             navigation_drag: None,
             shell_test: false,
             busy: false,
@@ -414,6 +417,7 @@ impl Studio {
                 };
                 ed.finish();
                 match a {
+                    Action::FocusView => self.focus_view = !self.focus_view,
                     Action::Display(white) => ed.white_model = white,
                     Action::Time(hour) => {
                         ed.time_of_day = hour;
@@ -426,18 +430,12 @@ impl Studio {
                     Action::Undo => ed.history(false),
                     Action::Redo => ed.history(true),
                     Action::Fit => {
+                        ed.switch_flatten(Tool::Pan);
                         if ed.tool == Tool::Route {
                             ed.geometry_dirty = true
                         }
                         ed.camera = Camera::default();
-                        if matches!(
-                            ed.doc.content,
-                            Content::Mesh(_)
-                                | Content::Scene {
-                                    building: Some(_),
-                                    ..
-                                }
-                        ) {
+                        if ed.doc.has_models() {
                             ed.camera.pitch = 0.92;
                             ed.camera.yaw = 0.6
                         }
@@ -450,6 +448,7 @@ impl Studio {
                         }
                     }
                     Action::Select(t) => {
+                        ed.switch_flatten(t);
                         if ed.tool == Tool::Route || t == Tool::Route {
                             ed.geometry_dirty = true
                         }
@@ -465,6 +464,10 @@ impl Studio {
                             ed.show_units = true;
                         }
                         ed.tool = t;
+                    }
+                    Action::Radius(v) if ed.tool == Tool::Flatten => {
+                        let (radius, amount, _) = ed.flatten_controls();
+                        ed.set_flatten(radius.saturating_add_signed(v * 8), amount)
                     }
                     Action::Radius(v) => ed.radius = (ed.radius as i32 + v).clamp(1, 256) as u32,
                     Action::Strength(v) => ed.power = (ed.power as i32 + v).clamp(1, 16) as u32,
@@ -942,7 +945,7 @@ fn tools(
                 Action::Strength(1),
             ),
         ] {
-            if ed.doc.lot.is_some() && id == 1 {
+            if ed.tool == Tool::Flatten || (ed.doc.lot.is_some() && id == 1) {
                 continue;
             }
             side = side.child(
@@ -1034,9 +1037,40 @@ impl Studio {
                     cx,
                 ))
             }
+            let (icon, hint) = if self.focus_view {
+                (
+                    IconName::Minimize,
+                    l.t("还原面板  ·  Shift F12", "Restore panels  ·  Shift F12"),
+                )
+            } else {
+                (
+                    IconName::Maximize,
+                    l.t("专注视口  ·  Shift F12", "Focus viewport  ·  Shift F12"),
+                )
+            };
+            bar = bar.child(div().flex_1().min_w_0()).child(
+                div()
+                    .id("focus-viewport")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .when(self.focus_view, |d| {
+                        d.bg(rgb(p.active)).text_color(rgb(p.brand))
+                    })
+                    .hover(move |d| d.bg(rgb(p.hover)))
+                    .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx))
+                    .on_click(cx.listener(|s, _, w, cx| s.action(Action::FocusView, w, cx)))
+                    .child(Icon::new(icon).size(px(16.))),
+            )
         }
         let mut body = div().flex().flex_1().min_h_0();
-        if let Some(package) = &self.package {
+        if let Some(package) = &self.package
+            && (!self.focus_view || self.editor.is_none())
+        {
             let file = package.file.clone();
             let count = file.entries().len();
             let this = cx.weak_entity();
@@ -1226,22 +1260,24 @@ impl Studio {
                             .size_full(),
                         ),
                 )
-                .child(
-                    div()
-                        .id("tool-scroll")
-                        .bg(rgb(p.surface))
-                        .overflow_y_scroll()
-                        .h_full()
-                        .flex_none()
-                        .child(tools(
-                            ed,
-                            &self.preview_clock,
-                            &self.outline,
-                            self.coordinate.as_ref(),
-                            l,
-                            cx,
-                        )),
-                );
+                .when(!self.focus_view, |body| {
+                    body.child(
+                        div()
+                            .id("tool-scroll")
+                            .bg(rgb(p.surface))
+                            .overflow_y_scroll()
+                            .h_full()
+                            .flex_none()
+                            .child(tools(
+                                ed,
+                                &self.preview_clock,
+                                &self.outline,
+                                self.coordinate.as_ref(),
+                                l,
+                                cx,
+                            )),
+                    )
+                });
         } else if self.busy {
             body = body.child(
                 div()
@@ -1419,66 +1455,6 @@ impl Studio {
             .bg(rgb(p.bg))
             .text_color(rgb(p.ink))
             .text_size(px(14.))
-            .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
-                if s.coordinate.is_some() {
-                    if e.keystroke.key == "escape" {
-                        s.coordinate = None;
-                        s.focus.focus(w);
-                        cx.stop_propagation();
-                        cx.notify();
-                        return;
-                    }
-                    if !(e.keystroke.key == "s"
-                        && (e.keystroke.modifiers.control || e.keystroke.modifiers.platform))
-                    {
-                        return;
-                    }
-                }
-                if !e.keystroke.modifiers.control && !e.keystroke.modifiers.platform {
-                    if let Some(ed) = s.editor.as_ref() {
-                        let key = e.keystroke.key.as_str();
-                        let command = match key {
-                            "w" if matches!(
-                                ed.doc.content,
-                                Content::Mesh(_)
-                                    | Content::Scene {
-                                        building: Some(_),
-                                        ..
-                                    }
-                            ) =>
-                            {
-                                Action::Display(!ed.white_model)
-                            }
-                            "f" => Action::Fit,
-                            "[" => Action::Radius(-2),
-                            "]" => Action::Radius(2),
-                            "b" if ed.doc.lot.is_some() => Action::Select(Tool::Paint),
-                            "e" if ed.doc.lot.is_some() => Action::Select(Tool::Erase),
-                            "i" if ed.doc.lot.is_some()
-                                || matches!(ed.doc.content, Content::Height { .. }) =>
-                            {
-                                Action::Select(Tool::Sample)
-                            }
-                            "1" | "2" | "3" | "4" if ed.doc.lot.is_some() => Action::Lot(
-                                crate::edit::LotAction::Use(usize::from(key.as_bytes()[0] - b'1')),
-                            ),
-                            _ => return,
-                        };
-                        s.action(command, w, cx);
-                        cx.stop_propagation();
-                    }
-                    return;
-                }
-                let action = match e.keystroke.key.as_str() {
-                    "o" => Action::Open(Open::Auto),
-                    "s" => Action::Save(false),
-                    "y" => Action::Redo,
-                    "z" if e.keystroke.modifiers.shift => Action::Redo,
-                    "z" => Action::Undo,
-                    _ => return,
-                };
-                s.action(action, w, cx)
-            }))
             .child(bar)
             .when_some(
                 self.editor.as_ref().filter(|v| {
@@ -1499,7 +1475,64 @@ impl Studio {
                     } else {
                         p.muted
                     }))
-                    .child(status),
+                    .min_w_0()
+                    .child(div().flex_1().min_w_0().truncate().child(status)),
             )
+    }
+}
+
+impl Studio {
+    fn editor_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.coordinate.is_some() {
+            if e.keystroke.key == "escape" {
+                self.coordinate = None;
+                self.focus.focus(w);
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if !(e.keystroke.key == "s"
+                && (e.keystroke.modifiers.control || e.keystroke.modifiers.platform))
+            {
+                return;
+            }
+        }
+        if !e.keystroke.modifiers.control && !e.keystroke.modifiers.platform {
+            if let Some(ed) = self.editor.as_ref() {
+                let key = e.keystroke.key.as_str();
+                let command = match key {
+                    "w" if ed.doc.has_models() => Action::Display(!ed.white_model),
+                    "f12" if e.keystroke.modifiers.shift => Action::FocusView,
+                    "escape" if self.focus_view => Action::FocusView,
+                    "f" => Action::Fit,
+                    "[" => Action::Radius(-2),
+                    "]" => Action::Radius(2),
+                    "b" if ed.doc.lot.is_some() => Action::Select(Tool::Paint),
+                    "e" if ed.doc.lot.is_some() => Action::Select(Tool::Erase),
+                    "i" if ed.doc.lot.is_some()
+                        || matches!(ed.doc.content, Content::Height { .. }) =>
+                    {
+                        Action::Select(Tool::Sample)
+                    }
+                    "1" | "2" | "3" | "4" if ed.doc.lot.is_some() => Action::Lot(
+                        crate::edit::LotAction::Use(usize::from(key.as_bytes()[0] - b'1')),
+                    ),
+                    _ => return,
+                };
+                self.action(command, w, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+        let action = match e.keystroke.key.as_str() {
+            "o" => Action::Open(Open::Auto),
+            "s" => Action::Save(false),
+            "y" => Action::Redo,
+            "z" if e.keystroke.modifiers.shift => Action::Redo,
+            "z" => Action::Undo,
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.action(action, w, cx)
     }
 }

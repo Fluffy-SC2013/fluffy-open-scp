@@ -189,6 +189,24 @@ impl MapProject {
         }
         Ok(prev)
     }
+    /// Apply the compiler's original multi-stamp flatten on a host-supplied
+    /// height grid. Points are in metres relative to the centre of the grid.
+    pub fn flatten_region(
+        heights: &mut [u16],
+        side: usize,
+        side_meters: f64,
+        radius: f64,
+        points: &[[f64; 2]],
+        strength: f64,
+    ) -> Result<(), String> {
+        if !side_meters.is_finite()
+            || side_meters <= 0.
+            || side.checked_mul(side) != Some(heights.len())
+        {
+            return Err("mapEditor.invalidDraft".into());
+        }
+        map_editor_terrain::flatten_region(heights, side, side_meters, radius, points, strength)
+    }
     pub fn height_at(&self, heights: &[u16], x: f32, y: f32) -> Result<f32, String> {
         if heights.len() != self.side() * self.side() || !x.is_finite() || !y.is_finite() {
             return Err("map.terrain.invalidGrid".into());

@@ -596,6 +596,10 @@ impl Painter {
                 let markers;
                 let vertices: &[Vertex] = match &ed.doc.content {
                     Content::Mesh(v) => v,
+                    Content::Height { .. } if ed.tool == crate::edit::Tool::Flatten => {
+                        markers = ed.flatten_vertices();
+                        &markers
+                    }
                     Content::Height {
                         project: Some(_), ..
                     } if ed.tool == crate::edit::Tool::Route => {
@@ -761,7 +765,7 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
         params[24..28].copy_from_slice(&[
             p.x,
             p.y,
-            ed.radius as f32,
+            ed.brush_radius_cells(),
             1.2 * (w.max(h) as f32) / (ed.camera.zoom * view.min_element()),
         ]);
     }

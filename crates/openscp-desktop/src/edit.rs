@@ -71,6 +71,7 @@ pub enum Tool {
     Lower,
     Level,
     Smooth,
+    Flatten,
     Paint,
     Erase,
     Move,
@@ -80,7 +81,13 @@ impl Tool {
     pub fn brush(self) -> bool {
         matches!(
             self,
-            Self::Raise | Self::Lower | Self::Level | Self::Smooth | Self::Paint | Self::Erase
+            Self::Raise
+                | Self::Lower
+                | Self::Level
+                | Self::Smooth
+                | Self::Flatten
+                | Self::Paint
+                | Self::Erase
         )
     }
 }
@@ -147,14 +154,7 @@ pub struct Editor {
 impl Editor {
     pub fn new(doc: Document) -> Self {
         let mut camera = Camera::default();
-        if matches!(
-            doc.content,
-            Content::Mesh(_)
-                | Content::Scene {
-                    building: Some(_),
-                    ..
-                }
-        ) {
+        if doc.has_models() {
             camera.pitch = 0.92;
             camera.yaw = 0.6
         }
@@ -203,10 +203,11 @@ impl Editor {
         self.doc.lot.as_ref().map(|v| v.palette())
     }
     pub fn changed(&self) -> bool {
-        self.revision != self.saved || !self.pending.changes.is_empty()
+        self.flatten_pending() || self.revision != self.saved || !self.pending.changes.is_empty()
     }
     pub fn mark_saved(&mut self) {
         self.finish();
+        self.reset_flatten();
         self.saved = self.revision;
     }
     pub fn can_undo(&self) -> bool {
@@ -343,6 +344,9 @@ impl Editor {
         self.dirty = Some(self.dirty.map_or(r, |a| a.merge(r)))
     }
     pub fn line(&mut self, from: Vec2, to: Vec2) {
+        if self.tool == Tool::Flatten {
+            return self.flatten_line(from, to);
+        }
         let steps = ((to - from).length() / (self.radius as f32 * 0.35).max(1.))
             .ceil()
             .clamp(1., 1024.) as usize;
@@ -571,6 +575,7 @@ impl Editor {
         }
     }
     pub fn finish(&mut self) {
+        self.finish_flatten();
         self.target = None;
         if !self.covered.is_empty() {
             self.covered.clear();
@@ -601,6 +606,7 @@ impl Editor {
     }
     pub fn history(&mut self, redo: bool) {
         self.finish();
+        self.reset_flatten();
         let Some(mut stroke) = (if redo {
             self.redo.pop()
         } else {
