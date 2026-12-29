@@ -53,6 +53,7 @@ struct RewriteBudget {
 static thread_local RewriteBudget rewrites;
 #include "sdk_raster_staging.h"
 #include "sdk_atlas_rows.h"
+#include "sdk_section_upload.h"
 
 // The top of a 2048-square raster can reuse a 2 MiB system surface
 // instead of committing 16 MiB for every fill.
@@ -154,9 +155,16 @@ struct Page final : Texture {
     bool bound=false;
     bool initialized=false;
     bool rewritten=false;
+    ComPtr<ID3D12Heap> prepared;
+#ifdef OPENSCP_SCENE84
+    SectionReader reader;
+#endif
 
     Page(Device* d,Texture* gpu,D3DFORMAT fmt,UINT n):device(d),native(gpu),format(fmt),count(n){}
     ~Page(){
+#ifdef OPENSCP_SCENE84
+        if(reader.id)collectUpload();
+#endif
         for(UINT i=0;i<2;++i){
             if(levels[i].watched)atlasRows[i].finish(false);
             else atlasRows[i].forget(&levels[i]);
@@ -397,19 +405,35 @@ struct Page final : Texture {
         ComPtr<IDirect3DSurface9> src;
         Device* d=device.Get();
         const bool packed=strips && batchStrips();
+#ifdef OPENSCP_SCENE84
+        // The import covers whole contiguous levels only. Region writes,
+        // interleaved locks, retries and every previously bound image keep
+        // the normal driver path. A completed prefix survives tail failure.
+        if(strips && !bound && count==12 && levels[0].width==2048 && (dirty&1) &&
+           authoredMapActive() &&
+           ((packed && levels[0].rows.end==UINT_MAX && levels[1].rows.end==UINT_MAX) ||
+            (single==0 && !levels[0].box.right && !initialized)) &&
+           sectionUpload(d,native.Get(),file,packed?2u:1u,prepared.Get(),reader)){
+            for(UINT i=0;i<(packed?2u:1u);++i){
+                dirty&=~(1u<<i);
+                levels[i].synced=true;
+                if(grouped)levels[i].unmap();
+            }
+        }
+#endif
         for(UINT i=0;i<count;++i)if(dirty&(1u<<i)){
-            if(packed && i==2)return uploadTail(staging.Get(),src.Get());
             auto& mip=levels[i];
             const RECT* part=i==single && mip.synced && mip.box.right?&mip.box:nullptr;
             const UINT w=part?UINT(part->right-part->left):mip.width;
             const UINT h=part?UINT(part->bottom-part->top):mip.height;
             if(!staging){
                 const UINT rows=strips?stripRows:h;
-                HRESULT hr=makeTexture.get(d)(d,w,rows,1,0,format,D3DPOOL_SYSTEMMEM,&staging,nullptr);
+                HRESULT hr=makeTexture.get(d)(d,packed?2048u:w,rows,1,0,format,D3DPOOL_SYSTEMMEM,&staging,nullptr);
                 if(FAILED(hr))return hr;
                 hr=staging->GetSurfaceLevel(0,&src);
                 if(FAILED(hr))return hr;
             }
+            if(packed && i==2)return uploadTail(staging.Get(),src.Get());
             ComPtr<IDirect3DSurface9> dst;
             HRESULT hr=native->GetSurfaceLevel(i,&dst);
             if(FAILED(hr))return hr;
@@ -470,6 +494,9 @@ struct Page final : Texture {
         auto& mip=levels[i];
         if((locks&(1u<<i)) || (flags&~(D3DLOCK_READONLY|D3DLOCK_NOSYSLOCK|D3DLOCK_NO_DIRTY_UPDATE)))
             return D3DERR_INVALIDCALL;
+#ifdef OPENSCP_SCENE84
+        if(!(flags&D3DLOCK_READONLY) && !reader.writable(i))return D3DERR_WASSTILLDRAWING;
+#endif
         // An interleaved relock ends the burst. Never accumulate extra VA
         // as callers cycle levels with an unrelated lock held open.
         releaseGroup();
@@ -477,7 +504,7 @@ struct Page final : Texture {
         // lock of any level (including a read) permanently ends eligibility.
         if(untouched && i==0 && count==NextRaster::levels && mip.width==NextRaster::edge &&
            !rect && !(flags&(D3DLOCK_READONLY|D3DLOCK_NO_DIRTY_UPDATE)))
-            mip.view=nextRaster.prepare(&file);
+            mip.view=nextRaster.prepare(&file,&prepared);
         untouched=false;
         BYTE* data=mip.view?static_cast<BYTE*>(mip.view):mip.map(file);
         if(!data)return E_OUTOFMEMORY;
@@ -531,6 +558,7 @@ struct Page final : Texture {
             // them in ascending order (1070873-1070920). The last unlock
             // can be a read lock, or a 1x1 mip, while level zero is dirty.
             if(!dirty || !native || locked()){
+                if(!locked() || !native)prepared.Reset();
                 if(!grouped || !native || !(dirty&(1u<<i)))mip.unmap();
                 if(!locked() || !native)releaseGroup();
                 return D3D_OK;
@@ -554,6 +582,7 @@ struct Page final : Texture {
             const HRESULT hr=submitAtlas(sequential || (!single && (batchStrips() || interactiveAtlas())),[&](bool strips){
                 return upload(single?i:UINT_MAX,strips);
             });
+            prepared.Reset();
             if(SUCCEEDED(hr) && grouped && rewrite)rewritten=true;
             // Submit the top before retiring its CPU view. The EVENT stays
             // local to this call, even if no further level ever arrives.
@@ -593,6 +622,9 @@ static Page* asPage(Base* value){
         static_cast<Page*>(value):nullptr;
 }
 static void dropGpu(Device* d){
+#ifdef OPENSCP_SCENE84
+    collectUpload();
+#endif
     nextRaster.drop();
     expireRows(true);
     Guard guard(listLock);

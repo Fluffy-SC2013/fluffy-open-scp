@@ -170,6 +170,9 @@ static HRESULT WINAPI begin(Device* d){
     return hr;
 }
 static HRESULT WINAPI end(Device* d){
+#ifdef OPENSCP_OCEAN_PHASE
+    ocean::restore(d);
+#endif
 #ifdef OPENSCP_SCENE74
     const bool resolved=composite::end(d);
 #ifdef OPENSCP_ASYNC_RETURN
@@ -196,6 +199,9 @@ static HRESULT WINAPI end(Device* d){
     HRESULT hr=stop.get(d)(d);
 #if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
     managed::expireRows(hr==D3DERR_DEVICELOST || !sdkCityActive());
+#ifdef OPENSCP_SCENE84
+    managed::collectUpload();
+#endif
     if(hr==D3DERR_DEVICELOST)managed::nextRaster.drop();
     else managed::nextRaster.expire();
 #endif
@@ -264,6 +270,9 @@ static void resume(){
     }
 }
 static HRESULT WINAPI apply(Block* b){
+#ifdef OPENSCP_OCEAN_PHASE
+    if(current)ocean::restore(current);
+#endif
     if(current)restoreCubeBias(current);
     invalidate();
     HRESULT hr=replay.get(b)(b);
@@ -278,11 +287,19 @@ static void watch(Block** out){
     if(!out || !*out || !attach(*out,5,apply,replay))InterlockedExchange(&disabled,1);
 }
 static HRESULT WINAPI create(Device* d,D3DSTATEBLOCKTYPE kind,Block** out){
+#ifdef OPENSCP_OCEAN_PHASE
+    const auto wave=ocean::phase;
+    ocean::restore(d);
+#endif
     // Captured state must describe the game's request, not the transient
     // reflection adjustment. Keep the current draw unchanged after capture.
     const auto prior=cubeBias;
     restoreCubeBias(d);
     HRESULT hr=make.get(d)(d,kind,out);
+#ifdef OPENSCP_OCEAN_PHASE
+    if(wave.device==d && SUCCEEDED(d->SetPixelShaderConstantF(215,wave.value,1)))
+        ocean::phase=wave;
+#endif
     if(prior.device==d && !recording && !cubeBias.device)
         d->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,prior.requested);
     if(SUCCEEDED(hr))watch(out);
@@ -299,6 +316,9 @@ static void restoreBindings(Device* d){
 using Reset=HRESULT(WINAPI*)(Device*,D3DPRESENT_PARAMETERS*);
 static SlotTable<Reset> resets;
 static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
+#ifdef OPENSCP_OCEAN_PHASE
+    if(ocean::phase.device==d)ocean::phase={};
+#endif
 #ifdef OPENSCP_SCENE74
     composite::end(d);
 #endif
@@ -328,6 +348,9 @@ static HRESULT WINAPI endRecord(Device*,Block**);
 static HRESULT WINAPI setTexture(Device*,DWORD,IDirect3DBaseTexture9*);
 static thread_local LONG recordedHere;
 static HRESULT WINAPI beginRecord(Device* d){
+#ifdef OPENSCP_OCEAN_PHASE
+    ocean::restore(d);
+#endif
     restoreCubeBias(d);
     invalidate();
     InterlockedIncrement(&recording);

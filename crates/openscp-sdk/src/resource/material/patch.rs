@@ -137,6 +137,10 @@ impl<'a> Patch<'a> {
                 "max" => (11, 2),
                 "exp" => (14, 1),
                 "lrp" => (18, 3),
+                #[cfg(feature = "skyline-photo")]
+                "frc" => (19, 1),
+                #[cfg(feature = "skyline-photo")]
+                "sincos" => (37, 1),
                 "abs" => (35, 1),
                 "texld" => (66, 2),
                 "texldp" => (0x10042, 2),

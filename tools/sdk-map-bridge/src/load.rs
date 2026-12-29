@@ -292,6 +292,23 @@ use openscp_sdk::resource::material::{ShaderCache, material_profile};
 
 #[cfg(feature = "skyline-photo")]
 #[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_ocean_variant(
+    body: *const u32, n: u32, out: *mut u32, capacity: u32, compact: bool,
+) -> u32 {
+    if n != 688 || body.is_null() || out.is_null() || capacity > 2048 {
+        return 0;
+    }
+    unsafe {
+        openscp_sdk::resource::material::ocean_variant(
+            slice::from_raw_parts(body, n as usize),
+            slice::from_raw_parts_mut(out, capacity as usize),
+            compact,
+        ) as u32
+    }
+}
+
+#[cfg(feature = "skyline-photo")]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn sdk_tree_depth(body: *mut u32, n: u32) -> bool {
     if body.is_null() || n == 0 || n > 440 {
         return false;

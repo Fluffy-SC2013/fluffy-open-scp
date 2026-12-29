@@ -218,9 +218,16 @@ static void publishVariants(bool changed=true){
     ReleaseSRWLockExclusive(&variantLock);
 }
 
+#if defined(OPENSCP_SCENE84) && defined(OPENSCP_SKYLINE_PHOTO) && defined(OPENSCP_SDK_PRELOAD)
+#define OPENSCP_OCEAN_PHASE 1
+#include "sdk_ocean.h"
+#endif
 static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
     const ULONG remaining = originalShaderRelease.get(shader)(shader);
     if (remaining != 0 || !shader) return remaining;
+#ifdef OPENSCP_OCEAN_PHASE
+    ocean::forget(shader);
+#endif
 #ifdef OPENSCP_SDK_PRELOAD
     InterlockedIncrement(&shaderEpoch);
 #endif
@@ -387,6 +394,9 @@ static bool compactWater(){
 #include "sdk_lot_atlas.h"
 #endif
 struct Alternatives {
+#ifdef OPENSCP_OCEAN_PHASE
+    DWORD ocean[1600];
+#endif
     DWORD light[SHADER_WORDS];
 #ifdef OPENSCP_SKYLINE_FOCUS
     DWORD focus[SHADER_WORDS],focusReference[SHADER_WORDS];
@@ -424,6 +434,10 @@ static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,u
     }
 #endif
     const unsigned count=sdk_material_cached(input,n+1,out,compact,available);
+#ifdef OPENSCP_OCEAN_PHASE
+    if(count && alt && n+1==688 &&
+       !ocean::sdk_ocean_variant(input,n+1,alt->ocean,1600,compact))alt->ocean[0]=0;
+#endif
 #ifdef OPENSCP_SKYLINE_COMPARE
     if(count && alt && (n+1==40 || n+1==184)){
         if(!sdk_bloom_reference(input,n+1,alt->light,SHADER_WORDS))alt->light[0]=0;
@@ -494,6 +508,22 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
             return D3D_OK;
         }
         auto create=originalShader.get(device);
+#ifdef OPENSCP_OCEAN_PHASE
+        if(alt->ocean[0]==0xffff0300){
+            IDirect3DPixelShader9* moving=nullptr;
+            if(SUCCEEDED(create(device,alt->ocean,&moving)) && moving){
+                bind(moving,2,releaseShader,originalShaderRelease);
+                if((*reinterpret_cast<void***>(moving))[2]==reinterpret_cast<void*>(releaseShader) &&
+                   ocean::track(moving)){
+                    remember(moving,nullptr);
+                    resident::keep(device,moving,material,count,headroom);
+                    *result=moving;
+                    return D3D_OK;
+                }
+                moving->Release();
+            }
+        }
+#endif
 #ifdef OPENSCP_SKYLINE_FOCUS
         // Use the optical pass as the actual shader, just like the neon
         // enhancement. A retained binding or a cache eviction must not
@@ -719,6 +749,9 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
 #include "sdk_scene_composite.h"
 #endif
 static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader) {
+#ifdef OPENSCP_OCEAN_PHASE
+    ocean::restore(device);
+#endif
 #if defined(OPENSCP_SCENE74) && defined(OPENSCP_SDK_PRELOAD)
     composite::beforeShader(device,shader);
 #endif
@@ -750,6 +783,9 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
 #endif
 #if defined(OPENSCP_SKYLINE_FOCUS) && defined(OPENSCP_SDK_PRELOAD)
     const auto selected=selectShader(device,shader,showReference,cityFocus());
+#ifdef OPENSCP_OCEAN_PHASE
+    if(selected==D3D_OK && draw::scenePass(device))ocean::update(device,shader);
+#endif
 #ifdef OPENSCP_SCENE74
     composite::shaderBound(device,shader,selected);
 #endif

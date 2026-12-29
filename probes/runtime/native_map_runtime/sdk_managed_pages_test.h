@@ -313,8 +313,14 @@ static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         assert(!pages::AtlasRows::fits(room,20) && pages::AtlasRows::fits(room,0));
         room.availVirtualMiB=308;
         assert(pages::AtlasRows::fits(room,20));
+        room.availVirtualMiB=196;
+        assert(pages::AtlasRows::fitsResident(room,20) && !pages::AtlasRows::fits(room,20));
+        room.availVirtualMiB=195;
+        assert(!pages::AtlasRows::fitsResident(room,20));
+        room.availVirtualMiB=308;
         room.availPhysMiB=1023;
         assert(!pages::AtlasRows::fits(room,0));
+        assert(!pages::AtlasRows::fitsResident(room,0));
         D3DLOCKED_RECT r[12]{};
         auto lockAll=[&](){
             for(UINT m=0;m<12;++m)assert(tex->LockRect(m,&r[m],nullptr,0)==D3D_OK);

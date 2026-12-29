@@ -417,6 +417,9 @@ static void checkVulkan(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         start();
         assert(trimCalls==refused && !city_vk::retry.due && !city_vk::retry.attempts);
         assert(city_vk::active && !city_vk::active->sceneStorage);
+#ifdef OPENSCP_SCENE84
+        if(!sdk_va::envFlag("OPENSCP_DISABLE_9ON12_PAGES"))checkSectionReadback(dev);
+#endif
         puts("PASS authored Vulkan resumes in the same city after VA recovery, no extra trim");
         // Same stock city, no reset or map change. Drive deadlines without
         // sleeping on the test GPU. Denials must not trim caches again.

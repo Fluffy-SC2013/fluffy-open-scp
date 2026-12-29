@@ -137,7 +137,16 @@ pub(super) fn apply(p: &mut Patch, surface: Surface) -> Option<()> {
     p.asm(&format!("max {rgb}.xyz {rgb} c221.w"))?;
     if let Some((offset, mask)) = shadow {
         p.at(offset)?;
-        // Keep full sun unchanged, return a little sky fill to the understory.
+        // Ground cover modulates the indirect share of the shadow. The
+        // two world-space frequencies above are already mip-filtered.
+        // Preserve a fully sunlit texel and the original road/water masks.
+        #[cfg(feature = "skyline-photo")]
+        p.asm(&format!(
+            "mul r30.y r31.x c221.y
+             mad r30.z -{mask} r30.y r30.y
+             add {mask} {mask} r30.z"
+        ))?;
+        #[cfg(not(feature = "skyline-photo"))]
         p.asm(&format!("mad {mask} {mask} c221.x c221.y"))?;
     }
     Some(())

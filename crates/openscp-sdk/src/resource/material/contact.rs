@@ -52,9 +52,12 @@ pub(super) fn depth_pairs(p: &mut Patch<'_>) -> Option<()> {
         // their weight while distant silhouettes fade with zero slope.
         #[cfg(feature = "skyline-photo")]
         p.asm(
-            "mad r31.z r31.y c223.w c223.z
-             mul r31.y r31.y r31.y
-             mul r31.y r31.y r31.z",
+            // Ease both the onset of contact and the silhouette rejection.
+            // The old linear contact term amplified quantized depth at the
+            // toe during small camera moves. Pack both curves together.
+            "mad r30.xy r31 c223.w c223.z
+             mul r31.xy r31 r31
+             mul r31.xy r31 r30",
         )?;
         p.asm(
             "mad r31.x -r31.x r31.y r31.x
@@ -78,14 +81,23 @@ pub(super) fn sky_fill(p: &mut Patch<'_>, light: &str) -> Option<()> {
     // Shadowed walls facing open sky retain their actual diffuse SH fill.
     // Preserve the old floor in sheltered corners. The direct, lamp,
     // emissive, reflection and interior terms have not been composed yet.
+    #[cfg(not(feature = "skyline-photo"))]
     p.asm(&format!("mov_sat r31.xy {light}"))?;
     #[cfg(not(feature = "skyline-photo"))]
     p.asm("mul r29.y r31.y r31.y")?;
-    // One diffuse bounce approximation from the existing sky term v.
-    // Interpolating v toward 1 by v yields v + v*(1-v). It preserves
-    // both endpoints and only modulates the existing 21% sky correction.
+    // An indirect path needs both visible sky and an illuminated neighbour.
+    // Weight the bounce v*(1-v) by v again so deep recesses stay sheltered.
     #[cfg(feature = "skyline-photo")]
-    p.asm("lrp r29.y r31.y c220.x r31.y")?;
+    {
+        p.asm(&format!(
+            "mad_sat r29.y -{light}.y {light}.y {light}.y
+         mad_sat r29.y r29.y {light}.y {light}.y
+         mad r31.y r29.y c221.w c221.z
+         lrp_sat r29.x {light}.x c220.x r31.y
+         mul {light}.y {light}.y r29.x"
+        ))
+    }
+    #[cfg(not(feature = "skyline-photo"))]
     p.asm(&format!(
         "mad r31.y r29.y c221.w c221.z
          lrp r29.x r31.x c220.x r31.y
@@ -102,7 +114,13 @@ fn receiver_rejects_planes_and_disconnected_silhouettes() {
         } else {
             t
         };
-        ((a + b) * GAIN - BIAS).clamp(0., 1.) * (1. - falloff)
+        let x = ((a + b) * GAIN - BIAS).clamp(0., 1.);
+        let contact = if cfg!(feature = "skyline-photo") {
+            x * x * (3. - 2. * x)
+        } else {
+            x
+        };
+        contact * (1. - falloff)
     };
     for slope in [0., 0.001, 0.01, 0.1] {
         assert_eq!(pair(slope, -slope), 0.);
@@ -115,7 +133,9 @@ fn receiver_rejects_planes_and_disconnected_silhouettes() {
     #[cfg(feature = "skyline-photo")]
     {
         assert!(pair(0.02, 0.) > 0.89 && pair(0.09, 0.) < 0.03);
-        let fill = |v: f32| v + v * (1. - v);
+        let fill = |v: f32| v + v * v * (1. - v);
+        assert!(fill(0.1) < 0.11 && fill(0.5) > 0.6);
+        assert!(pair(0., 0.002) < 0.03);
         assert_eq!((fill(0.), fill(1.)), (0., 1.));
         assert!((1..=100).all(|i| fill((i - 1) as f32 / 100.) < fill(i as f32 / 100.)));
     }

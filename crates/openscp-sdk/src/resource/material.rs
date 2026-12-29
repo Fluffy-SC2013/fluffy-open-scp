@@ -24,6 +24,8 @@ mod profiles;
 #[cfg(feature = "skyline-shadows")]
 mod shadow;
 mod water;
+#[cfg(feature = "skyline-photo")]
+pub use water::ocean_variant;
 use patch::Patch;
 type Site = (usize, &'static str);
 const NONE: Site = (0, "");

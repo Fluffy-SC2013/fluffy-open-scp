@@ -9,10 +9,88 @@ const SHELF: [f32; 4] = [0.88, 1.55, 1.30, -1.0 / 29.22];
 const BASIN: [f32; 4] = [0.30, 0.38, 0.73, 1.80];
 
 pub(super) fn ocean(p: &mut Patch, compact: bool) -> Option<()> {
+    profile(p, compact, false)
+}
+
+/// Separate from the static profile. Only a host that supplies the wave
+/// phases in c215 may request this variant. Keep a complete static fallback.
+#[cfg(feature = "skyline-photo")]
+pub fn ocean_variant(body: &[u32], out: &mut [u32], compact: bool) -> usize {
+    if !matches!(super::identify(body), Some(super::Pass::Water)) {
+        return 0;
+    }
+    let mut p = Patch::new(body, out);
+    if p.put(&[0xffff0300])
+        .and_then(|_| profile(&mut p, compact, true))
+        .and_then(|_| p.at(body.len()))
+        .is_none()
+    {
+        return 0;
+    }
+    p.len
+}
+
+// Frequencies in cycles per world metre. Each vector carries the matching
+// gradient of A*cos(2*pi*phase). The third train crosses the first two.
+#[cfg(feature = "skyline-photo")]
+const SWELL: [(f32, f32, f32); 3] = [
+    (0.020, 0.012, 0.41),
+    (0.047, -0.018, 0.19),
+    (0.039, 0.104, 0.065),
+];
+
+#[cfg(feature = "skyline-photo")]
+fn waves(p: &mut Patch) -> Option<()> {
+    // v1 is the same world position used by the clip-depth calculation.
+    // Reduce unresolved slopes before wrapping phase, including at grazing
+    // angles. Never move the coast mask or perturb land at zero depth.
+    p.at(227)?;
+    p.asm(
+        "mul r9.xyz v1.x c211
+         mad r9.xyz v1.y c212 r9
+         dsx r10.xyz r9
+         dsy r11.xyz r9
+         abs r10.xyz r10
+         abs r11.xyz r11
+         max r10.xyz r10 r11
+         mul r10.xyz r10 c29.x
+         add_sat r10.xyz r10 c7.z
+         mul r10.xyz r10 r26.w
+         add r9.xyz r9 -c215
+         frc r9.xyz r9
+         mad r9.xyz r9 c7.x c7.y
+         sincos r11.xy r9.x
+         sincos r12.xy r9.y
+         sincos r13.xy r9.z
+         mov r11.z r12.x
+         mov r11.w r13.x
+         mov r12.x r11.y
+         mov r12.z r13.y
+         mul r11.xyz r11.xzw r10
+         mul r12.xyz r12 r10
+         dp3 r8.y r11 c213
+         mul r12.xyz r12 c213
+         dp3 r9.x r12 c211
+         dp3 r9.y r12 c212
+         mad r2.xy r9 c7.x r2
+         dp3 r9.w r2 r2
+         max r9.w r9.w c221.x
+         rsq r9.w r9.w
+         mul r2.xyz r2 r9.w
+         add r0.z r0.z r8.y",
+    )
+}
+
+fn profile(p: &mut Patch, compact: bool, animated: bool) -> Option<()> {
     // This exact 688-word body uses r0..7 and c0..31. Reserve r8.x
     // across the native sky calculation and c216..217 for this pass only.
     #[cfg(feature = "skyline-photo")]
     {
+        if animated {
+            p.def(211, [SWELL[0].0, SWELL[1].0, SWELL[2].0, 0.])?;
+            p.def(212, [SWELL[0].1, SWELL[1].1, SWELL[2].1, 0.])?;
+            p.def(213, [SWELL[0].2, SWELL[1].2, SWELL[2].2, 0.])?;
+        }
         p.def(216, BASIN)?;
         p.def(217, SHELF)?;
     }
@@ -23,7 +101,10 @@ pub(super) fn ocean(p: &mut Patch, compact: bool) -> Option<()> {
     // c222: refined thickness slope/bias, screen-edge fade rate, highlight shoulder threshold.
     // c223: Beer-Lambert base-2 extinction RGB, minimum positive ray_z factor (near-plane guard).
     p.def(218, [0.015, 1.50, 0.55, 0.92])?;
-    p.def(219, [0.055, 0.865, 0.12, 0.015])?;
+    p.def(
+        219,
+        [0.055, 0.865, if animated { 0.40 } else { 0.12 }, 0.015],
+    )?;
     p.def(220, [0.20, 0.55, 0.85, 0.25])?;
     p.def(221, [0.001, 0.65, 0.15, 0.996])?;
     p.def(222, [0.12, 0.03, 12., 1.5])?;
@@ -46,6 +127,10 @@ pub(super) fn ocean(p: &mut Patch, compact: bool) -> Option<()> {
          mul r8.x r8.x c217.w
          exp r8.x r8.x",
     )?;
+    #[cfg(feature = "skyline-photo")]
+    if animated {
+        waves(p)?;
+    }
     // Save physical Schlick Fresnel from abs(N.V) into r27.w before the
     // legacy approximation overwrites r0.w.
     p.at(271)?;
@@ -147,6 +232,16 @@ pub(super) fn ocean(p: &mut Patch, compact: bool) -> Option<()> {
          lrp r30.xyz r26.w r30 c7.z
          mul r30.xyz r30 -c31",
     )?;
+    // The optical path and the near-shore foam follow the same height.
+    // Modulate only in-scattered radiance, leaving HDR reflections intact.
+    #[cfg(feature = "skyline-photo")]
+    if animated {
+        p.asm(
+            "add r2.w r2.w r8.y
+             mul r8.z r8.y c21.w
+             mad r30.xyz r30 r8.z r30",
+        )?;
+    }
     // Physical coastal Beer-Lambert transmission through the positive water
     // column, followed by 14-step geometric coarse SSR + 4-step binary search
     // in dimensionless relative depth (immune to 1/z_water collapse).
@@ -250,6 +345,29 @@ pub(super) fn ocean(p: &mut Patch, compact: bool) -> Option<()> {
         min r1.y r1.y c218.w",
     )?;
     Some(())
+}
+
+#[cfg(all(test, feature = "skyline-photo"))]
+#[test]
+fn wave_pass_has_bounded_displacement_and_two_ssr_profiles() {
+    let body = [0; 688];
+    let mut dst = [0; 1700];
+    assert_eq!(ocean_variant(&body, &mut dst, false), 0);
+    for compact in [true, false] {
+        let mut p = Patch::new(&body, &mut dst);
+        p.put(&[0xffff0300]).unwrap();
+        profile(&mut p, compact, true).unwrap();
+        p.at(body.len()).unwrap();
+        let count = p.len;
+        assert!(count < 1600);
+        assert_eq!(dst[..count].iter().filter(|&&w| w == 0x02000025).count(), 3);
+    }
+    let height: f32 = SWELL.iter().map(|s| s.2).sum();
+    let slope: f32 = SWELL
+        .iter()
+        .map(|s| s.0.hypot(s.1) * s.2 * std::f32::consts::TAU)
+        .sum();
+    assert!(height < 0.7 && slope < 0.18);
 }
 
 #[cfg(all(test, feature = "skyline-photo"))]

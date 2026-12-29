@@ -599,6 +599,9 @@ static bool frameReady;
 static unsigned trimCalls;
 extern "C" bool sdkCityFrameReady(){return frameReady;}
 extern "C" void sdkTrimLoadCaches(){++trimCalls;}
+#ifdef OPENSCP_SCENE84
+static void checkSectionReadback(IDirect3DDevice9* dev);
+#endif
 #include "sdk_vulkan_test.h"
 #endif
 static void checkVariantIndex(){
@@ -628,9 +631,94 @@ static void checkVariantIndex(){
 #endif
 #if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
 #include "sdk_managed_pages_test.h"
+#ifdef OPENSCP_SCENE84
+static void checkSectionReadback(IDirect3DDevice9* dev){
+    namespace pages=contour::draw::managed;
+    auto prior=sdk_va::streaming;
+    sdk_va::streaming={true,UINT64_MAX};
+    UINT imported=0;
+    for(unsigned pass=0;pass<2;++pass){
+        Microsoft::WRL::ComPtr<IDirect3DTexture9> t;
+        assert(dev->CreateTexture(2048,2048,12,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&t,nullptr)==S_OK);
+        auto page=pages::asPage(t.Get());
+        assert(page);
+        const DWORD color=0x88312110u+pass*0x00203040u;
+        for(UINT i=0;i<12;++i){
+            D3DLOCKED_RECT lock{};
+            assert(t->LockRect(i,&lock,nullptr,0)==S_OK);
+            std::fill_n(static_cast<DWORD*>(lock.pBits),(2048>>i)*(2048>>i),color+i);
+            assert(t->UnlockRect(i)==S_OK && !page->dirty);
+        }
+        if(page->reader.id)++imported;
+        checkPagedPixels(dev,t.Get(),color);
+        assert(dev->SetTexture(0,nullptr)==S_OK);
+        D3DLOCKED_RECT again{};
+        assert(t->LockRect(0,&again,nullptr,0)==S_OK && !page->reader.id);
+        assert(*static_cast<DWORD*>(again.pBits)==color);
+        assert(t->UnlockRect(0)==S_OK);
+        checkPagedPixels(dev,t.Get(),color);
+        assert(dev->SetTexture(0,nullptr)==S_OK);
+    }
+    pages::nextRaster.drop();
+    pages::collectUpload();
+    sdk_va::streaming=prior;
+    printf("PASS section uploads %u/2 direct, 12 CPU/GPU levels, relock and bound fallback\n",imported);
+}
+#endif
 #endif
 #if defined(OPENSCP_SKYLINE_PHOTO) && defined(OPENSCP_SKYLINE_UNIFIED)
 #include "sdk_batch_animation_test.h"
+#endif
+#ifdef OPENSCP_OCEAN_PHASE
+static void checkOcean(IDirect3DDevice9* dev){
+    wchar_t path[MAX_PATH]{};
+    if(!GetEnvironmentVariableW(L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
+    FILE* file=nullptr;
+    assert(!_wfopen_s(&file,path,L"rb") && file);
+    DWORD data[65536],bytes=0,variant[1600];
+    bool found=false;
+    while(fread(&bytes,4,1,file)==1){
+        assert(bytes<=sizeof(data) && fread(data,1,bytes,file)==bytes);
+        const DWORD* body=data+1;
+        while((*body&65535)==65534)body+=1+((*body>>16)&32767);
+        if(data+bytes/4-body!=688)continue;
+        namespace wave=contour::ocean;
+        if(!wave::sdk_ocean_variant(body,688,variant,1600,false))continue;
+        for(bool compact:{false,true}){
+            const unsigned n=wave::sdk_ocean_variant(body,688,variant,1600,compact);
+            assert(n && variant[n-1]==0xffff && !wave::sdk_ocean_variant(body,688,variant,64,compact));
+            assert(wave::sdk_ocean_variant(body,688,variant,1600,compact)==n);
+            IDirect3DPixelShader9* compiled=nullptr;
+            assert(SUCCEEDED(dev->CreatePixelShader(variant,&compiled)) && compiled);
+            compiled->Release();
+        }
+        data[bytes/4-2]^=1;
+        assert(!wave::sdk_ocean_variant(body,688,variant,1600,false));
+        data[bytes/4-2]^=1;
+        IDirect3DPixelShader9* shader=nullptr;
+        assert(SUCCEEDED(dev->CreatePixelShader(data,&shader)) && wave::matches(shader));
+        float before[4]{},during[4]{},after[4]{},sentinel[4]={4,5,6,7};
+        assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,before,1)));
+        assert(SUCCEEDED(dev->SetPixelShaderConstantF(215,sentinel,1)));
+        city=true;
+        assert(SUCCEEDED(dev->BeginScene()));
+        assert(SUCCEEDED(dev->SetPixelShader(shader)));
+        assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,during,1)));
+        for(unsigned j=0;j<3;++j)assert(during[j]>=0 && during[j]<1);
+        assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+        assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,after,1)));
+        assert(!memcmp(after,sentinel,sizeof(after)));
+        city=false;
+        assert(SUCCEEDED(dev->EndScene()));
+        assert(SUCCEEDED(dev->SetPixelShaderConstantF(215,before,1)));
+        shader->Release();
+        assert(!wave::matches(shader));
+        found=true;break;
+    }
+    fclose(file);
+    assert(found);
+    puts("PASS ocean animated profiles, exact token guard, phase isolation and release");
+}
 #endif
 int main(){
     checkVariantIndex();
@@ -679,6 +767,9 @@ int main(){
     g::cubeLodBiasOverride=1;
     g::cubeLodBiasOverrideBits=0xc0000000u;
     g::install(dev);
+#ifdef OPENSCP_OCEAN_PHASE
+    checkOcean(dev);
+#endif
 #ifdef OPENSCP_SCENE74
     checkLotTiles(dev);
 #endif

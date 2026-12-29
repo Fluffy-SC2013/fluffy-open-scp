@@ -17,6 +17,7 @@ struct AtlasRows {
     bool busy=false;
     bool discard=false;
     bool compact=false;
+    bool lean=false;
     std::atomic<DWORD> expiry{0};
 
     static bool room(){
@@ -29,6 +30,20 @@ struct AtlasRows {
     // already mapped at admission). Recheck after the worker allocates.
     static bool fits(const sdk_va::Headroom& h,unsigned extraMiB){
         return h.availPhysMiB>=1024 && h.availVirtualMiB>=288+extraMiB;
+    }
+    // A proved recurring, already resident atlas can also use the smaller
+    // budget. Keep 128 MiB for the engine, one 32 MiB driver window and
+    // another 16 MiB raster. The actual pyramid is already mapped here.
+    // Do not apply this exception to loading, new pages or speculation.
+    static bool fitsResident(const sdk_va::Headroom& h,unsigned extraMiB){
+        return h.availPhysMiB>=1024 && h.availVirtualMiB>=176+extraMiB;
+    }
+    static bool residentRoom(unsigned extraMiB){
+        sdk_va::Headroom h{};
+        return sdk_va::queryTotals(&h) && fitsResident(h,extraMiB);
+    }
+    bool roomFor(unsigned extraMiB)const{
+        return lean?residentRoom(extraMiB):admit(compact,extraMiB);
     }
     static bool admit(bool limited,unsigned extraMiB){
         if(!limited)return room();
@@ -51,7 +66,7 @@ struct AtlasRows {
     void expire(bool drop){
         const DWORD until=expiry.load(std::memory_order_relaxed);
         if(drop || (until && (LONG(GetTickCount()-until)>=0 ||
-            (sdk_va::streaming.tight() && !admit(true,0)))))
+            (sdk_va::streaming.tight() && !residentRoom(0)))))
             forget(nullptr,until);
     }
     void finish(bool usable){
@@ -76,13 +91,13 @@ struct AtlasRows {
         auto& slot=*static_cast<AtlasRows*>(ptr);
         const UINT bytes=slot.capacity;
         BYTE* tmp=nullptr;
-        if(admit(slot.compact,20)){
+        if(slot.roomFor(slot.lean?bytes>>20:20)){
             tmp=static_cast<BYTE*>(VirtualAlloc(nullptr,bytes,
                 MEM_RESERVE|MEM_COMMIT|MEM_WRITE_WATCH|MEM_TOP_DOWN,PAGE_READWRITE));
             if(tmp){
                 // The worker can reject a fragmented layout without
                 // delaying LockRect or handing out a borrowed pointer.
-                if(slot.compact && (!admit(true,0) ||
+                if(slot.compact && (!slot.roomFor(0) ||
                    sdk_va::resolveInterval(32u<<20)<(32u<<20))){
                     VirtualFree(tmp,0,MEM_RELEASE);
                     tmp=nullptr;
@@ -99,11 +114,14 @@ struct AtlasRows {
     void prepare(UINT bytes,bool repeated){
         if(expiry.load(std::memory_order_relaxed))return;
         const bool limited=sdk_va::streaming.tight();
-        if((limited && !repeated) || !admit(limited,20))return;
+        if(limited && !repeated)return;
+        const bool normal=admit(limited,20);
+        if(!normal && (!limited || !residentRoom(bytes>>20)))return;
         Guard hold(guard);
         if(busy || image || bytes>NextRaster::bytes)return;
         capacity=bytes;
         compact=limited;
+        lean=!normal;
         discard=false;
         busy=TrySubmitThreadpoolCallback(populate,this,nullptr)!=FALSE;
     }
@@ -116,7 +134,7 @@ struct AtlasRows {
             owner=key;
             busy=true;
         }
-        if(admit(compact,0)){
+        if(roomFor(0)){
             if(seed)memcpy(image,src,bytes);
             if(!ResetWriteWatch(image,bytes))return image;
         }
