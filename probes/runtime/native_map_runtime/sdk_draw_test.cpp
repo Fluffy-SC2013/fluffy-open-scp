@@ -662,6 +662,9 @@ int main(){
     g::cubeLodBiasOverride=1;
     g::cubeLodBiasOverrideBits=0xc0000000u;
     g::install(dev);
+#ifdef OPENSCP_SCENE74
+    checkLotTiles(dev);
+#endif
 #ifdef OPENSCP_SCENE73
     if(count){liveTrial(dev,poses);dev->Release();factory->Release();return 0;}
 #elif defined(OPENSCP_SCENE74)

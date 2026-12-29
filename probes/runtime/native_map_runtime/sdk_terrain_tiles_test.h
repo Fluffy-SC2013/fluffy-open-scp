@@ -4,7 +4,8 @@
 // Green confirms the intended sample survived, including the draw itself.
 #include <algorithm>
 #include <vector>
-static void checkTerrainTiles(IDirect3DDevice9* dev,const DWORD* raw,const DWORD* patched,unsigned n){
+static void checkTerrainTiles(IDirect3DDevice9* dev,const DWORD* raw,const DWORD* patched,unsigned n,
+                              bool lot=false){
     using Microsoft::WRL::ComPtr;
     constexpr UINT w=512;
     ComPtr<IDirect3DStateBlock9> saved;
@@ -47,11 +48,23 @@ static void checkTerrainTiles(IDirect3DDevice9* dev,const DWORD* raw,const DWORD
             assert(patched[1]==0x05000051 && patched[2]==0xa00f00de);
             code.insert(code.end(),patched+1,patched+7); // c222
         }
-        emit(0,72);emit(75,78);emit(90,93); // constants, texcoord1, s4
-        if(guarded)code.insert(code.end(),locate(657,8),locate(677,10)+10);
-        else emit(657,687);
-        emit(712,716);
-        code.insert(code.end(),{0x02000001,0x800f0800,0x80e40009,65535}); // mov oC0,r9
+        if(lot){
+            // T0 lot 479 uses a different scale pair and has no c18 inset.
+            assert(SUCCEEDED(dev->SetPixelShaderConstantF(29,scale,1)));
+            assert(SUCCEEDED(dev->SetPixelShaderConstantF(30,scale,1)));
+            emit(0,66);emit(75,78);emit(111,114);
+            code.insert(code.end(),{0x02000001,0x80070003,0x90e40003}); // mov r3.xyz,v3
+            if(guarded)code.insert(code.end(),locate(624,8),locate(648,7)+7);
+            else emit(624,655);
+            emit(655,659);
+            code.insert(code.end(),{0x02000001,0x800f0800,0x80e4000b,65535});
+        }else{
+            emit(0,72);emit(75,78);emit(90,93); // constants, texcoord1, s4
+            if(guarded)code.insert(code.end(),locate(657,8),locate(677,10)+10);
+            else emit(657,687);
+            emit(712,716);
+            code.insert(code.end(),{0x02000001,0x800f0800,0x80e40009,65535}); // mov oC0,r9
+        }
         ComPtr<IDirect3DPixelShader9> ps;
         assert(SUCCEEDED(dev->CreatePixelShader(code.data(),&ps)));
         assert(SUCCEEDED(dev->SetPixelShader(ps.Get())));
@@ -85,3 +98,32 @@ static void checkTerrainTiles(IDirect3DDevice9* dev,const DWORD* raw,const DWORD
     assert(SUCCEEDED(dev->SetRenderTarget(0,original.Get())));
     assert(SUCCEEDED(saved->Apply()));
 }
+#ifdef OPENSCP_SCENE74
+// Length-prefixed retail PS, in lotAtlas::layouts order.
+static void checkLotTiles(IDirect3DDevice9* dev){
+    wchar_t path[MAX_PATH]={};
+    if(!GetEnvironmentVariableW(L"OPENSCP_LOT_FIXTURE",path,MAX_PATH))return;
+    FILE* f=nullptr;
+    assert(!_wfopen_s(&f,path,L"rb") && f);
+    for(const auto& entry:contour::lotAtlas::layouts){
+        DWORD bytes=0,code[65536],patched[2048],actual[2048];
+        assert(fread(&bytes,4,1,f)==1 && bytes<=sizeof(code) && bytes>=12 && !(bytes&3));
+        assert(fread(code,1,bytes,f)==bytes);
+        const DWORD* body=code+1;
+        while((*body&65535)==65534)body+=1+((*body>>16)&32767);
+        assert(body+entry.words==code+bytes/4);
+        const unsigned n=contour::tryMaterial(code,patched);
+        assert(n>entry.words && n<=2048 && patched[n-1]==65535);
+        Microsoft::WRL::ComPtr<IDirect3DPixelShader9> ps;
+        assert(SUCCEEDED(dev->CreatePixelShader(code,&ps)));
+        UINT size=sizeof(actual);
+        assert(SUCCEEDED(ps->GetFunction(actual,&size)) && size==4*n && !memcmp(actual,patched,size));
+        if(entry.hash==0xe902d1e2)checkTerrainTiles(dev,body,patched,n,true);
+        code[bytes/4-2]^=1;
+        assert(!contour::tryMaterial(code,patched));
+    }
+    assert(fgetc(f)==EOF);
+    fclose(f);
+    puts("PASS 21 retail lot terrain cube programs and mismatched sources");
+}
+#endif

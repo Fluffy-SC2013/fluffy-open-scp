@@ -360,6 +360,9 @@ static bool compactWater(){
         !strcmp(value,"compact");
 }
 #include "sdk_material_residency.h"
+#ifdef OPENSCP_SCENE74
+#include "sdk_lot_atlas.h"
+#endif
 struct Alternatives {
     DWORD light[SHADER_WORDS];
 #ifdef OPENSCP_SKYLINE_FOCUS
@@ -380,7 +383,11 @@ static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,u
 #ifdef OPENSCP_SKYLINE_FOCUS
     depth=alt && (n+1==84 || n+1==257);
 #endif
-    if(n>=1496 || (!depth && !sdk_material_candidate(n+1)))return false;
+    if(n>=1496)return 0;
+#ifdef OPENSCP_SCENE74
+    if(auto words=lotAtlas::protect(body,n+1,out))return words;
+#endif
+    if(!depth && !sdk_material_candidate(n+1))return 0;
     // Copy under the adapter exception guard before taking any cache lock.
     DWORD input[1496];
     memcpy(input,body,(n+1)*sizeof(DWORD));
