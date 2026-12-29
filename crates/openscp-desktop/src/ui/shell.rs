@@ -752,7 +752,7 @@ impl Render for Studio {
                 },
             )
             .child(self.tab_actions(p, cx));
-        stack()
+        let frame = stack()
             .size_full()
             .track_focus(&self.focus)
             .font_family("Segoe UI")
@@ -775,6 +775,11 @@ impl Render for Studio {
                     s.command_key(&e.keystroke.key, w, cx);
                     return;
                 }
+                if e.keystroke.key == "escape" && s.close_map_fullscreen(cx) {
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    return;
+                }
                 let command = e.keystroke.modifiers.control || e.keystroke.modifiers.platform;
                 if e.keystroke.key == "f11" || (e.keystroke.key == "escape" && w.is_fullscreen()) {
                     w.toggle_fullscreen();
@@ -795,9 +800,11 @@ impl Render for Studio {
                 } else if s.shell.page == Page::Workflow && s.focus.is_focused(w) {
                     s.graph_key(e, cx)
                 }
-            }))
-            .child(self.title_bar(p, w, cx))
-            .child(
+            }));
+        let frame = if self.map_fullscreen() {
+            frame.child(self.map_source(p, cx))
+        } else {
+            frame.child(self.title_bar(p, w, cx)).child(
                 div()
                     .flex()
                     .flex_1()
@@ -817,6 +824,8 @@ impl Render for Studio {
                             .child(self.content(p, w, cx)),
                     ),
             )
+        };
+        frame
             .when(self.document_dialog_open(), |d| {
                 d.child(self.document_dialog(p, cx))
             })

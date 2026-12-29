@@ -1,0 +1,784 @@
+//! Offscreen scene shared by the inline and fullscreen views. Camera and
+//! resource changes upload 160 bytes only. Static meshes and maps stay resident.
+use super::{
+    KINDS, Region3DDto,
+    assets::{Batch, Surface},
+    orbit::Orbit,
+};
+use crate::gpu::Gpu;
+use anyhow::{Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use bytemuck::cast_slice;
+use glam::Vec2;
+use image::RgbaImage;
+use std::time::Instant;
+use wgpu::{self as w, util::DeviceExt};
+const COLOR: w::TextureFormat = w::TextureFormat::Bgra8UnormSrgb;
+const DEPTH: w::TextureFormat = w::TextureFormat::Depth32Float;
+#[derive(PartialEq, Clone, Copy, Debug)]
+pub(super) struct Shot {
+    pub camera: Orbit,
+    pub size: [u32; 2],
+    pub layers: [bool; 4],
+    pub resource: Option<usize>,
+    pub opacity: f32,
+}
+impl Shot {
+    pub fn aspect(self) -> f32 {
+        self.size[0] as f32 / self.size[1] as f32
+    }
+}
+struct Target {
+    color: w::Texture,
+    depth: w::TextureView,
+    pixels: w::Buffer,
+}
+impl Target {
+    fn new(d: &w::Device, [width, height]: [u32; 2]) -> Self {
+        let tex = |format, usage| {
+            d.create_texture(&w::TextureDescriptor {
+                label: None,
+                size: w::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: w::TextureDimension::D2,
+                format,
+                usage: w::TextureUsages::RENDER_ATTACHMENT | usage,
+                view_formats: &[],
+            })
+        };
+        Self {
+            color: tex(COLOR, w::TextureUsages::COPY_SRC),
+            depth: tex(DEPTH, w::TextureUsages::empty()).create_view(&Default::default()),
+            pixels: d.create_buffer(&w::BufferDescriptor {
+                label: None,
+                size: width as u64 * height as u64 * 4,
+                usage: w::BufferUsages::MAP_READ | w::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+        }
+    }
+}
+fn upload(d: &w::Device, usage: w::BufferUsages, contents: &[u8]) -> w::Buffer {
+    d.create_buffer_init(&w::util::BufferInitDescriptor {
+        label: None,
+        usage,
+        contents,
+    })
+}
+fn decode(value: &str) -> Result<RgbaImage> {
+    Ok(image::load_from_memory(&STANDARD.decode(value)?)?.into_rgba8())
+}
+fn texture(
+    g: &Gpu,
+    width: u32,
+    height: u32,
+    count: u32,
+    format: w::TextureFormat,
+    pixels: &[u8],
+) -> w::TextureView {
+    g.device
+        .create_texture_with_data(
+            &g.queue,
+            &w::TextureDescriptor {
+                label: None,
+                size: w::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: count,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: w::TextureDimension::D2,
+                format,
+                usage: w::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            w::util::TextureDataOrder::LayerMajor,
+            pixels,
+        )
+        .create_view(&Default::default())
+}
+fn rgba(g: &Gpu, pixels: &RgbaImage) -> w::TextureView {
+    texture(
+        g,
+        pixels.width(),
+        pixels.height(),
+        1,
+        w::TextureFormat::Rgba8Unorm,
+        pixels,
+    )
+}
+
+// terrain-material.ts fallbackPalette, keyed by the package's cubemap rather
+// than inferred from average grass. Hardware sRGB mips preserve original sizes.
+struct Palette {
+    faces: [u32; 4],
+    forest: u32,
+    mix: f32,
+    gain: f32,
+}
+fn palette(name: &str) -> Palette {
+    let (faces, forest, mix, gain) = match name {
+        "desert" => (
+            [0x9a714a, 0xc69e66, 0x9f6440, 0xb8905b],
+            0x7a5e3d,
+            0.16,
+            1.45,
+        ),
+        "tropical" => (
+            [0x5c6d42, 0x2e6d2c, 0x4b5e3d, 0xdcc089],
+            0x1f5222,
+            0.62,
+            1.28,
+        ),
+        "coastal" => (
+            [0x7a6955, 0x3b6538, 0x606a58, 0xb39d76],
+            0x294930,
+            0.58,
+            1.32,
+        ),
+        "delta" => (
+            [0x6f5842, 0x69773c, 0x8a8d8b, 0x9f845c],
+            0x5c6630,
+            0.55,
+            1.25,
+        ),
+        _ => ([0xac946d, 0x58813f, 0xb7a07b, 0xc5b588], 0x395c38, 0.6, 1.),
+    };
+    Palette {
+        faces,
+        forest,
+        mix,
+        gain,
+    }
+}
+fn linear_color(color: u32) -> [f32; 3] {
+    [16, 8, 0].map(|s| {
+        let c = ((color >> s) & 255) as f32 / 255.;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    })
+}
+#[derive(Default)]
+struct Textures<'a>(std::collections::HashMap<&'a str, w::TextureView>);
+impl<'a> Textures<'a> {
+    fn load(&mut self, g: &Gpu, png: &'a str) -> Option<w::TextureView> {
+        if let Some(view) = self.0.get(png) {
+            return Some(view.clone());
+        }
+        let img = decode(png).ok()?;
+        let view = g.color_mips(img.dimensions(), &img);
+        self.0.insert(png, view.clone());
+        Some(view)
+    }
+    fn terrain(&mut self, g: &Gpu, dto: &'a Region3DDto, p: &mut Palette) -> [w::TextureView; 5] {
+        std::array::from_fn(|i| {
+            let png = if i == 4 {
+                dto.water_foam_png_base64.as_ref()
+            } else {
+                dto.terrain_textures
+                    .get(["dirt", "grass", "cliff", "sand"][i])
+            };
+            if let Some(tex) = png.and_then(|png| self.load(g, png)) {
+                return tex;
+            }
+            if i == 1 {
+                p.gain = 1.;
+            }
+            if i == 4 {
+                return g.color_mips((1, 1), &[0; 4]);
+            }
+            let [_, r, gc, b] = p.faces[i].to_be_bytes();
+            g.color_mips((1, 1), &[r, gc, b, 255])
+        })
+    }
+}
+struct Geometry {
+    vertices: w::Buffer,
+    indices: w::Buffer,
+    count: u32,
+    material: w::BindGroup,
+}
+impl Geometry {
+    fn new(
+        g: &Gpu,
+        layout: &w::BindGroupLayout,
+        batch: Batch,
+        view: w::TextureView,
+    ) -> Option<Self> {
+        if batch.indices.is_empty() {
+            return None;
+        }
+        Some(Self {
+            vertices: upload(
+                &g.device,
+                w::BufferUsages::VERTEX,
+                cast_slice(&batch.vertices),
+            ),
+            indices: upload(
+                &g.device,
+                w::BufferUsages::INDEX,
+                cast_slice(&batch.indices),
+            ),
+            count: batch.indices.len() as u32,
+            material: g.device.create_bind_group(&w::BindGroupDescriptor {
+                label: None,
+                layout,
+                entries: &[w::BindGroupEntry {
+                    binding: 0,
+                    resource: w::BindingResource::TextureView(&view),
+                }],
+            }),
+        })
+    }
+    fn draw(
+        &self,
+        pass: &mut w::RenderPass,
+        placements: &w::Buffer,
+        instances: std::ops::Range<u32>,
+    ) {
+        pass.set_bind_group(1, &self.material, &[]);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_vertex_buffer(1, placements.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), w::IndexFormat::Uint32);
+        pass.draw_indexed(0..self.count, 0, instances);
+    }
+}
+struct Forest {
+    tree: Option<Geometry>,
+    instances: w::Buffer,
+    tiles: Vec<(Vec2, std::ops::Range<u32>)>,
+}
+/// The same 257² procedural lattice is reused at every LOD. Skirts cover
+/// T-junctions between adjacent patches sampled at different intervals.
+fn grid(step: u32) -> Vec<u32> {
+    let mut indices = vec![];
+    for y in (0..256).step_by(step as usize) {
+        for x in (0..256).step_by(step as usize) {
+            let a = y * 257 + x;
+            let b = a + step;
+            let c = a + step * 257;
+            let d = c + step;
+            indices.extend([a, b, c, b, d, c]);
+        }
+        for (a, b) in [
+            (y, y + step),
+            (y + 257 * 256, y + step + 257 * 256),
+            (257 * y, 257 * (y + step)),
+            (257 * y + 256, 257 * (y + step) + 256),
+        ] {
+            indices.extend([a, b, a + 131072, b, b + 131072, a + 131072]);
+        }
+    }
+    indices
+}
+pub(super) struct Scene {
+    gpu: Gpu,
+    params: w::Buffer,
+    group: w::BindGroup,
+    terrain: w::RenderPipeline,
+    lake: w::RenderPipeline,
+    model: w::RenderPipeline,
+    canopy: w::RenderPipeline,
+    grids: [(w::Buffer, u32); 3],
+    identity: w::Buffer,
+    roads: Vec<Geometry>,
+    forest: Vec<Forest>,
+    target: Option<Target>,
+    origin: Vec2,
+    span: f32,
+    sea: f32,
+    collision: Vec<u16>,
+    samples: usize,
+    pub peak: f32,
+    pub water_present: bool,
+    palette: Palette,
+    water: [f32; 4],
+    start: Instant,
+}
+impl Scene {
+    // The CPU keeps two bytes per height for the camera collision probe.
+    // Reading from the GPU for each drag would serialize input and rendering.
+    pub fn constrain(&self, camera: &mut Orbit) {
+        let grid = (camera.eye().truncate() - self.origin) * (self.samples as f32 / self.span);
+        let v = grid.clamp(Vec2::ZERO, Vec2::splat((self.samples - 1) as f32));
+        let [x, y] = v.as_uvec2().to_array().map(|n| n as usize);
+        let fetch = |x: usize, y: usize| {
+            self.collision[y.min(self.samples - 1) * self.samples + x.min(self.samples - 1)] as f32
+        };
+        let row = |j| fetch(x, j) + (fetch(x + 1, j) - fetch(x, j)) * v.x.fract();
+        let height = row(y) + (row(y + 1) - row(y)) * v.y.fract();
+        camera.clearance(height / 32. - 1024. + 30.);
+    }
+    #[cfg(test)]
+    pub fn resident_objects(&self) -> (Vec<w::BindGroup>, Vec<w::Buffer>) {
+        let mut groups = vec![self.group.clone()];
+        let mut buffers = vec![self.params.clone(), self.identity.clone()];
+        buffers.extend(self.grids.iter().map(|(grid, _)| grid.clone()));
+        buffers.extend(self.forest.iter().map(|f| f.instances.clone()));
+        for geo in self
+            .roads
+            .iter()
+            .chain(self.forest.iter().filter_map(|v| v.tree.as_ref()))
+        {
+            groups.push(geo.material.clone());
+            buffers.push(geo.vertices.clone());
+            buffers.push(geo.indices.clone());
+        }
+        (groups, buffers)
+    }
+    #[cfg(test)]
+    pub fn targets(&self) -> (w::Texture, w::Buffer) {
+        let frame = self.target.as_ref().expect("a completed frame");
+        (frame.color.clone(), frame.pixels.clone())
+    }
+    pub fn road_count(&self) -> usize {
+        self.roads.len()
+    }
+    pub fn new(gpu: &Gpu, dto: &Region3DDto, fields: &[u8]) -> Result<Self> {
+        let d = &gpu.device;
+        let heights = decode(&dto.height_png_base64)?;
+        let eco = decode(&dto.ground_png_base64)?;
+        ensure!(
+            heights.dimensions() == (dto.size, dto.size)
+                && eco.dimensions() == heights.dimensions()
+        );
+        let mut peak = dto.water_z;
+        let mut water_present = false;
+        let mut collision = Vec::with_capacity(dto.size as usize * dto.size as usize);
+        for p in heights.pixels() {
+            collision.push(u16::from_be_bytes([p[0], p[1]]));
+            let z = u16::from_be_bytes([p[0], p[1]]) as f32 / dto.height_div + dto.height_bias;
+            peak = peak.max(z);
+            water_present |= z < dto.water_z;
+        }
+        let surface = Surface {
+            dto,
+            heights: &heights,
+            eco: &eco,
+        };
+        let origin = Vec2::from(dto.origin_world);
+        let span = dto.size as f32 * dto.meters_per_pixel;
+        let mut textures = Textures::default();
+        let mut palette = palette(dto.biome);
+        let maps = textures.terrain(gpu, dto, &mut palette);
+        let shader = d.create_shader_module(w::ShaderModuleDescriptor {
+            label: Some("Region preview"),
+            source: w::ShaderSource::Wgsl(include_str!("terrain.wgsl").into()),
+        });
+        let binding = |binding, ty| w::BindGroupLayoutEntry {
+            binding,
+            ty,
+            visibility: w::ShaderStages::VERTEX_FRAGMENT,
+            count: None,
+        };
+        let tex = |b, array| {
+            binding(
+                b,
+                w::BindingType::Texture {
+                    sample_type: w::TextureSampleType::Float { filterable: true },
+                    view_dimension: if array {
+                        w::TextureViewDimension::D2Array
+                    } else {
+                        w::TextureViewDimension::D2
+                    },
+                    multisampled: false,
+                },
+            )
+        };
+        let sampler = w::BindingType::Sampler(w::SamplerBindingType::Filtering);
+        let layout = d.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[
+                binding(
+                    0,
+                    w::BindingType::Buffer {
+                        ty: w::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                binding(1, sampler),
+                binding(2, sampler),
+                tex(3, false),
+                tex(4, false),
+                tex(5, true),
+                tex(6, false),
+                tex(7, false),
+                tex(8, false),
+                tex(9, false),
+                tex(10, false),
+            ],
+        });
+        let material = d.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[tex(0, false)],
+        });
+        let linear = |mode| {
+            d.create_sampler(&w::SamplerDescriptor {
+                address_mode_u: mode,
+                address_mode_v: mode,
+                min_filter: w::FilterMode::Linear,
+                mag_filter: w::FilterMode::Linear,
+                mipmap_filter: w::MipmapFilterMode::Linear,
+                anisotropy_clamp: if mode == w::AddressMode::Repeat { 4 } else { 1 },
+                ..Default::default()
+            })
+        };
+        let params = upload(
+            d,
+            w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
+            &[0; 160],
+        );
+        let group = d.create_bind_group(&w::BindGroupDescriptor {
+            label: None,
+            layout: &layout,
+            entries: &[
+                w::BindGroupEntry {
+                    binding: 0,
+                    resource: params.as_entire_binding(),
+                },
+                w::BindGroupEntry {
+                    binding: 1,
+                    resource: w::BindingResource::Sampler(&linear(w::AddressMode::ClampToEdge)),
+                },
+                w::BindGroupEntry {
+                    binding: 2,
+                    resource: w::BindingResource::Sampler(&linear(w::AddressMode::Repeat)),
+                },
+                w::BindGroupEntry {
+                    binding: 3,
+                    resource: w::BindingResource::TextureView(&rgba(gpu, &heights)),
+                },
+                w::BindGroupEntry {
+                    binding: 4,
+                    resource: w::BindingResource::TextureView(&rgba(gpu, &eco)),
+                },
+                w::BindGroupEntry {
+                    binding: 5,
+                    resource: w::BindingResource::TextureView(&texture(
+                        gpu,
+                        dto.size,
+                        dto.size,
+                        7,
+                        w::TextureFormat::Rg8Unorm,
+                        fields,
+                    )),
+                },
+                w::BindGroupEntry {
+                    binding: 6,
+                    resource: w::BindingResource::TextureView(&maps[0]),
+                },
+                w::BindGroupEntry {
+                    binding: 7,
+                    resource: w::BindingResource::TextureView(&maps[1]),
+                },
+                w::BindGroupEntry {
+                    binding: 8,
+                    resource: w::BindingResource::TextureView(&maps[2]),
+                },
+                w::BindGroupEntry {
+                    binding: 9,
+                    resource: w::BindingResource::TextureView(&maps[3]),
+                },
+                w::BindGroupEntry {
+                    binding: 10,
+                    resource: w::BindingResource::TextureView(&maps[4]),
+                },
+            ],
+        });
+        let shared = d.create_pipeline_layout(&w::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let textured = d.create_pipeline_layout(&w::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&layout), Some(&material)],
+            immediate_size: 0,
+        });
+        let pipeline = |vertex: &str, fragment: &str, buffers: &[w::VertexBufferLayout]| {
+            d.create_render_pipeline(&w::RenderPipelineDescriptor {
+                label: Some(vertex),
+                layout: Some(if vertex == "model" {
+                    &textured
+                } else {
+                    &shared
+                }),
+                vertex: w::VertexState {
+                    module: &shader,
+                    entry_point: Some(vertex),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                primitive: Default::default(),
+                multisample: Default::default(),
+                depth_stencil: Some(w::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(vertex != "lake"),
+                    depth_compare: Some(w::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                fragment: Some(w::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(w::ColorTargetState {
+                        format: COLOR,
+                        blend: (vertex == "lake").then_some(w::BlendState::ALPHA_BLENDING),
+                        write_mask: w::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let instances = w::VertexBufferLayout {
+            array_stride: 16,
+            step_mode: w::VertexStepMode::Instance,
+            attributes: &w::vertex_attr_array![3=>Float32x4],
+        };
+        let canopy = pipeline("canopy", "leaves", std::slice::from_ref(&instances));
+        let model = pipeline(
+            "model",
+            "texture_color",
+            &[
+                w::VertexBufferLayout {
+                    array_stride: 32,
+                    step_mode: w::VertexStepMode::Vertex,
+                    attributes: &w::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2],
+                },
+                instances,
+            ],
+        );
+        let roads = surface
+            .roads()
+            .into_iter()
+            .filter_map(|(png, batch)| {
+                Geometry::new(gpu, &material, batch, textures.load(gpu, png)?)
+            })
+            .collect();
+        let forest = surface
+            .forest()
+            .into_iter()
+            .enumerate()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(species, mut v)| {
+                let tile = |p: &[f32; 4]| {
+                    (
+                        ((p[0] - origin.x) / 2048.) as i32,
+                        ((p[1] - origin.y) / 2048.) as i32,
+                    )
+                };
+                v.sort_unstable_by_key(tile);
+                let mut first = 0;
+                let tiles = v
+                    .chunk_by(|a, b| tile(a) == tile(b))
+                    .map(|part| {
+                        let (x, y) = tile(&part[0]);
+                        let from = first;
+                        first += part.len() as u32;
+                        (
+                            origin + Vec2::new(x as f32 + 0.5, y as f32 + 0.5) * 2048.,
+                            from..first,
+                        )
+                    })
+                    .collect();
+                let tree = dto.forest_models.get(species).and_then(|m| {
+                    Geometry::new(
+                        gpu,
+                        &material,
+                        Batch::tree(m),
+                        textures.load(gpu, &m.diffuse_png_base64)?,
+                    )
+                });
+                Forest {
+                    tree,
+                    instances: upload(d, w::BufferUsages::VERTEX, cast_slice(&v)),
+                    tiles,
+                }
+            })
+            .collect();
+        let water = dto.water_params.as_ref();
+        Ok(Self {
+            gpu: gpu.clone(),
+            params,
+            group,
+            terrain: pipeline("terrain", "land", &[]),
+            lake: pipeline("lake", "waves", &[]),
+            model,
+            canopy,
+            roads,
+            forest,
+            grids: [1, 4, 16].map(|step| {
+                let data = grid(step);
+                (
+                    upload(d, w::BufferUsages::INDEX, cast_slice(&data)),
+                    data.len() as u32,
+                )
+            }),
+            identity: upload(d, w::BufferUsages::VERTEX, cast_slice(&[0f32, 0., 0., 1.])),
+            target: None,
+            origin,
+            span,
+            peak,
+            collision,
+            samples: dto.size as usize,
+            water_present,
+            sea: dto.water_z,
+            palette,
+            water: [
+                water.and_then(|w| w.time_step_factor).unwrap_or(5.),
+                water.and_then(|w| w.specular_power).unwrap_or(500.),
+                water.and_then(|w| w.specular_scale).unwrap_or(11.),
+                dto.water_foam_png_base64.is_some() as u8 as f32,
+            ],
+            start: Instant::now(),
+        })
+    }
+
+    pub fn draw(&mut self, shot: Shot) -> Result<RgbaImage> {
+        let [width, height] = shot.size;
+        ensure!(width > 0 && width % 64 == 0 && height > 0);
+        let d = &self.gpu.device;
+        if !self
+            .target
+            .as_ref()
+            .is_some_and(|t| t.color.width() == width && t.color.height() == height)
+        {
+            self.target = Some(Target::new(d, shot.size));
+        }
+        let target = self.target.as_ref().unwrap();
+        let eye = shot.camera.eye();
+        let n = (self.span / 2048.).round().max(1.) as u32;
+        let color = shot.resource.map_or(0, |i| KINDS[i].2);
+        let mut data = [0f32; 40];
+        data[..16].copy_from_slice(&shot.camera.matrix(shot.aspect()).to_cols_array());
+        data[16..20].copy_from_slice(&eye.extend(0.).to_array());
+        data[20..24].copy_from_slice(&[self.origin.x, self.origin.y, self.span, self.sea]);
+        data[24..28].copy_from_slice(&[
+            shot.resource.map_or(-1., |i| i as f32),
+            shot.opacity,
+            n as f32,
+            shot.layers[1] as u8 as f32,
+        ]);
+        data[28..31].copy_from_slice(&linear_color(color));
+        data[31] = self.palette.gain;
+        data[32..36].copy_from_slice(&self.water);
+        data[36..39].copy_from_slice(&linear_color(self.palette.forest));
+        data[39] = self.palette.mix;
+        data[32] *= self.start.elapsed().as_secs_f32();
+        self.gpu
+            .queue
+            .write_buffer(&self.params, 0, cast_slice(&data));
+        let mut encoder = d.create_command_encoder(&Default::default());
+        {
+            let color = target.color.create_view(&Default::default());
+            let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
+                color_attachments: &[Some(w::RenderPassColorAttachment {
+                    view: &color,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: w::Operations {
+                        load: w::LoadOp::Clear(w::Color {
+                            r: 0.003347,
+                            g: 0.004777,
+                            b: 0.008568,
+                            a: 1.,
+                        }),
+                        store: w::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
+                    view: &target.depth,
+                    depth_ops: Some(w::Operations {
+                        load: w::LoadOp::Clear(1.),
+                        store: w::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &self.group, &[]);
+            pass.set_pipeline(&self.terrain);
+            for i in 0..n * n {
+                let tile = self.origin
+                    + (Vec2::new((i % n) as f32, (i / n) as f32) + Vec2::splat(0.5))
+                        * (self.span / n as f32);
+                let distance = tile.extend(0.).distance(eye);
+                let lod = if distance < 5200. {
+                    0
+                } else if distance < 14000. {
+                    1
+                } else {
+                    2
+                };
+                let (indices, count) = &self.grids[lod];
+                pass.set_index_buffer(indices.slice(..), w::IndexFormat::Uint32);
+                pass.draw_indexed(0..*count, 0, i..i + 1);
+            }
+            if shot.layers[3] {
+                pass.set_pipeline(&self.model);
+                for geo in &self.roads {
+                    geo.draw(&mut pass, &self.identity, 0..1);
+                }
+            }
+            if shot.layers[1] {
+                for species in &self.forest {
+                    for (center, instances) in &species.tiles {
+                        let distance = center.extend(0.).distance(eye);
+                        if distance < 3600.
+                            && let Some(tree) = &species.tree
+                        {
+                            pass.set_pipeline(&self.model);
+                            tree.draw(&mut pass, &species.instances, instances.clone());
+                        } else if distance < 19000. {
+                            pass.set_pipeline(&self.canopy);
+                            pass.set_vertex_buffer(0, species.instances.slice(..));
+                            pass.draw(0..12, instances.clone());
+                        }
+                    }
+                }
+            }
+            if shot.layers[2] {
+                pass.set_pipeline(&self.lake);
+                pass.draw(0..6, 0..1);
+            }
+        }
+        encoder.copy_texture_to_buffer(
+            target.color.as_image_copy(),
+            w::TexelCopyBufferInfo {
+                buffer: &target.pixels,
+                layout: w::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
+                },
+            },
+            target.color.size(),
+        );
+        let submission = self.gpu.queue.submit([encoder.finish()]);
+        let slice = target.pixels.slice(..);
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        slice.map_async(w::MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+        d.poll(w::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: None,
+        })?;
+        rx.recv()??;
+        let bytes = slice.get_mapped_range().to_vec();
+        target.pixels.unmap();
+        Ok(RgbaImage::from_raw(width, height, bytes).unwrap())
+    }
+}

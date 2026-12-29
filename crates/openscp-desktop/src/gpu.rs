@@ -18,6 +18,15 @@ pub struct Gpu {
     pipelines: Arc<Mutex<HashMap<(w::TextureFormat, u32), Arc<Pipelines>>>>,
 }
 impl Gpu {
+    /// The region preview shares the editor's sRGB mip generator.
+    pub(crate) fn color_mips(&self, dims: (u32, u32), data: &[u8]) -> w::TextureView {
+        let common = self.for_format(w::TextureFormat::Bgra8UnormSrgb, false);
+        let mut batch = mipmaps::Batch::new(self, &common);
+        let view = batch.upload(dims, w::TextureFormat::Rgba8UnormSrgb, data);
+        batch.finish();
+        view
+    }
+
     pub fn precompile_canvas(&self) {
         self.for_format(w::TextureFormat::Bgra8UnormSrgb, false);
     }

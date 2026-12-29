@@ -1,56 +1,99 @@
-//! MapPreviewPane uses the original 341-tile terrain assembly and EcoGame
-//! sites. Keep a fitted overview in GPUI; hand off to the live GPU viewport
-//! for camera navigation and editing at full terrain resolution.
-use super::scope::{Sources, menu};
+//! Maps owns its camera and selection. The inline pane and fullscreen
+//! sheet share one GPU scene and the last completed frame.
+use super::scope::Sources;
 use super::*;
-use gpui_component::slider::{Slider, SliderEvent, SliderState};
-use image::{Frame, RgbaImage};
-use sc_properties::{
-    region_3d::{self, Region3DPlot},
-    region_bootstrap,
-    region_state::StateSource,
+use gpui_component::{
+    Disableable, Sizable,
+    button::Button,
+    menu::{DropdownMenu, PopupMenuItem},
+    slider::{Slider, SliderEvent, SliderState},
 };
-use service::map_panel::{RegionSummaryDto, map_panel_list_regions};
+use sc_properties::{region_3d::Region3DPlot, region_state::StateSource};
+use service::map_panel::{
+    Region3DDto, RegionSummaryDto, map_panel_list_regions, map_panel_region_3d,
+};
 use std::{cell::Cell, rc::Rc};
+#[path = "region/assets.rs"]
+mod assets;
+#[path = "region/details.rs"]
+mod details;
+#[cfg(all(
+    test,
+    feature = "overview-tests",
+    feature = "shell-smoke",
+    debug_assertions
+))]
+#[path = "region/headless.rs"]
+mod headless;
+#[path = "region/orbit.rs"]
+mod orbit;
+#[path = "region/gpu.rs"]
+mod render_gpu;
+#[path = "region/viewport.rs"]
+mod viewport;
+use orbit::Orbit;
+use render_gpu::{Scene, Shot};
 
 const KINDS: [(&str, &str, u32); 7] = [
-    ("土壤", "Soil", 0xbc8958),
-    ("区域地下水", "Regional groundwater", 0x4ebbef),
-    ("城市地下水", "City groundwater", 0x68d6dc),
-    ("森林", "Forest", 0x74ce63),
-    ("煤炭", "Coal", 0xbba99a),
-    ("矿石", "Ore", 0xe9ba68),
-    ("石油", "Oil", 0xa39ae3),
+    ("土壤", "Soil", 0xa06a3b),
+    ("区域地下水", "Regional Groundwater", 0x2f86eb),
+    ("城市地下水", "City Groundwater", 0x2f86eb),
+    ("森林", "Forest", 0x2e9e44),
+    ("煤矿", "Coal", 0x4a423c),
+    ("原矿", "Ore", 0xf0b429),
+    ("原油", "Oil", 0x26221f),
 ];
-const GRID: [(usize, u32); 4] = [
-    (2, 0x0f92dc56),
-    (4, 0xd779c976),
-    (5, 0xd74af22b),
-    (6, 0x76d10ff2),
+const IDS: [u32; 7] = [
+    0x28f896a4, 0, 0x0f92dc56, 0x1d52be3e, 0xd779c976, 0xd74af22b, 0x76d10ff2,
+];
+const COVERAGE: [u32; 9] = [
+    IDS[4], IDS[5], IDS[6], IDS[2], IDS[3], IDS[0], 0x5b9db0f3, 0x1d716f2e, 0xf69df1c6,
 ];
 type Image = Arc<RenderImage>;
+
 pub(super) struct Panel {
     pub sources: Sources,
     pub regions: Vec<RegionSummaryDto>,
     group: Option<usize>,
     preview: Option<Plan>,
+    generation: u64,
+    fullscreen: bool,
+    narrow: Option<Pixels>,
     resource: Option<usize>,
     controls: [bool; 4],
     selected: Option<usize>,
     opacity: Entity<SliderState>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
+    camera: Orbit,
+    drag: Option<(MouseButton, Vec2, Vec2)>,
+    frame: Option<(Shot, Image)>,
+    last_frame: std::time::Instant,
+    wave_pending: bool,
 }
 struct Plan {
-    base: Image,
-    water: Image,
-    trees: Image,
-    fields: [Option<Image>; 7],
+    engine: Option<Box<Scene>>,
     sites: Vec<Region3DPlot>,
-    centers: Vec<Vec2>,
-    roads: Arc<Vec<[Vec2; 4]>>,
+    summaries: Vec<Summary>,
     extent: f32,
+    origin: Vec2,
+    spacing: f32,
     sea: f32,
-    static_data: bool,
+    peak: f32,
+    water: bool,
+    available: [bool; 7],
+    status: String,
+    roads: bool,
+}
+struct Summary {
+    environment: Option<String>,
+    coverage: [Option<f32>; 9],
+}
+impl Plan {
+    fn home(&self) -> Orbit {
+        let mut camera = Orbit::reset(self.extent);
+        camera.target = (self.origin + Vec2::splat(self.extent * 0.5)).extend(0.);
+        camera
+    }
 }
 fn title(l: Locale, zh: &Option<String>, en: &Option<String>, fallback: &str) -> String {
     (if l.0 {
@@ -73,22 +116,18 @@ fn site_name(l: Locale, plot: &Region3DPlot) -> String {
         )
     }
 }
-fn image(pixels: RgbaImage) -> Image {
-    Arc::new(RenderImage::new(vec![Frame::new(pixels)]))
-}
-fn color(kind: usize, value: u8) -> image::Rgba<u8> {
-    let c = KINDS[kind].2;
-    image::Rgba([c as u8, (c >> 8) as u8, (c >> 16) as u8, value])
-}
+
+// map-state-fields.ts. The second channel distinguishes an observed
+// zero from a region where no city raster exists, including at city edges.
 fn field(
+    pixels: &mut [u8],
     sources: &[StateSource],
     origin: Vec2,
     spacing: f32,
     side: u32,
     id: u32,
-    index: usize,
-) -> Option<Image> {
-    let mut result = None;
+) -> bool {
+    let mut present = false;
     for src in sources {
         let Some([x0, y0, x1, y1]) = src.bounds else {
             continue;
@@ -96,7 +135,7 @@ fn field(
         let Some(map) = src.maps.iter().find(|m| m.id == id && m.size > 0) else {
             continue;
         };
-        let pixels = result.get_or_insert_with(|| RgbaImage::new(side, side));
+        present = true;
         let coord =
             |v: f32, start: f32| ((v - start) / spacing).ceil().clamp(0., side as f32) as u32;
         let cell = |v: f32, min: f32, max: f32| {
@@ -106,137 +145,92 @@ fn field(
             let row = cell(origin.y + y as f32 * spacing, y0, y1) * map.size;
             for x in coord(x0, origin.x)..coord(x1, origin.x) {
                 let col = cell(origin.x + x as f32 * spacing, x0, x1);
-                if let Some(v) = map.values.get(row + col) {
-                    pixels.put_pixel(
-                        x,
-                        y,
-                        color(index, ((*v).clamp(0, 65535) as f32 / 257.).round() as u8),
-                    );
-                }
+                let value = map.values.get(row + col).copied().unwrap_or_default();
+                let index = ((y * side + x) * 2) as usize;
+                pixels[index] = (value.clamp(0, 65535) as f32 / 257.).round() as u8;
+                pixels[index + 1] = 255;
             }
         }
     }
-    result.map(image)
+    present
 }
-fn render(path: &str, group: u32) -> Result<Plan, CommandError> {
-    let root = Path::new(path).parent().unwrap_or(Path::new(""));
-    let pkg = dbpf::Package::open(Path::new(path)).map_err(support::invalid)?;
-    let other = |s: &str| dbpf::Package::open(root.join(s)).ok();
-    let ep1 = other("SimCityDataEP1.package");
-    let game = other("SimCity_Game.package");
-    let locale = other("Locale/zh-tw/Data.package");
-    let mut data = region_3d::region_3d(&pkg, group, ep1.as_ref(), game.as_ref(), locale.as_ref())
-        .map_err(support::invalid)?;
-    if let (Some(g), Some(en)) = (game.as_ref(), other("Locale/en-us/Data.package")) {
-        let registry = sc_properties::region_city::registry(g, locale.as_ref(), Some(&en));
-        for site in &mut data.plots {
-            if let Some(info) = &mut site.info
-                && let Ok(key) = u32::from_str_radix(&info.name_entry, 16)
-                && let Some(entry) = registry.get(&key)
-            {
-                *info = entry.clone();
-            }
-        }
-    }
-    let mut layers = ep1
-        .as_ref()
-        .and_then(|e| region_bootstrap::load(&pkg, e, group).ok());
-    if let Some(l) = &mut layers {
-        sc_map::artwork_routes::resolve_city_avenues(l);
-    }
-    let sources = layers
-        .as_ref()
-        .map(|l| l.sources.as_slice())
-        .unwrap_or_default();
-    let height = image::load_from_memory(&data.height_png)
-        .map_err(support::invalid)?
-        .into_rgba8();
-    let ground = image::load_from_memory(&data.ground_png)
-        .map_err(support::invalid)?
-        .into_rgba8();
-    let stride = (data.size / 1024).max(1);
-    let side = data.size / stride;
-    let spacing = data.meters_per_pixel * stride as f32;
-    let origin = Vec2::from(data.origin_world);
-    let extent = side as f32 * spacing;
-    let unit = |x: f32, y: f32| (Vec2::new(x, y) - origin) / extent;
-    let centers = data.plots.iter().map(|s| unit(s.x, s.y)).collect();
-    let roads = Arc::new(
-        sources
+fn coverage(src: Option<&StateSource>) -> [Option<f32>; 9] {
+    COVERAGE.map(|id| {
+        let map = src?
+            .maps
             .iter()
-            .flat_map(|s| {
-                s.curves.iter().map(|c| {
-                    c.controls
-                        .map(|[x, y, _]| unit(x + s.origin[0], y + s.origin[1]))
-                })
-            })
-            .collect(),
-    );
-    let z = |x: u32, y: u32| {
-        let c = height.get_pixel(x * stride, y * stride);
-        u16::from_be_bytes([c[0], c[1]]) as f32 / data.height_div + data.height_bias
-    };
-    let mut water = RgbaImage::new(side, side);
-    let mut trees = RgbaImage::new(side, side);
-    let mut eco = [0, 1, 3].map(|_| RgbaImage::new(side, side));
-    let base = RgbaImage::from_fn(side, side, |x, y| {
-        let h = z(x, y);
-        let g = ground.get_pixel(x * stride, y * stride);
-        let hill = ((z(x.saturating_sub(1), y) - h + z(x, y.saturating_sub(1)) - h) * 1.6)
-            .clamp(-60., 60.) as i32;
-        let tint = |c: i32| (c + hill).clamp(0, 255) as u8;
-        eco[0].put_pixel(x, y, color(0, g[0]));
-        eco[1].put_pixel(x, y, color(1, g[2]));
-        eco[2].put_pixel(x, y, color(3, g[1]));
-        trees.put_pixel(x, y, image::Rgba([44, 90, 37, g[1]]));
-        if h <= data.water_z {
-            let depth = (data.water_z - h).min(86.) as u8;
-            water.put_pixel(
-                x,
-                y,
-                image::Rgba([183 - depth / 2, 178 - depth, 83 - depth / 2, 245]),
-            );
-        }
-        let grass = if data.desert {
-            [101, 159, 192]
-        } else {
-            [75, 139 + (g[0] as i32) / 8, 129]
-        };
-        image::Rgba([tint(grass[0]), tint(grass[1]), tint(grass[2]), 255])
-    });
-    let mut fields = Default::default();
-    let slots: &mut [Option<Image>; 7] = &mut fields;
-    for (index, im) in [0, 1, 3].into_iter().zip(eco) {
-        slots[index] = Some(image(im));
-    }
-    for (index, id) in GRID {
-        slots[index] = field(sources, origin, spacing, side, id, index);
-    }
-    Ok(Plan {
-        base: image(base),
-        water: image(water),
-        trees: image(trees),
-        fields,
-        sites: data.plots,
-        centers,
-        roads,
-        extent,
-        sea: data.water_z,
-        static_data: layers.is_some(),
+            .find(|m| m.id == id && !m.values.is_empty())?;
+        Some(100. * map.values.iter().filter(|v| **v > 0).count() as f32 / map.values.len() as f32)
     })
 }
+fn prepare(gpu: &Gpu, dto: Region3DDto) -> anyhow::Result<Plan> {
+    let layers = dto.static_layers.as_ref();
+    let sources = layers.map(|v| v.sources.as_slice()).unwrap_or_default();
+    let origin = Vec2::from(dto.origin_world);
+    let spacing = dto.meters_per_pixel;
+    let extent = dto.size as f32 * spacing;
+    let stride = (dto.size * dto.size * 2) as usize;
+    let mut fields = vec![0; stride * 7];
+    let available = std::array::from_fn(|i| {
+        let local = IDS[i] != 0
+            && field(
+                &mut fields[i * stride..(i + 1) * stride],
+                sources,
+                origin,
+                spacing,
+                dto.size,
+                IDS[i],
+            );
+        local || matches!(i, 0 | 1 | 3)
+    });
+    let summaries = dto
+        .plots
+        .iter()
+        .map(|s| {
+            let environment = layers
+                .and_then(|v| v.cities.iter().find(|c| c.site == s.uid))
+                .map(|c| c.environment.clone());
+            Summary {
+                environment,
+                coverage: coverage(
+                    sources
+                        .iter()
+                        .find(|r| r.site == s.uid && r.bounds.is_some()),
+                ),
+            }
+        })
+        .collect();
+    let engine = Scene::new(gpu, &dto, &fields)?;
+    Ok(Plan {
+        origin,
+        spacing,
+        extent,
+        summaries,
+        available,
+        sites: dto.plots,
+        status: dto.static_status,
+        sea: dto.water_z,
+        peak: engine.peak,
+        water: engine.water_present,
+        roads: engine.road_count() > 0,
+        engine: Some(Box::new(engine)),
+    })
+}
+
 impl Panel {
     pub fn new(cx: &mut Context<Studio>) -> Self {
         let opacity = cx.new(|_| {
             SliderState::new()
                 .min(0.)
                 .max(100.)
-                .step(1.)
+                .step(5.)
                 .default_value(75.)
         });
         cx.subscribe(&opacity, |_, _, _: &SliderEvent, cx| cx.notify())
             .detach();
         Self {
+            fullscreen: false,
+            narrow: None,
             sources: Default::default(),
             regions: vec![],
             group: None,
@@ -246,131 +240,97 @@ impl Panel {
             selected: None,
             opacity,
             bounds: Default::default(),
+            generation: 0,
+            camera: Orbit::reset(1.),
+            drag: None,
+            frame: None,
+            last_frame: std::time::Instant::now(),
+            wave_pending: false,
         }
     }
     pub fn reset(&mut self, cx: &mut Context<Studio>) {
+        self.generation = self.generation.wrapping_add(1);
+        self.fullscreen = false;
         self.group = None;
         self.resource = None;
         self.selected = None;
-        if let Some(v) = self.preview.take() {
-            cx.defer(move |cx| {
-                for im in [v.base, v.water, v.trees]
-                    .into_iter()
-                    .chain(v.fields.into_iter().flatten())
-                {
-                    cx.drop_image(im, None);
-                }
-            });
+        self.drag = None;
+        self.preview = None;
+        self.wave_pending = false;
+        if let Some((_, old)) = self.frame.take() {
+            cx.defer(move |cx| cx.drop_image(old, None));
         }
     }
-    fn plot(&self, p: Palette, cx: &Context<Studio>, data: &Plan) -> Div {
-        let active = self.selected;
-        let opacity = self.opacity.read(cx).value().start() / 100.;
-        let layer = |im: Image, alpha: f32| {
-            div()
-                .absolute()
-                .inset_0()
-                .opacity(alpha)
-                .child(img(im).size_full().object_fit(ObjectFit::Contain))
-        };
-        let centers = data.centers.clone();
-        let roads = data.roads.clone();
-        let extent = data.extent;
-        let bounds = self.bounds.clone();
-        let controls = self.controls;
-        let graphics = canvas(
-            |_, _, _| (),
-            move |b, _, w, _| {
-                bounds.set(b);
-                let side = b.size.width.min(b.size.height);
-                let origin = b.center() - point(side * 0.5, side * 0.5);
-                let at = |v: Vec2| origin + point(side * v.x, side * v.y);
-                if controls[3] {
-                    let mut line = PathBuilder::stroke(px(1.2));
-                    for c in roads.iter() {
-                        line.move_to(at(c[0]));
-                        for n in 1..=12 {
-                            let t = n as f32 / 12.;
-                            let u = 1. - t;
-                            line.line_to(at(c[0] * u * u * u
-                                + c[1] * 3. * t * u * u
-                                + c[2] * 3. * t * t * u
-                                + c[3] * t * t * t));
-                        }
-                    }
-                    if let Ok(path) = line.build() {
-                        w.paint_path(path, rgb(0xb9b4a8))
-                    }
-                }
-                if controls[0] {
-                    for (i, v) in centers.iter().enumerate() {
-                        let edge = (side * (2048. / extent)).max(px(10.));
-                        let rect = Bounds::new(
-                            at(*v) - point(edge * 0.5, edge * 0.5),
-                            gpui::size(edge, edge),
-                        );
-                        w.paint_quad(outline(
-                            rect,
-                            if active == Some(i) {
-                                rgb(0xfccc59)
-                            } else {
-                                rgb(0xf5f7ff)
-                            },
-                            BorderStyle::Solid,
-                        ));
-                    }
-                }
-            },
-        )
-        .absolute()
-        .size_full();
-        div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .bg(rgb(p.bg))
-            .overflow_hidden()
-            .child(layer(data.base.clone(), 1.))
-            .when(self.controls[1], |d| d.child(layer(data.trees.clone(), 1.)))
-            .when(self.controls[2], |d| d.child(layer(data.water.clone(), 1.)))
-            .when_some(
-                self.resource.and_then(|i| data.fields[i].clone()),
-                |d, v| d.child(layer(v, opacity)),
-            )
-            .child(graphics)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|s, e: &MouseDownEvent, _, cx| {
-                    let m = &mut s.shell.tools.map;
-                    let Some(plan) = &m.preview else {
-                        return;
-                    };
-                    if !m.controls[0] {
-                        return;
-                    }
-                    let b = m.bounds.get();
-                    let side = b.size.width.min(b.size.height);
-                    if side <= px(0.) {
-                        return;
-                    }
-                    let xy = e.position - b.center();
-                    let uv = Vec2::new(xy.x / side, xy.y / side) + Vec2::splat(0.5);
-                    m.selected = plan
-                        .centers
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, c)| (**c - uv).abs().max_element() <= 1024. / plan.extent)
-                        .min_by(|(_, a), (_, b)| {
-                            a.distance_squared(uv).total_cmp(&b.distance_squared(uv))
-                        })
-                        .map(|(i, _)| i);
-                    cx.notify();
-                }),
-            )
-    }
 }
-
+// The opened-package name and region label are intentionally shorter
+// than their respective menu rows, especially with translated region names.
+fn picker(
+    id: &'static str,
+    values: Vec<String>,
+    selected: Option<usize>,
+    label: String,
+    cx: &Context<Studio>,
+    on_select: fn(&mut Studio, usize, &mut Context<Studio>),
+) -> AnyElement {
+    let package = id == "region-file";
+    let icon = if package {
+        "lucide/Package.svg"
+    } else {
+        "lucide/Map.svg"
+    };
+    let width = px(if package { 320. } else { 300. });
+    let owner = cx.weak_entity();
+    let empty = values.is_empty();
+    let button = Button::new(id)
+        .small()
+        .h(px(34.))
+        .max_w(px(336.))
+        .disabled(empty)
+        .when(package, |v| {
+            v.icon(Icon::default().path(icon).size(px(14.)))
+        })
+        .child(div().min_w_0().truncate().child(label))
+        .dropdown_caret(true);
+    if empty {
+        return div().opacity(0.48).child(button).into_any_element();
+    }
+    button
+        .dropdown_menu(move |mut menu, _, _| {
+            for (i, label) in values.iter().enumerate() {
+                let owner = owner.clone();
+                let mark = if selected == Some(i) {
+                    "lucide/Check.svg"
+                } else {
+                    icon
+                };
+                menu = menu.item(
+                    PopupMenuItem::new(label.clone())
+                        .icon(Icon::default().path(mark))
+                        .on_click(move |_, _, cx| {
+                            let _ = owner.update(cx, |s, cx| {
+                                if !s.shell.working {
+                                    on_select(s, i, cx)
+                                }
+                            });
+                        }),
+                );
+            }
+            menu.min_w(width).max_w(width)
+        })
+        .into_any_element()
+}
 impl Studio {
+    pub(in crate::ui::shell) fn map_fullscreen(&self) -> bool {
+        self.shell.page == Page::Maps && self.shell.tools.map.fullscreen
+    }
+    pub(in crate::ui::shell) fn close_map_fullscreen(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.map_fullscreen() {
+            return false;
+        }
+        self.shell.tools.map.fullscreen = false;
+        cx.notify();
+        true
+    }
     fn map_file(&mut self, index: usize, cx: &mut Context<Self>) {
         let m = &mut self.shell.tools.map;
         let Some(path) = m.sources.paths.get(index).cloned() else {
@@ -385,57 +345,57 @@ impl Studio {
             |s, regions, _| s.shell.tools.map.regions = regions,
         );
     }
+
     fn render_map(&mut self, cx: &mut Context<Self>) {
         let m = &self.shell.tools.map;
         let Some(index) = m.group else {
             return;
         };
-        let (Some(path), Some(group)) = (m.sources.current(), hex(&m.regions[index].group)) else {
+        let (Some(path), Some(entry)) = (m.sources.current(), m.regions.get(index)) else {
             return;
         };
+        let group = entry.group.clone();
+        let token = m.generation;
+        let gpu = self.gpu.clone();
         self.service(
             cx,
-            move |_| render(&path, group),
-            move |s, view, cx| {
+            move |_| {
+                let dto = map_panel_region_3d(path, group).map_err(support::invalid)?;
+                let gpu = match gpu {
+                    Some(g) => g,
+                    None => pollster::block_on(Gpu::new()).map_err(support::invalid)?,
+                };
+                let plan = prepare(&gpu, dto).map_err(support::invalid)?;
+                Ok((gpu, plan))
+            },
+            move |s, (gpu, view), cx| {
                 let m = &mut s.shell.tools.map;
+                if m.generation != token {
+                    return;
+                }
+                s.gpu.get_or_insert(gpu);
                 m.reset(cx);
                 m.group = Some(index);
-                m.preview = Some(view)
+                m.camera = view.home();
+                m.preview = Some(view);
             },
         );
     }
-    fn inspect_map(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let m = &self.shell.tools.map;
-        let Some(r) = m.group.and_then(|i| m.regions.get(i)) else {
-            return;
-        };
-        let (Some(path), Some(group)) = (m.sources.current(), hex(&r.group)) else {
-            return;
-        };
-        let label = title(self.language, &r.display_name, &r.display_name_en, &r.group);
-        self.confirm_view(w, cx, move |s, cx| {
-            s.request(
-                false,
-                move || {
-                    let file = dbpf::Package::open(PathBuf::from(path))?;
-                    document::Document::region(&file, group, label).map(Loaded::Doc)
-                },
-                cx,
-            )
-        });
-    }
-    pub(super) fn map_source(&self, p: Palette, cx: &Context<Self>) -> Div {
+    pub(in crate::ui::shell) fn map_source(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = self.language;
         let m = &self.shell.tools.map;
-        let files = menu(
+        let files = picker(
             "region-file",
             m.sources.paths.iter().map(|s| scope::name(s)).collect(),
             Some(m.sources.selected),
-            l.t("选择已加载的资源包", "Choose a loaded package"),
+            m.sources
+                .current()
+                .map(|s| scope::name(&s))
+                .unwrap_or_else(|| l.t("选择已加载的资源包", "Choose a loaded package").into()),
             cx,
-            |s, i, _, cx| s.map_file(i, cx),
+            Studio::map_file,
         );
-        let regions = menu(
+        let regions = picker(
             "region-group",
             m.regions
                 .iter()
@@ -448,9 +408,12 @@ impl Studio {
                 })
                 .collect(),
             m.group,
-            l.t("选择区域", "Pick a region"),
+            m.group
+                .and_then(|i| m.regions.get(i))
+                .map(|r| title(l, &r.display_name, &r.display_name_en, &r.group))
+                .unwrap_or_else(|| l.t("选择区域", "Pick a region").into()),
             cx,
-            |s, i, _, cx| {
+            |s, i, cx| {
                 let m = &mut s.shell.tools.map;
                 if m.group != Some(i) {
                     m.reset(cx);
@@ -460,7 +423,7 @@ impl Studio {
             },
         );
         let ready = m.group.is_some() && !self.shell.working;
-        let top = stack().flex_1().gap_3().child(
+        let top = stack().flex_1().min_w_0().gap_3().child(
             row()
                 .flex_none()
                 .flex_wrap()
@@ -471,276 +434,318 @@ impl Studio {
                 .child(
                     row()
                         .child(
-                            Icon::new(IconName::Map)
+                            Icon::default()
+                                .path("lucide/Map.svg")
                                 .size(px(19.))
                                 .text_color(rgb(p.brand)),
                         )
                         .child(heading(Page::Maps.title(l)).text_size(px(16.))),
                 )
                 .child(
-                    row()
-                        .flex_wrap()
-                        .child(files)
-                        .child(regions)
+                    row().flex_wrap().child(files).child(regions).child(
+                        ctl(
+                            "region-render",
+                            if self.shell.working && m.group.is_some() {
+                                l.t("渲染中…", "Rendering…")
+                            } else {
+                                l.t("渲染", "Render")
+                            },
+                            true,
+                            cx,
+                            move |s, _, cx| {
+                                if ready {
+                                    s.render_map(cx)
+                                }
+                            },
+                        )
+                        .h(px(34.))
+                        .flex_row_reverse()
+                        .px_3()
                         .child(
-                            ctl(
-                                "region-render",
-                                if self.shell.working && m.group.is_some() {
-                                    l.t("渲染中…", "Rendering…")
-                                } else {
-                                    l.t("渲染", "Render")
-                                },
-                                true,
-                                cx,
-                                move |s, _, cx| {
-                                    if ready {
-                                        s.render_map(cx)
+                            canvas(
+                                |_, _, _| (),
+                                |b, _, w, _| {
+                                    let mut path = PathBuilder::stroke(px(1.25));
+                                    let p = |x, y| b.origin + point(px(x), px(y));
+                                    path.move_to(p(3., 2.));
+                                    path.line_to(p(12., 7.));
+                                    path.line_to(p(3., 12.));
+                                    path.line_to(p(3., 2.));
+                                    if let Ok(stroke) = path.build() {
+                                        w.paint_path(stroke, rgb(0xffffff));
                                     }
                                 },
                             )
-                            .h(px(34.))
-                            .when(!ready, |d| d.opacity(0.48).cursor_default()),
+                            .size(px(14.)),
                         )
-                        .child(self.source_actions(true, p, cx)),
+                        .when(!ready, |d| d.opacity(0.48).cursor_default()),
+                    ),
                 ),
         );
-        let card = panel(p).p_0().gap_0().flex_1().h_full().overflow_hidden();
+        // flex_1 sets a zero basis, which would collapse the viewer when
+        // the workspace switches to a vertically scrolling column.
+        let card = panel(p).p_0().gap_0().overflow_hidden().when(
+            m.narrow.is_none() || m.fullscreen || m.preview.is_none(),
+            |d| d.flex_1().h_full(),
+        );
         let Some(data) = &m.preview else {
-            return top.child(card.items_center().justify_center().gap_2()
-                .child(Icon::new(IconName::Map).size(px(32.)).text_color(rgb(p.muted)))
-                .child(heading(l.t("暂无地图预览","No map preview yet")))
-                .child(muted(p,if m.sources.paths.is_empty(){l.t("未找到区域地形包，请在本页选择 SimCityData 目录。","No region terrain packages found. Choose your SimCityData folder on this page.")}
-                    else{l.t("选择已加载的资源包和区域，点击「渲染」查看地图。","Choose a loaded package and region, then click Render to preview the map.")})));
+            let hint = if m.sources.paths.is_empty() {
+                l.t("未找到区域地形包，请在本页选择 SimCityData 目录。","No region terrain packages found. Choose your SimCityData folder on this page.")
+            } else {
+                l.t(
+                    "选择已加载的资源包和区域，点击「渲染」查看地图。",
+                    "Choose a loaded package and region, then click Render to preview the map.",
+                )
+            };
+            let lattice = canvas(
+                |_, _, _| (),
+                move |b, _, w, _| {
+                    let tint = rgba((p.brand << 8) | 30);
+                    let mut path = PathBuilder::stroke(px(1.));
+                    for i in 0..=(f32::from(b.size.width) / 32.) as usize {
+                        let x = b.left() + px(i as f32 * 32.);
+                        path.move_to(point(x, b.top()));
+                        path.line_to(point(x, b.bottom()));
+                    }
+                    for j in 0..=(f32::from(b.size.height) / 32.) as usize {
+                        let y = b.top() + px(j as f32 * 32.);
+                        path.move_to(point(b.left(), y));
+                        path.line_to(point(b.right(), y));
+                    }
+                    if let Ok(line) = path.build() {
+                        w.paint_path(line, tint);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+            .size_full();
+            return top.child(
+                card.relative()
+                    .items_center()
+                    .justify_center()
+                    .child(lattice)
+                    .child(
+                        panel(p)
+                            .debug_selector(|| "region-empty".into())
+                            .shadow_md()
+                            .max_w(px(400.))
+                            .items_center()
+                            .text_center()
+                            .gap_2()
+                            .child(
+                                Icon::default()
+                                    .path("lucide/Map.svg")
+                                    .size(px(32.))
+                                    .text_color(rgb(p.muted)),
+                            )
+                            .child(heading(l.t("暂无地图预览", "No map preview yet")))
+                            .child(muted(p, hint)),
+                    ),
+            );
         };
         let Some(r) = m.group.and_then(|i| m.regions.get(i)) else {
             return top;
         };
-        let available = available_layers(data);
-        let layer = menu(
-            "region-layer",
-            std::iter::once(l.t("资源分布", "Resource layers").into())
-                .chain(
-                    available
-                        .iter()
-                        .map(|&i| l.t(KINDS[i].0, KINDS[i].1).to_owned()),
-                )
-                .collect(),
-            Some(
-                m.resource
-                    .and_then(|index| available.iter().position(|&v| v == index))
-                    .map_or(0, |i| i + 1),
-            ),
-            l.t("资源分布", "Resource layers"),
-            cx,
-            |s, i, _, cx| {
-                let m = &mut s.shell.tools.map;
-                m.resource = m.preview.as_ref().and_then(|v| {
-                    i.checked_sub(1)
-                        .and_then(|idx| available_layers(v).get(idx).copied())
-                });
-                cx.notify()
-            },
-        );
-        let bar = row()
-            .px_3()
-            .py_2()
-            .flex_none()
+
+        let title = title(l, &r.display_name, &r.display_name_en, &r.group);
+        let viewer = card
+            .relative()
+            .child(m.toolbar(data, title, p, cx))
+            .child(m.plot(p, cx, data))
+            .child(m.switches(p, cx).when(m.fullscreen, |bar| {
+                bar.absolute().bottom_3().left_3().rounded_md().border_1()
+            }));
+        if m.fullscreen {
+            return viewer;
+        }
+        let notice=match data.status.as_str(){
+            "invalid"=>Some(l.t("静态地图模板缺失或校验失败。城市资源和原生路网不可用。","The static regional template could not be validated. City resources and native roads are unavailable.")),
+            "ready" if !data.roads=>Some(l.t("未加载道路材质。请检查同目录的 SimCity_Game.package。","Road materials are unavailable. Check SimCity_Game.package in the same folder.")),
+            "ready"=>None,
+            _=>Some(l.t("未找到同目录的 SimCityDataEP1.package。城市资源和原生路网不可用。","SimCityDataEP1.package is missing. City resources and native roads are unavailable.")),
+        };
+        top.when_some(notice, |d, msg| d.child(muted(p, msg)))
             .child(
-                heading(title(l, &r.display_name, &r.display_name_en, &r.group))
+                row()
+                    .id("region-workspace")
+                    .min_h_0()
+                    .min_w_0()
                     .flex_1()
-                    .truncate(),
+                    .gap_3()
+                    .when(m.narrow.is_some(), |d| d.flex_col().overflow_y_scroll())
+                    .child(viewer.when_some(m.narrow, |d, height| {
+                        d.flex_none().w_full().h(height).min_h(height)
+                    }))
+                    .child(m.details(data, p)),
             )
-            .child(layer)
-            .when(m.resource.is_some(), |d| {
-                d.child(div().w(px(95.)).child(Slider::new(&m.opacity)))
-            })
-            .child(
-                ctl(
-                    "region-full",
-                    l.t("全屏检查", "Inspect in 3D"),
-                    false,
-                    cx,
-                    |s, w, cx| s.inspect_map(w, cx),
-                )
-                .child(Icon::new(IconName::Maximize).size(px(13.))),
-            );
-        let mut switches = row().px_3().py_2().flex_none().flex_wrap();
-        for (i, name) in [
-            l.t("地块框", "Plots"),
-            l.t("植被", "Vegetation"),
-            l.t("水面", "Water"),
-            l.t("道路", "Roads"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if i == 3 && data.roads.is_empty() {
-                continue;
-            }
-            switches = switches.child(
-                Switch::new(("map-layer", i))
-                    .checked(m.controls[i])
-                    .label(name)
-                    .on_click(cx.listener(move |s, v: &bool, _, cx| {
-                        s.shell.tools.map.controls[i] = *v;
-                        cx.notify()
-                    })),
-            );
-        }
-        let mut detail = scroll("region-details")
-            .gap_2()
-            .flex_none()
-            .w(px(258.))
-            .h_full()
-            .px_2()
-            .child(heading(l.t("区域属性", "Region properties")))
-            .child(muted(
-                p,
-                format!(
-                    "{}   {} m × {} m",
-                    l.t("尺寸", "Size"),
-                    data.extent,
-                    data.extent
-                ),
-            ))
-            .child(muted(
-                p,
-                format!("{}   {} m", l.t("水位面", "Water plane"), data.sea),
-            ))
-            .child(muted(
-                p,
-                format!("{}   {}", l.t("城市地块", "City sites"), r.plot_count),
-            ))
-            .when(!data.static_data, |d| {
-                d.child(muted(
-                    p,
-                    l.t("未读取到静态图层。", "Static layers are unavailable."),
-                ))
-            });
-        if let Some(site) = m.selected.and_then(|i| data.sites.get(i)) {
-            detail = detail.child(heading(site_name(l, site))).child(muted(
-                p,
-                format!("X {:.0}   Y {:.0}   Z {:.0} m", site.x, site.y, site.z),
-            ));
-            if let Some(info) = &site.info {
-                detail = detail.child(muted(
-                    p,
-                    title(l, &info.description, &info.description_en, ""),
-                ));
-                for (name, n) in [
-                    (l.t("可建设面积", "Buildable land"), info.buildable),
-                    (l.t("风力", "Wind"), info.wind),
-                    (l.t("地下水", "Groundwater"), info.water),
-                    (l.t("煤炭", "Coal"), info.coal),
-                    (l.t("矿石", "Ore"), info.ore),
-                    (l.t("石油", "Oil"), info.oil),
-                ] {
-                    if let Some(n) = n {
-                        detail = detail.child(
-                            row()
-                                .justify_between()
-                                .child(muted(p, name))
-                                .child(n.to_string()),
-                        );
-                    }
-                }
-            }
-        }
-        for (i, site) in data.sites.iter().enumerate() {
-            detail = detail.child(
-                item(
-                    ("region-site", i),
-                    Some(i) == m.selected,
-                    cx,
-                    move |s, _, cx| {
-                        s.shell.tools.map.selected = Some(i);
-                        cx.notify()
-                    },
-                )
-                .child(div().truncate().child(site_name(l, site))),
-            );
-        }
-        top.child(
-            row()
-                .min_h_0()
-                .flex_1()
-                .gap_3()
-                .child(card.child(bar).child(m.plot(p, cx, data)).child(switches))
-                .child(detail),
-        )
     }
 }
-fn available_layers(plan: &Plan) -> Vec<usize> {
-    plan.fields
-        .iter()
-        .enumerate()
-        .filter_map(|(i, f)| f.is_some().then_some(i))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{GRID, KINDS, StateSource, Vec2, available_layers, field, render};
-
+    use super::{Gpu, IDS, KINDS, Shot, StateSource, Vec2, coverage, field, prepare};
     #[test]
     fn map_layer_registration_and_absence() {
         use sc_properties::region_state::StateMap;
-        let (layer, id) = GRID[0];
-        let source = StateSource {
+        let sources = [StateSource {
             site: "A".into(),
             bounds: Some([-8., 0., 8., 16.]),
             origin: [0., 8.],
             maps: vec![StateMap {
-                id,
+                id: IDS[2],
                 size: 2,
                 values: vec![65535, 0, 0, 65535],
             }],
             curves: vec![],
+        }];
+        let mut data = [0; 32];
+        assert!(!field(
+            &mut data,
+            &sources,
+            Vec2::splat(-16.),
+            8.,
+            4,
+            IDS[4]
+        ));
+        assert!(field(&mut data, &sources, Vec2::splat(-16.), 8., 4, IDS[2]));
+        let pixel = |x: usize, y: usize| {
+            let i = (y * 4 + x) * 2;
+            [data[i], data[i + 1]]
         };
-        let sources = [source];
-        assert!(field(&sources, Vec2::splat(-16.), 8., 4, GRID[1].1, layer).is_none());
-        let result = field(&sources, Vec2::splat(-16.), 8., 4, id, layer).unwrap();
-        let data = result.as_bytes(0).unwrap();
-        let alpha = |x: usize, y: usize| data[(y * 4 + x) * 4 + 3];
         assert_eq!(
             [
-                alpha(0, 2),
-                alpha(1, 2),
-                alpha(2, 2),
-                alpha(2, 3),
-                alpha(3, 3)
+                pixel(0, 2),
+                pixel(1, 2),
+                pixel(2, 2),
+                pixel(2, 3),
+                pixel(3, 3)
             ],
-            [0, 255, 0, 255, 0]
+            [[0, 0], [255, 255], [0, 255], [255, 255], [0, 0]]
         );
-        assert_eq!(KINDS[layer].0, "城市地下水");
+        assert_eq!(coverage(Some(&sources[0]))[3], Some(50.));
+        assert_eq!(coverage(Some(&sources[0]))[1], None);
+        assert_eq!(KINDS[2].0, "城市地下水");
     }
     #[test]
     #[ignore = "requires OPENSCP_DESKTOP_GRAPHICS and adjacent terrain packages"]
     fn map_panel_real_region_and_fields() {
+        use openscp_app::map_panel::{map_panel_list_regions, map_panel_region_3d};
         let terrain =
             std::path::PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap())
                 .with_file_name("SimCity_RegionTerrain0.package");
         let path = terrain.display().to_string();
-        let regions = openscp_app::map_panel::map_panel_list_regions(path.clone()).unwrap();
+        let regions = map_panel_list_regions(path.clone()).unwrap();
         let entry = regions
             .iter()
             .find(|r| r.group.eq_ignore_ascii_case("A0B60DDE"))
             .unwrap();
+        let gpu = pollster::block_on(Gpu::new()).unwrap();
         let start = std::time::Instant::now();
-        let plan = render(&path, 0xA0B60DDE).unwrap();
+        let dto = map_panel_region_3d(path, entry.group.clone()).unwrap();
+        let loaded = start.elapsed();
+        let mut plan = prepare(&gpu, dto).unwrap();
+        let prepared = start.elapsed();
         assert_eq!(
             entry.plot_count,
             plan.sites.iter().filter(|s| s.kind == "city").count()
         );
-        assert!(!plan.centers.is_empty() && plan.centers.iter().all(|v| v.is_finite()));
-        assert!(plan.fields[0].is_some() && plan.fields[1].is_some() && plan.fields[3].is_some());
+        assert!(plan.available[0] && plan.available[1] && plan.available[3]);
+        let mut shot = Shot {
+            size: [1024, 640],
+            camera: plan.home(),
+            layers: [true; 4],
+            resource: None,
+            opacity: 0.75,
+        };
+        let engine = plan.engine.as_mut().unwrap();
+        let original = shot;
+        let bindings = engine.resident_objects();
+        let frame = engine.draw(shot).unwrap();
+        let targets = engine.targets();
+        let rendered = start.elapsed();
+        assert!(frame.pixels().filter(|p| p.0 != [23, 15, 11, 255]).count() > 32000);
+        shot.layers[1] = false;
+        shot.layers[2] = false;
+        shot.resource = Some(0);
+        let switch_at = std::time::Instant::now();
+        let soil = engine.draw(shot).unwrap();
+        let overlay = switch_at.elapsed();
+        let pixels = |a: &image::RgbaImage, b: &image::RgbaImage| {
+            a.pixels().zip(b.pixels()).filter(|(a, b)| a != b).count()
+        };
+        assert!(pixels(&soil, &frame) > 24000);
+        shot.camera.drag(Vec2::new(110., 20.), 640., false);
+        let orbit_at = std::time::Instant::now();
+        let rotated = engine.draw(shot).unwrap();
+        let moved = orbit_at.elapsed();
+        assert!(pixels(&soil, &rotated) > 24000);
+        let roads = engine.road_count();
+        let mut changed = 0;
+        if roads > 0 {
+            shot.camera.scroll(680., plan.extent);
+            let on = engine.draw(shot).unwrap();
+            shot.layers[3] = false;
+            let off = engine.draw(shot).unwrap();
+            changed = pixels(&on, &off);
+            assert!(changed > 0);
+        }
+        // Isolate GPU+readback latency from CPU validation. Verify the same
+        // resident resources and staging buffer survive a drag and layer sweep.
+        let mut turns = vec![];
+        let mut swaps = vec![];
+        let mut current = original;
+        let mut last_id = None;
+        for step in 0..21 {
+            current.camera.drag(Vec2::new(12., 0.), 640., false);
+            let begin = std::time::Instant::now();
+            let image =
+                gpui::RenderImage::new(vec![image::Frame::new(engine.draw(current).unwrap())]);
+            turns.push(begin.elapsed());
+            assert_ne!(last_id, Some(image.id));
+            last_id = Some(image.id);
+            let layer = Shot {
+                resource: Some(step % 7),
+                layers: [true, false, false, true],
+                ..current
+            };
+            let begin = std::time::Instant::now();
+            let _ = engine.draw(layer).unwrap();
+            swaps.push(begin.elapsed());
+            assert_eq!(engine.resident_objects(), bindings);
+            assert_eq!(engine.targets(), targets);
+        }
+        let mut fixed = original;
+        fixed.layers[1] = false;
+        fixed.layers[2] = false;
+        fixed.resource = Some(0);
+        assert_eq!(engine.draw(fixed).unwrap().as_raw(), soil.as_raw());
+        fixed.size = [1280, 720];
+        let _ = engine.draw(fixed).unwrap();
+        assert_eq!(engine.resident_objects(), bindings);
+        assert_ne!(engine.targets(), targets);
+        turns.sort_unstable();
+        swaps.sort_unstable();
         eprintln!(
-            "regions={} plots={} layers={:?} roads={} overview={:?}",
+            "21 rotations + 21 switches: orbit p50={:?} p95={:?}, resource p50={:?} p95={:?}, reused groups={} buffers={}",
+            turns[10],
+            turns[19],
+            swaps[10],
+            swaps[19],
+            bindings.0.len(),
+            bindings.1.len()
+        );
+        eprintln!(
+            "regions={} sites={} layers={:?} road materials={} changed road pixels={} load={:?} prepare={:?} first={:?} switch={:?} orbit={:?}",
             regions.len(),
             plan.sites.len(),
-            available_layers(&plan),
-            plan.roads.len(),
-            start.elapsed()
+            plan.available,
+            roads,
+            changed,
+            loaded,
+            prepared - loaded,
+            rendered - prepared,
+            overlay,
+            moved
         );
     }
 }
