@@ -4,7 +4,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, sync::Arc};
-use tauri::State;
+use crate::host::State;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,13 +66,13 @@ fn acquire(
     result
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn acquire_editor_packages(
     state: State<'_, AppState>,
     request: EditorPackagesRequest,
 ) -> Result<EditorPackagesResult, CommandError> {
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let directory = crate::game_paths::simcity_data(std::path::Path::new(&request.directory))
             .map_err(|message| CommandError::new("simcity_data_required", message))?;
         Ok(acquire(&manager, &directory.to_string_lossy(), request.kind))
@@ -81,7 +81,7 @@ pub async fn acquire_editor_packages(
     .map_err(|e| CommandError::internal(e.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn release_editor_packages(
     state: State<'_, AppState>,
     package_ids: Vec<u64>,
@@ -160,13 +160,13 @@ mod tests {
         );
     }
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn acquire_editor_file(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<EditorPackage, CommandError> {
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let (package_id, package) = manager.acquire_editor_package(&PathBuf::from(path))?;
         Ok::<_, crate::package_service::PackageError>(EditorPackage {
             package_id,

@@ -170,14 +170,14 @@ fn profiles(resources: &[Resource]) -> Result<Vec<CameraProfile>, CommandError> 
         .collect()
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_city_camera(
-    state: tauri::State<'_, AppState>,
+    state: crate::host::State<'_, AppState>,
     source_path: Option<String>,
     package_id: Option<u64>,
 ) -> Result<CameraSource, CommandError> {
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let package = match (package_id, source_path) {
             (Some(id), None) => manager.get(id).map_err(source_error)?,
             (None, Some(path)) => Arc::new(Package::open(path).map_err(source_error)?),
@@ -197,14 +197,14 @@ pub async fn read_city_camera(
     .map_err(|e| CommandError::internal(e.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn city_camera_preview_packages(
-    state: tauri::State<'_, AppState>,
+    state: crate::host::State<'_, AppState>,
     package_id: Option<u64>,
 ) -> Result<u64, CommandError> {
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let directory = if let Some(id) = package_id {
             let anchor = manager.get(id).map_err(source_error)?;
             anchor.path().parent().map(Path::to_path_buf)
@@ -369,9 +369,9 @@ fn sample(samples: &[f32], fraction: f32) -> f32 {
     current + (samples.get(index + 1).copied().unwrap_or(current) - current) * position.fract()
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn export_city_camera(request: CameraExport) -> Result<String, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || export_camera_to_directory(&request))
+    crate::host::spawn_blocking(move || export_camera_to_directory(&request))
         .await
         .map_err(|e| CommandError::internal(e.to_string()))?
 }

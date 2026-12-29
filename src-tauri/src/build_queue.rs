@@ -22,7 +22,9 @@ use std::{
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Emitter};
+use crate::host::AppHandle;
+#[cfg(tauri_host)]
+use tauri::Emitter;
 
 pub const BUILD_QUEUE_EVENT: &str = "build-queue:event";
 const BUILD_TIMEOUT_MS: u64 = 45 * 60_000;
@@ -823,10 +825,10 @@ fn native_stage_count(schema: &str) -> usize {
 // ---- tauri 命令层(前端 Actions 页/api 的唯一入口) ----
 
 /// 一键构建：从项目内唯一的 `openscp.asset` schema 自动入队（不再粘贴）。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn build_queue_enqueue_project(
-    queue: tauri::State<'_, Arc<BuildQueueManager>>,
-    state: tauri::State<'_, crate::activity::AppState>,
+    queue: crate::host::State<'_, Arc<BuildQueueManager>>,
+    state: crate::host::State<'_, crate::activity::AppState>,
     root: String,
     label: Option<String>,
 ) -> Result<Json, crate::activity::CommandError> {
@@ -964,17 +966,17 @@ fn enqueue_project(
     }))
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn build_queue_list(
-    queue: tauri::State<'_, Arc<BuildQueueManager>>,
+    queue: crate::host::State<'_, Arc<BuildQueueManager>>,
     root: String,
 ) -> Result<Vec<BuildJob>, crate::activity::CommandError> {
     Ok(queue.list(&root))
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn build_queue_detail(
-    queue: tauri::State<'_, Arc<BuildQueueManager>>,
+    queue: crate::host::State<'_, Arc<BuildQueueManager>>,
     root: String,
     jobId: String,
 ) -> Result<Option<BuildJob>, crate::activity::CommandError> {

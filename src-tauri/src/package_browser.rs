@@ -175,9 +175,9 @@ fn list_packages(path: &Path) -> Result<Vec<PackageFile>, BrowserError> {
     Ok(files)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn list_game_tree(request: DirectoryRequest) -> Result<Vec<GameFolder>, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let root = canonical_directory(&request.root).map_err(CommandError::from)?;
         let tree = scan_directory(&root, 0).map_err(CommandError::from)?;
         Ok(vec![tree])
@@ -186,11 +186,11 @@ pub async fn list_game_tree(request: DirectoryRequest) -> Result<Vec<GameFolder>
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn list_package_files(
     request: DirectoryRequest,
 ) -> Result<Vec<PackageFile>, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let folder = canonical_directory(&request.root).map_err(CommandError::from)?;
         list_packages(&folder).map_err(CommandError::from)
     })

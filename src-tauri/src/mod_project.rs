@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use sc_store::{ModProject, ModProjectInput, Store, StoreError};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use crate::host::State;
 
 use crate::activity::{AppState, CommandError};
 #[path = "mod_project_metadata.rs"]
@@ -208,10 +208,10 @@ fn project_view(mod_root: Option<&Path>, project: ModProject) -> ModProjectView 
 
 // ── 命令：配置状态与 studio config ──
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn setup_status(state: State<'_, AppState>) -> Result<SetupStatusResponse, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let workspace = store
             .workspace_config()
             .map_err(ModProjectError::from)?
@@ -237,12 +237,12 @@ pub async fn setup_status(state: State<'_, AppState>) -> Result<SetupStatusRespo
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn studio_complete_onboarding(
     state: State<'_, AppState>,
 ) -> Result<StudioConfigStatus, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let config = store
             .set_studio_config(None, true)
             .map_err(ModProjectError::from)?;
@@ -263,13 +263,13 @@ pub async fn studio_complete_onboarding(
 
 const LEGACY_MODS_SYNC_BUDGET: usize = 50_000;
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn studio_legacy_status(
     state: State<'_, AppState>,
 ) -> Result<crate::workspace::LegacySyncStatus, CommandError> {
     let store = Arc::clone(&state.store);
     let app = state.app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let internal = crate::internal_dirs::mods_dir(&app)
             .map_err(|error| CommandError::internal(error.to_string()))?;
         let configured = store
@@ -289,13 +289,13 @@ pub async fn studio_legacy_status(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn studio_sync_legacy(
     state: State<'_, AppState>,
 ) -> Result<crate::workspace::LegacySyncOutcome, CommandError> {
     let store = Arc::clone(&state.store);
     let app = state.app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let _flow_guard = crate::mod_flow::FLOW_LOCK
             .lock()
             .map_err(|_| CommandError::internal("Workflow lock failed"))?;
@@ -413,12 +413,12 @@ fn clean_new_vanilla_variant_project(folder: &Path) {
     let _ = fs::remove_dir(folder);
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn mod_project_list(
     state: State<'_, AppState>,
 ) -> Result<Vec<ModProjectView>, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let config = store.studio_config().map_err(ModProjectError::from)?;
         let mod_root = config.mod_root.as_deref().map(PathBuf::from);
         let projects = store.mod_project_list().map_err(ModProjectError::from)?;
@@ -434,13 +434,13 @@ pub async fn mod_project_list(
     .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn mod_project_create(
     state: State<'_, AppState>,
     request: ModProjectCreateRequest,
 ) -> Result<ModProjectView, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let name = validate_project_name(&request.name)?;
         let mod_root = mod_root_or_error(&store)?;
         if let Some(group_id) = request.group_id {
@@ -563,13 +563,13 @@ pub async fn mod_project_create(
     .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn mod_project_update(
     state: State<'_, AppState>,
     request: ModProjectUpdateRequest,
 ) -> Result<ModProjectView, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let name = validate_project_name(&request.name)?;
         validate_status(&request.status)?;
         let project = store
@@ -605,13 +605,13 @@ pub async fn mod_project_update(
     .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn mod_project_delete(
     state: State<'_, AppState>,
     request: ModProjectIdRequest,
 ) -> Result<(), CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         delete_project_files(&store, request.id)
     })
     .await
@@ -640,12 +640,12 @@ fn delete_project_files(store: &Store, id: i64) -> Result<(), ModProjectError> {
 
 // ── 命令：分组 ──
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn mod_group_list(
     state: State<'_, AppState>,
 ) -> Result<Vec<sc_store::ModProjectGroup>, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         store.mod_group_list().map_err(ModProjectError::from)
     })
     .await
@@ -665,13 +665,13 @@ pub struct ModGroupIdRequest {
     pub id: i64,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn mod_group_create(
     state: State<'_, AppState>,
     request: ModGroupNameRequest,
 ) -> Result<sc_store::ModProjectGroup, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let name = validate_project_name(&request.name)?;
         let existing = store.mod_group_list().map_err(ModProjectError::from)?;
         if existing.iter().any(|group| group.name == name) {
@@ -694,13 +694,13 @@ pub struct ModGroupRenameRequest {
     pub name: String,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn mod_group_rename(
     state: State<'_, AppState>,
     request: ModGroupRenameRequest,
 ) -> Result<sc_store::ModProjectGroup, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let name = validate_project_name(&request.name)?;
         let existing = store.mod_group_list().map_err(ModProjectError::from)?;
         if existing
@@ -718,13 +718,13 @@ pub async fn mod_group_rename(
     .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn mod_group_delete(
     state: State<'_, AppState>,
     request: ModGroupIdRequest,
 ) -> Result<(), CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         store
             .mod_group_delete(request.id)
             .map_err(ModProjectError::from)
@@ -798,12 +798,12 @@ fn disk_usage(path: &Path, depth: usize, budget: &mut usize) -> u64 {
     total
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn mod_project_stats(
     state: State<'_, AppState>,
 ) -> Result<ModProjectStatsResponse, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let aggregates = store
             .mod_project_aggregates()
             .map_err(ModProjectError::from)?;

@@ -9,7 +9,7 @@ const RW4: u32 = 0x2F4E_681B;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Lookup {
+pub struct Lookup {
     game_data: PathBuf,
     scripts: PathBuf,
     menu: Option<String>,
@@ -17,7 +17,7 @@ pub(crate) struct Lookup {
 }
 
 #[derive(serde::Serialize)]
-pub(crate) struct BuildingChoice {
+pub struct BuildingChoice {
     name: String,
     unit: String,
     lot: String,
@@ -25,13 +25,13 @@ pub(crate) struct BuildingChoice {
     matched: bool,
 }
 
-#[tauri::command]
-pub(crate) async fn vanilla_variant_lookup(
-    state: tauri::State<'_, AppState>,
+#[cfg_attr(tauri_host, tauri::command)]
+pub async fn vanilla_variant_lookup(
+    state: crate::host::State<'_, AppState>,
     request: Lookup,
 ) -> Result<Vec<BuildingChoice>, CommandError> {
     let registry = crate::package_service::bundled_registry_path(&state.app);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let registry = registry.and_then(|path| sc_registry::Registry::open(path).ok());
         let scripts = resolve_scripts(&request.game_data, request.scripts)?;
         let packages = open_sources(&request.game_data, &scripts)?;

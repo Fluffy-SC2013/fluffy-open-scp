@@ -1,0 +1,43 @@
+[package]
+name = "openscp-app"
+version = "1.0.0-beta.6"
+edition.workspace = true
+license.workspace = true
+description = "OpenSCP application services for the native desktop"
+
+# Compile the existing service sources without the legacy shell, build
+# script, message dispatcher, asset protocol or browser dependencies.
+[lib]
+path = "../../src-tauri/src/application.rs"
+test = false
+doctest = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tauri_host)'] }
+
+[dependencies]
+dirs = "6"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+dbpf = { path = "../dbpf" }
+rw4 = { path = "../rw4" }
+sc-properties = { path = "../sc-properties" }
+sc-map = { path = "../sc-map" }
+scmod = { version = "=0.2.3" }
+openscp-sdk = { version = "=0.3.15", default-features = false, features = ["save", "distribution"] }
+# Share the in-development identity implementation with the SDK source tree.
+# Keep the released save/distribution integration unchanged.
+openscp-building-sdk = { package = "openscp-sdk", path = "../openscp-sdk", default-features = false, features = ["package", "properties"] }
+sc-exporter = { path = "../sc-exporter" }
+sc-audio = { path = "../sc-audio" }
+sc-store = { path = "../sc-store" }
+sc-registry = { path = "../sc-registry" }
+thiserror.workspace = true
+sha2 = "0.10"
+base64.workspace = true
+image.workspace = true
+flate2 = "1"
+reqwest = { version = "=0.13.4", default-features = false, features = ["json", "form", "native-tls", "system-proxy"] }

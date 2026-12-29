@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use sc_store::{ActivityClearResult, Event, Operation, Package, Store, StoreError};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use crate::host::{AppHandle, State};
+#[cfg(tauri_host)]
+use tauri::Emitter;
 
 use crate::package_service::PackageManager;
 use crate::workspace::WorkspaceManager;
@@ -68,51 +70,51 @@ impl From<StoreError> for CommandError {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn activity_list_operations(
     state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> Result<Vec<Operation>, CommandError> {
     let store = Arc::clone(&state.store);
     let limit = limit.unwrap_or(sc_store::DEFAULT_LIST_LIMIT);
-    tauri::async_runtime::spawn_blocking(move || store.list_operations(limit))
+    crate::host::spawn_blocking(move || store.list_operations(limit))
         .await
         .map_err(|error| CommandError::internal(error.to_string()))?
         .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn activity_list_events(
     state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> Result<Vec<Event>, CommandError> {
     let store = Arc::clone(&state.store);
     let limit = limit.unwrap_or(sc_store::DEFAULT_LIST_LIMIT);
-    tauri::async_runtime::spawn_blocking(move || store.list_events(limit))
+    crate::host::spawn_blocking(move || store.list_events(limit))
         .await
         .map_err(|error| CommandError::internal(error.to_string()))?
         .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn activity_list_packages(
     state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> Result<Vec<Package>, CommandError> {
     let store = Arc::clone(&state.store);
     let limit = limit.unwrap_or(sc_store::DEFAULT_LIST_LIMIT);
-    tauri::async_runtime::spawn_blocking(move || store.list_packages(limit))
+    crate::host::spawn_blocking(move || store.list_packages(limit))
         .await
         .map_err(|error| CommandError::internal(error.to_string()))?
         .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn activity_clear(
     state: State<'_, AppState>,
 ) -> Result<ActivityClearResult, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || store.clear_activity())
+    crate::host::spawn_blocking(move || store.clear_activity())
         .await
         .map_err(|error| CommandError::internal(error.to_string()))?
         .map_err(CommandError::from)

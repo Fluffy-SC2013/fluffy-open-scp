@@ -47,7 +47,7 @@ pub struct RegionRenderDto {
     pub resource_layers: Vec<ResourceLayerDto>,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub fn map_panel_list_regions(package_path: String) -> Result<Vec<RegionSummaryDto>, String> {
     let package =
         dbpf::Package::open(std::path::PathBuf::from(&package_path)).map_err(|e| e.to_string())?;
@@ -77,7 +77,7 @@ pub fn map_panel_list_regions(package_path: String) -> Result<Vec<RegionSummaryD
     .collect())
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub fn map_panel_render_region(
     package_path: String,
     group: String,
@@ -166,7 +166,7 @@ pub struct Region3DDto {
 /// 区域 3D 数据（高度场 + 地面场 + 地块名 + 伟工位）。
 /// 自动探测旁包：同目录 SimCityDataEP1.package / SimCity_Game.package /
 /// Locale/zh-tw/Data.package（缺失时名字链与伟工位降级）。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub fn map_panel_region_3d(package_path: String, group: String) -> Result<Region3DDto, String> {
     let group =
         u32::from_str_radix(group.trim_start_matches("0x"), 16).map_err(|e| e.to_string())?;
@@ -337,14 +337,14 @@ pub struct TerrainEditDto {
     entry_count: usize,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn map_panel_apply_terrain(
     package_path: String,
     group: String,
     strokes: Vec<sc_properties::terrain_brush::TerrainStroke>,
     out_path: Option<String>,
 ) -> Result<TerrainEditDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let group =
             u32::from_str_radix(group.trim_start_matches("0x"), 16).map_err(|e| e.to_string())?;
         let source = std::path::Path::new(&package_path);
@@ -403,7 +403,7 @@ pub async fn map_panel_apply_terrain(
 /// 1 px = 8 m；8-bit PNG 会被升位，精度受限，导入 UI 应优先 16-bit），
 /// 经 341-tile 金字塔重排（复用源包各 tile 原始 20 B 头）生成未压缩
 /// overlay 包并原子落盘。同步命令，耗时约亚秒级（与 render_region 同量级）。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub fn map_panel_write_heightmap(
     package_path: String,
     group: String,

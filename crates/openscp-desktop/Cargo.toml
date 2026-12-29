@@ -7,8 +7,10 @@ license.workspace = true
 
 [dependencies]
 gpui = "=0.2.2"
+gpui-component = { version = "=0.5.1", default-features = false }
 dbpf = { path = "../dbpf" }
 rw4 = { path = "../rw4" }
+openscp-app = { path = "../openscp-app" }
 openscp-project = { path = "../openscp-project" }
 sc-map = { path = "../sc-map" }
 sc-properties = { path = "../sc-properties" }

@@ -4,7 +4,7 @@ use crate::package_service::TgiDto;
 use base64::Engine;
 use serde::Serialize;
 use std::sync::Arc;
-use tauri::State;
+use crate::host::State;
 const RASTER: u32 = 0x2f4e681c;
 const RW4: u32 = 0x2f4e681b;
 const PROPERTY: u32 = 0x00b1b104;
@@ -16,12 +16,12 @@ pub struct LotPreviewAtlases {
 }
 
 /// New masks need shared game atlases, not an arbitrary building Property.
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_lot_preview_atlases(
     state: State<'_, AppState>,
 ) -> Result<Option<LotPreviewAtlases>, CommandError> {
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+    crate::host::spawn_blocking(move || -> Result<_, String> {
         let packages = manager.all_packages_with_ids().map_err(|e| e.to_string())?;
         let Some((_, current)) = packages.first() else {
             return Ok(None);
@@ -107,14 +107,14 @@ fn prefer_material_owners(
     // has a concrete material owner in the loaded packages.
     entries.retain(|entry| authored(entry) || !material_masks.contains(&mask_key(entry)));
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn list_raster_catalog(
     state: State<'_, AppState>,
     package_id: u64,
     profile: String,
 ) -> Result<Vec<RasterCatalogEntry>, CommandError> {
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+    crate::host::spawn_blocking(move || -> Result<_, String> {
         let packages = manager.all_packages_with_ids().map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         let mut material_owners = std::collections::BTreeSet::new();
@@ -322,7 +322,7 @@ pub struct Parameters {
     cols: u32,
     values: Vec<f32>,
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_raster_source(
     state: State<'_, AppState>,
     package_id: u64,
@@ -330,7 +330,7 @@ pub async fn read_raster_source(
     parameters: bool,
 ) -> Result<RasterSourceData, CommandError> {
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+    crate::host::spawn_blocking(move || -> Result<_, String> {
         let p = manager.get(package_id).map_err(|e| e.to_string())?;
         let id: dbpf::ResourceId = tgi.into();
         let entry = p.entry(id).ok_or("Raster source not found")?;

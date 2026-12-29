@@ -32,7 +32,7 @@ fn numeric(property: &Property) -> Option<f64> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Selection {
+pub struct Selection {
     project: String,
     game_data: PathBuf,
     scripts: PathBuf,
@@ -40,13 +40,13 @@ pub(crate) struct Selection {
     lot: String,
 }
 
-#[tauri::command]
-pub(crate) async fn vanilla_variant_register(
-    state: tauri::State<'_, AppState>,
+#[cfg_attr(tauri_host, tauri::command)]
+pub async fn vanilla_variant_register(
+    state: crate::host::State<'_, AppState>,
     request: Selection,
 ) -> Result<Json, CommandError> {
     let store = state.store.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let root = crate::workspace::code_root(&store, &request.project)
             .map_err(|error| error.to_string())?;
         register(&root, request)
@@ -56,13 +56,13 @@ pub(crate) async fn vanilla_variant_register(
     .map_err(|error| CommandError::new("vanilla_variant_register_failed", error))
 }
 
-#[tauri::command]
-pub(crate) async fn vanilla_variant_utility_fields(
-    state: tauri::State<'_, AppState>,
+#[cfg_attr(tauri_host, tauri::command)]
+pub async fn vanilla_variant_utility_fields(
+    state: crate::host::State<'_, AppState>,
     project: String,
 ) -> Result<serde_json::Map<String, Json>, CommandError> {
     let store = state.store.clone();
-    tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+    crate::host::spawn_blocking(move || -> Result<_, String> {
         let root =
             crate::workspace::code_root(&store, &project).map_err(|error| error.to_string())?;
         let manifest: Json = serde_json::from_slice(
@@ -89,13 +89,13 @@ pub(crate) async fn vanilla_variant_utility_fields(
     .map_err(|error| CommandError::new("vanilla_variant_utility_fields_failed", error))
 }
 
-#[tauri::command]
-pub(crate) async fn vanilla_variant_power_fields(
-    state: tauri::State<'_, AppState>,
+#[cfg_attr(tauri_host, tauri::command)]
+pub async fn vanilla_variant_power_fields(
+    state: crate::host::State<'_, AppState>,
     project: String,
 ) -> Result<Json, CommandError> {
     let store = state.store.clone();
-    tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+    crate::host::spawn_blocking(move || -> Result<_, String> {
         let root =
             crate::workspace::code_root(&store, &project).map_err(|error| error.to_string())?;
         let manifest: Json = serde_json::from_slice(

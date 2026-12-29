@@ -384,7 +384,7 @@ pub fn build_schema(request: &BuildPeSchemaRequest) -> String {
 
 /// 引擎命令：前端提交当前 session + 编辑层覆盖，返回规范化 schema JSON。
 /// 无状态纯函数（格式引擎）；导出/持久化由前端与未来构建管线负责。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub fn build_pe_schema(
     request: BuildPeSchemaRequest,
 ) -> Result<PeSchemaResponse, crate::activity::CommandError> {

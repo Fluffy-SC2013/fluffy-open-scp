@@ -7,21 +7,21 @@ use dbpf::Package;
 use sc_properties::actor_model_chain::{ModelKey, Resolution, trace};
 use serde::Deserialize;
 use std::sync::Arc;
-use tauri::State;
+use crate::host::State;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
     package_id: u64,
     references: Vec<TgiDto>,
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn resolve_actor_models(
     state: State<'_, AppState>,
     request: Request,
 ) -> Result<Resolution, CommandError> {
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         if request.references.len() > 32 {
             return Err(CommandError::internal("actor reference limit exceeded"));
         }

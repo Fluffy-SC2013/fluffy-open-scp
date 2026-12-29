@@ -1,9 +1,9 @@
 //! Builds new placeable identities from installed assets, bypassing geometry compilation.
 mod rci;
 mod power;
-pub(crate) mod selection;
+pub mod selection;
 mod utilities;
-pub(crate) mod workbench;
+pub mod workbench;
 use super::{
     M1BuildResult, connector, events, filesystem::Staging, menu, package::SceneSemanticSummary,
     scene,

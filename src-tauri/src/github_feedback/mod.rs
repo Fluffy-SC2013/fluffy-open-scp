@@ -254,46 +254,46 @@ impl Drop for SubmitFlight {
         }
     }
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub fn feedback_github_status(
-    state: tauri::State<'_, GithubFeedback>,
+    state: crate::host::State<'_, GithubFeedback>,
 ) -> Result<Status, CommandError> {
     state.status()
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn feedback_github_start(
-    state: tauri::State<'_, GithubFeedback>,
+    state: crate::host::State<'_, GithubFeedback>,
 ) -> Result<auth::DeviceLogin, CommandError> {
     state.start().await
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn feedback_github_poll(
-    state: tauri::State<'_, GithubFeedback>,
+    state: crate::host::State<'_, GithubFeedback>,
     id: u64,
 ) -> Result<auth::PollResult, CommandError> {
     state.poll(id).await
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub fn feedback_github_cancel(
-    state: tauri::State<'_, GithubFeedback>,
+    state: crate::host::State<'_, GithubFeedback>,
     id: u64,
 ) -> Result<(), CommandError> {
     state.cancel(id)
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub fn feedback_github_disconnect(
-    state: tauri::State<'_, GithubFeedback>,
+    state: crate::host::State<'_, GithubFeedback>,
 ) -> Result<(), CommandError> {
     state.disconnect()
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn feedback_github_create_issue(
-    state: tauri::State<'_, GithubFeedback>,
+    state: crate::host::State<'_, GithubFeedback>,
     request: IssueRequest,
 ) -> Result<CreatedIssue, CommandError> {
     state.create_issue(request).await
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub fn feedback_github_open(target: String, number: Option<u64>) -> Result<(), CommandError> {
     let url = match target.as_str() {
         "authorize" => DEVICE_URL.into(),

@@ -72,7 +72,7 @@ pub mod native_model;
 mod source_uv;
 pub mod native_profile;
 mod package;
-pub(crate) mod vanilla_variant;
+pub mod vanilla_variant;
 pub use vanilla_variant::project_schema as vanilla_variant_project_schema;
 pub mod patch;
 pub mod path_catalog;

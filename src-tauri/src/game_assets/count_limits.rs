@@ -241,13 +241,13 @@ fn game_path(state: &State<'_, crate::activity::AppState>) -> Result<PathBuf, Co
         })
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn game_count_limits_read(
     state: State<'_, crate::activity::AppState>,
     source_instance: u32,
 ) -> Result<CountLimits, CommandError> {
     let path = game_path(&state)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         Ok(catalog(&path)?
             .resolve(source_instance)
             .map(|r| r.info())
@@ -405,14 +405,14 @@ fn compile(
         .collect()
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn game_count_limits_patch(
     state: State<'_, crate::activity::AppState>,
     changes: Vec<CountChange>,
     base_resources: Vec<BaseResource>,
 ) -> Result<Vec<PropertyPatchResult>, CommandError> {
     let path = game_path(&state)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         compile(catalog(&path)?.as_ref(), &changes, &base_resources)
     })
     .await

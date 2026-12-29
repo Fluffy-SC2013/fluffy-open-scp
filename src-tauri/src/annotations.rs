@@ -3,7 +3,7 @@
 //! 全量列表与按 topic 的统计。
 
 use serde::Deserialize;
-use tauri::State;
+use crate::host::State;
 
 use crate::activity::{AppState, CommandError};
 use sc_store::{ResourceAnnotation, ResourceAnnotationInput};
@@ -16,7 +16,7 @@ pub struct AnnotationTgiRequest {
     pub instance: u32,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn annotation_create(
     state: State<'_, AppState>,
     input: ResourceAnnotationInput,
@@ -42,7 +42,7 @@ pub struct AnnotationUpdateRequest {
     pub content: String,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn annotation_update(
     state: State<'_, AppState>,
     request: AnnotationUpdateRequest,
@@ -53,7 +53,7 @@ pub async fn annotation_update(
         .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn annotation_delete(state: State<'_, AppState>, id: i64) -> Result<(), CommandError> {
     state
         .store
@@ -61,7 +61,7 @@ pub async fn annotation_delete(state: State<'_, AppState>, id: i64) -> Result<()
         .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn annotations_for_tgi(
     state: State<'_, AppState>,
     request: AnnotationTgiRequest,
@@ -72,7 +72,7 @@ pub async fn annotations_for_tgi(
         .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn annotations_list(
     state: State<'_, AppState>,
     limit: Option<usize>,
@@ -83,7 +83,7 @@ pub async fn annotations_list(
         .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn annotation_topic_stats(
     state: State<'_, AppState>,
 ) -> Result<Vec<sc_store::AnnotationTopicStat>, CommandError> {

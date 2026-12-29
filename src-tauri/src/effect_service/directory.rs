@@ -104,7 +104,7 @@ fn parse_directory(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_effect_directory(
     state: State<'_, AppState>,
     package_id: u64,
@@ -113,7 +113,7 @@ pub async fn read_effect_directory(
 ) -> Result<DirectoryPreview, CommandError> {
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         if tgi.type_id != EFFECT_COLLECTION_TYPE {
             return Err(CommandError::new(
                 "invalid_argument",

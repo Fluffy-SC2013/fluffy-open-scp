@@ -152,7 +152,7 @@ fn compile(
     Ok(output)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn game_menu_groups_compile(
     state: State<'_, crate::activity::AppState>,
     request: MenuGroupsRequest,
@@ -163,7 +163,7 @@ pub async fn game_menu_groups_compile(
         .map_err(CommandError::from)?
         .and_then(|s| s.game_data_path)
         .ok_or_else(|| fail("game directory not configured"))?;
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let guard = cached_index(Path::new(&path));
         compile(
             guard

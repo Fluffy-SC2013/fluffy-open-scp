@@ -138,9 +138,9 @@ pub struct GameAssetRequest {
     pub tgi: Option<GameTgi>,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn game_asset(
-    state: tauri::State<'_, crate::activity::AppState>,
+    state: crate::host::State<'_, crate::activity::AppState>,
     request: GameAssetRequest,
 ) -> Result<GameAssetData, crate::activity::CommandError> {
     use crate::activity::CommandError;
@@ -172,7 +172,7 @@ pub async fn game_asset(
             ));
         }
     };
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let mut guard = cached_index(&game_data);
         let Some(index) = guard.as_ref() else {
             return Err(CommandError::internal("game asset index unavailable"));
@@ -387,9 +387,9 @@ fn set_array_values(file: &mut PropertyFile, hash: u32, prop_type: PropType, val
     });
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn game_property_copy(
-    state: tauri::State<'_, crate::activity::AppState>,
+    state: crate::host::State<'_, crate::activity::AppState>,
     request: PropertyCopyRequest,
 ) -> Result<PropertyCopyResult, crate::activity::CommandError> {
     use crate::activity::CommandError;
@@ -406,7 +406,7 @@ pub async fn game_property_copy(
         })?;
     let game_data = PathBuf::from(game_data);
     let source_instance = request.source_instance;
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let mut guard = cached_index(&game_data);
         let Some(index) = guard.as_ref() else {
             return Err(CommandError::internal("game asset index unavailable"));
@@ -569,7 +569,7 @@ pub async fn game_property_copy(
 
 // ===== property read/patch 原语：Sheet 深层语义编辑（经济/统计行）的数据通道 =====
 use crate::activity::CommandError;
-use tauri::State;
+use crate::host::State;
 // 数据规范由 encode_canonical 保证（对原版属性逐字节往返，见 sc-properties 测试）：
 // float/int 补丁走类型化标量写入，Text 数组补丁走 520 步长数组重写。
 
@@ -665,7 +665,7 @@ pub struct PropertyReadResult {
 }
 
 /// 读取一条 property 的类型化视图（Sheet 深层编辑先读后改的数据源）。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn game_property_read(
     state: State<'_, crate::activity::AppState>,
     request: PropertyReadRequest,
@@ -684,7 +684,7 @@ pub async fn game_property_read(
     let game_data = PathBuf::from(game_data);
     let instance = request.instance;
     let group = request.group;
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let mut guard = cached_index(&game_data);
         let Some(index) = guard.as_ref() else {
             return Err(CommandError::internal("game asset index unavailable"));
@@ -787,7 +787,7 @@ pub struct PropertyPatchResult {
 
 /// 类型化键补丁：读源 property → 按键改值 → encode_canonical 规范编码，
 /// 回显完整 TGI（覆盖包必须按原 TGI 放置才能命中同一条目）。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn game_property_patch(
     state: State<'_, crate::activity::AppState>,
     request: PropertyPatchRequest,
@@ -810,7 +810,7 @@ pub async fn game_property_patch(
     let set_floats = request.set_floats.clone();
     let set_ints = request.set_ints.clone();
     let set_text_refs = request.set_text_refs.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let mut guard = cached_index(&game_data);
         let Some(index) = guard.as_ref() else {
             return Err(CommandError::internal("game asset index unavailable"));

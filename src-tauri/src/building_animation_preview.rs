@@ -5,7 +5,7 @@ use dbpf::{Package, ResourceId};
 use rw4::{DecodedAnim, DecodedMesh, DecodedSkeleton, Rw4File, SectionType};
 use sc_properties::{PropertyFile, Value};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use crate::host::State;
 
 use crate::activity::{AppState, CommandError};
 use crate::building_animation_states::matching_animation_state;
@@ -467,12 +467,12 @@ async fn inspect_async(
 ) -> Result<(Vec<Binding>, Vec<u8>), CommandError> {
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || inspect(&manager, &store, request))
+    crate::host::spawn_blocking(move || inspect(&manager, &store, request))
         .await
         .map_err(|e| CommandError::internal(e.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn list_building_animations(
     state: State<'_, AppState>,
     mut request: AnimationRequest,
@@ -481,11 +481,11 @@ pub async fn list_building_animations(
     Ok(inspect_async(state, request).await?.0)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_building_animation(
     state: State<'_, AppState>,
     request: AnimationRequest,
-) -> Result<tauri::ipc::Response, CommandError> {
+) -> Result<crate::host::Binary, CommandError> {
     if request.animation_id.is_none() {
         return Err(CommandError::internal("Missing animation ID"));
     }
@@ -493,5 +493,5 @@ pub async fn read_building_animation(
     if bytes.is_empty() {
         return Err(CommandError::internal("Animation preview unavailable"));
     }
-    Ok(tauri::ipc::Response::new(bytes))
+    Ok(crate::host::binary(bytes))
 }

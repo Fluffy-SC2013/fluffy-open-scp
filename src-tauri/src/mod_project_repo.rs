@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use crate::host::State;
 
 use crate::activity::{AppState, CommandError};
 use crate::workspace::{code_root, CodeProjectRequest};
@@ -344,13 +344,13 @@ fn summarize_project(root: &Path) -> ModProjectRepoSummary {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn mod_project_repo_summary(
     state: State<'_, AppState>,
     request: CodeProjectRequest,
 ) -> Result<ModProjectRepoSummary, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let root = code_root(&store, &request.project).map_err(CommandError::from)?;
         Ok(summarize_project(&root))
     })

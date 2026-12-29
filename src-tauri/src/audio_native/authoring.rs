@@ -24,9 +24,9 @@ pub struct AuthorResult {
     pub output_path: String,
     pub validation: String,
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn audio_author_bank(request: AuthorRequest) -> Result<AuthorResult, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let template_path = PathBuf::from(&request.template_path);
         let wem_path = PathBuf::from(&request.wem_path);
         let output = output_path(

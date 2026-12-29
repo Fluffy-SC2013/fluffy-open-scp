@@ -9,7 +9,7 @@ use std::{
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::State;
+use crate::host::State;
 
 use crate::activity::{AppState, CommandError};
 
@@ -116,9 +116,9 @@ impl ObserverManager {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn observer_list_processes() -> Result<Vec<GameProcess>, CommandError> {
-    tauri::async_runtime::spawn_blocking(|| {
+    crate::host::spawn_blocking(|| {
         #[cfg(windows)]
         let output = {
             use std::os::windows::process::CommandExt;
@@ -171,7 +171,7 @@ pub async fn observer_list_processes() -> Result<Vec<GameProcess>, CommandError>
     .map_err(|e| CommandError::internal(e.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn observer_start(
     state: State<'_, AppState>,
     pid: u32,
@@ -294,7 +294,7 @@ pub async fn observer_start(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn observer_stop(
     state: State<'_, AppState>,
     asset_directory: Option<String>,
@@ -335,7 +335,7 @@ async fn stop_session(
             .map_err(|e| CommandError::internal(e.to_string()))?;
     }
     let manager = state.observer.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(35);
         while manager.is_running() {
             if std::time::Instant::now() >= deadline {
@@ -369,7 +369,7 @@ async fn stop_session(
     Ok(snapshot)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn observer_status(
     state: State<'_, AppState>,
     asset_directory: Option<String>,
@@ -483,7 +483,7 @@ pub async fn observer_status(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn observer_sync(state: State<'_, AppState>) -> Result<usize, CommandError> {
     let dir = state
         .observer
@@ -539,9 +539,9 @@ pub async fn observer_sync(state: State<'_, AppState>) -> Result<usize, CommandE
 
 /// Read-only game-window capture. The helper uses Win32 PrintWindow and never
 /// injects into or hooks the game process.
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn observer_frame(pid: u32) -> Result<GameFrame, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         use base64::Engine;
         let root = std::env::temp_dir().join("openscp-window-frames");
         fs::create_dir_all(&root).map_err(|e| CommandError::new("frame_capture_failed", e.to_string()))?;

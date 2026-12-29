@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
-use tauri::State;
+use crate::host::State;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,12 +71,12 @@ fn catalog(manager: &PackageManager) -> Result<Vec<DecalPackage>, CommandError> 
     Ok(packages)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn list_decal_library(
     state: State<'_, AppState>,
 ) -> Result<Vec<DecalPackage>, CommandError> {
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || catalog(&manager))
+    crate::host::spawn_blocking(move || catalog(&manager))
         .await
         .map_err(|error| CommandError::internal(error.to_string()))?
 }
@@ -334,13 +334,13 @@ fn resolve(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn resolve_workbench_decal(
     state: State<'_, AppState>,
     request: ResolveWorkbenchDecal,
 ) -> Result<WorkbenchDecal, CommandError> {
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || resolve(&manager, request))
+    crate::host::spawn_blocking(move || resolve(&manager, request))
         .await
         .map_err(|cause| CommandError::internal(cause.to_string()))?
 }

@@ -31,9 +31,9 @@ pub struct ImportResult {
     pub clip_window: Option<sc_audio::clip::ClipWindow>,
     pub source_frame_adjustment: i64,
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn audio_import(request: ImportRequest) -> Result<ImportResult, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || convert(request))
+    crate::host::spawn_blocking(move || convert(request))
         .await
         .map_err(error)?
 }

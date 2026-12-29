@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use sc_store::{AppSettings, StoreError};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use crate::host::State;
 
 use crate::activity::{AppState, CommandError};
 
@@ -171,10 +171,10 @@ fn status_from_settings(settings: Option<AppSettings>) -> SettingsStatus {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn settings_get(state: State<'_, AppState>) -> Result<SettingsStatus, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         store
             .app_settings()
             .map(status_from_settings)
@@ -184,13 +184,13 @@ pub async fn settings_get(state: State<'_, AppState>) -> Result<SettingsStatus, 
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn settings_set_game_directory(
     state: State<'_, AppState>,
     request: GameDirectoryRequest,
 ) -> Result<SettingsStatus, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let canonical = validate_game_directory(&request.path).map_err(CommandError::from)?;
         let settings = store
             .set_game_data_path(Some(&canonical.to_string_lossy()))
@@ -201,12 +201,12 @@ pub async fn settings_set_game_directory(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn game_directory_detect(
     state: State<'_, AppState>,
 ) -> Result<GameDirectoryDetection, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let configured = store
             .app_settings()
             .map_err(CommandError::from)?

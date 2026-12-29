@@ -12,7 +12,7 @@ use sc_properties::swarm_particle::{
     decode_particle_components_prefix,
 };
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use crate::host::State;
 
 use crate::activity::{AppState, CommandError};
 use crate::effect_resources::{decode_effect_texture, locate_effect_packages};
@@ -325,7 +325,7 @@ fn materialize_emitter(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_effect_preview(
     state: State<'_, AppState>,
     request: EffectPreviewRequest,
@@ -335,7 +335,7 @@ pub async fn read_effect_preview(
     }
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let current = manager
             .get(request.package_id)
             .map_err(CommandError::from)?;
@@ -459,14 +459,14 @@ pub async fn read_effect_preview(
 }
 
 /// 单效果详情：给 property inspector 展示 block 结构、粒子参数和真实图集。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_effect_detail(
     state: State<'_, AppState>,
     request: EffectDetailRequest,
 ) -> Result<EffectDetail, CommandError> {
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let current = manager
             .get(request.package_id)
             .map_err(CommandError::from)?;

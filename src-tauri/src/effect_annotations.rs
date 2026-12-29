@@ -4,7 +4,7 @@
 //! 页签消费。
 
 use serde::Deserialize;
-use tauri::State;
+use crate::host::State;
 
 use crate::activity::{AppState, CommandError};
 use sc_store::{EffectAnnotation, EffectAnnotationInput};
@@ -17,7 +17,7 @@ pub struct EffectAnnotationTgiRequest {
     pub instance: u32,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn effect_annotation_create(
     state: State<'_, AppState>,
     input: EffectAnnotationInput,
@@ -31,7 +31,7 @@ pub async fn effect_annotation_create(
         .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn effect_annotation_delete(
     state: State<'_, AppState>,
     id: i64,
@@ -42,7 +42,7 @@ pub async fn effect_annotation_delete(
         .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn effect_annotations_list(
     state: State<'_, AppState>,
     limit: Option<usize>,
@@ -53,7 +53,7 @@ pub async fn effect_annotations_list(
         .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn effect_annotations_for_effect(
     state: State<'_, AppState>,
     request: EffectAnnotationTgiRequest,
@@ -64,7 +64,7 @@ pub async fn effect_annotations_for_effect(
         .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn effect_annotations_for_source(
     state: State<'_, AppState>,
     request: EffectAnnotationTgiRequest,
@@ -75,7 +75,7 @@ pub async fn effect_annotations_for_source(
         .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn effect_annotation_tag_stats(
     state: State<'_, AppState>,
 ) -> Result<Vec<sc_store::EffectTagStat>, CommandError> {

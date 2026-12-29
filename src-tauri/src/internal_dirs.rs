@@ -5,7 +5,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use sc_store::Store;
-use tauri::{AppHandle, Manager, Runtime};
+use crate::host::AppHandle;
+#[cfg(tauri_host)]
+use tauri::Manager;
 
 pub const DOCS_DIR_NAME: &str = "docs";
 pub const MODS_DIR_NAME: &str = "mods";
@@ -45,7 +47,7 @@ fn dir_is_writable(dir: &Path) -> bool {
 }
 
 /// 内部根目录：exe 目录优先（需可写），否则退回应用数据目录。目录会被创建。
-fn internal_base<R: Runtime>(app: &AppHandle<R>) -> io::Result<PathBuf> {
+fn internal_base(app: &AppHandle) -> io::Result<PathBuf> {
     if let Some(exe_dir) = std::env::current_exe()
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf))
@@ -62,7 +64,7 @@ fn internal_base<R: Runtime>(app: &AppHandle<R>) -> io::Result<PathBuf> {
     Ok(data_dir)
 }
 
-pub fn persistent_root<R: Runtime>(app: &AppHandle<R>) -> io::Result<PathBuf> {
+pub fn persistent_root(app: &AppHandle) -> io::Result<PathBuf> {
     #[cfg(windows)]
     let root = windows_data_root(
         app.path().app_local_data_dir().map_err(io::Error::other)?,
@@ -74,7 +76,7 @@ pub fn persistent_root<R: Runtime>(app: &AppHandle<R>) -> io::Result<PathBuf> {
     Ok(root)
 }
 
-fn ensure_subdir<R: Runtime>(app: &AppHandle<R>, name: &str) -> io::Result<PathBuf> {
+fn ensure_subdir(app: &AppHandle, name: &str) -> io::Result<PathBuf> {
     let dir = internal_base(app)?.join(name);
     fs::create_dir_all(&dir)?;
     Ok(dir)
@@ -189,4 +191,20 @@ mod tests {
         assert!(!dir.join(WRITE_PROBE_NAME).exists());
         let _ = fs::remove_dir_all(&dir);
     }
+}
+
+/// Shared after the existing target-exists check, including sidecar handling.
+pub(crate) fn copy_legacy_database(legacy:&Path, target:&Path) -> Result<(),Box<dyn std::error::Error>> {
+    if !legacy.is_file() {
+        return Ok(());
+    }
+    std::fs::copy(&legacy, target)?;
+    for suffix in ["-wal", "-shm"] {
+        let source = legacy.with_file_name(format!("openscp.db{suffix}"));
+        let destination = target.with_file_name(format!("openscp.db{suffix}"));
+        if source.is_file() {
+            let _ = std::fs::copy(source, destination);
+        }
+    }
+    Ok(())
 }

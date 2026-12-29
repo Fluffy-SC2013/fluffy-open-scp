@@ -11,7 +11,7 @@ use std::{
 
 mod authored;
 mod authored_graphics;
-pub(crate) mod composition;
+pub mod composition;
 mod cost;
 mod dependencies;
 mod draft;
@@ -38,7 +38,7 @@ const PATH_TITLE: u32 = 0x0EC4_AB13;
 
 #[derive(Clone, Copy, Deserialize, serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum Recipe {
+pub enum Recipe {
     Dirt,
     LowStreet,
     MediumStreet,
@@ -90,7 +90,7 @@ struct RoadSchema {
 
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum Streetlights {
+pub enum Streetlights {
     #[default]
     Original,
     Both,

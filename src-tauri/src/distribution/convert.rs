@@ -458,27 +458,27 @@ pub(super) fn build(request: &ConvertRequest) -> Result<Value, CommandError> {
     outcome
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn distribution_convert_inspect(path: String) -> Result<LegacySource, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || inspect(Path::new(&path)))
+    crate::host::spawn_blocking(move || inspect(Path::new(&path)))
         .await
         .map_err(error)?
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn distribution_convert_scan(path: String) -> Result<Vec<String>, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || scan(Path::new(&path)))
+    crate::host::spawn_blocking(move || scan(Path::new(&path)))
         .await
         .map_err(error)?
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn distribution_convert_image(path: String) -> Result<Value, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || preview(Path::new(&path)))
+    crate::host::spawn_blocking(move || preview(Path::new(&path)))
         .await
         .map_err(error)?
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn distribution_convert_build(request: ConvertRequest) -> Result<Value, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || build(&request))
+    crate::host::spawn_blocking(move || build(&request))
         .await
         .map_err(error)?
 }

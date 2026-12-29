@@ -20,7 +20,7 @@ use base64::Engine;
 use dbpf::{OverlayEntry, ResourceId};
 use rw4::RasterImage;
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use crate::host::State;
 
 use crate::activity::{AppState, CommandError};
 use crate::package_service::{TgiDto, find_raster_entry, write_export};
@@ -112,9 +112,9 @@ pub struct ImageRgbaResponse {
     pub rgba_base64: String,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_image_rgba(request: ImageFileRequest) -> Result<ImageRgbaResponse, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         if request.path.is_empty() {
             return Err(RasterEditError::InvalidPath);
         }
@@ -155,13 +155,13 @@ pub struct RasterRgbaResponse {
     pub rgba_base64: Option<String>,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_raster_rgba(
     state: State<'_, AppState>,
     request: RasterRgbaRequest,
 ) -> Result<RasterRgbaResponse, CommandError> {
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let package = manager.get(request.package_id)?;
         let tgi: ResourceId = request.tgi.into();
         // SCP 定位语义（= find_raster_entry）：精确 TGI 须 raster 类型，失败时按
@@ -232,7 +232,7 @@ pub struct SaveRasterOverlayResult {
     pub resources: Vec<TgiDto>,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn save_raster_overlay(
     state: State<'_, AppState>,
     request: SaveRasterOverlayRequest,
@@ -240,7 +240,7 @@ pub async fn save_raster_overlay(
     use base64::engine::general_purpose::STANDARD;
 
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         if request.tgi.type_id != RASTER_TYPE_ID {
             return Err(RasterEditError::InvalidArgument(
                 "raster overlay requires a raster (0x2F4E681C) tgi".into(),
@@ -428,14 +428,14 @@ fn locate_raster_for_mask<P: std::borrow::Borrow<dbpf::Package>>(
         })
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn list_property_documents(
     state: State<'_, AppState>,
     package_id: u64,
     kind: String,
 ) -> Result<Vec<PropertyDocumentSummary>, CommandError> {
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let kind = DocumentKind::parse(&kind)?;
         let package = manager.get(package_id)?;
         let mut summaries = Vec::new();
@@ -516,7 +516,7 @@ pub struct LotMaterialResponse {
     pub tile_period: Option<[f32; 2]>,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_lot_material(
     state: State<'_, AppState>,
     package_id: u64,
@@ -524,7 +524,7 @@ pub async fn read_lot_material(
 ) -> Result<LotMaterialResponse, CommandError> {
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let package = manager.get(package_id)?;
         let id: ResourceId = tgi.into();
         if id.type_id != PROPERTY_TYPE_ID {
@@ -638,7 +638,7 @@ pub struct RegisterDecalEntryResult {
     pub raster_bytes: u64,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn register_decal_entry(
     state: State<'_, AppState>,
     request: RegisterDecalEntryRequest,
@@ -646,7 +646,7 @@ pub async fn register_decal_entry(
     use base64::engine::general_purpose::STANDARD;
 
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         if request.output_path.is_empty() {
             return Err(RasterEditError::InvalidPath);
         }
@@ -938,13 +938,13 @@ fn build_new_lot_property(
     }
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn create_lot_overlay(
     request: CreateLotOverlayRequest,
 ) -> Result<CreateLotOverlayResult, CommandError> {
     use base64::engine::general_purpose::STANDARD;
 
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         if request.output_path.is_empty() {
             return Err(RasterEditError::InvalidPath);
         }

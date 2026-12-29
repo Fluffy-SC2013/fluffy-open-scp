@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use sc_store::{RenderTelemetryInput, RenderTelemetrySummary, TelemetryClearResult};
 use serde::Deserialize;
-use tauri::State;
+use crate::host::State;
 
 use crate::activity::{AppState, CommandError};
 
@@ -22,7 +22,7 @@ pub struct RecordRenderTelemetryRequest {
     pub entries: Vec<RenderTelemetryInput>,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn render_telemetry_record(
     state: State<'_, AppState>,
     request: RecordRenderTelemetryRequest,
@@ -37,31 +37,31 @@ pub async fn render_telemetry_record(
         ));
     }
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || store.record_render_telemetry(&request.entries))
+    crate::host::spawn_blocking(move || store.record_render_telemetry(&request.entries))
         .await
         .map_err(|error| CommandError::internal(error.to_string()))?
         .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn render_telemetry_summary(
     state: State<'_, AppState>,
     days: Option<i64>,
 ) -> Result<RenderTelemetrySummary, CommandError> {
     let store = Arc::clone(&state.store);
     let days = days.unwrap_or(DEFAULT_WINDOW_DAYS);
-    tauri::async_runtime::spawn_blocking(move || store.render_telemetry_summary(days))
+    crate::host::spawn_blocking(move || store.render_telemetry_summary(days))
         .await
         .map_err(|error| CommandError::internal(error.to_string()))?
         .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn render_telemetry_clear(
     state: State<'_, AppState>,
 ) -> Result<TelemetryClearResult, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || store.clear_render_telemetry())
+    crate::host::spawn_blocking(move || store.clear_render_telemetry())
         .await
         .map_err(|error| CommandError::internal(error.to_string()))?
         .map_err(CommandError::from)

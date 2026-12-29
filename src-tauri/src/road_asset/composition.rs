@@ -12,7 +12,7 @@ const TRAM_TRACKS: u32 = 0x355D_03EA;
 
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Composition {
+pub struct Composition {
     #[serde(default)]
     pub(crate) left_trees: bool,
     #[serde(default)]

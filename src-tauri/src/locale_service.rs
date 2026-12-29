@@ -11,7 +11,7 @@ use std::sync::Arc;
 use dbpf::{OverlayEntry, ResourceId, write_uncompressed_overlay};
 use sc_properties::locale::{LocaleItem, parse_locale_items, serialize_locale_items};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use crate::host::State;
 
 use crate::activity::{AppState, CommandError};
 
@@ -150,24 +150,24 @@ fn locale_tables_inner(
     Ok(LocaleTablesResponse { tables })
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn locale_tables(
     state: State<'_, AppState>,
     package_id: u64,
 ) -> Result<LocaleTablesResponse, CommandError> {
     let packages = spawn_packages(&state);
-    tauri::async_runtime::spawn_blocking(move || locale_tables_inner(&packages, package_id))
+    crate::host::spawn_blocking(move || locale_tables_inner(&packages, package_id))
         .await
         .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn locale_items(
     state: State<'_, AppState>,
     request: LocaleItemsRequest,
 ) -> Result<LocaleItemsResponse, CommandError> {
     let packages = spawn_packages(&state);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let package = packages
             .get(request.package_id)
             .map_err(|e| CommandError::internal(e.to_string()))?;
@@ -397,14 +397,14 @@ fn write_locale_overlay_inner(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn write_locale_overlay(
     request: WriteLocaleOverlayRequest,
 ) -> Result<WriteLocaleOverlayResponse, CommandError> {
     if request.edits.is_empty() {
         return Err(CommandError::new("invalid_argument", "no edits to write"));
     }
-    tauri::async_runtime::spawn_blocking(move || write_locale_overlay_inner(&request))
+    crate::host::spawn_blocking(move || write_locale_overlay_inner(&request))
         .await
         .map_err(|error| CommandError::internal(error.to_string()))?
 }

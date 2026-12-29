@@ -5,7 +5,7 @@ use std::{
 };
 
 use serde::Serialize;
-use tauri::State;
+use crate::host::State;
 
 use crate::activity::{AppState, CommandError};
 
@@ -114,9 +114,9 @@ fn copy_atomic(source: &Path, destination: &Path) -> Result<(), CommandError> {
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn game_processes() -> Result<Vec<GameProcessInfo>, CommandError> {
-    tauri::async_runtime::spawn_blocking(processes)
+    crate::host::spawn_blocking(processes)
         .await
         .map_err(|e| CommandError::internal(e.to_string()))?
 }
@@ -128,13 +128,13 @@ pub struct DeployGameModRequest {
     pub project: String,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn deploy_game_mod(
     state: State<'_, AppState>,
     request: DeployGameModRequest,
 ) -> Result<DeployGameModResult, CommandError> {
     let store = state.store.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let artifact = PathBuf::from(&request.artifact);
         if !artifact.is_file() || artifact.extension().and_then(|v| v.to_str()) != Some("package") {
             return Err(CommandError::new(
@@ -196,13 +196,13 @@ pub struct DeployUiOverlayRequest {
 
 /// UI 工作台的内存编译产物直接注入：写入
 /// `<游戏根>/SimCityUserData/Packages/OpenSCP-ui-overlay.package`（原子替换）。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn deploy_ui_overlay(
     state: State<'_, AppState>,
     request: DeployUiOverlayRequest,
 ) -> Result<DeployGameModResult, CommandError> {
     let store = state.store.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         use base64::Engine;
         let data = base64::engine::general_purpose::STANDARD
             .decode(&request.data_base64)
@@ -262,10 +262,10 @@ pub async fn deploy_ui_overlay(
     .map_err(|e| CommandError::internal(e.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn launch_game(state: State<'_, AppState>) -> Result<GameProcessInfo, CommandError> {
     let store = state.store.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         if let Some(existing) = processes()?.into_iter().next() {
             return Ok(existing);
         }

@@ -13,7 +13,9 @@ use dbpf::{IndexEntry, Package, ResourceId};
 use sc_store::{EventInput, PackageInput};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tauri::{AppHandle, Emitter, Manager, State};
+use crate::host::{AppHandle, State};
+#[cfg(tauri_host)]
+use tauri::Emitter;
 
 use crate::activity::{ACTIVITY_EVENT, AppState, CommandError};
 use crate::media_tools::{self, MediaTools, ToolError};
@@ -741,14 +743,14 @@ const MESH_GLB_MAX_BYTES: usize = 64 * 1024 * 1024;
 /// 文本预览全量字节上限（虚拟滚动渲染下超大文本的内存护栏）。
 const TEXT_PREVIEW_MAX_BYTES: usize = 8 * 1024 * 1024;
 
-/// 文本预览：全量原始字节（`tauri::ipc::Response` 通道，避免 JSON 数字数组
+/// 文本预览：全量原始字节（`crate::host::Binary` 通道，避免 JSON 数字数组
 /// 膨胀）；由前端做字符集判定（严格 UTF-8 → BOM → 宽松解码 + 二进制段标记）
 /// 与虚拟滚动渲染。超出上限截断，`totalLength` 由前端对比得出。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_resource_text(
     state: State<'_, AppState>,
     request: ReadResourceDataRequest,
-) -> Result<tauri::ipc::Response, CommandError> {
+) -> Result<crate::host::Binary, CommandError> {
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
     let bytes = read_resource_with(
@@ -762,20 +764,20 @@ pub async fn read_resource_text(
         },
     )
     .await?;
-    Ok(tauri::ipc::Response::new(bytes))
+    Ok(crate::host::binary(bytes))
 }
 
 /// 文本预览单段字节上限（分段动态加载：首段由预览管线给出，后续段由
 /// read_resource_text_range 按需拉取）。
 pub(crate) const TEXT_PREVIEW_CHUNK_MAX: u32 = 2 * 1024 * 1024;
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_resource_text_range(
     state: State<'_, AppState>,
     request: ReadResourceDataRequest,
     offset: u64,
     length: u32,
-) -> Result<tauri::ipc::Response, CommandError> {
+) -> Result<crate::host::Binary, CommandError> {
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
     let bytes = read_resource_with(
@@ -790,7 +792,7 @@ pub async fn read_resource_text_range(
         },
     )
     .await?;
-    Ok(tauri::ipc::Response::new(bytes))
+    Ok(crate::host::binary(bytes))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1216,7 +1218,7 @@ fn read_resource(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn open_package(
     state: State<'_, AppState>,
     request: OpenPackageRequest,
@@ -1225,7 +1227,7 @@ pub async fn open_package(
     let store = Arc::clone(&state.store);
     let app = state.app.clone();
     let bundled_registry = bundled_registry_path(&state.app);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let started = Instant::now();
         let operation_id = store
             .start_operation("package_open", &request.path, None)
@@ -1307,7 +1309,7 @@ pub async fn open_package(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn close_package(
     state: State<'_, AppState>,
     package_id: u64,
@@ -1315,7 +1317,7 @@ pub async fn close_package(
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
     let app = state.app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let started = Instant::now();
         let operation_id = store
             .start_operation("package_close", &package_id.to_string(), None)
@@ -1352,14 +1354,14 @@ pub async fn close_package(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn export_status(
     state: State<'_, AppState>,
     job_id: u64,
 ) -> Result<ExportStatus, CommandError> {
     state.packages.job(job_id).map_err(CommandError::from)
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn list_resources(
     state: State<'_, AppState>,
     request: ListResourcesRequest,
@@ -1368,7 +1370,7 @@ pub async fn list_resources(
     let store = Arc::clone(&state.store);
     let app = state.app.clone();
     let bundled_registry = bundled_registry_path(&state.app);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let started = Instant::now();
         let operation_id = store
             .start_operation("package_scan", &request.package_id.to_string(), None)
@@ -1430,7 +1432,7 @@ pub async fn list_resources(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_resource_bytes(
     state: State<'_, AppState>,
     request: ReadResourceBytesRequest,
@@ -1438,7 +1440,7 @@ pub async fn read_resource_bytes(
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
     let app = state.app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let tgi: ResourceId = request.tgi.clone().into();
         let started = Instant::now();
         let operation_id = store
@@ -1513,13 +1515,13 @@ pub async fn read_resource_bytes(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_resource_data(
     state: State<'_, AppState>,
     request: ReadResourceDataRequest,
 ) -> Result<ResourceData, CommandError> {
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let tgi: ResourceId = request.tgi.into();
         let package = manager
             .get(request.package_id)
@@ -2330,7 +2332,7 @@ where
         + Send
         + 'static,
 {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let tgi: ResourceId = tgi.into();
         let package = manager.get(package_id).map_err(CommandError::from)?;
         let entry = package
@@ -2483,7 +2485,7 @@ fn apply_property_patches(
     Ok(changed)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_lot_editor_session(
     state: State<'_, AppState>,
     request: LotEditorSessionRequest,
@@ -3665,7 +3667,7 @@ fn decode_greyscale(data: &[u8]) -> Result<GenericImagePreviewData, String> {
     })
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_image_preview(
     state: State<'_, AppState>,
     request: RasterPreviewRequest,
@@ -4183,7 +4185,7 @@ pub struct WriteExportRequest {
 }
 
 /// 前端 GLTFExporter 产物落盘（路径来自保存对话框；工具本地写自己的导出）。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn write_export_file(request: WriteExportRequest) -> Result<(), CommandError> {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     let bytes = STANDARD
@@ -4301,13 +4303,13 @@ pub(crate) fn locate_sim_source_packages(
 /// 容器（小端）：`"SIMF" | u32 version=1 | u32 part_count`，每部件
 /// `u32 instance | u8 kind(0=身体,1=头部) | u32 len | LOTM v10 字节`。
 /// 前端按 kind 分组随机合成（身体原点 + 头挂颈点 + outfit tint）。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_sim_parts(
     state: State<'_, AppState>,
-) -> Result<tauri::ipc::Response, CommandError> {
+) -> Result<crate::host::Binary, CommandError> {
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || -> Result<tauri::ipc::Response, PackageError> {
+    crate::host::spawn_blocking(move || -> Result<crate::host::Binary, PackageError> {
         let sources = locate_sim_source_packages(&manager, &store)?;
         let mut out = Vec::new();
         out.extend_from_slice(&SIM_PARTS_MAGIC.to_le_bytes());
@@ -4347,18 +4349,18 @@ pub async fn read_sim_parts(
         }
         let count_at = 8usize;
         out[count_at..count_at + 4].copy_from_slice(&part_count.to_le_bytes());
-        Ok(tauri::ipc::Response::new(out))
+        Ok(crate::host::binary(out))
     })
     .await
     .map_err(|error| CommandError::internal(error.to_string()))?
     .map_err(CommandError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_lot_model_meshes(
     state: State<'_, AppState>,
     request: LotModelMeshesRequest,
-) -> Result<tauri::ipc::Response, CommandError> {
+) -> Result<crate::host::Binary, CommandError> {
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
     let payload = read_resource_with(
@@ -4383,7 +4385,7 @@ pub async fn read_lot_model_meshes(
         },
     )
     .await?;
-    Ok(tauri::ipc::Response::new(payload))
+    Ok(crate::host::binary(payload))
 }
 
 /// Export one LOD model as an editable `.blend` (mesh + six-slot materials).
@@ -4391,7 +4393,7 @@ pub async fn read_lot_model_meshes(
 /// The payload is the same LOTM the source-file page's six-slot export uses,
 /// so both entry points describe the asset identically. Blender runs in
 /// background mode on a staged copy; `path` is the user-chosen destination.
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn export_lot_model_blend(
     state: State<'_, AppState>,
     request: ExportLotModelBlendRequest,
@@ -4427,7 +4429,7 @@ pub async fn export_lot_model_blend(
         },
     )
     .await?;
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         crate::lot_model_blend::export_to(&payload, &target, &label, &asset_name)
     })
     .await
@@ -4454,14 +4456,14 @@ pub struct PropModelsResponse {
 
 /// PE 精细替换：lot prop resourceID → RW4 模型 TGI（含 EcoGame 包自注册）。
 /// 详见 crate::prop_models 模块文档。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn resolve_prop_models(
     state: State<'_, AppState>,
     request: crate::prop_models::PropModelsRequest,
 ) -> Result<PropModelsResponse, CommandError> {
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
-    let resolutions = tauri::async_runtime::spawn_blocking(move || {
+    let resolutions = crate::host::spawn_blocking(move || {
         // Keep existing helper handles alive while other views consume their
         // returned model IDs. insert() now reuses an already-open source path.
         // 直挂模型 prop 的模型实体可能位于游戏源包（Graphics/Game），
@@ -4482,10 +4484,10 @@ pub async fn resolve_prop_models(
 
 /// PE 关闭时卸载 prop 解析自动注册的 EcoGame 包（会话范围=注册范围，
 /// 防止脚本包污染全局资源查找池——同实例跨包碰撞曾致 lot 渲染概率异常）。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn release_prop_model_packages(state: State<'_, AppState>) -> Result<u32, CommandError> {
     let manager = Arc::clone(&state.packages);
-    let released = tauri::async_runtime::spawn_blocking(move || {
+    let released = crate::host::spawn_blocking(move || {
         crate::prop_models::release_registered(&manager)
     })
     .await
@@ -4724,7 +4726,7 @@ pub(crate) fn build_lot_model_payload_for_test(
     out
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_raster_preview(
     state: State<'_, AppState>,
     request: RasterPreviewRequest,
@@ -4773,13 +4775,13 @@ pub async fn read_raster_preview(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn patch_property_overlay(
     state: State<'_, AppState>,
     request: PropertyPatchRequest,
 ) -> Result<PropertyPatchResult, CommandError> {
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let tgi: ResourceId = request.tgi.clone().into();
         if tgi.type_id != PROPERTY_RESOURCE_TYPE {
             return Err(CommandError::from(PackageError::InvalidArgument(
@@ -4848,7 +4850,7 @@ pub async fn patch_property_overlay(
     .await
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_wwise_bank(
     state: State<'_, AppState>,
     request: ReadResourceDataRequest,
@@ -4874,7 +4876,7 @@ pub async fn read_wwise_bank(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_property_preview(
     state: State<'_, AppState>,
     request: ReadPropertyPreviewRequest,
@@ -5685,7 +5687,7 @@ fn decode_decal_entry(
     }
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_decal_dictionary(
     state: State<'_, AppState>,
     request: DecalDictionaryRequest,
@@ -5722,7 +5724,7 @@ pub async fn read_decal_dictionary(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_decal_images(
     state: State<'_, AppState>,
     request: DecalImagesRequest,
@@ -5761,7 +5763,7 @@ pub async fn read_decal_images(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_rw4_preview(
     state: State<'_, AppState>,
     request: ReadResourceDataRequest,
@@ -5780,7 +5782,7 @@ pub async fn read_rw4_preview(
 
 /// Resolve vehicle/prop material diffuse textures, including textures referenced
 /// by material slots in other loaded packages.
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_rw4_material_textures(
     state: State<'_, AppState>,
     request: ReadResourceDataRequest,
@@ -5846,7 +5848,7 @@ pub async fn read_rw4_material_textures(
 
 /// ERZ（0x08068AEB）结构预览：走完整布局校验（精确消耗到文件尾），
 /// 旧补丁布局（record != 14）返回 UnsupportedLayout 由前端回退 hex。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_erz_preview(
     state: State<'_, AppState>,
     request: ReadResourceDataRequest,
@@ -5895,7 +5897,7 @@ pub async fn read_erz_preview(
 /// EcoGame state resources are gzip-wrapped region snapshots. The state table
 /// companion is currently undocumented; expose a bounded big-endian word view
 /// so it is useful for inspection without pretending unknown fields are known.
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_ecogame_preview(
     state: State<'_, AppState>,
     request: ReadResourceDataRequest,
@@ -5964,7 +5966,7 @@ pub async fn read_ecogame_preview(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_rw4_section_detail(
     state: State<'_, AppState>,
     request: Rw4SectionRequest,
@@ -5981,13 +5983,13 @@ pub async fn read_rw4_section_detail(
     .await
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn resolve_name(
     state: State<'_, AppState>,
     request: ResolveNameRequest,
 ) -> Result<NameResolution, CommandError> {
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let tgi = request.tgi.clone();
         let registry = manager
             .registry(
@@ -6041,23 +6043,18 @@ fn registry_candidate(main: PathBuf) -> (PathBuf, Option<String>) {
 }
 
 pub(crate) fn bundled_registry_path(app: &AppHandle) -> Option<PathBuf> {
-    app.path()
-        .resolve(
-            "resources/database_main.s3db",
-            tauri::path::BaseDirectory::Resource,
-        )
-        .ok()
+    crate::host::resource(app, "resources/database_main.s3db")
         .filter(|path| path.is_file())
 }
 
 /// 组件库 prop bin 语义目录：树/车辆/垃圾桶/代售牌子四类全量条目
 /// （resourceID + 分类 + 可放置 RW4 模型）。机制见 crate::prop_models。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn list_prop_bin_catalog(
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::prop_models::PropBinCatalogEntry>, CommandError> {
     let manager = Arc::clone(&state.packages);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         crate::prop_models::supported_prop_catalog(&manager)
     })
     .await
@@ -6067,27 +6064,27 @@ pub async fn list_prop_bin_catalog(
 
 /// 路径条目目录（工作台 entry 选择器数据源；机制见 crate::prop_models）。
 /// 带路径的 property 目录（工作台"目标建筑选择"数据源）。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn list_path_sources(
     state: State<'_, AppState>,
     package_id: u64,
 ) -> Result<Vec<crate::prop_models::PathSourceSummary>, CommandError> {
     let manager = Arc::clone(&state.packages);
     let bundled_registry = bundled_registry_path(&state.app);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         crate::prop_models::path_source_catalog(&manager, package_id, bundled_registry.as_deref())
     })
     .await
     .map_err(|error| CommandError::internal(error.to_string()))?
     .map_err(CommandError::from)
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn list_path_entries(
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::prop_models::PathEntrySummary>, CommandError> {
     let manager = Arc::clone(&state.packages);
     let bundled_registry = bundled_registry_path(&state.app);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         crate::prop_models::path_entry_catalog(&manager, bundled_registry.as_deref())
     })
     .await
@@ -6129,7 +6126,7 @@ pub(crate) fn package_registry(
     })
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn resolve_names(
     state: State<'_, AppState>,
     request: ResolveNamesRequest,
@@ -6137,7 +6134,7 @@ pub async fn resolve_names(
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
     let bundled_registry = bundled_registry_path(&state.app);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         if request.tgis.len() > RESOLVE_NAMES_MAX {
             return Err(CommandError::from(PackageError::LimitExceeded(
                 RESOLVE_NAMES_MAX,
@@ -6632,7 +6629,7 @@ pub(crate) fn write_export(path: &Path, bytes: &[u8]) -> Result<(), PackageError
     crate::atomic_fs::write_atomic(path, bytes, true).map_err(PackageError::from)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn export(
     state: State<'_, AppState>,
     request: ExportRequest,
@@ -6676,7 +6673,7 @@ pub async fn export(
         output_path: request.output_path.clone(),
     };
     let jobs = Arc::clone(&manager);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let started = Instant::now();
         let operation_id = match store.start_operation("export", &request.output_path, None) {
             Ok(id) => id,
@@ -9452,14 +9449,14 @@ pub struct ModelCatalogEntry {
 /// 扫描全部已打开包的 RW4 模型，仅保留 registry 命名条目（过滤纯 hex
 /// 噪声实例名），按名排序、上限 400。前端拖拽放置后按 packageId+instance
 /// 直接取 LOTM 载荷渲染。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn list_model_catalog(
     state: State<'_, AppState>,
 ) -> Result<Vec<ModelCatalogEntry>, CommandError> {
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
     let bundled_registry = bundled_registry_path(&state.app);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let all = manager.all_packages_with_ids()?;
         let mut entries: Vec<ModelCatalogEntry> = Vec::new();
         let mut seen = std::collections::HashSet::new();

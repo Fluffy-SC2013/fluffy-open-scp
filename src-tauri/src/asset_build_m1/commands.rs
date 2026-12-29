@@ -2,7 +2,7 @@
 use super::{M1BuildResult, build_from_schema};
 use crate::activity::CommandError;
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub fn asset_build_m1_check_behavior_bins(
     nodes: Vec<serde_json::Value>,
     added_id: String,
@@ -13,12 +13,12 @@ pub fn asset_build_m1_check_behavior_bins(
         .map_err(|error| CommandError::new("asset_behavior_bin_check_failed", error.to_string()))
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn asset_build_m1_build(
     root: String,
     schema: String,
 ) -> Result<M1BuildResult, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         build_from_schema(std::path::Path::new(&root), &schema)
     })
     .await

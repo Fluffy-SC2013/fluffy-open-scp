@@ -1,10 +1,10 @@
 //! Opt-in audio authoring infrastructure, separate from frozen asset recipes.
-pub(crate) mod authoring;
-pub(crate) mod conversion;
-pub(crate) mod discovery;
+pub mod authoring;
+pub mod conversion;
+pub mod discovery;
 #[cfg(test)]
 mod tests;
-pub(crate) mod writeback;
+pub mod writeback;
 
 use crate::activity::CommandError;
 use std::path::{Path, PathBuf};

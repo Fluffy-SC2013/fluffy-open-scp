@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use sc_store::{FolderCacheEntry, Store, StoreError, WorkspaceConfig};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager, State, command};
+use crate::host::{AppHandle, State};
+#[cfg(tauri_host)]
+use tauri::Manager;
 
 use crate::activity::{AppState, CommandError};
 
@@ -375,10 +377,10 @@ fn write_atomic(target: &Path, bytes: &[u8], replace: bool) -> Result<(), Worksp
     crate::atomic_fs::write_atomic(target, bytes, replace).map_err(WorkspaceError::from)
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn workspace_get(state: State<'_, AppState>) -> Result<WorkspaceStatus, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let config = store.workspace_config().map_err(CommandError::from)?;
         let Some(config) = config else {
             return Ok(WorkspaceStatus {
@@ -400,14 +402,14 @@ pub async fn workspace_get(state: State<'_, AppState>) -> Result<WorkspaceStatus
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn workspace_set_root(
     state: State<'_, AppState>,
     request: WorkspaceRootRequest,
 ) -> Result<WorkspaceStatus, CommandError> {
     let manager = Arc::clone(&state.workspace);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let _guard = manager.lock().map_err(CommandError::from)?;
         let path = PathBuf::from(&request.path);
         let metadata = fs::symlink_metadata(&path)
@@ -433,13 +435,13 @@ pub async fn workspace_set_root(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn workspace_list(
     state: State<'_, AppState>,
 ) -> Result<Vec<WorkspaceEntry>, CommandError> {
     let manager = Arc::clone(&state.workspace);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let _guard = manager.lock().map_err(CommandError::from)?;
         let (root, _) = configured_root(&store).map_err(CommandError::from)?;
         refresh_cache(&store, &root).map_err(CommandError::from)
@@ -448,14 +450,14 @@ pub async fn workspace_list(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn workspace_create_folder(
     state: State<'_, AppState>,
     request: RelativePathRequest,
 ) -> Result<Vec<WorkspaceEntry>, CommandError> {
     let manager = Arc::clone(&state.workspace);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let _guard = manager.lock().map_err(CommandError::from)?;
         let (root, _) = configured_root(&store).map_err(CommandError::from)?;
         let relative =
@@ -493,14 +495,14 @@ pub async fn workspace_create_folder(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn workspace_read_markdown(
     state: State<'_, AppState>,
     request: RelativePathRequest,
 ) -> Result<MarkdownDocument, CommandError> {
     let manager = Arc::clone(&state.workspace);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let _guard = manager.lock().map_err(CommandError::from)?;
         let (root, _) = configured_root(&store).map_err(CommandError::from)?;
         let relative = markdown_path(&request.relative_path).map_err(CommandError::from)?;
@@ -517,14 +519,14 @@ pub async fn workspace_read_markdown(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn workspace_write_markdown(
     state: State<'_, AppState>,
     request: WriteMarkdownRequest,
 ) -> Result<MarkdownDocument, CommandError> {
     let manager = Arc::clone(&state.workspace);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let _guard = manager.lock().map_err(CommandError::from)?;
         let (root, _) = configured_root(&store).map_err(CommandError::from)?;
         let relative = markdown_path(&request.relative_path).map_err(CommandError::from)?;
@@ -570,14 +572,14 @@ pub async fn workspace_write_markdown(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn workspace_create_markdown(
     state: State<'_, AppState>,
     request: CreateMarkdownRequest,
 ) -> Result<MarkdownDocument, CommandError> {
     let manager = Arc::clone(&state.workspace);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let _guard = manager.lock().map_err(CommandError::from)?;
         let (root, _) = configured_root(&store).map_err(CommandError::from)?;
         let relative = markdown_path(&request.relative_path).map_err(CommandError::from)?;
@@ -614,14 +616,14 @@ fn resolve_entry(root: &Path, relative: &str) -> Result<PathBuf, WorkspaceError>
     Ok(full)
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn workspace_rename(
     state: State<'_, AppState>,
     request: RenameRequest,
 ) -> Result<Vec<WorkspaceEntry>, CommandError> {
     let manager = Arc::clone(&state.workspace);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let _guard = manager.lock().map_err(CommandError::from)?;
         let (root, _) = configured_root(&store).map_err(CommandError::from)?;
         let source = resolve_entry(&root, &request.relative_path).map_err(CommandError::from)?;
@@ -646,14 +648,14 @@ pub async fn workspace_rename(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn workspace_move(
     state: State<'_, AppState>,
     request: MoveRequest,
 ) -> Result<Vec<WorkspaceEntry>, CommandError> {
     let manager = Arc::clone(&state.workspace);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let _guard = manager.lock().map_err(CommandError::from)?;
         let (root, _) = configured_root(&store).map_err(CommandError::from)?;
         let source = resolve_entry(&root, &request.relative_path).map_err(CommandError::from)?;
@@ -815,13 +817,13 @@ pub fn legacy_status(
     }
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn workspace_legacy_status(
     state: State<'_, AppState>,
 ) -> Result<LegacySyncStatus, CommandError> {
     let store = Arc::clone(&state.store);
     let app = state.app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let internal = crate::internal_dirs::docs_dir(&app)
             .map_err(|error| CommandError::internal(error.to_string()))?;
         let configured = store
@@ -846,14 +848,14 @@ pub async fn workspace_legacy_status(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn workspace_sync_legacy(
     state: State<'_, AppState>,
 ) -> Result<LegacySyncOutcome, CommandError> {
     let manager = Arc::clone(&state.workspace);
     let store = Arc::clone(&state.store);
     let app = state.app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let _guard = manager.lock().map_err(CommandError::from)?;
         let internal = crate::internal_dirs::docs_dir(&app)
             .map_err(|error| CommandError::internal(error.to_string()))?;
@@ -1098,17 +1100,18 @@ fn count_code_entries(nodes: &[CodeTreeNode]) -> (usize, usize) {
     (files, folders)
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn code_tree(
     app: AppHandle,
     state: State<'_, AppState>,
     request: CodeProjectRequest,
 ) -> Result<CodeTreeResponse, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let root = code_root(&store, &request.project).map_err(CommandError::from)?;
         // asset 协议 scope 是运行时白名单（tauri.conf 仅 $TEMP）：项目目录
         // 动态放行，否则前端 convertFileSrc 预览一律 403（2026-11-07 实证）。
+        #[cfg(tauri_host)]
         let _ = app.asset_protocol_scope().allow_directory(&root, true);
         let mut budget = CodeScanBudget {
             remaining: MAX_CODE_TREE_ENTRIES,
@@ -1129,13 +1132,13 @@ pub async fn code_tree(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn code_read_text(
     state: State<'_, AppState>,
     request: CodePathRequest,
 ) -> Result<CodeTextDocument, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let root = code_root(&store, &request.project).map_err(CommandError::from)?;
         let relative =
             validate_relative_path(&request.relative_path, false).map_err(CommandError::from)?;
@@ -1183,13 +1186,13 @@ pub struct CodeExplorerRequest {
 }
 
 /// 在系统文件管理器中打开项目目录或定位其中的文件。
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn code_open_in_explorer(
     state: State<'_, AppState>,
     request: CodeExplorerRequest,
 ) -> Result<(), CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let root = code_root(&store, &request.project).map_err(CommandError::from)?;
         let result = match request.relative_path {
             None => open_path_in_file_manager(&root),
@@ -1272,13 +1275,13 @@ fn open_path_in_file_manager(path: &Path) -> Result<(), WorkspaceError> {
     }
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn code_write_text(
     state: State<'_, AppState>,
     request: CodeWriteTextRequest,
 ) -> Result<CodeTextDocument, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let root = code_root(&store, &request.project).map_err(CommandError::from)?;
         let relative =
             validate_relative_path(&request.relative_path, false).map_err(CommandError::from)?;
@@ -1338,13 +1341,13 @@ pub struct CodeDeleteFileRequest {
     pub relative_path: String,
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn code_delete_file(
     state: State<'_, AppState>,
     request: CodeDeleteFileRequest,
 ) -> Result<(), CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let root = code_root(&store, &request.project).map_err(CommandError::from)?;
         let relative =
             validate_relative_path(&request.relative_path, false).map_err(CommandError::from)?;
@@ -1405,7 +1408,7 @@ fn code_package_stats(
     Ok((package.entries().len(), decompressed_total, types))
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn code_package_info(
     state: State<'_, AppState>,
     request: CodePathRequest,
@@ -1413,7 +1416,7 @@ pub async fn code_package_info(
     let store = Arc::clone(&state.store);
     let packages = Arc::clone(&state.packages);
     let bundled = crate::package_service::bundled_registry_path(&state.app);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let root = code_root(&store, &request.project).map_err(CommandError::from)?;
         let relative =
             validate_relative_path(&request.relative_path, false).map_err(CommandError::from)?;
@@ -1545,13 +1548,13 @@ fn code_package_entry_list(path: &Path) -> Result<Vec<CodePackageEntryDto>, Work
     Ok(entries)
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn code_package_entries(
     state: State<'_, AppState>,
     request: CodePathRequest,
 ) -> Result<Vec<CodePackageEntryDto>, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let root = code_root(&store, &request.project).map_err(CommandError::from)?;
         let relative =
             validate_relative_path(&request.relative_path, false).map_err(CommandError::from)?;
@@ -1562,7 +1565,7 @@ pub async fn code_package_entries(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn code_package_observable_units(
     state: State<'_, AppState>,
     request: CodePathRequest,
@@ -1570,7 +1573,7 @@ pub async fn code_package_observable_units(
 ) -> Result<Vec<u32>, CommandError> {
     use crate::asset_build_m1::menu::{MENU_GROUP, PROPERTY_TYPE, UNIT_GROUP};
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let root = code_root(&store, &request.project).map_err(CommandError::from)?;
         let relative =
             validate_relative_path(&request.relative_path, false).map_err(CommandError::from)?;
@@ -1721,7 +1724,7 @@ fn code_resource_preview_data(
     })
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn code_resource_preview(
     state: State<'_, AppState>,
     request: CodePathRequest,
@@ -1730,7 +1733,7 @@ pub async fn code_resource_preview(
     instance_id: u32,
 ) -> Result<CodeResourcePreview, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let root = code_root(&store, &request.project).map_err(CommandError::from)?;
         let relative =
             validate_relative_path(&request.relative_path, false).map_err(CommandError::from)?;
@@ -1868,13 +1871,13 @@ fn build_code_manifest(root: &Path, project: &str) -> Result<serde_json::Value, 
     }))
 }
 
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn code_manifest(
     state: State<'_, AppState>,
     request: CodeProjectRequest,
 ) -> Result<CodeManifestResponse, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let _guard = crate::mod_flow::FLOW_LOCK
             .lock()
             .map_err(|_| CommandError::internal("Workflow lock failed"))?;
@@ -1976,18 +1979,14 @@ pub struct FlowRequest {
     #[serde(default)]
     pub payload: serde_json::Value,
 }
-#[command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn code_flow(
     state: State<'_, AppState>,
     request: FlowRequest,
 ) -> Result<serde_json::Value, CommandError> {
     let store = Arc::clone(&state.store);
-    let blend_atlas = state
-        .app
-        .path()
-        .resolve("resources/blend-atlas", tauri::path::BaseDirectory::Resource)
-        .ok();
-    tauri::async_runtime::spawn_blocking(move || {
+    let blend_atlas = crate::host::resource(&state.app, "resources/blend-atlas");
+    crate::host::spawn_blocking(move || {
         let root = code_root(&store, &request.project).map_err(CommandError::from)?;
         let game_data = store.app_settings().map_err(CommandError::from)?
             .and_then(|settings| settings.game_data_path).map(std::path::PathBuf::from);

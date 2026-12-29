@@ -10,11 +10,11 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use tauri::State;
+use crate::host::State;
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn panel_export_shared_runtime(game_data: String, output: String) -> Result<String, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         super::export_shared_runtime(Path::new(&game_data), Path::new(&output))
             .map(|path| path.to_string_lossy().into_owned())
             .map_err(|error| CommandError::new("panel_runtime_export_failed", error))
@@ -23,13 +23,13 @@ pub async fn panel_export_shared_runtime(game_data: String, output: String) -> R
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn panel_project_read(
     state: State<'_, AppState>,
     project: String,
 ) -> Result<Value, CommandError> {
     let store = state.store.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let root = crate::workspace::code_root(&store, &project).map_err(|e| e.to_string())?;
         manifest::read(&root)
     })
@@ -37,14 +37,14 @@ pub async fn panel_project_read(
     .map_err(|e| CommandError::internal(e.to_string()))?
     .map_err(|e| CommandError::new("panel_project_failed", e))
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn panel_project_save(
     state: State<'_, AppState>,
     project: String,
     request: Value,
 ) -> Result<Value, CommandError> {
     let store = state.store.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let _lock = crate::mod_flow::FLOW_LOCK
             .lock()
             .map_err(|e| e.to_string())?;
@@ -55,13 +55,13 @@ pub async fn panel_project_save(
     .map_err(|e| CommandError::internal(e.to_string()))?
     .map_err(|e| CommandError::new("panel_project_failed", e))
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn panel_library(
     state: State<'_, AppState>,
     project: String,
 ) -> Result<Value, CommandError> {
     let store = state.store.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let root = crate::workspace::code_root(&store, &project).map_err(|e| e.to_string())?;
         let saved = manifest::read(&root)?;
         let dependency = if saved["dependency"].is_object() {

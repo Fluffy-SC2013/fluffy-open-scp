@@ -8,79 +8,7 @@
 //! - 音频导出：bundled vgmstream（`Tools\vgmstream\`）
 //! - 视频导出：ffmpeg（`Tools\ffmpeg\` 或 PATH）
 
-mod activity;
-mod editor_packages;
-mod actor_model_preview;
-mod actor_visuals;
-mod annotations;
-pub(crate) mod asset_build_m0;
-pub mod asset_build_m1;
-pub(crate) mod asset_build_samples;
-mod asset_dependencies;
-#[path = "../../crates/openscp-project/src/atomic_fs.rs"]
-mod atomic_fs;
-mod audio_native;
-mod building_animation_preview;
-mod building_animation_states;
-mod building_motion_timeline;
-mod building_vertex_motion;
-pub mod blend_native;
-mod blender_service;
-mod blend_scene;
-mod blend_scene_ground;
-mod build_queue;
-mod distribution;
-mod debug_tools;
-mod effect_annotations;
-mod effect_resources;
-mod effect_service;
-mod game_assets;
-mod github_feedback;
-mod game_launch;
-mod game_paths;
-mod internal_dirs;
-mod locale_service;
-mod lot_model_blend;
-mod map_panel;
-mod map_resources;
-mod picture_filter;
-mod numeric_mod;
-mod media_tools;
-mod mod_flow;
-/// Headless maps use the same saved-project ticket and compiler as Actions.
-pub fn prepare_project_build(root: &std::path::Path) -> Result<(), String> { distribution::cleanup::prepare(root) }
-
-pub fn build_saved_map_project(root: &std::path::Path) -> Result<Option<asset_build_m1::M1BuildResult>, String> {
-    let Some(ticket)=mod_flow::map_project::project_schema(root)? else {return Ok(None)};
-    let (tx,_)=std::sync::mpsc::channel();
-    mod_flow::map_project::build_saved(root,&ticket,tx).map(Some)
-}
-pub mod road_asset;
-mod road_appearance_preview;
-mod mod_project;
-mod mod_project_repo;
-mod overrides;
-mod package_browser;
-mod package_service;
-mod pe_schema;
-mod prop_models;
-mod prop_models_section_dump;
-mod raster_catalog;
-mod decal_library;
-mod decal_dependencies;
-mod supported_prop_ids;
-mod raster_edit;
-mod render_telemetry;
-mod runtime_observer;
-mod devtool;
-mod settings;
-mod stats;
-#[cfg(test)]
-mod test_scratch;
-mod city_camera;
-mod workspace;
-mod wwise;
-mod wwise_sources;
+include!("app_modules.rs");
 
 use activity::{
     AppState, activity_clear, activity_list_events, activity_list_operations,
@@ -430,16 +358,5 @@ fn migrate_legacy_database<R: tauri::Runtime>(
         return Ok(());
     }
     let legacy = app.path().app_data_dir()?.join("openscp.db");
-    if !legacy.is_file() {
-        return Ok(());
-    }
-    std::fs::copy(&legacy, target)?;
-    for suffix in ["-wal", "-shm"] {
-        let source = legacy.with_file_name(format!("openscp.db{suffix}"));
-        let destination = target.with_file_name(format!("openscp.db{suffix}"));
-        if source.is_file() {
-            let _ = std::fs::copy(source, destination);
-        }
-    }
-    Ok(())
+    internal_dirs::copy_legacy_database(&legacy, target)
 }

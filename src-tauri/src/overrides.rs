@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use dbpf::Package;
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
+use crate::host::AppHandle;
 
 use crate::activity::CommandError;
 use crate::stats::KNOWN_EXTENSIONS;
@@ -219,12 +219,12 @@ pub fn scan_overrides(roots: &[String]) -> Result<OverrideScanResponse, CommandE
     })
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn override_scan(
     _app: AppHandle,
     request: OverrideScanRequest,
 ) -> Result<OverrideScanResponse, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || scan_overrides(&request.roots))
+    crate::host::spawn_blocking(move || scan_overrides(&request.roots))
         .await
         .map_err(|error| CommandError::internal(error.to_string()))?
 }

@@ -26,7 +26,7 @@ fn parse_hex_opt(value: Option<String>, fallback: u32) -> Result<u32, String> {
 /// 生成 debug 工具解锁 overlay 并写入 `out_path`（原子替换）。
 ///
 /// `category`/`ui_category` 省略时用探针默认值（建筑工具可见分类）。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub fn debug_tools_write_overlay(
     base_package_path: String,
     out_path: String,

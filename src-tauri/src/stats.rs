@@ -11,7 +11,7 @@ use std::path::Path;
 
 use dbpf::Package;
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
+use crate::host::AppHandle;
 
 use crate::activity::CommandError;
 
@@ -119,13 +119,13 @@ fn file_name_of(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn package_statistics(
     app: AppHandle,
     request: PackageStatisticsRequest,
 ) -> Result<PackageStatisticsResponse, CommandError> {
     let registry_path = crate::package_service::bundled_registry_path(&app);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         analyze_packages(&request.paths, registry_path.as_deref())
     })
     .await

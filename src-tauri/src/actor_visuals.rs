@@ -5,7 +5,7 @@ use crate::{
 };
 use dbpf::{Package, ResourceId};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use crate::host::State;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
@@ -22,14 +22,14 @@ pub struct Payload {
     body: sc_exporter::actor_assets::ActorPart,
     head: Option<sc_exporter::actor_assets::ActorPart>,
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_actor_visuals(
     state: State<'_, AppState>,
     request: Request,
 ) -> Result<Payload, CommandError> {
     let manager = state.packages.clone();
     let store = state.store.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let current = manager
             .get(request.package_id)
             .map_err(CommandError::from)?;

@@ -77,9 +77,9 @@ pub struct WriteResult {
     pub total_resources: usize,
     pub validation: String,
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn audio_write_package(request: WriteRequest) -> Result<WriteResult, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || write(request))
+    crate::host::spawn_blocking(move || write(request))
         .await
         .map_err(error)?
 }

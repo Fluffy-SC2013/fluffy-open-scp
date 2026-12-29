@@ -6,7 +6,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use tauri::State;
+use crate::host::State;
 
 mod install;
 mod library;
@@ -18,7 +18,7 @@ pub(crate) use publish::finalize_for_installation;
 mod standalone;
 pub(crate) mod presentation;
 mod artifacts;
-pub(crate) mod convert;
+pub mod convert;
 pub(crate) mod cleanup;
 #[cfg(test)]
 mod tests;
@@ -205,13 +205,13 @@ fn root_and_default(state: &AppState, project: &str) -> Result<(PathBuf, String)
     Ok((root, directory))
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn distribution_status(
     state: State<'_, AppState>,
     project: String,
 ) -> Result<DistributionStatus, CommandError> {
     let (root, default) = root_and_default(&state, &project)?;
-    tauri::async_runtime::spawn_blocking(move || status(&root, &default))
+    crate::host::spawn_blocking(move || status(&root, &default))
         .await
         .map_err(error)?
 }
@@ -277,58 +277,58 @@ pub(super) fn save(
     status(root, default)
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn distribution_save(
     state: State<'_, AppState>,
     request: SaveRequest,
 ) -> Result<DistributionStatus, CommandError> {
     let (root, default) = root_and_default(&state, &request.project)?;
-    tauri::async_runtime::spawn_blocking(move || save(&root, &request, &default))
+    crate::host::spawn_blocking(move || save(&root, &request, &default))
         .await
         .map_err(error)?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn distribution_install(
     state: State<'_, AppState>,
     project: String,
     expected_artifact: String,
 ) -> Result<Value, CommandError> {
     let (root, default) = root_and_default(&state, &project)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         install::install(&root, &default, &expected_artifact)
     })
     .await
     .map_err(error)?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn distribution_library(
     state: State<'_, AppState>,
 ) -> Result<library::LibraryOverview, CommandError> {
     let store = state.store.clone();
-    tauri::async_runtime::spawn_blocking(move || library::overview(&store))
+    crate::host::spawn_blocking(move || library::overview(&store))
         .await
         .map_err(error)?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn distribution_inspect_file(
     path: String,
 ) -> Result<library::ArchivePreview, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || library::inspect(Path::new(&path)))
+    crate::host::spawn_blocking(move || library::inspect(Path::new(&path)))
         .await
         .map_err(error)?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn distribution_scan_folder(path: String) -> Result<Vec<String>, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || library::scan_folder(Path::new(&path)))
+    crate::host::spawn_blocking(move || library::scan_folder(Path::new(&path)))
         .await
         .map_err(error)?
 }
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn distribution_install_file(
     state: State<'_, AppState>,
     path: String,
@@ -345,7 +345,7 @@ pub async fn distribution_install_file(
     let root = crate::internal_dirs::persistent_root(&state.app)
         .map_err(error)?
         .join("scmod-imports");
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let directory = install::validate_directory(Path::new(&directory))?;
         if directory != install::validate_directory(Path::new(&expected_directory))? {
             return Err(error("deployment_directory_changed"));

@@ -2,9 +2,9 @@ use crate::activity::{AppState, CommandError};
 use crate::package_service::{TgiDto, locate_sim_source_packages};
 use sc_properties::map_assets::{RoadAssets, composed_road_appearance, road_appearance};
 use std::sync::Arc;
-use tauri::State;
+use crate::host::State;
 
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn read_road_appearance(
     state: State<'_, AppState>,
     package_id: u64,
@@ -15,7 +15,7 @@ pub async fn read_road_appearance(
     }
     let manager = Arc::clone(&state.packages);
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let selected = manager.get(package_id)?;
         if selected.entry(tgi.clone().into()).is_none() {
             return Err(CommandError::internal("road_appearance_missing"));
@@ -36,8 +36,8 @@ pub async fn read_road_appearance(
     .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
-#[tauri::command]
-pub(crate) async fn read_road_recipe_appearance(
+#[cfg_attr(tauri_host, tauri::command)]
+pub async fn read_road_recipe_appearance(
     state: State<'_, AppState>,
     project: String,
     game_package: String,
@@ -55,7 +55,7 @@ pub(crate) async fn read_road_recipe_appearance(
     const PROP: u32 = 0x00B1_B104;
 
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let root = crate::workspace::code_root(&store, &project)?;
         let game =
             crate::road_asset::open_source(&root, &game_package).map_err(CommandError::internal)?;

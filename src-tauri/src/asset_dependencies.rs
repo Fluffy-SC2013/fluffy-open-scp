@@ -14,7 +14,7 @@ use crate::activity::{AppState, CommandError};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
-use tauri::State;
+use crate::host::State;
 
 const MANIFEST: &str = "package.json";
 const MANIFEST_FORMAT: &str = "openscp.mod";
@@ -202,14 +202,14 @@ pub fn sync_project(root: &Path, document: &Value) -> Result<Value, String> {
 
 /// `project` 是 mod 项目相对 modRoot 的路径（与其余 `code_*` 命令一致），
 /// 由 `workspace::code_root` 经 studio 配置解析——不是裸文件系统路径。
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn sync_asset_dependencies(
     state: State<'_, AppState>,
     project: String,
     document: String,
 ) -> Result<Value, CommandError> {
     let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let document: Value =
             serde_json::from_str(&document).map_err(|error| format!("document: {error}"))?;
         let root = crate::workspace::code_root(&store, &project)

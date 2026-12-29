@@ -19,9 +19,9 @@ pub struct BankReport {
     pub media: Vec<sc_audio::bank::Media>,
     pub objects: Vec<AudioObject>,
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn audio_read_bank(path: String) -> Result<BankReport, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let b = Bank::parse(&read_bounded(&PathBuf::from(path))?).map_err(error)?;
         Ok(BankReport {
             bank_id: b.id,
@@ -40,9 +40,9 @@ pub struct ExtractRequest {
     pub media_id: Option<u32>,
     pub output_path: String,
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn audio_extract_media(request: ExtractRequest) -> Result<String, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::host::spawn_blocking(move || {
         let path = PathBuf::from(request.package_path)
             .canonicalize()
             .map_err(error)?;
@@ -174,9 +174,9 @@ pub(crate) fn for_source(
         ),
     })
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub async fn audio_discover(request: DiscoveryRequest) -> Result<DiscoveryReport, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || discover(request))
+    crate::host::spawn_blocking(move || discover(request))
         .await
         .map_err(error)?
 }
