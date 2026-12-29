@@ -402,6 +402,42 @@ impl Studio {
                                 s.change_language(cx)
                             }
                             95=>s.change_language(cx),
+                            96=>{
+                                s.shell.target=field(w,cx,"Native filters");
+                                s.shell.project.kind=4;
+                                s.create_project(cx)
+                            }
+                            97=>s.go(Page::Workflow,w,cx),
+                            98=>s.save_flow(cx),
+                            99=>{
+                                assert!(s.shell.flow.filters.as_ref().unwrap().collection.is_some());
+                                s.filter_command(filters::Operation::Add,cx)
+                            }
+                            100=>s.filter_command(filters::Operation::Base(2),cx),
+                            101=>s.filter_adjust(0,0.5,cx),
+                            102=>s.filter_image(root.join("cover.png"),cx),
+                            103=>{
+                                let f=s.shell.flow.filters.as_mut().unwrap();
+                                if f.running{return false}
+                                assert!(f.graded.is_some());
+                                f.form.select("/en".into(),w,cx,s.language).unwrap()
+                            }
+                            104=>{
+                                s.shell.flow.filters.as_ref().unwrap().form.set_text("Warm city",w,cx);
+                                s.save_flow(cx)
+                            }
+                            105=>s.filter_command(filters::Operation::Paths,cx),
+                            106=>s.save_flow(cx),
+                            107=>{
+                                let data=&s.shell.flow.filters.as_ref().unwrap().collection.as_ref().unwrap().document;
+                                let entry=&data["entries"][0];
+                                assert_eq!(entry["names"]["en"],"Warm city");
+                                assert_eq!(entry["parameters"]["exposure"],0.5);
+                                assert_eq!(entry["base"],2);
+                                assert!(data["preview"].as_str().unwrap().ends_with(".png"));
+                                s.change_language(cx)
+                            }
+                            108=>s.change_language(cx),
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
                                 w.remove_window();

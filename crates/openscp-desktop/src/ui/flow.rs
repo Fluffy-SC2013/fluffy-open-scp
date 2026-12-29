@@ -10,6 +10,7 @@ mod board;
 #[derive(Default)]
 pub(super) struct Flow {
     pub special: Option<special::Desk>,
+    pub filters: Option<filters::Filters>,
     pub doc: Option<Snapshot>,
     pub form: Form,
     pub selected: usize,
@@ -60,6 +61,7 @@ fn explain(error: String, l: Locale) -> String {
 impl Flow {
     pub fn changed(&self, cx: &App) -> bool {
         self.special.as_ref().is_some_and(|d| d.changed(cx))
+            || self.filters.as_ref().is_some_and(|d| d.changed(cx))
             || self.modified
             || self.form.changed(cx)
             || self.images.cropping()
@@ -180,6 +182,9 @@ impl Studio {
         else {
             return;
         };
+        if self.shell.project.kind_name == "picture_filter" {
+            return self.load_filters(project, 1, cx);
+        }
         if let Some(kind) = special::Kind::for_type(&self.shell.project.kind_name) {
             return self.load_special(project, kind, cx);
         }
@@ -249,6 +254,9 @@ impl Studio {
     pub(super) fn save_flow(&mut self, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
+        }
+        if self.shell.flow.filters.is_some() {
+            return self.save_filters(cx);
         }
         if self.shell.flow.special.is_some() {
             return self.save_special(cx);
@@ -390,6 +398,9 @@ impl Studio {
             .child(ctl("actions", "Actions", false, cx, |s, w, cx| {
                 s.go(Page::Actions, w, cx)
             }));
+        if flow.filters.is_some() {
+            return self.filter_view(p, cx, top);
+        }
         if flow.special.is_some() {
             return self.special_view(p, cx, top);
         }

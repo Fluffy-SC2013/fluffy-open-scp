@@ -18,6 +18,8 @@ mod analysis;
 mod camera;
 #[path = "dashboard.rs"]
 mod dashboard;
+#[path = "filters.rs"]
+mod filters;
 #[path = "flow.rs"]
 mod flow;
 #[path = "forms.rs"]

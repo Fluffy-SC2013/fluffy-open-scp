@@ -67,6 +67,12 @@ fn field_name(key: &str, l: Locale) -> String {
         "color" => ("颜色", "Color"),
         "nameZh" => ("中文名称", "Chinese name"),
         "nameEn" => ("英文名称", "English name"),
+        "zh" => ("中文名称", "Chinese name"),
+        "en" => ("英文名称", "English name"),
+        "appPath" => ("应用资源包", "Application package"),
+        "menuPath" => ("菜单资源包", "Menu package"),
+        "zhPath" => ("中文语言包", "Chinese locale"),
+        "enPath" => ("英文语言包", "English locale"),
         "metadata" => ("项目信息", "Project details"),
         "structures" => ("桥梁与隧道", "Structures"),
         "bridge" => ("桥梁", "Bridge"),
@@ -131,6 +137,9 @@ impl Form {
             *p = v;
             self.modified = true
         }
+    }
+    pub fn editing(&self) -> bool {
+        self.input.is_some()
     }
     pub fn touch(&mut self) {
         self.modified = true
