@@ -1,6 +1,7 @@
 //! OpenSCP services for Rust hosts. No web runtime, IPC transport or window
 //! setup is required. Data and build semantics are shared with the old host.
 include!("app_modules.rs");
+pub use prop_models::native as scene_props;
 mod native_host;
 pub use mod_flow::native as workflow;
 pub use picture_filter::native as filters;

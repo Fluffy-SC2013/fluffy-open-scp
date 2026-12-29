@@ -30,8 +30,10 @@ struct Surface {
 }
 
 @vertex fn facade_vertex(@location(0) pos:vec3f, @location(1) normal:vec3f,
-                         @location(2) uv:vec4f, @location(3) material:vec2f) -> Surface {
-    return Surface(camera.vp*vec4f(pos,1.), uv, material, pos*camera.dims.w, normal);
+                         @location(2) uv:vec4f, @location(3) material:vec2f,
+                         @builtin(instance_index) instance:u32) -> Surface {
+    let p=place(instance,pos,normal);
+    return Surface(camera.vp*vec4f(p.pos,1.), uv, material, p.pos*camera.dims.w, p.normal);
 }
 
 // Guard against adjacent atlas tiles, including negative-scale mirrored windows.

@@ -119,6 +119,7 @@ pub struct Editor {
     pub powered: bool,
     pub show_building: bool,
     pub show_units: bool,
+    pub show_props: bool,
     pub terrain: terrain_tools::TerrainTools,
     pub show_ground: bool,
     pub unit_step: f32,
@@ -172,6 +173,7 @@ impl Editor {
             powered: true,
             show_building: true,
             show_units: true,
+            show_props: true,
             terrain: Default::default(),
             show_ground: true,
             unit_step: 0.5,
@@ -316,10 +318,15 @@ impl Editor {
         self.finish();
     }
     pub fn translate(&mut self, delta: Vec3) {
+        if let (Some(i), Content::Scene { units, .. }) = (self.selected, &self.doc.content) {
+            self.place(units[i].position + delta);
+        }
+    }
+    pub fn place(&mut self, point: Vec3) {
         let (Some(i), Content::Scene { units, .. }) = (self.selected, &mut self.doc.content) else {
             return;
         };
-        if delta == Vec3::ZERO || !(units[i].position + delta).is_finite() {
+        if point == units[i].position || !point.is_finite() {
             return;
         }
         if self.pending.changes.is_empty() {
@@ -328,7 +335,7 @@ impl Editor {
                 .push(Change::Move(i, units[i].position));
             self.pending.bytes = 48;
         }
-        units[i].position += delta;
+        units[i].position = point;
         self.changed_units.insert(i);
         self.geometry_dirty = true;
     }

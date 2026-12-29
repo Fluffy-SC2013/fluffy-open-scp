@@ -12,7 +12,7 @@ impl Pipeline {
         let format = shared.format;
         let global = &shared.layout;
         let shader = if facade {
-            device.create_shader_module(w::include_wgsl!("facade.wgsl"))
+            model_shader(device, include_str!("facade.wgsl"))
         } else {
             shared.shader.clone()
         };
@@ -246,6 +246,7 @@ pub(super) fn record(
     model: &Model,
     vertices: &w::Buffer,
     bindings: &w::BindGroup,
+    instances: std::ops::Range<u32>,
     uploaded: &mut u64,
 ) -> Option<w::RenderBundle> {
     // One flat upload keeps all UV slices alive until the encoder finishes.
@@ -344,7 +345,7 @@ pub(super) fn record(
         } else {
             encoder.set_pipeline(&pipelines.mesh);
         }
-        encoder.draw(0..range.end - range.start, 0..1);
+        encoder.draw(0..range.end - range.start, instances.clone());
     }
     mips.finish();
     Some(encoder.finish(&w::RenderBundleDescriptor {

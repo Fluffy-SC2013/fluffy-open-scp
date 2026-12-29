@@ -625,7 +625,16 @@ impl Studio {
                                 s.action(Action::ChooseUnit(i),w,cx);
                                 s.action(Action::FocusUnit,w,cx)
                             }
-                            153=>s.action(Action::Rotate(5.),w,cx),
+                            153=>{
+                                s.begin_coordinate(0,w,cx);
+                                s.coordinate_text("-12.375",w,cx);
+                                assert!(s.finish_coordinate(cx));
+                                let ed=s.editor.as_ref().unwrap();
+                                let Content::Scene{units,..}=&ed.doc.content else{unreachable!()};
+                                assert_eq!(units[ed.selected.unwrap()].position.x,-12.375);
+                                s.action(Action::Undo,w,cx);
+                                s.action(Action::Rotate(5.),w,cx)
+                            }
                             154=>s.action(Action::ScaleUnit(1.1),w,cx),
                             155=>{
                                 s.action(Action::Undo,w,cx);
@@ -684,6 +693,24 @@ impl Studio {
                                 s.action(Action::ShowGround(false),w,cx)
                             }
                             169=>s.action(Action::ShowGround(true),w,cx),
+                            170=>{
+                                let ed=s.editor.as_ref().unwrap();
+                                let Content::Scene{props:Some(props),..}=&ed.doc.content else{panic!("expected resolved prop models")};
+                                eprintln!("Scene instances={} unique models={}",props.count(),props.templates.len());
+                                assert!(ed.show_props && props.count()>0 && ed.show_ground && !ed.changed());
+                                s.action(Action::ShowProps(false),w,cx)
+                            }
+                            171=>{
+                                let ed=s.editor.as_ref().unwrap();
+                                assert!(!ed.show_props && !ed.geometry_dirty && ed.show_ground);
+                                s.action(Action::ShowProps(true),w,cx);
+                                s.action(Action::Display(true),w,cx)
+                            }
+                            172=>{
+                                let ed=s.editor.as_ref().unwrap();
+                                assert!(ed.show_props && ed.white_model && !ed.geometry_dirty && !ed.changed());
+                                s.action(Action::Display(false),w,cx)
+                            }
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
                                 w.remove_window();

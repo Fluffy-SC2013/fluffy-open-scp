@@ -52,6 +52,9 @@ const RESOURCE_GROUP_LOW: [u16; 2] = [0xC100, 0xC600];
 
 #[path = "prop_model_inheritance.rs"]
 mod inheritance;
+#[cfg(not(tauri_host))]
+#[path = "../../crates/openscp-app/src/native_props.rs"]
+pub mod native;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

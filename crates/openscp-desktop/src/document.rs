@@ -5,6 +5,8 @@ use openscp_project::{MapProject, write_atomic};
 use serde_json::{Value, json};
 #[path = "scene_asset.rs"]
 mod scene_asset;
+#[path = "scene_props.rs"]
+pub(crate) mod scene_props;
 use std::{
     fs,
     io::Cursor,
@@ -47,6 +49,7 @@ pub enum Content {
     Scene {
         source: Option<SceneFile>,
         building: Option<Box<Model>>,
+        props: Option<Box<scene_props::Props>>,
         floor: Option<Box<crate::scene_floor::Floor>>,
         json: Value,
         units: Vec<Unit>,
@@ -164,6 +167,8 @@ pub fn open_with_game_data(path: &Path, mode: Open, game_data: Option<&Path>) ->
             source,
             json,
             building,
+            props,
+            units,
             ..
         } = &mut doc.content
         && fs::symlink_metadata(path)?.is_file()
@@ -178,6 +183,9 @@ pub fn open_with_game_data(path: &Path, mode: Open, game_data: Option<&Path>) ->
         {
             *building = Some(model);
             doc.extent = extent;
+        }
+        if let Some(directory) = game_data {
+            *props = scene_props::load(json, units, directory);
         }
     }
     Ok(Loaded::Doc(doc))
@@ -460,9 +468,19 @@ impl Document {
         })
     }
     pub fn scene(name: String, json: Value) -> Result<Self> {
-        let rows = json["units"]
-            .as_array()
-            .ok_or_else(|| anyhow!("scene.units"))?;
+        let model = json
+            .pointer("/model/lods")
+            .and_then(Value::as_array)
+            .is_some_and(|v| !v.is_empty());
+        let lot_size = serde_json::from_value::<[f32; 2]>(json["lot"]["size"].clone())
+            .ok()
+            .filter(|size| size.iter().all(|n| n.is_finite() && *n > 0.));
+        let has_surface = json["$schema"] == "openscp.lot-asset/1" && (model || lot_size.is_some());
+        let rows: &[Value] = match json.get("units") {
+            Some(Value::Array(v)) => v,
+            None if has_surface => &[],
+            _ => bail!("scene.units"),
+        };
         ensure!(rows.len() <= 100_000, "input.size");
         ensure!(
             json["editor"].is_null() || json["editor"].is_object(),
@@ -517,13 +535,20 @@ impl Document {
                 family,
             });
         }
-        ensure!(!units.is_empty(), "scene.empty");
+        if units.is_empty() {
+            ensure!(has_surface, "scene.empty");
+            if let Some([w, h]) = lot_size {
+                extent = extent.max(w.max(h) * 1.45);
+            }
+        }
+        ensure!(extent.is_finite(), "scene.matrix");
         Ok(Self {
             name,
             size: [1, 1],
             content: Content::Scene {
                 source: None,
                 building: None,
+                props: None,
                 floor: None,
                 json,
                 units,

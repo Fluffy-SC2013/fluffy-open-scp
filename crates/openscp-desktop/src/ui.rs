@@ -47,6 +47,7 @@ enum Action {
     ChooseUnit(usize),
     ShowUnits(bool),
     ShowGround(bool),
+    ShowProps(bool),
     ShowBuilding(bool),
     FocusUnit,
     ScaleUnit(f32),
@@ -68,6 +69,7 @@ pub struct Studio {
     gpu: Option<Gpu>,
     graphics_task: Option<Task<anyhow::Result<Gpu>>>,
     prepared: Option<crate::gpu::Painter>,
+    coordinate: Option<scene_controls::Coordinate>,
     outline: UniformListScrollHandle,
     preview_clock: light_controls::Clock,
     #[cfg(debug_assertions)]
@@ -101,6 +103,7 @@ impl Studio {
             gpu: None,
             graphics_task: None,
             prepared: None,
+            coordinate: None,
             outline: Default::default(),
             preview_clock: light_controls::clock(cx),
             #[cfg(debug_assertions)]
@@ -126,6 +129,9 @@ impl Studio {
     }
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.busy || self.shell.working {
+            return false;
+        }
+        if !self.finish_coordinate(cx) {
             return false;
         }
         if (self.changed() || self.shell.text_changed(cx) || self.shell.other_changed(cx))
@@ -251,6 +257,7 @@ impl Studio {
                         }
                         s.navigate(Page::Editor, cx);
                         s.viewport = None;
+                        s.coordinate = None;
                         s.drag = None;
                         s.navigation_drag = None;
                         s.editor = None;
@@ -319,7 +326,7 @@ impl Studio {
         cx.notify()
     }
     fn action(&mut self, a: Action, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy || !self.finish_coordinate(cx) {
             return;
         }
         if self.changed()
@@ -476,6 +483,7 @@ impl Studio {
                     Action::ChooseUnit(index) => ed.choose_unit(index),
                     Action::ShowBuilding(on) => ed.show_building = on,
                     Action::ShowGround(on) => ed.show_ground = on,
+                    Action::ShowProps(on) => ed.show_props = on,
                     Action::ShowUnits(on) => {
                         ed.show_units = on;
                         if !on && ed.tool == Tool::Move {
@@ -740,6 +748,7 @@ fn tools(
     ed: &Editor,
     clock: &light_controls::Clock,
     outline: &UniformListScrollHandle,
+    edit: Option<&scene_controls::Coordinate>,
     l: Locale,
     cx: &Context<Studio>,
 ) -> Stateful<Div> {
@@ -867,7 +876,7 @@ fn tools(
                 );
         }
         Content::Scene { building, .. } => {
-            side = side.child(scene_controls::controls(ed, outline, l, cx));
+            side = side.child(scene_controls::controls(ed, outline, edit, l, cx));
             if ed.show_building
                 && !ed.white_model
                 && building
@@ -1224,7 +1233,14 @@ impl Studio {
                         .overflow_y_scroll()
                         .h_full()
                         .flex_none()
-                        .child(tools(ed, &self.preview_clock, &self.outline, l, cx)),
+                        .child(tools(
+                            ed,
+                            &self.preview_clock,
+                            &self.outline,
+                            self.coordinate.as_ref(),
+                            l,
+                            cx,
+                        )),
                 );
         } else if self.busy {
             body = body.child(
@@ -1404,6 +1420,20 @@ impl Studio {
             .text_color(rgb(p.ink))
             .text_size(px(14.))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                if s.coordinate.is_some() {
+                    if e.keystroke.key == "escape" {
+                        s.coordinate = None;
+                        s.focus.focus(w);
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
+                    if !(e.keystroke.key == "s"
+                        && (e.keystroke.modifiers.control || e.keystroke.modifiers.platform))
+                    {
+                        return;
+                    }
+                }
                 if !e.keystroke.modifiers.control && !e.keystroke.modifiers.platform {
                     if let Some(ed) = s.editor.as_ref() {
                         let key = e.keystroke.key.as_str();

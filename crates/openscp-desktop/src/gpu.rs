@@ -122,9 +122,18 @@ struct Pipelines {
     grid: w::RenderPipeline,
     mesh: w::RenderPipeline,
 }
+fn model_shader(device: &w::Device, source: &str) -> w::ShaderModule {
+    device.create_shader_module(w::ShaderModuleDescriptor {
+        label: Some("RW4"),
+        source: w::ShaderSource::Wgsl(
+            format!("{}\n{}", include_str!("prop_transform.wgsl"), source).into(),
+        ),
+    })
+}
+
 impl Pipelines {
     fn new(d: &w::Device, format: w::TextureFormat) -> Self {
-        let shader = d.create_shader_module(w::include_wgsl!("view.wgsl"));
+        let shader = model_shader(d, include_str!("view.wgsl"));
         let layout = d.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
             label: None,
             entries: &[
@@ -155,6 +164,16 @@ impl Pipelines {
                         sample_type: w::TextureSampleType::Uint,
                         view_dimension: w::TextureViewDimension::D2,
                         multisampled: false,
+                    },
+                    count: None,
+                },
+                w::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: w::ShaderStages::VERTEX,
+                    ty: w::BindingType::Buffer {
+                        ty: w::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
                     },
                     count: None,
                 },
@@ -224,18 +243,24 @@ impl Pipelines {
     }
 }
 const FLOATS: usize = 116;
-// The authored building is immutable across marker edits. Its own camera
-// binding lets white mode and night lighting affect only the model; the
-// scene grid and selected marker colors retain their editing contrast.
-struct Building {
+// The building and all prop templates share a camera and a single instance
+// table. A marker edit leaves vertex buffers and material bundles intact.
+struct SceneObject {
     vertices: w::Buffer,
     count: u32,
+    instances: std::ops::Range<u32>,
     materials: Option<w::RenderBundle>,
+}
+struct SceneModels {
+    draws: Vec<SceneObject>,
     uniform: w::Buffer,
     bindings: w::BindGroup,
+    transforms: w::Buffer,
+    // Consecutive runs of markers for units with no corresponding mesh.
+    markers: Vec<std::ops::Range<u32>>,
 }
 pub struct Painter {
-    building: Option<Building>,
+    scene: Option<SceneModels>,
     pipelines: Arc<Pipelines>,
     materials: Option<w::RenderBundle>,
     last_uniform: Option<[f32; FLOATS]>,
@@ -311,6 +336,20 @@ impl Painter {
                 ground.size(),
             );
         }
+        let mut matrices = vec![glam::Mat4::IDENTITY.to_cols_array_2d()];
+        if let Content::Scene {
+            props: Some(props),
+            units,
+            ..
+        } = &doc.content
+        {
+            matrices.extend((1..=props.count() as u32).map(|i| props.matrix(i, units, doc.extent)));
+        }
+        let transforms = d.create_buffer_init(&w::util::BufferInitDescriptor {
+            label: Some("Lot transforms"),
+            contents: bytemuck::cast_slice(&matrices),
+            usage: w::BufferUsages::STORAGE | w::BufferUsages::COPY_DST,
+        });
         let bind = |uniform: &w::Buffer| {
             d.create_bind_group(&w::BindGroupDescriptor {
                 label: None,
@@ -332,44 +371,90 @@ impl Painter {
                             &ground.create_view(&Default::default()),
                         ),
                     },
+                    w::BindGroupEntry {
+                        binding: 3,
+                        resource: transforms.as_entire_binding(),
+                    },
                 ],
             })
         };
         let uniform = make_uniform();
         let bindings = bind(&uniform);
         let mut uploaded = bytes.map_or(0, |v| v.len() as u64);
-        let building = if let Content::Scene {
-            building: Some(model),
-            ..
+        let scene = if let Content::Scene {
+            building, props, ..
         } = &doc.content
+            && (building.is_some() || props.is_some())
         {
-            let bytes = bytemuck::cast_slice(&model.vertices);
-            ensure!(
-                bytes.len() as u64 <= gpu.device.limits().max_buffer_size,
-                "input.size"
-            );
-            let vertices = d.create_buffer_init(&w::util::BufferInitDescriptor {
-                label: Some("Lot building"),
-                contents: bytes,
-                usage: w::BufferUsages::VERTEX,
-            });
-            uploaded += bytes.len() as u64;
             let uniform = make_uniform();
             let bindings = bind(&uniform);
-            let materials =
-                materials::record(gpu, &pipelines, model, &vertices, &bindings, &mut uploaded);
-            Some(Building {
-                vertices,
-                count: model.vertices.len() as u32,
-                materials,
+            let mut draws = Vec::new();
+            let mut append =
+                |model: &crate::document::Model, instances: std::ops::Range<u32>| -> Result<()> {
+                    let bytes = bytemuck::cast_slice(&model.vertices);
+                    ensure!(
+                        bytes.len() as u64 <= d.limits().max_buffer_size,
+                        "input.size"
+                    );
+                    let vertices = d.create_buffer_init(&w::util::BufferInitDescriptor {
+                        label: Some("Lot mesh"),
+                        contents: bytes,
+                        usage: w::BufferUsages::VERTEX,
+                    });
+                    uploaded += bytes.len() as u64;
+                    let materials = materials::record(
+                        gpu,
+                        &pipelines,
+                        model,
+                        &vertices,
+                        &bindings,
+                        instances.clone(),
+                        &mut uploaded,
+                    );
+                    draws.push(SceneObject {
+                        vertices,
+                        count: model.vertices.len() as u32,
+                        instances,
+                        materials,
+                    });
+                    Ok(())
+                };
+            if let Some(model) = building {
+                append(model, 0..1)?;
+            }
+            let mut markers = Vec::new();
+            if let Some(props) = props {
+                for t in &props.templates {
+                    append(&t.model, t.instances.clone())?;
+                }
+                uploaded += props.count() as u64 * 64;
+                let mut start = 0;
+                for (i, slot) in props.slots.iter().enumerate() {
+                    if slot.is_some() {
+                        let end = i as u32 * 12;
+                        if end > start {
+                            markers.push(start..end);
+                        }
+                        start = end + 12;
+                    }
+                }
+                let end = props.slots.len() as u32 * 12;
+                if end > start {
+                    markers.push(start..end);
+                }
+            }
+            Some(SceneModels {
+                draws,
                 uniform,
                 bindings,
+                transforms,
+                markers,
             })
         } else {
             None
         };
         Ok(Self {
-            building,
+            scene,
             pipelines,
             materials: None,
             last_uniform: None,
@@ -454,6 +539,7 @@ impl Painter {
                 model,
                 vertices,
                 &self.bindings,
+                0..1,
                 &mut self.uploaded,
             );
         }
@@ -481,7 +567,7 @@ impl Painter {
         if ed.geometry_dirty
             || (matches!(ed.doc.content, Content::Mesh(_)) && self.geometry.is_none())
         {
-            if let Content::Scene { units, .. } = &ed.doc.content
+            if let Content::Scene { units, props, .. } = &ed.doc.content
                 && let Some((buffer, count)) = &self.geometry
                 && units.len() * 12 == *count as usize
             {
@@ -493,6 +579,18 @@ impl Painter {
                     gpu.queue
                         .write_buffer(buffer, i as u64 * bytes.len() as u64, bytes);
                     self.uploaded += bytes.len() as u64;
+                    if let (Some(scene), Some(props)) = (&self.scene, props)
+                        && let Some(slot) = props.slots[i]
+                    {
+                        let matrix = props.matrix(slot, units, ed.doc.extent);
+                        let data = bytemuck::bytes_of(&matrix);
+                        gpu.queue.write_buffer(
+                            &scene.transforms,
+                            slot as u64 * data.len() as u64,
+                            data,
+                        );
+                        self.uploaded += data.len() as u64;
+                    }
                 }
             } else {
                 let markers;
@@ -533,17 +631,16 @@ impl Painter {
         let cells = params[21] as u32;
         if Some(params) != self.last_uniform {
             let mut editing = params;
-            if let Some(building) = &self.building {
-                if ed.show_building {
+            if let Some(scene) = &self.scene {
+                if ed.show_building || ed.show_props {
                     let mut model = params;
-                    model[20] = 2.;
-                    if ed.white_model {
-                        model[20] = 4.;
-                    }
+                    model[20] = if ed.white_model { 4. } else { 2. };
                     gpu.queue
-                        .write_buffer(&building.uniform, 0, bytemuck::cast_slice(&model));
+                        .write_buffer(&scene.uniform, 0, bytemuck::cast_slice(&model));
                 }
-                editing[80..].fill(0.);
+                // Only suppress model lighting. The Lot placement and visibility
+                // flags after the sky uniform also belong to the editing pass.
+                editing[80..100].fill(0.);
             }
             gpu.queue
                 .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&editing));
@@ -581,14 +678,24 @@ impl Painter {
                 pass.set_pipeline(&self.pipelines.grid);
                 pass.draw(0..2 * (cells + 1), 0..cells);
             }
-            if let Some(building) = self.building.as_ref().filter(|_| ed.show_building) {
-                if let Some(bundle) = building.materials.as_ref().filter(|_| !ed.white_model) {
-                    pass.execute_bundles([bundle]);
-                } else {
-                    pass.set_pipeline(&self.pipelines.mesh);
-                    pass.set_bind_group(0, &building.bindings, &[]);
-                    pass.set_vertex_buffer(0, building.vertices.slice(..));
-                    pass.draw(0..building.count, 0..1);
+            if let Some(scene) = &self.scene {
+                for mesh in &scene.draws {
+                    let visible = if mesh.instances.start == 0 {
+                        ed.show_building
+                    } else {
+                        ed.show_props
+                    };
+                    if !visible {
+                        continue;
+                    }
+                    if let Some(bundle) = mesh.materials.as_ref().filter(|_| !ed.white_model) {
+                        pass.execute_bundles([bundle]);
+                    } else {
+                        pass.set_pipeline(&self.pipelines.mesh);
+                        pass.set_bind_group(0, &scene.bindings, &[]);
+                        pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                        pass.draw(0..mesh.count, mesh.instances.clone());
+                    }
                 }
                 // Executing a bundle clears the render pass's current bindings.
                 pass.set_bind_group(0, &self.bindings, &[]);
@@ -601,7 +708,22 @@ impl Painter {
                 } else {
                     pass.set_pipeline(&self.pipelines.mesh);
                     pass.set_vertex_buffer(0, v.slice(..));
-                    pass.draw(0..*n, 0..1);
+                    if ed.show_props
+                        && let Some(scene) = &self.scene
+                        && let Content::Scene {
+                            props: Some(props), ..
+                        } = &ed.doc.content
+                    {
+                        for range in &scene.markers {
+                            pass.draw(range.clone(), 0..1);
+                        }
+                        if let Some(i) = ed.selected.filter(|i| props.slots[*i].is_some()) {
+                            let start = i as u32 * 12;
+                            pass.draw(start..start + 12, 0..1);
+                        }
+                    } else {
+                        pass.draw(0..*n, 0..1);
+                    }
                 }
             }
         }
@@ -660,8 +782,10 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
         params[112] = u8::from(ed.show_building) as f32;
         params[113] = u8::from(ed.show_units) as f32;
         params[114] = u8::from(ed.white_model) as f32;
+        params[115] = u8::from(ed.show_props) as f32;
     }
     let detailed = matches!(ed.doc.content, Content::Mesh(_))
+        || (ed.show_props && matches!(ed.doc.content, Content::Scene { props: Some(_), .. }))
         || (ed.show_building
             && matches!(
                 ed.doc.content,

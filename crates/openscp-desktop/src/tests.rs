@@ -704,6 +704,22 @@ fn real_rw4_detailed_models() {
 }
 
 #[test]
+fn native_variant_scene_with_only_a_building_or_lot_accepts_empty_selection() {
+    for data in [
+        json!({"$schema":"openscp.lot-asset/1","model":{"lods":[{"lod":1,"ref":{"kind":"tgi","tgi":{"typeId":"0x2F4E681B","group":"0x00000000","instance":"0x94C243EB"}}}]},"units":[]}),
+        json!({"$schema":"openscp.lot-asset/1","lot":{"size":[120.,100.]}}),
+    ] {
+        let mut ed = Editor::new(Document::scene("asset.lot.json".into(), data).unwrap());
+        ed.cycle_unit(1);
+        ed.cycle_unit(-1);
+        ed.choose_unit(0);
+        ed.translate(Vec3::X);
+        assert!(ed.selected.is_none());
+    }
+    assert!(Document::scene("asset.lot.json".into(), json!({"units":[]})).is_err());
+}
+
+#[test]
 fn native_variant_scene_missing_source_preserves_units() {
     use super::document::{Loaded, open_with_game_data};
     let root = project_dir("scene-fallback");
@@ -754,18 +770,75 @@ fn native_variant_scene_keeps_building_resident() {
     ));
     let gpu = pollster::block_on(Gpu::new()).unwrap();
     gpu.precompile();
+    let root = project_dir("scene-render");
+    let workspace = root.join("writing");
+    std::fs::create_dir_all(&workspace).unwrap();
+    sc_store::Store::open(root.join("openscp.db"))
+        .unwrap()
+        .set_workspace_config(&workspace.to_string_lossy())
+        .unwrap();
+    let app = openscp_app::Application::open(openscp_app::Paths {
+        local: root.clone(),
+        roaming: root.clone(),
+        resources: root,
+    })
+    .unwrap();
     let start = std::time::Instant::now();
-    let Loaded::Doc(doc) = open_with_game_data(&scene, Open::Auto, Some(game)).unwrap() else {
+    let Loaded::Doc(mut doc) = open_with_game_data(&scene, Open::Auto, Some(game)).unwrap() else {
         panic!()
     };
+    let models = start.elapsed();
+    crate::scene_floor::attach(
+        &mut doc,
+        scene.parent().unwrap(),
+        Some(&app),
+        &game.to_string_lossy(),
+        &Default::default(),
+    )
+    .expect("source floor");
     let Content::Scene {
         building: Some(model),
+        floor: Some(_),
+        props: Some(props),
         units,
         ..
     } = &doc.content
     else {
         panic!("missing building")
     };
+    eprintln!(
+        "Model decode {models:?}, {} prop placements in {} distinct meshes {:?}, floor {:?}",
+        props.count(),
+        props.templates.len(),
+        props
+            .templates
+            .iter()
+            .map(|t| (
+                t.model.len() / 3,
+                t.instances.len(),
+                t.model
+                    .parts
+                    .iter()
+                    .filter(|p| p.texture.is_some() || p.facade.is_some())
+                    .count()
+            ))
+            .collect::<Vec<_>>(),
+        doc.size
+    );
+    assert_eq!(props.count(),17);
+    assert_eq!(props.templates.len(),5);
+    assert!(props.templates.iter().all(|t|t.model.parts.iter().any(|p|p.texture.is_some()||p.facade.is_some())));
+    for (i,t) in props.templates.iter().enumerate(){
+        for p in &t.model.parts {
+            if let Some(texture)=&p.texture {
+                eprintln!("Prop {i} diffuse {:?}, {} UVs",texture.image.dimensions(),texture.uv.len());
+                texture.image.save(std::path::PathBuf::from(std::env::var_os("TMP").unwrap()).join(format!("prop-{i}.png"))).unwrap();
+            }
+        }
+    }
+    let prop = props.slots.iter().position(Option::is_some).unwrap();
+    let matrix = props.matrix(props.slots[prop].unwrap(), units, doc.extent);
+    assert!((Vec3::from_slice(&matrix[3]) * doc.extent).abs_diff_eq(units[prop].position, 1e-4));
     let mut lo = Vec3::splat(f32::INFINITY);
     let mut hi = Vec3::splat(f32::NEG_INFINITY);
     for vertex in &model.vertices {
@@ -830,7 +903,23 @@ fn native_variant_scene_keeps_building_resident() {
     let first = start.elapsed();
     ed.show_units = false;
     let building = frame(&mut painter, &mut ed);
+    let mut im = image::RgbaImage::from_raw(size.width, size.height, building.clone()).unwrap();
+    for pixel in im.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    im.save(std::path::PathBuf::from(std::env::var_os("TMP").unwrap()).join("scene-props.png"))
+        .unwrap();
+    ed.show_ground = false;
+    let no_ground = frame(&mut painter, &mut ed);
+    ed.show_ground = true;
+    ed.show_props = false;
+    let no_props = frame(&mut painter, &mut ed);
+    ed.show_building=false;
+    let floor_only=frame(&mut painter,&mut ed);
+    ed.show_building=true;
     ed.white_model = true;
+    let white_no_props = frame(&mut painter, &mut ed);
+    ed.show_props = true;
     let white = frame(&mut painter, &mut ed);
     ed.white_model = false;
     ed.time_of_day = 0.;
@@ -855,6 +944,16 @@ fn native_variant_scene_keeps_building_resident() {
         count(&building, &night),
         count(&night, &blackout)
     );
+    // Turning off the floor also enables an editing grid, so a mere diff
+    // against that frame would not detect a collapsed placement matrix.
+    let floor_pixels = building.chunks_exact(4).zip(floor_only.chunks_exact(4)).zip(no_ground.chunks_exact(4))
+        .filter(|((composite,ground),grid)| composite==ground && *ground!=&floor_only[..4] && ground!=grid).count();
+    let props_pixels = count(&building, &no_props);
+    let white_props = count(&white, &white_no_props);
+    eprintln!(
+        "Visible floor {floor_pixels}, props {props_pixels}, white props {white_props} pixels"
+    );
+    assert!(floor_pixels > 10_000 && props_pixels > 1000 && white_props > 1000);
     assert!(markers != empty && all != building && all != markers);
     assert!(white != building && night != building && blackout != night);
     ed.show_building = true;
@@ -869,6 +968,23 @@ fn native_variant_scene_keeps_building_resident() {
     assert_eq!(painter.uploaded - uploaded, 12 * 36);
     ed.show_units = false;
     assert!(frame(&mut painter, &mut ed) == building);
+    ed.choose_unit(prop);
+    ed.show_units = false;
+    assert!(frame(&mut painter, &mut ed) == building);
+    let before = painter.uploaded;
+    ed.translate(Vec3::new(-13., -33., 1.));
+    ed.finish();
+    let moved = frame(&mut painter, &mut ed);
+    assert_eq!(painter.uploaded - before, 12 * 36 + 64);
+    ed.history(false);
+    assert!(frame(&mut painter, &mut ed) == building);
+    assert_eq!(painter.uploaded - before, 2 * (12 * 36 + 64));
+    eprintln!(
+        "Moving one prop changed {} pixels and uploaded {} bytes, undo restored the original frame",
+        count(&moved, &building),
+        (painter.uploaded - before) / 2
+    );
+    assert!(moved != building);
 }
 
 #[path = "../../openscp-project/tests/support/mod.rs"]

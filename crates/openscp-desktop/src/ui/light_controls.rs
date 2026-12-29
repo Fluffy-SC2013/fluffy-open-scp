@@ -47,7 +47,7 @@ pub(super) fn controls(ed: &Editor, state: &Clock, l: Locale, cx: &Context<Studi
         )
         .child(Slider::new(state))
         .child(
-            row().justify_between().children(
+            row().gap_1().flex_wrap().justify_between().children(
                 [
                     (6., l.t("清晨", "Dawn")),
                     (12., l.t("正午", "Noon")),

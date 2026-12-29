@@ -21,6 +21,7 @@ fn unit_label(unit: &Unit, l: Locale) -> String {
 pub(super) fn controls(
     ed: &Editor,
     scroll: &UniformListScrollHandle,
+    edit: Option<&Coordinate>,
     l: Locale,
     cx: &Context<Studio>,
 ) -> Div {
@@ -63,6 +64,18 @@ pub(super) fn controls(
                     )),
             )
         }
+    }
+    if let Content::Scene {
+        props: Some(props), ..
+    } = &ed.doc.content
+        && props.count() > 0
+    {
+        side = side.child(toggle(
+            "scene-props",
+            l.t("摆件模型", "Props"),
+            ed.show_props,
+            Action::ShowProps,
+        ));
     }
     if matches!(ed.doc.content, Content::Scene { floor: Some(_), .. }) {
         side = side.child(toggle(
@@ -193,11 +206,15 @@ pub(super) fn controls(
             row()
                 .id(("position", i))
                 .justify_between()
-                .child(caption(format!(
-                    "{}    {:.2} m",
-                    ["X", "Y", "Z"][i],
-                    u.position[i]
-                )))
+                .child(coordinate(
+                    selected.unwrap(),
+                    i,
+                    u.position[i],
+                    edit,
+                    l,
+                    p,
+                    cx,
+                ))
                 .child(
                     row()
                         .gap_1()
@@ -235,4 +252,159 @@ pub(super) fn controls(
         );
     }
     side
+}
+
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::tooltip::Tooltip;
+
+pub(super) struct Coordinate {
+    unit: usize,
+    axis: usize,
+    initial: f32,
+    input: Entity<InputState>,
+}
+impl Studio {
+    pub(super) fn begin_coordinate(&mut self, axis: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || !self.finish_coordinate(cx) {
+            return;
+        }
+        let Some(ed) = self.editor.as_ref() else {
+            return;
+        };
+        let (Some(unit), Content::Scene { units, .. }) = (ed.selected, &ed.doc.content) else {
+            return;
+        };
+        let initial = units[unit].position[axis];
+        let input = cx.new(|cx| InputState::new(w, cx).default_value(initial.to_string()));
+        cx.subscribe_in(&input, w, |s, input, event: &InputEvent, w, cx| {
+            if s.coordinate
+                .as_ref()
+                .is_none_or(|edit| edit.input != *input)
+            {
+                return;
+            }
+            match event {
+                InputEvent::PressEnter { .. } => {
+                    if s.finish_coordinate(cx) {
+                        s.focus.focus(w)
+                    }
+                }
+                InputEvent::Blur => {
+                    s.finish_coordinate(cx);
+                }
+                _ => {}
+            }
+        })
+        .detach();
+        self.coordinate = Some(Coordinate {
+            input: input.clone(),
+            axis,
+            unit,
+            initial,
+        });
+        input.update(cx, |state, cx| state.focus(w, cx));
+        cx.notify();
+    }
+    pub(super) fn finish_coordinate(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(edit) = self.coordinate.take() else {
+            return true;
+        };
+        let parsed = edit
+            .input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite());
+        let Some(value) = parsed else {
+            self.failed = Some(
+                self.language
+                    .t(
+                        "坐标需要有限数值，未应用本次输入。",
+                        "Enter a finite coordinate. The value was not applied.",
+                    )
+                    .into(),
+            );
+            cx.notify();
+            return false;
+        };
+        if let Some(ed) = self.editor.as_mut()
+            && let Content::Scene { units, .. } = &ed.doc.content
+            && ed.selected == Some(edit.unit)
+            && units[edit.unit].position[edit.axis] == edit.initial
+            && value != edit.initial
+        {
+            let mut point = units[edit.unit].position;
+            point[edit.axis] = value;
+            ed.place(point);
+            ed.finish();
+            self.failed = None;
+            self.saved = false;
+        }
+        cx.notify();
+        true
+    }
+    #[cfg(all(feature = "shell-smoke", debug_assertions))]
+    pub(super) fn coordinate_text(
+        &mut self,
+        text: &'static str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.coordinate
+            .as_ref()
+            .unwrap()
+            .input
+            .update(cx, |v, cx| v.set_value(text, w, cx));
+    }
+}
+fn coordinate(
+    unit: usize,
+    axis: usize,
+    x: f32,
+    edit: Option<&Coordinate>,
+    l: Locale,
+    p: Palette,
+    cx: &Context<Studio>,
+) -> AnyElement {
+    let label = ["X", "Y", "Z"][axis];
+    if let Some(edit) = edit.filter(|e| e.unit == unit && e.axis == axis) {
+        return row()
+            .min_w_0()
+            .flex_1()
+            .child(caption(label))
+            .child(div().min_w_0().flex_1().child(Input::new(&edit.input)))
+            .into_any_element();
+    }
+    row()
+        .id(("coord", axis))
+        .min_w_0()
+        .flex_1()
+        .h(px(28.))
+        .px_2()
+        .rounded(px(4.))
+        .bg(rgb(p.bg))
+        .border_1()
+        .border_color(rgb(p.line))
+        .cursor_text()
+        .hover(move |s| s.border_color(rgb(p.brand)))
+        .child(caption(label))
+        .child(
+            div()
+                .flex_1()
+                .truncate()
+                .text_size(px(12.))
+                .child(format!("{x:.3}")),
+        )
+        .child(caption("m"))
+        .tooltip(move |w, cx| {
+            Tooltip::new(l.t(
+                "输入精确坐标，按 Enter 应用",
+                "Enter an exact coordinate and press Enter",
+            ))
+            .build(w, cx)
+        })
+        .on_click(cx.listener(move |s, _, w, cx| s.begin_coordinate(axis, w, cx)))
+        .into_any_element()
 }
