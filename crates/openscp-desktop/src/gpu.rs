@@ -91,6 +91,32 @@ impl Painter {
             fmt,
             w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
         );
+        let ecology = match &ed.doc.content {
+            Content::Height {
+                ground: Some(data), ..
+            } => Some(data),
+            _ => None,
+        };
+        let side = if ecology.is_some() { 2048 } else { 1 };
+        let ground = texture(
+            d,
+            [side, side],
+            w::TextureFormat::Rgba8Uint,
+            w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
+        );
+        if let Some(data) = ecology {
+            ensure!(data.len() == (side * side * 4) as usize, "region.ecology");
+            gpu.queue.write_texture(
+                ground.as_image_copy(),
+                data,
+                w::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(side * 4),
+                    rows_per_image: None,
+                },
+                ground.size(),
+            );
+        }
         let layout = d.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
             label: None,
             entries: &[
@@ -114,6 +140,16 @@ impl Painter {
                     },
                     count: None,
                 },
+                w::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: w::ShaderStages::FRAGMENT,
+                    ty: w::BindingType::Texture {
+                        sample_type: w::TextureSampleType::Uint,
+                        view_dimension: w::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let bindings = d.create_bind_group(&w::BindGroupDescriptor {
@@ -128,6 +164,12 @@ impl Painter {
                     binding: 1,
                     resource: w::BindingResource::TextureView(
                         &input.create_view(&Default::default()),
+                    ),
+                },
+                w::BindGroupEntry {
+                    binding: 2,
+                    resource: w::BindingResource::TextureView(
+                        &ground.create_view(&Default::default()),
                     ),
                 },
             ],
@@ -183,7 +225,7 @@ impl Painter {
             bindings,
             depth: None,
             geometry: None,
-            uploaded: 0,
+            uploaded: ecology.map_or(0, |v| v.len() as u64),
         })
     }
     fn upload(&mut self, gpu: &Gpu, ed: &mut Editor) {

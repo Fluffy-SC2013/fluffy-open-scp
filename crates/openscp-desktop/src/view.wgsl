@@ -8,6 +8,7 @@ struct Camera {
 };
 @group(0) @binding(0) var<uniform> c: Camera;
 @group(0) @binding(1) var data: texture_2d<u32>;
+@group(0) @binding(2) var ecology: texture_2d<u32>;
 struct Vary {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -47,7 +48,20 @@ fn altitude(p:vec2<i32>)->f32{
         let normal=normalize(vec3f(-dx,-dy,2.*c.dims.w/c.dims.x));
         let light=0.34+0.84*max(0.,dot(normal,normalize(vec3f(-0.6,0.61,0.54))));
         let low=mix(vec3f(0.67,0.55,0.31),vec3f(0.16,0.35,0.19),smoothstep(0.,8.,h));
-        let land=mix(low,vec3f(0.75,0.72,0.64),smoothstep(35.,360.,h));
+        var land=mix(low,vec3f(0.75,0.72,0.64),smoothstep(35.,360.,h));
+        let ed=textureDimensions(ecology);
+        if ed.x>1u {
+            let uv=clamp(vec2i(v.uv*vec2f(ed)),vec2i(0),vec2i(ed)-1);
+            let fields=vec3f(textureLoad(ecology,uv,0).rgb)/255.;
+            // Grass amount follows the terrain sampler, not the forest channel.
+            let grass=sqrt(fields.r*fields.b);
+            let base=mix(vec3f(0.67,0.55,0.31),vec3f(0.16,0.35,0.19),grass);
+            land=mix(land,mix(base,vec3f(0.04,0.18,0.08),fields.g),smoothstep(0.,8.,h));
+            if c.settings.w>0. {
+                let strength=fields[u32(c.settings.w)-1u];
+                return vec4f(mix(vec3f(0.018,0.033,0.075),vec3f(0.2,0.72,0.88),strength)*light,1.);
+            }
+        }
         let water=mix(vec3f(0.011,0.055,0.12),vec3f(0.055,0.42,0.49),smoothstep(-75.,1.,h));
         color=select(water*(0.66+light*0.4),land*light,h>=0.);
     }else if c.settings.x==1.{

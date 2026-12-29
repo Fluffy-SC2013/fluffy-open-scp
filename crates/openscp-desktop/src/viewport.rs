@@ -62,6 +62,12 @@ mod platform {
             };
             Ok((child, surface))
         }
+        pub fn hide(&self) {
+            // This child belongs to the GPUI window thread.
+            unsafe {
+                let _ = ShowWindow(self.0, SW_HIDE);
+            }
+        }
         pub fn place(&self, [x, y, w, h]: [i32; 4]) -> Result<()> {
             unsafe {
                 SetWindowPos(
@@ -86,6 +92,7 @@ mod platform {
         pub fn new(_: &Window, _: &Gpu) -> Result<(Self, w::Surface<'static>)> {
             Err(anyhow!("viewport.windows"))
         }
+        pub fn hide(&self) {}
         pub fn place(&self, _: [i32; 4]) -> Result<()> {
             Ok(())
         }
@@ -123,6 +130,11 @@ impl Viewport {
             painter,
             gpu,
         })
+    }
+    /// Retain the document's uploaded textures and geometry when a tab is hidden.
+    pub fn hide(&mut self) {
+        self.child.hide();
+        self.rect[0] = i32::MIN;
     }
     pub fn draw(
         &mut self,

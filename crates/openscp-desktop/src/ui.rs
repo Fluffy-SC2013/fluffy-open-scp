@@ -1,3 +1,4 @@
+mod shell;
 use super::{
     document::{self, Content, Loaded, Open, Package},
     edit::{Camera, Editor, Tool},
@@ -6,6 +7,8 @@ use super::{
 };
 use glam::{Vec2, Vec3};
 use gpui::{prelude::*, *};
+pub use shell::init;
+use shell::{Page, Palette, Shell};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy)]
@@ -34,6 +37,7 @@ impl Locale {
     }
 }
 pub struct Studio {
+    shell: Shell,
     language: Locale,
     focus: FocusHandle,
     gpu: Option<Gpu>,
@@ -57,7 +61,8 @@ impl Studio {
         let focus = cx.focus_handle();
         focus.focus(window);
         Self {
-            language: Locale(std::env::var("OPENSCP_LANG").as_deref() == Ok("en-US")),
+            language: cx.global::<Palette>().language,
+            shell: Shell::new(window, cx),
             focus,
             gpu: None,
             viewport: None,
@@ -77,10 +82,12 @@ impl Studio {
         self.editor.as_ref().is_some_and(Editor::changed)
     }
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.busy {
+        if self.busy || self.shell.working {
             return false;
         }
-        if self.changed() && !self.discard {
+        if (self.changed() || self.shell.text_changed(cx) || self.shell.other_changed(cx))
+            && !self.discard
+        {
             self.confirm(Action::Close, window, cx);
             return false;
         }
@@ -139,6 +146,7 @@ impl Studio {
                         if let Some(gpu) = gpu {
                             s.gpu = Some(gpu)
                         }
+                        s.navigate(Page::Editor, cx);
                         s.viewport = None;
                         s.drag = None;
                         s.editor = None;
@@ -209,7 +217,7 @@ impl Studio {
                 self.viewport = None;
                 window.remove_window()
             }
-            Action::Language => self.language.0 = !l.0,
+            Action::Language => self.change_language(cx),
             Action::Open(mode) => {
                 let dialog = cx.prompt_for_paths(PathPromptOptions {
                     files: true,
@@ -390,33 +398,32 @@ fn button(
     action: Action,
     cx: &Context<Studio>,
 ) -> impl IntoElement {
+    let p = *cx.global::<Palette>();
     let label = label.into();
     div()
         .id(label.clone())
         .flex()
         .items_center()
         .justify_center()
-        .px_3()
-        .h(px(32.))
-        .rounded_md()
+        .px_2()
+        .h(px(28.))
+        .rounded(px(4.))
         .cursor_pointer()
         .text_size(px(13.))
-        .text_color(rgb(if active { 0x062823 } else { 0xe3e9ee }))
-        .bg(rgb(if active { 0x6be0c1 } else { 0x27333e }))
-        .hover(move |s| s.bg(rgb(if active { 0x94f3d8 } else { 0x3a4c5b })))
+        .text_color(rgb(if active { 0xffffff } else { p.ink }))
+        .bg(rgb(if active { p.primary } else { p.hover }))
+        .hover(move |s| s.bg(rgb(if active { p.brand } else { p.active })))
         .on_click(cx.listener(move |s, _, w, cx| s.action(action, w, cx)))
         .child(label)
 }
 fn caption(text: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(px(12.))
-        .text_color(rgb(0x9eafbc))
-        .child(text.into())
+    div().text_size(px(12.)).opacity(0.76).child(text.into())
 }
 fn row() -> Div {
     div().flex().items_center().gap_2()
 }
 fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
+    let p = *cx.global::<Palette>();
     let mut side = div()
         .flex()
         .flex_col()
@@ -424,7 +431,7 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
         .p_4()
         .w(px(220.))
         .flex_none()
-        .bg(rgb(0x18212b));
+        .bg(rgb(p.surface));
     let b = |t: Tool, label: &'static str| button(label, ed.tool == t, Action::Select(t), cx);
     side = side
         .child(caption(l.t("视图", "View")))
@@ -438,7 +445,9 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
             d.child(b(Tool::Orbit, l.t("旋转视角", "Orbit")))
         });
     match &ed.doc.content {
-        Content::Height { project, .. } => {
+        Content::Height {
+            project, ground, ..
+        } => {
             side = side
                 .child(caption(l.t("地形", "Terrain")))
                 .child(
@@ -447,6 +456,28 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
                         .child(b(Tool::Lower, l.t("降低", "Lower"))),
                 )
                 .child(b(Tool::Level, l.t("平整", "Level")));
+            if ground.is_some() {
+                let mut channels = row().flex_wrap();
+                for (i, name) in [
+                    l.t("地表", "Surface"),
+                    l.t("土壤", "Soil"),
+                    l.t("森林", "Forest"),
+                    l.t("地下水", "Groundwater"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    channels = channels.child(button(
+                        name,
+                        ed.channel == i as u32,
+                        Action::Channel(i as u32),
+                        cx,
+                    ));
+                }
+                side = side
+                    .child(caption(l.t("生态数据", "Ecology")))
+                    .child(channels);
+            }
             if let Some(p) = project {
                 side = side.child(caption(format!(
                     "{} m  ·  {} {}",
@@ -477,7 +508,7 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
                         .cursor_pointer()
                         .bg(rgb(u32::from_be_bytes(color) >> 8))
                         .when(ed.color == color, |d| {
-                            d.border_2().border_color(rgb(0xb0fce9))
+                            d.border_2().border_color(rgb(p.brand))
                         })
                         .on_click(
                             cx.listener(move |s, _, w, cx| s.action(Action::Ink(color), w, cx)),
@@ -568,21 +599,15 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
     }
     side
 }
-impl Render for Studio {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Studio {
+    fn editor_view(&self, cx: &Context<Self>) -> Div {
+        let p = *cx.global::<Palette>();
         let l = self.language;
         let mut bar = row()
-            .h(px(58.))
+            .h(px(40.))
             .flex_none()
             .px_4()
-            .bg(rgb(0x18212b))
-            .child(
-                div()
-                    .pr_3()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(0x74e2c7))
-                    .child("OpenSCP"),
-            )
+            .bg(rgb(p.surface))
             .child(button(
                 l.t("打开", "Open"),
                 false,
@@ -610,15 +635,9 @@ impl Render for Studio {
                 ))
             }
         }
-        bar = bar.child(div().flex_1()).child(button(
-            l.t("English", "简体中文"),
-            false,
-            Action::Language,
-            cx,
-        ));
         let mut body = div().flex().flex_1().min_h_0();
-        if let Some(p) = &self.package {
-            let file = p.file.clone();
+        if let Some(package) = &self.package {
+            let file = package.file.clone();
             let count = file.entries().len();
             let this = cx.weak_entity();
             body = body.child(
@@ -626,11 +645,11 @@ impl Render for Studio {
                     .flex()
                     .flex_col()
                     .w(px(260.))
-                    .bg(rgb(0x141d26))
+                    .bg(rgb(p.side))
                     .flex_none()
                     .p_3()
                     .gap_2()
-                    .child(p.name.clone())
+                    .child(package.name.clone())
                     .child(caption(format!("{count} {}", l.t("个资源", "resources"))))
                     .child(
                         uniform_list("resources", count, move |range, _, _| {
@@ -645,7 +664,7 @@ impl Render for Studio {
                                         .items_center()
                                         .text_size(px(12.))
                                         .cursor_pointer()
-                                        .hover(|d| d.bg(rgb(0x2b3e4d)))
+                                        .hover(move |d| d.bg(rgb(p.hover)))
                                         .child(entry.id.to_string())
                                         .on_click(move |_, w, cx| {
                                             let _ = this.update(cx, |s, cx| {
@@ -756,7 +775,15 @@ impl Render for Studio {
                             .size_full(),
                         ),
                 )
-                .child(tools(ed, l, cx));
+                .child(
+                    div()
+                        .id("tool-scroll")
+                        .bg(rgb(p.surface))
+                        .overflow_y_scroll()
+                        .h_full()
+                        .flex_none()
+                        .child(tools(ed, l, cx)),
+                );
         } else if self.busy {
             body = body.child(
                 div()
@@ -784,7 +811,7 @@ impl Render for Studio {
                 .child(caption(l.t("原生编辑器", "Native editor")))
                 .child(
                     div()
-                        .text_size(px(34.))
+                        .text_size(px(24.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(l.t("打开项目或资源", "Open a project or resource")),
                 )
@@ -827,8 +854,8 @@ impl Render for Studio {
                         .rounded_md()
                         .p_4()
                         .cursor_pointer()
-                        .bg(rgb(0x1d2a35))
-                        .hover(|d| d.bg(rgb(0x2b3e4d)))
+                        .bg(rgb(p.surface))
+                        .hover(move |d| d.bg(rgb(p.hover)))
                         .child(title)
                         .child(caption(info))
                         .child("→")
@@ -906,12 +933,14 @@ impl Render for Studio {
             }
         }
         div()
-            .size_full()
+            .w_full()
+            .flex_1()
+            .min_h_0()
             .track_focus(&self.focus)
             .flex()
             .flex_col()
-            .bg(rgb(0x0f161e))
-            .text_color(rgb(0xe0e8ef))
+            .bg(rgb(p.bg))
+            .text_color(rgb(p.ink))
             .text_size(px(14.))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 if !e.keystroke.modifiers.control && !e.keystroke.modifiers.platform {
@@ -934,12 +963,12 @@ impl Render for Studio {
                     .px_4()
                     .h(px(34.))
                     .flex_none()
-                    .bg(rgb(0x1c2834))
+                    .bg(rgb(p.side))
                     .text_size(px(12.))
                     .text_color(rgb(if self.failed.is_some() {
-                        0xffb298
+                        p.danger
                     } else {
-                        0xb6c8d5
+                        p.muted
                     }))
                     .child(status),
             )

@@ -219,3 +219,63 @@ fn scene_move_replaces_one_marker() {
     assert_eq!(painter.uploaded - base, 12 * 36);
     gpu.device.poll(w::PollType::wait_indefinitely()).unwrap();
 }
+
+#[test]
+#[ignore = "set OPENSCP_TERRAIN_PACKAGE to a read-only region package"]
+fn full_resolution_region_and_ecology() {
+    use sc_properties::{region_3d, region_map};
+    let file = dbpf::Package::open(std::env::var("OPENSCP_TERRAIN_PACKAGE").unwrap()).unwrap();
+    let group = region_map::list_regions(&file)[0].group;
+    let doc = Document::region(&file, group, "region".into()).unwrap();
+    assert_eq!(doc.size, [4096; 2]);
+    let Content::Height {
+        ground: Some(ref ed),
+        data: ref field,
+        ..
+    } = doc.content
+    else {
+        panic!("missing ED")
+    };
+    assert_eq!(ed.len(), 2048 * 2048 * 4);
+    assert_eq!(field, &region_3d::assembled_height(&file, group).unwrap());
+    let (water, forest, soil) = region_3d::assembled_ed(&file, group).unwrap();
+    assert!(
+        ed.chunks_exact(4)
+            .enumerate()
+            .all(|(i, px)| px == [soil[i], forest[i], water[i], 255])
+    );
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    let mut editor = Editor::new(doc);
+    let fmt = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 128,
+            height: 128,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: fmt,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let mut painter = Painter::new(&gpu, fmt, &editor).unwrap();
+    for channel in 0..=3 {
+        editor.channel = channel;
+        painter
+            .draw(
+                &gpu,
+                &mut editor,
+                [128, 128],
+                &target.create_view(&Default::default()),
+            )
+            .unwrap();
+        assert_eq!(painter.uploaded, 4096 * 4096 * 2 + 2048 * 2048 * 4);
+    }
+    eprintln!(
+        "region {group:08x} 4096 height, 2048 ecology, 4 views share {} uploaded bytes",
+        painter.uploaded
+    );
+}

@@ -1,38 +1,60 @@
-# OpenSCP 原生桌面编辑器
+# OpenSCP 原生桌面工作台
 
-这个分支的 Windows 开发入口使用 GPUI 0.2.2 和 wgpu 29。需要支持 DirectX 12 的设备。用 `pnpm run dev:desktop` 启动，可在命令末尾传入项目路径或文件名。已有 Rust 构建环境的用户也可以直接运行以下命令。
+Windows 开发入口使用 GPUI 0.2.2 与 wgpu 29，三维视口需要支持 DirectX 12 的设备。运行 `pnpm run dev:desktop` 打开概览，也可以在命令末尾传入地图项目路径、资源包、模型或图片。启动脚本沿用桌面数据库和构建目录的权限预检，遇到权限错误请按 `scripts/SQLITE-FROZEN.md` 处理。
+
+## 原生入口
+
+| 页面 | 已接入的操作 |
+| --- | --- |
+| 概览、活动记录 | 浏览项目和文档计数、最近的资源包、操作事件，重新打开资源包 |
+| 文档、资源笔记 | 创建文件夹及 Markdown，编辑、预览、重命名和移动文档，按资源标识添加批注，编辑或删除笔记 |
+| 资源包 | 扫描游戏数据目录，按类型及关键词检索，分页浏览字节和属性，统计扩展类型，按资源类型导出，打开 RW4 模型、贴图、地区 |
+| 模组库 | 读取已安装清单，扫描目录，校验本地 scmod 文件和归档哈希 |
+| 模组工作室、项目文件 | 创建十种现有项目、编辑资料、分组，打开项目树，按修订号读写项目文本 |
+| Actions | 构建已保存的项目，检查阶段、原始错误和构建结果。已改动的文件与视图需要先保存 |
+| 城市相机 | 读取相机来源，编辑缩放、裁剪、对焦等参数和动态模糊强度，保存至相机项目或独立导出 |
+| 知识库、设置、反馈 | 读取原有三组双语文档，选择目录，切换语言和主题，通过 GitHub 设备授权提交公开议题 |
+| 场景与地图 | 打开已有地图、图片、场景和模型，使用原生视口和工具栏 |
+
+### 视口
+
+- 选择已保存的地图项目 `package.json`，或单独导入正方形灰度图。使用抬高、降低、平整笔刷和三维旋转。保存项目会烘焙地形并保留资源笔划、路线和项目配置。文件发生冲突时请先导出副本，再重新打开项目。
+- 在资源包页面打开地区地形包，选择地区名称。视口读取 4096 × 4096 高度场和可用的 2048 × 2048 生态数据，可切换土壤、森林和地下水。源包只读，导出高度图为 16 位灰度 PNG。
+- 用贴图入口打开彩色图片或单通道图像，按 RGBA 或单通道绘制，导出新 PNG。
+- 打开 `asset.lot.json`，选择场景标记，拖动平面位置或微调 Z。导出新 JSON 时保留其他字段并更新编辑过的列族。RW4 模型目前使用带光照的几何预览。
+- 滚轮以鼠标为中心缩放。Ctrl+O 打开，Ctrl+Z 和 Ctrl+Y 撤销、重做，Ctrl+S 保存地图或导出资源。
+
+## 架构与迁移边界
+
+`openscp-app` 从原有 Rust 源码编译业务服务，原生调用借用 Rust 状态，共享打开的包和构建队列。旧宿主单独启用 `tauri_host`，保留其命令注册和运行环境。`openscp-project` 提供无窗口依赖的地图项目读写。耗时工作交给后台线程，编辑状态留在 Rust 进程。视口使用独立交换链，笔刷更新受影响的矩形，场景平移更新变动标记的顶点。切换其他页签时隐藏视口并保留 GPU 资源。
+
+`crates/openscp-app/tests/catalog.rs` 核对旧宿主注册的命令与原生可调用 API。当前排除窗口启动、问候函数和五个旧开发工具命令。此检查不能代替逐页面验收。
+
+`pnpm run dev:desktop:tauri` 保留完整工作台。原生端仍缺少完整的建筑行为图和材质渲染、道路和城市布局工具、资源与音视频的高级编辑和写回、部分分发和诊断流程。非 Windows 入口及正式打包仍使用旧宿主。完成这些流程及界面对照验收前，不移除旧入口。
+
+## 回归检查
+
+请在仓库根目录的 PowerShell 中执行。真实包只读，写入用的数据库、项目和输出位于项目 `tmp/` 中。隔离窗口检查仅在显式启用 `shell-smoke` 的调试构建中提供，不会启动游戏。
 
 ```powershell
 $env:TEMP = (New-Item -ItemType Directory -Force "tmp/native-desktop-$(Get-Date -Format yyyyMMdd)").FullName
 $env:TMP = $env:TEMP
-cargo run --locked -p openscp-desktop -- "D:/openscp/mods/旧金山地图测试/package.json"
+$env:CARGO_TARGET_DIR = Join-Path $env:TEMP "target"
+node --test scripts/desktop-store-preflight.test.mjs
+cargo test --locked -p openscp-app -p openscp-project -p openscp-desktop
+cargo tree --locked -p openscp-desktop --edges normal,build
 ```
 
-## 现在可以做什么
-
-* 选择已保存的地图项目 `package.json`，或单独导入正方形灰度图。使用抬高、降低、平整笔刷和三维旋转。保存项目会烘焙地形，保留资源笔划、路线和项目配置。文件发生冲突时请先导出副本，再重新打开项目。
-* 用贴图入口打开彩色图片或单通道图像，按 RGBA 或单通道绘制。导出到新 PNG。单独打开的高度图以 16 位灰度 PNG 导出。
-* 打开 `.package`，滚动资源索引，选择可解析的 RW4 模型、纹理或原始 BGRA 栅格图。包只读。模型使用带光照的几何预览。
-* 打开 `asset.lot.json`，选择场景标记，拖动平面位置或微调 Z。导出新 JSON 时保留其他字段并更新编辑过的列族。场景标记不代表最终模型和材质。
-* 滚轮以鼠标为中心缩放。Ctrl+O 打开，Ctrl+Z 和 Ctrl+Y 撤销、重做，Ctrl+S 保存地图或导出资源。右上角可切换中英文。
-
-## 架构与边界
-
-`openscp-project` 提供无窗口依赖的地图项目读写。旧宿主仍编译同一套源码，以保留依赖宿主的测试和现有编译器行为。加载项目与写文件使用后台任务，编辑状态留在 Rust 进程。GPU 资源按文档分配，拖动相机更新变换，笔刷更新受影响的矩形，场景平移更新变动标记的顶点。Windows 子窗口拥有独立交换链，GPUI 处理输入和面板。
-
-`pnpm run dev:desktop:tauri` 仍可使用完整工作台。道路和城市布局、建筑材质和行为、Actions、资源写回、设置与分发等流程仍在旧宿主。非 Windows 开发入口和正式发布流程保持原状。此版本尚未验证与原编辑器的帧率、冷启动及最终渲染效果对比。
-
-## 检查
+有真实夹具和显卡的环境可继续执行以下检查。
 
 ```powershell
-cargo test --locked -p openscp-project -p openscp-desktop
-cargo tree --locked -p openscp-desktop --edges normal
-```
-
-需要真实包和显卡的测试使用以下环境变量。项目测试先复制输入文件，所有写操作都在仓库的 `tmp/` 下进行。
-
-```powershell
+$source = "D:/ea-games/simcity_offline/HalfCoast-JointTest-20261129/SimCityData"
 $env:OPENSCP_NATIVE_PROJECT = "D:/openscp/mods/旧金山地图测试"
-$env:OPENSCP_DESKTOP_GRAPHICS = "D:/ea-games/simcity_offline/HalfCoast-JointTest-20261129/SimCityData/SimCity_Graphics.package"
-cargo test --locked -p openscp-project -p openscp-desktop -- --include-ignored
+$env:OPENSCP_DESKTOP_GRAPHICS = "$source/SimCity_Graphics.package"
+$env:OPENSCP_TERRAIN_PACKAGE = "$source/SimCity_RegionTerrain0.package"
+$env:OPENSCP_LANG = "zh-CN"
+cargo test --locked -p openscp-app -p openscp-project -p openscp-desktop -- --include-ignored
+cargo run --locked -p openscp-desktop --features shell-smoke -- --isolated-smoke
 ```
+
+隔离窗口检查需要图形包同目录的 `SimCity_App.package`。检查完成后，请在新的终端中运行普通开发入口，以免沿用隔离测试的构建目录。

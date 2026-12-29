@@ -5,8 +5,13 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+[features]
+shell-smoke = ["dep:sc-store"]
+
 [dependencies]
+sc-store = { path = "../sc-store", optional = true }
 gpui = "=0.2.2"
+gpui-component-assets = "=0.5.1"
 gpui-component = { version = "=0.5.1", default-features = false }
 dbpf = { path = "../dbpf" }
 rw4 = { path = "../rw4" }

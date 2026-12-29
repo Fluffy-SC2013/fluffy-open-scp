@@ -14,42 +14,54 @@ fn main() {
     #[cfg(debug_assertions)]
     let start = std::time::Instant::now();
 
-    Application::new().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1240.), px(800.)), cx);
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit()
-            }
-        })
-        .detach();
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(920.), px(610.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("OpenSCP".into()),
+    Application::new()
+        .with_assets(gpui_component_assets::Assets)
+        .run(move |cx: &mut App| {
+            gpui_component::init(cx);
+            ui::init(cx);
+            let bounds = Bounds::centered(None, size(px(1240.), px(800.)), cx);
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit()
+                }
+            })
+            .detach();
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(920.), px(610.))),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("OpenSCP".into()),
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
-                ..Default::default()
-            },
-            move |window, cx| {
-                let view = cx.new(|cx| ui::Studio::new(window, cx));
-                let weak = view.downgrade();
-                window.on_window_should_close(cx, move |window, cx| {
-                    weak.update(cx, |s, cx| s.close(window, cx)).unwrap_or(true)
-                });
-                let weak = view.downgrade();
-                window.defer(cx, move |_, cx| {
-                    #[cfg(debug_assertions)]
-                    eprintln!("OpenSCP window created: {:?}", start.elapsed());
-                    if let Some(path) = initial {
-                        let _ = weak.update(cx, |s, cx| s.load(path, document::Open::Auto, cx));
-                    }
-                });
-                view
-            },
-        )
-        .expect("OpenSCP");
-        cx.activate(true);
-    });
+                },
+                move |window, cx| {
+                    let view = cx.new(|cx| ui::Studio::new(window, cx));
+                    let weak = view.downgrade();
+                    window.on_window_should_close(cx, move |window, cx| {
+                        weak.update(cx, |s, cx| s.close(window, cx)).unwrap_or(true)
+                    });
+                    let weak = view.downgrade();
+                    window.defer(cx, move |window, cx| {
+                        #[cfg(debug_assertions)]
+                        eprintln!("OpenSCP window created: {:?}", start.elapsed());
+                        #[cfg(all(feature = "shell-smoke", debug_assertions))]
+                        if initial.as_deref() == Some(std::path::Path::new("--isolated-smoke")) {
+                            let _ = weak.update(cx, |s, cx| s.smoke_shell(window, cx));
+                            return;
+                        }
+                        let _ = window;
+                        if let Some(path) = initial {
+                            let _ = weak.update(cx, |s, cx| s.open_initial(path, cx));
+                        } else {
+                            let _ = weak.update(cx, |s, cx| s.start(cx));
+                        }
+                    });
+                    cx.new(|cx| gpui_component::Root::new(view, window, cx))
+                },
+            )
+            .expect("OpenSCP");
+            cx.activate(true);
+        });
 }

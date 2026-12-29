@@ -14,6 +14,8 @@ pub enum Content {
     Height {
         data: Vec<u16>,
         project: Option<Box<MapProject>>,
+        // Optional 2048² region ecology in the game's soil, forest, groundwater order.
+        ground: Option<Vec<u8>>,
     },
     Texture(Vec<u8>),
     Scene {
@@ -85,6 +87,7 @@ pub fn open(path: &Path, mode: Open) -> Result<Loaded> {
             content: Content::Height {
                 data,
                 project: Some(Box::new(project)),
+                ground: None,
             },
         }));
     }
@@ -204,12 +207,37 @@ impl Document {
             content: Content::Height {
                 data,
                 project: None,
+                ground: None,
             },
             extent: 8192.,
             sea: -870.,
             limit: 65535,
             scale: sc_map::native_height::RAW_PER_METER as f32,
         }
+    }
+    /// Match sc_properties::region_3d::region_3d before its downsampling
+    /// and PNG encoding. Keep all 4096² F0 samples for editing and export.
+    pub fn region(file: &dbpf::Package, group: u32, name: String) -> Result<Self> {
+        use sc_properties::{region_3d, region_map};
+        let data =
+            region_3d::assembled_height(file, group).ok_or_else(|| anyhow!("region.height"))?;
+        let mut doc = Self::height(name, 4096, data);
+        doc.extent = 4096. * 8.;
+        doc.scale = 32.;
+        doc.sea = region_map::region_water_level(file, group).unwrap_or(region_map::WATER_LEVEL)
+            as f32
+            / doc.scale
+            - 1024.;
+        if let Some((water, forest, soil)) = region_3d::assembled_ed(file, group)
+            && let Content::Height { ground, .. } = &mut doc.content
+        {
+            let mut pixels = Vec::with_capacity(water.len() * 4);
+            for ((r, g), b) in soil.into_iter().zip(forest).zip(water) {
+                pixels.extend_from_slice(&[r, g, b, 255])
+            }
+            *ground = Some(pixels);
+        }
+        Ok(doc)
     }
     pub fn texture(name: String, w: u32, h: u32, rgba: Vec<u8>) -> Result<Self> {
         bounds(w, h)?;
@@ -294,6 +322,7 @@ impl Document {
             if let Content::Height {
                 project: Some(p),
                 data,
+                ..
             } = &mut self.content
             {
                 return p.save(data).map_err(|e| anyhow!(e));
