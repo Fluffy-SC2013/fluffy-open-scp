@@ -5,6 +5,7 @@
 // Never hold the cache lock across a game lock, driver call or page fault.
 struct ChangedRows {
     UINT first=0,end=UINT_MAX;
+    UINT left=0,right=UINT_MAX;
 };
 struct AtlasRows {
     static constexpr UINT page=4096;
@@ -15,12 +16,24 @@ struct AtlasRows {
     void* written[NextRaster::bytes/page]{};
     bool busy=false;
     bool discard=false;
+    bool compact=false;
     std::atomic<DWORD> expiry{0};
 
     static bool room(){
         sdk_va::Headroom h{};
         return !sdk_va::streaming.tight() && sdk_va::queryTotals(&h) &&
             h.availVirtualMiB>=640 && h.availPhysMiB>=1024;
+    }
+    // Budget the two private levels together. Leave 256 MiB for the
+    // engine plus a 32 MiB driver reservation (the locked pyramid is
+    // already mapped at admission). Recheck after the worker allocates.
+    static bool fits(const sdk_va::Headroom& h,unsigned extraMiB){
+        return h.availPhysMiB>=1024 && h.availVirtualMiB>=288+extraMiB;
+    }
+    static bool admit(bool limited,unsigned extraMiB){
+        if(!limited)return room();
+        sdk_va::Headroom h{};
+        return sdk_va::queryTotals(&h) && fits(h,extraMiB);
     }
     void forget(const void* key=nullptr,DWORD expected=0){
         BYTE* old=nullptr;
@@ -37,7 +50,8 @@ struct AtlasRows {
     }
     void expire(bool drop){
         const DWORD until=expiry.load(std::memory_order_relaxed);
-        if(drop || (until && (LONG(GetTickCount()-until)>=0 || sdk_va::streaming.tight())))
+        if(drop || (until && (LONG(GetTickCount()-until)>=0 ||
+            (sdk_va::streaming.tight() && !admit(true,0)))))
             forget(nullptr,until);
     }
     void finish(bool usable){
@@ -46,7 +60,7 @@ struct AtlasRows {
             Guard hold(guard);
             busy=false;
             if(usable && !discard){
-                expiry.store((GetTickCount()+1000u)|1u);
+                expiry.store((GetTickCount()+(compact?250u:1000u))|1u);
             }else{
                 old=image;
                 image=nullptr;
@@ -62,9 +76,18 @@ struct AtlasRows {
         auto& slot=*static_cast<AtlasRows*>(ptr);
         const UINT bytes=slot.capacity;
         BYTE* tmp=nullptr;
-        if(room()){
+        if(admit(slot.compact,20)){
             tmp=static_cast<BYTE*>(VirtualAlloc(nullptr,bytes,
                 MEM_RESERVE|MEM_COMMIT|MEM_WRITE_WATCH|MEM_TOP_DOWN,PAGE_READWRITE));
+            if(tmp){
+                // The worker can reject a fragmented layout without
+                // delaying LockRect or handing out a borrowed pointer.
+                if(slot.compact && (!admit(true,0) ||
+                   sdk_va::resolveInterval(32u<<20)<(32u<<20))){
+                    VirtualFree(tmp,0,MEM_RELEASE);
+                    tmp=nullptr;
+                }
+            }
             if(tmp){
                 volatile BYTE* data=tmp;
                 for(UINT i=0;i<bytes;i+=page)data[i]=0;
@@ -73,11 +96,14 @@ struct AtlasRows {
         slot.image=tmp;
         slot.finish(tmp!=nullptr);
     }
-    void prepare(UINT bytes){
-        if(expiry.load(std::memory_order_relaxed) || !room())return;
+    void prepare(UINT bytes,bool repeated){
+        if(expiry.load(std::memory_order_relaxed))return;
+        const bool limited=sdk_va::streaming.tight();
+        if((limited && !repeated) || !admit(limited,20))return;
         Guard hold(guard);
         if(busy || image || bytes>NextRaster::bytes)return;
         capacity=bytes;
+        compact=limited;
         discard=false;
         busy=TrySubmitThreadpoolCallback(populate,this,nullptr)!=FALSE;
     }
@@ -90,7 +116,7 @@ struct AtlasRows {
             owner=key;
             busy=true;
         }
-        if(room()){
+        if(admit(compact,0)){
             if(seed)memcpy(image,src,bytes);
             if(!ResetWriteWatch(image,bytes))return image;
         }
@@ -105,12 +131,16 @@ struct AtlasRows {
         DWORD granularity=0;
         bool ok=!GetWriteWatch(0,image,bytes,written,&count,&granularity) &&
                 granularity==page && count<=bytes/page;
-        UINT low=bytes,high=0;
+        UINT low=bytes,high=0,x0=pitch,x1=0;
         for(ULONG_PTR i=0;ok && i<count;++i){
             const auto pos=reinterpret_cast<uintptr_t>(written[i])-reinterpret_cast<uintptr_t>(image);
             if(pos>=bytes || pos%page){ok=false;break;}
             low=(std::min)(low,UINT(pos));
             high=(std::max)(high,UINT(pos)+page);
+            // An 8 KiB row occupies two independently written pages.
+            const UINT x=UINT(pos)&(pitch-1);
+            x0=(std::min)(x0,x);
+            x1=(std::max)(x1,x+page);
         }
         if(!ok || count==bytes/page)memcpy(dst,image,bytes);
         else for(ULONG_PTR i=0;i<count;++i){
@@ -118,7 +148,7 @@ struct AtlasRows {
             memcpy(dst+(source-image),source,page);
         }
         finish(ok);
-        return ok?ChangedRows{low/pitch,(high+pitch-1)/pitch}:ChangedRows{};
+        return ok?ChangedRows{low/pitch,(high+pitch-1)/pitch,x0/4,x1/4}:ChangedRows{};
     }
 };
 static AtlasRows atlasRows[2]; // Only 2048 and 1024 square RGBA, at most 20 MiB total.

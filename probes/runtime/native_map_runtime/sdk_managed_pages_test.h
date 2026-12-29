@@ -306,6 +306,15 @@ static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         idle();
         // Force the constrained branch even on an otherwise empty device.
         sdk_va::streaming={true,UINT64_MAX};
+        page->rewritten=false;
+        sdk_va::Headroom room{};
+        room.availPhysMiB=1024;
+        room.availVirtualMiB=307;
+        assert(!pages::AtlasRows::fits(room,20) && pages::AtlasRows::fits(room,0));
+        room.availVirtualMiB=308;
+        assert(pages::AtlasRows::fits(room,20));
+        room.availPhysMiB=1023;
+        assert(!pages::AtlasRows::fits(room,0));
         D3DLOCKED_RECT r[12]{};
         auto lockAll=[&](){
             for(UINT m=0;m<12;++m)assert(tex->LockRect(m,&r[m],nullptr,0)==D3D_OK);
@@ -321,6 +330,34 @@ static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         tail();
         for(auto& slot:pages::atlasRows)assert(!slot.image && !slot.busy);
         puts("PASS 9On12 constrained atlas reuses locked views and releases every level");
+        if(pages::AtlasRows::admit(true,20) && sdk_va::resolveInterval(128u<<20)){
+            lockAll();
+            assert(tex->UnlockRect(0)==D3D_OK && tex->UnlockRect(1)==D3D_OK);
+            tail();
+            idle();
+            lockAll();
+            assert(page->levels[0].watched && page->levels[1].watched);
+            auto pixels=static_cast<DWORD*>(r[0].pBits);
+            pixels[1536*2048+1536]=0xaaff4400;
+            for(UINT m=2;m<12;++m)
+                std::fill_n(static_cast<DWORD*>(r[m].pBits),(2048u>>m)*(2048u>>m),0x80402010u+m);
+            assert(tex->UnlockRect(0)==D3D_OK);
+            auto span=page->levels[0].rows;
+            assert(span.left==1024 && span.right==2048 && span.first==1536 && span.end==1537);
+            assert(tex->UnlockRect(1)==D3D_OK);
+            tail();
+            checkPagedPixels(dev,tex.Get(),0x80402010u,0,0xaaff4400);
+            lockAll();
+            pixels=static_cast<DWORD*>(r[0].pBits);
+            assert(pixels[1536*2048+1536]==0xaaff4400);
+            pixels[1536*2048+1536]=0x80402010u;
+            pages::expireRows(true);
+            assert(tex->UnlockRect(0)==D3D_OK && tex->UnlockRect(1)==D3D_OK);
+            tail();
+            idle();
+            checkPagedPixels(dev,tex.Get());
+            puts("PASS constrained hot atlas, right half-row, packed tail and CPU/GPU consistency");
+        }
         sdk_va::streaming.limited=false;
         if(pages::AtlasRows::room()){
             lockAll();

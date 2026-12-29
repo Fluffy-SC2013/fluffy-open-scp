@@ -115,13 +115,14 @@ struct Level {
         if(!borrowed && !map(file))return E_OUTOFMEMORY;
         HRESULT hr=D3D_OK;
         const UINT end=(std::min)(height,rows.end);
+        const UINT right=(std::min)(width,rows.right);
         for(UINT y=rows.first;y<end;y+=stripRows){
             const UINT n=(std::min)(stripRows,end-y);
-            const RECT region{0,LONG(y),LONG(width),LONG(y+n)};
+            const RECT region{LONG(rows.left),LONG(y),LONG(right),LONG(y+n)};
             hr=copy(staging,0,file,&region);
             if(FAILED(hr))break;
-            const RECT area{0,0,LONG(width),LONG(n)};
-            const POINT at{0,LONG(y)};
+            const RECT area{0,0,LONG(right-rows.left),LONG(n)};
+            const POINT at{LONG(rows.left),LONG(y)};
             hr=d->UpdateSurface(src,&area,dst,&at);
             if(FAILED(hr))break;
         }
@@ -152,6 +153,7 @@ struct Page final : Texture {
     bool managed=false;
     bool bound=false;
     bool initialized=false;
+    bool rewritten=false;
 
     Page(Device* d,Texture* gpu,D3DFORMAT fmt,UINT n):device(d),native(gpu),format(fmt),count(n){}
     ~Page(){
@@ -343,11 +345,60 @@ struct Page final : Texture {
         return grouped && initialized && count==12 && levels[0].width==2048 &&
                dirty==0xfffu && sdkCityActive() && sdkCityFrameReady();
     }
+    // Fit the last ten mips side by side in the existing 2048x256 strip.
+    // Only level 2 needs two slices. Keep the strip immutable across the
+    // eleven UpdateSurface calls so 9On12 need not rename it eleven times.
+    HRESULT uploadTail(Texture* staging,IDirect3DSurface9* src){
+        struct Slice { UINT mip,x,y,n; };
+        Slice pieces[11]{};
+        UINT x=0,num=0;
+        for(UINT i=2;i<12;++i){
+            const auto& m=levels[i];
+            if(!m.view)return D3DERR_INVALIDCALL;
+            for(UINT y=0;y<m.height;y+=stripRows){
+                if(num>=_countof(pieces) || x+m.width>2048)return D3DERR_INVALIDCALL;
+                pieces[num++]={i,x,y,(std::min)(stripRows,m.height-y)};
+                x+=m.width;
+            }
+        }
+        D3DLOCKED_RECT lr{};
+        HRESULT hr=staging->LockRect(0,&lr,nullptr,0);
+        if(FAILED(hr))return hr;
+        for(UINT k=0;k<num;++k){
+            const auto& s=pieces[k];
+            const auto& m=levels[s.mip];
+            const auto base=static_cast<const BYTE*>(m.view)+(m.offset&65535u);
+            auto dst=static_cast<BYTE*>(lr.pBits)+4*s.x;
+            for(UINT j=0;j<s.n;++j)
+                memcpy(dst+j*lr.Pitch,base+(s.y+j)*m.pitch(),m.pitch());
+        }
+        hr=staging->UnlockRect(0);
+        if(FAILED(hr))return hr;
+        for(UINT k=0;k<num;++k){
+            const auto& s=pieces[k];
+            auto& m=levels[s.mip];
+            ComPtr<IDirect3DSurface9> dst;
+            hr=native->GetSurfaceLevel(s.mip,&dst);
+            if(FAILED(hr))return hr;
+            const RECT area{LONG(s.x),0,LONG(s.x+m.width),LONG(s.n)};
+            const POINT at{0,LONG(s.y)};
+            hr=device->UpdateSurface(src,&area,dst.Get(),&at);
+            if(FAILED(hr))return hr;
+            if(s.y+s.n==m.height){
+                dirty&=~(1u<<s.mip);
+                m.synced=true;
+                m.unmap();
+            }
+        }
+        return D3D_OK;
+    }
     HRESULT upload(UINT single,bool strips=false){
         ComPtr<Texture> staging;
         ComPtr<IDirect3DSurface9> src;
         Device* d=device.Get();
+        const bool packed=strips && batchStrips();
         for(UINT i=0;i<count;++i)if(dirty&(1u<<i)){
+            if(packed && i==2)return uploadTail(staging.Get(),src.Get());
             auto& mip=levels[i];
             const RECT* part=i==single && mip.synced && mip.box.right?&mip.box:nullptr;
             const UINT w=part?UINT(part->right-part->left):mip.width;
@@ -470,7 +521,7 @@ struct Page final : Texture {
             }else if(i<2 && grouped && count==12 && initialized && mip.synced &&
                      !mip.box.right && !(mip.flags&(D3DLOCK_READONLY|D3DLOCK_NO_DIRTY_UPDATE)) &&
                      sdkCityActive() && sdkCityFrameReady()){
-                atlasRows[i].prepare(mip.size());
+                atlasRows[i].prepare(mip.size(),rewritten);
             }
             if(!(mip.flags&D3DLOCK_READONLY)){
                 if(mip.flags&D3DLOCK_NO_DIRTY_UPDATE)mip.synced=false;
@@ -498,10 +549,12 @@ struct Page final : Texture {
             // Bound the scratch for the large levels on that path as well.
             // A rectangular write needs its original coordinates and pitch.
             const bool sequential=single && !mip.box.right && levels[0].width==2048 &&
-                                  mip.height>stripRows && !sdk_va::streaming.tight();
+                                  mip.height>stripRows && (!sdk_va::streaming.tight() ||
+                                  (count==12 && !rewrite && authoredMapActive()));
             const HRESULT hr=submitAtlas(sequential || (!single && (batchStrips() || interactiveAtlas())),[&](bool strips){
                 return upload(single?i:UINT_MAX,strips);
             });
+            if(SUCCEEDED(hr) && grouped && rewrite)rewritten=true;
             // Submit the top before retiring its CPU view. The EVENT stays
             // local to this call, even if no further level ever arrives.
             if(SUCCEEDED(hr) && sequential && !i && !rewrite && count==NextRaster::levels &&
@@ -550,6 +603,7 @@ static void dropGpu(Device* d){
             p->identity.store(nullptr,std::memory_order_release);
             p->native.Reset();
             p->initialized=false;
+            p->rewritten=false;
             p->bound=false;
             p->dirty=(1u<<p->count)-1;
         }
