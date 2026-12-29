@@ -242,7 +242,7 @@ pub(super) unsafe fn build(
     device: &ash::Device,
     shader: &[u8],
     push: u32,
-    compile: impl FnOnce(vk::PipelineCache) -> Option<vk::Pipeline>,
+    compile: impl FnOnce(vk::PipelineCache) -> Option<(vk::Pipeline, vk::PipelineCreationFeedbackFlags)>,
 ) -> Option<vk::Pipeline> {
     let mut disk = Disk::open(LOCAL.get()?, push == 20)?;
     let mut id = vk::PhysicalDeviceIDProperties::default();
@@ -253,18 +253,37 @@ pub(super) unsafe fn build(
     let info = vk::PipelineCacheCreateInfo::default().initial_data(&data);
     let cache = unsafe { device.create_pipeline_cache(&info, None) }.ok()?;
     let result = compile(cache);
-    if result.is_some() && data.is_empty() {
-        if let Some(bytes) = unsafe { export(device, cache) } {
-            let _ = disk.save(&key, &bytes);
-        }
+    if let Some((_, flags)) = result
+        && needs_export(data.is_empty(), flags)
+        && let Some(bytes) = unsafe { export(device, cache) }
+        && bytes != data
+    {
+        let _ = disk.save(&key, &bytes);
     }
     unsafe { device.destroy_pipeline_cache(cache, None) };
-    result
+    result.map(|v| v.0)
+}
+
+fn needs_export(empty: bool, flags: vk::PipelineCreationFeedbackFlags) -> bool {
+    use vk::PipelineCreationFeedbackFlags as F;
+    empty || (flags.contains(F::VALID) && !flags.contains(F::APPLICATION_PIPELINE_CACHE_HIT))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_only_on_cold_start_or_a_reported_cache_miss() {
+        use vk::PipelineCreationFeedbackFlags as F;
+        assert!(needs_export(true, F::empty()));
+        assert!(!needs_export(false, F::empty()));
+        assert!(needs_export(false, F::VALID));
+        assert!(!needs_export(
+            false,
+            F::VALID | F::APPLICATION_PIPELINE_CACHE_HIT
+        ));
+    }
 
     #[test]
     fn identity_checks_shader_layout_driver_and_both_uuids() {

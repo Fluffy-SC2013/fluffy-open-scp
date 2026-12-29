@@ -268,14 +268,19 @@ impl Resolve {
                 khr::external_semaphore_win32::NAME.as_ptr(),
             ];
             let core = api.min(gpu_api) >= vk::API_VERSION_1_3;
-            let khr_sync = !core
-                && inst
-                    .enumerate_device_extension_properties(gpu)
-                    .is_ok_and(|list| {
-                        list.iter().any(|ext| {
-                            ext.extension_name_as_c_str() == Ok(khr::synchronization2::NAME)
-                        })
-                    });
+            let optional = if core {
+                Vec::new()
+            } else {
+                inst.enumerate_device_extension_properties(gpu)
+                    .unwrap_or_default()
+            };
+            let advertised = |name| {
+                optional
+                    .iter()
+                    .any(|ext| ext.extension_name_as_c_str() == Ok(name))
+            };
+            let khr_sync = advertised(khr::synchronization2::NAME);
+            let ext_feedback = advertised(ash::ext::pipeline_creation_feedback::NAME);
             let mut sync = vk::PhysicalDeviceSynchronization2Features::default();
             if core || khr_sync {
                 inst.get_physical_device_features2(
@@ -283,11 +288,13 @@ impl Resolve {
                     &mut vk::PhysicalDeviceFeatures2::default().push_next(&mut sync),
                 );
             }
-            let extended = [
-                extensions[0],
-                extensions[1],
-                khr::synchronization2::NAME.as_ptr(),
-            ];
+            let mut extended = extensions.to_vec();
+            if khr_sync {
+                extended.push(khr::synchronization2::NAME.as_ptr());
+            }
+            if ext_feedback {
+                extended.push(ash::ext::pipeline_creation_feedback::NAME.as_ptr());
+            }
             let create = |family, modern| {
                 let queues = [vk::DeviceQueueCreateInfo::default()
                     .queue_family_index(family)
@@ -298,11 +305,7 @@ impl Resolve {
                     vk::PhysicalDeviceSynchronization2Features::default().synchronization2(true);
                 let mut info = vk::DeviceCreateInfo::default()
                     .queue_create_infos(&queues)
-                    .enabled_extension_names(if modern && khr_sync {
-                        &extended
-                    } else {
-                        &extensions
-                    })
+                    .enabled_extension_names(if modern { &extended } else { &extensions })
                     .push_next(&mut timeline);
                 if modern {
                     info = info.push_next(&mut feature);
@@ -335,6 +338,7 @@ impl Resolve {
                     Err(_) => return Err(8),
                 }
             }
+            let feedback = core || (ext_feedback && self.device.is_some());
             if self.device.is_none() {
                 family = fallback;
                 self.device = Some(create(family, false).map_err(|_| 8)?);
@@ -453,16 +457,26 @@ impl Resolve {
                 .stage(stage)
                 .module(module)
                 .name(c"main");
-            let info = [vk::ComputePipelineCreateInfo::default()
-                .layout(self.layout)
-                .stage(cs)];
-            let compile = |cache| match d.create_compute_pipelines(cache, &info, None) {
-                Ok(mut ok) => ok.pop(),
-                Err((partial, _)) => {
-                    for p in partial {
-                        d.destroy_pipeline(p, None);
+            let compile = |cache| {
+                // A valid disk header only guarantees compatibility, not
+                // that the driver could reuse this particular pipeline.
+                let mut report = vk::PipelineCreationFeedback::default();
+                let mut request = vk::PipelineCreationFeedbackCreateInfo::default()
+                    .pipeline_creation_feedback(&mut report);
+                let mut info = vk::ComputePipelineCreateInfo::default()
+                    .layout(self.layout)
+                    .stage(cs);
+                if feedback && cache != vk::PipelineCache::null() {
+                    info = info.push_next(&mut request);
+                }
+                match d.create_compute_pipelines(cache, &[info], None) {
+                    Ok(mut ok) => ok.pop().map(|pipeline| (pipeline, report.flags)),
+                    Err((partial, _)) => {
+                        for p in partial {
+                            d.destroy_pipeline(p, None);
+                        }
+                        None
                     }
-                    None
                 }
             };
             #[cfg(target_arch = "x86_64")]
@@ -470,7 +484,7 @@ impl Resolve {
             #[cfg(not(target_arch = "x86_64"))]
             let cached = None;
             // Cache I/O, import and driver rejection are all optional.
-            let pipeline = cached.or_else(|| compile(vk::PipelineCache::null()));
+            let pipeline = cached.or_else(|| compile(vk::PipelineCache::null()).map(|v| v.0));
             d.destroy_shader_module(module, None);
             self.pipeline = pipeline.ok_or(23)?;
             self.pool = d
