@@ -879,9 +879,14 @@ fn native_variant_scene_keeps_building_resident() {
     let mut painter = gpu.prepare(&ed.doc).unwrap();
     ed.dirty = None;
     ed.geometry_dirty = false;
+    let side = if std::env::var_os("OPENSCP_SCENE_HD").is_some() {
+        2048
+    } else {
+        768
+    };
     let size = w::Extent3d {
-        width: 768,
-        height: 768,
+        width: side,
+        height: side,
         depth_or_array_layers: 1,
     };
     let target = gpu.device.create_texture(&w::TextureDescriptor {
@@ -907,6 +912,36 @@ fn native_variant_scene_keeps_building_resident() {
     let first = start.elapsed();
     ed.show_units = false;
     let building = frame(&mut painter, &mut ed);
+    assert_eq!(painter.shadow_updates(), 1);
+    // Four idle frames reuse the original GPU buffers. Interrupt an
+    // unfinished orbit resolve and check the prior camera leaves no trace.
+    let resolve = |painter: &mut Painter, ed: &mut Editor| {
+        let dims = [size.width, size.height];
+        for i in 0..4 {
+            painter
+                .refine(&gpu, ed, dims, i, (i == 3).then_some(&view))
+                .unwrap();
+            assert!(!painter.changed(ed, dims));
+        }
+        read_frame(&gpu, &target, size)
+    };
+    let still = resolve(&mut painter, &mut ed);
+    assert!(still != building);
+    let yaw = ed.camera.yaw;
+    ed.camera.yaw += 0.17;
+    assert!(frame(&mut painter, &mut ed) != building);
+    painter
+        .refine(&gpu, &mut ed, [size.width, size.height], 0, None)
+        .unwrap();
+    ed.camera.yaw = yaw;
+    assert!(frame(&mut painter, &mut ed) == building);
+    assert!(resolve(&mut painter, &mut ed) == still);
+    assert_eq!(painter.uploaded, uploaded);
+    assert_eq!(
+        painter.shadow_updates(),
+        1,
+        "orbit reused the light-space depth texture"
+    );
     ed.show_ground = false;
     let no_ground = frame(&mut painter, &mut ed);
     ed.show_ground = true;
@@ -922,6 +957,7 @@ fn native_variant_scene_keeps_building_resident() {
     let white_no_props = frame(&mut painter, &mut ed);
     ed.show_props = true;
     let white = frame(&mut painter, &mut ed);
+    let still_white = resolve(&mut painter, &mut ed);
     ed.white_model = false;
     ed.time_of_day = 0.;
     let night = frame(&mut painter, &mut ed);
@@ -930,8 +966,10 @@ fn native_variant_scene_keeps_building_resident() {
     if std::env::var_os("OPENSCP_SCENE_REVIEW").is_some() {
         let review = project_dir("scene-review");
         for (state, pixels) in [
-            ("day", &building),
-            ("white", &white),
+            ("day", &still),
+            ("interactive", &building),
+            ("white", &still_white),
+            ("white-interactive", &white),
             ("night", &night),
             ("outage", &blackout),
         ] {
@@ -1157,6 +1195,7 @@ fn dense_model_camera_and_white_mode_keep_resources_resident() {
     let expected = vertices.len() as u64 * 36 + (vertices.len() as u64 * 3 / 4) * 8 + 256 * 256 * 4;
     let mut doc = Document::height("dense".into(), 2, vec![0; 4]);
     doc.content = Content::Mesh(Model {
+        radius: 0.6,
         vertices,
         parts,
         colored: 8,
@@ -1218,7 +1257,7 @@ fn dense_model_camera_and_white_mode_keep_resources_resident() {
     );
 }
 
-fn read_frame(gpu: &Gpu, texture: &wgpu::Texture, size: wgpu::Extent3d) -> Vec<u8> {
+pub(crate) fn read_frame(gpu: &Gpu, texture: &wgpu::Texture, size: wgpu::Extent3d) -> Vec<u8> {
     use wgpu as w;
     let pixels = gpu.device.create_buffer(&w::BufferDescriptor {
         label: None,

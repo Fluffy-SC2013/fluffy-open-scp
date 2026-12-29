@@ -13,7 +13,11 @@ fn model_key(row: &Value) -> Option<(u64, dbpf::ResourceId)> {
         return None;
     }
     let part = |name: &str| {
-        let value = reference["tgi"][name].as_str()?;
+        let part = &reference["tgi"][name];
+        if let Some(value) = part.as_u64() {
+            return u32::try_from(value).ok();
+        }
+        let value = part.as_str()?.trim();
         let hex = value
             .strip_prefix("0x")
             .or_else(|| value.strip_prefix("0X"))
@@ -39,8 +43,8 @@ pub(super) fn load(json: &Value, root: &Path, extent: f32) -> Option<(Box<Model>
         .pointer("/model/lods")?
         .as_array()?
         .iter()
-        .take(4)
         .filter_map(model_key)
+        .take(4)
         .collect::<Vec<_>>();
     if keys.is_empty() {
         return None;
@@ -92,4 +96,46 @@ pub(super) fn load(json: &Value, root: &Path, extent: f32) -> Option<(Box<Model>
         }
     }
     None
+}
+
+#[test]
+fn scene_model_keys_keep_numeric_and_hex_tgis_identical() {
+    use serde_json::json;
+    let key = |instance: Value| {
+        model_key(&json!({
+            "lod":1,"ref":{"kind":"tgi","tgi":{"typeId":"0x2F4E681B","group":0,"instance":instance}}
+        }))
+    };
+    assert_eq!(
+        key(json!("0x94C243EB")).unwrap(),
+        key(json!(0x94C243EBu32)).unwrap()
+    );
+    assert!(key(json!("../../scene.package")).is_none());
+    assert!(key(json!(u64::MAX)).is_none());
+}
+
+#[test]
+#[ignore = "requires OPENSCP_VARIANT_SCENE and OPENSCP_DESKTOP_GRAPHICS"]
+fn scene_lod_order_prefers_full_model_then_falls_back() {
+    let path = std::path::PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap());
+    let root = path.parent().unwrap();
+    let data = fs::read(std::env::var_os("OPENSCP_VARIANT_SCENE").unwrap()).unwrap();
+    let mut scene: Value = serde_json::from_slice(&data).unwrap();
+    let lods = scene["model"]["lods"].as_array().unwrap();
+    let mut counts = vec![];
+    for row in lods {
+        let (level, id) = model_key(row).unwrap();
+        let mut one = scene.clone();
+        one["model"]["lods"] = Value::Array(vec![row.clone()]);
+        let (mesh, _) = load(&one, root, 1.).unwrap();
+        eprintln!("LOD {level}: {id} has {} triangles", mesh.len() / 3);
+        counts.push(mesh.len() / 3);
+    }
+    assert_eq!(counts[0], 2848);
+    assert!(counts[1..].iter().all(|n| *n < counts[0]));
+    scene["model"]["lods"].as_array_mut().unwrap().reverse();
+    assert_eq!(load(&scene, root, 1.).unwrap().0.len() / 3, counts[0]);
+    // Keep the TGI structurally valid but point at an absent resource.
+    scene["model"]["lods"][3]["ref"]["tgi"]["instance"] = Value::from(u32::MAX);
+    assert_eq!(load(&scene, root, 1.).unwrap().0.len() / 3, counts[1]);
 }

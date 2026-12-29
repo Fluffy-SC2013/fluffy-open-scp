@@ -27,16 +27,15 @@ impl Gpu {
         let common = self.for_format(format, true);
         common
             .diffuse
-            .get_or_init(|| materials::Pipeline::new(&self.device, &common, false));
+            .get_or_init(|| materials::Pipeline::new(self, &common, false));
         common
             .facade
-            .get_or_init(|| materials::Pipeline::new(&self.device, &common, true));
+            .get_or_init(|| materials::Pipeline::new(self, &common, true));
     }
     fn for_format(&self, format: w::TextureFormat, model: bool) -> Arc<Pipelines> {
-        // Keep large brush canvases single-sampled. On discrete GPUs resolve
-        // 3D edges without changing any uploaded model, mask or texture data.
+        // Keep large brush canvases single-sampled. Resolve
+        // 3D edges whenever both attachments support it, including on integrated GPUs.
         let samples = if model
-            && self.adapter.get_info().device_type == w::DeviceType::DiscreteGpu
             && self
                 .adapter
                 .get_texture_format_features(format)
@@ -139,7 +138,11 @@ mod materials;
 mod mipmaps;
 // The surface format determines pipeline compatibility. Documents keep their
 // own mutable bindings, but can share immutable pipelines on the same device.
+#[path = "refine.rs"]
+mod refine;
 struct Pipelines {
+    resolve: OnceLock<w::RenderPipeline>,
+    shadow: OnceLock<w::RenderPipeline>,
     samples: u32,
     layout: w::BindGroupLayout,
     format: w::TextureFormat,
@@ -200,6 +203,32 @@ impl Pipelines {
                     visibility: w::ShaderStages::VERTEX,
                     ty: w::BindingType::Buffer {
                         ty: w::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                w::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: w::ShaderStages::FRAGMENT,
+                    ty: w::BindingType::Texture {
+                        sample_type: w::TextureSampleType::Depth,
+                        view_dimension: w::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                w::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: w::ShaderStages::FRAGMENT,
+                    ty: w::BindingType::Sampler(w::SamplerBindingType::Comparison),
+                    count: None,
+                },
+                w::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: w::ShaderStages::FRAGMENT,
+                    ty: w::BindingType::Buffer {
+                        ty: w::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
@@ -268,15 +297,19 @@ impl Pipelines {
             shader,
             grid,
             mesh,
+            resolve: OnceLock::new(),
+            shadow: OnceLock::new(),
             diffuse: OnceLock::new(),
             facade: OnceLock::new(),
             mips: Default::default(),
         }
     }
 }
-const FLOATS: usize = 116;
+const FLOATS: usize = 120;
 // The building and all prop templates share a camera and a single instance
 // table. A marker edit leaves vertex buffers and material bundles intact.
+#[path = "shadow.rs"]
+mod shadow;
 struct SceneObject {
     vertices: w::Buffer,
     count: u32,
@@ -324,6 +357,9 @@ impl Attachments {
     }
 }
 pub struct Painter {
+    resolve: Option<refine::Resolve>,
+    last_offset: [f32; 2],
+    shadow: shadow::Shadow,
     scene: Option<SceneModels>,
     pipelines: Arc<Pipelines>,
     materials: Option<w::RenderBundle>,
@@ -340,6 +376,10 @@ impl Painter {
         Self::from_doc(gpu, format, &ed.doc)
     }
     #[cfg(test)]
+    pub fn shadow_updates(&self) -> u32 {
+        self.shadow.updates
+    }
+    #[cfg(test)]
     pub fn sample_count(&self) -> u32 {
         self.pipelines.samples
     }
@@ -349,6 +389,11 @@ impl Painter {
     fn from_doc(gpu: &Gpu, format: w::TextureFormat, doc: &Document) -> Result<Self> {
         let d = &gpu.device;
         let pipelines = gpu.for_format(format, doc.has_models());
+        if doc.has_models() {
+            pipelines
+                .resolve
+                .get_or_init(|| refine::pipeline(d, format));
+        }
         let make_uniform = || {
             d.create_buffer(&w::BufferDescriptor {
                 label: None,
@@ -418,6 +463,7 @@ impl Painter {
             contents: bytemuck::cast_slice(&matrices),
             usage: w::BufferUsages::STORAGE | w::BufferUsages::COPY_DST,
         });
+        let shadow = shadow::Shadow::new(gpu, &pipelines, doc, &transforms);
         let bind = |uniform: &w::Buffer| {
             d.create_bind_group(&w::BindGroupDescriptor {
                 label: None,
@@ -442,6 +488,18 @@ impl Painter {
                     w::BindGroupEntry {
                         binding: 3,
                         resource: transforms.as_entire_binding(),
+                    },
+                    w::BindGroupEntry {
+                        binding: 4,
+                        resource: w::BindingResource::TextureView(&shadow.depth),
+                    },
+                    w::BindGroupEntry {
+                        binding: 5,
+                        resource: w::BindingResource::Sampler(&shadow.sampler),
+                    },
+                    w::BindGroupEntry {
+                        binding: 6,
+                        resource: shadow.transform.as_entire_binding(),
                     },
                 ],
             })
@@ -522,6 +580,9 @@ impl Painter {
             None
         };
         Ok(Self {
+            resolve: None,
+            last_offset: [0.; 2],
+            shadow,
             scene,
             pipelines,
             materials: None,
@@ -629,6 +690,16 @@ impl Painter {
         size: [u32; 2],
         target: &w::TextureView,
     ) -> Result<()> {
+        self.draw_offset(gpu, ed, size, target, [0.; 2])
+    }
+    fn draw_offset(
+        &mut self,
+        gpu: &Gpu,
+        ed: &mut Editor,
+        size: [u32; 2],
+        target: &w::TextureView,
+        offset: [f32; 2],
+    ) -> Result<()> {
         if let Some(region) = ed.dirty.take() {
             self.upload(gpu, &ed.doc, region);
         }
@@ -650,6 +721,7 @@ impl Painter {
                     if let (Some(scene), Some(props)) = (&self.scene, props)
                         && let Some(slot) = props.slots[i]
                     {
+                        self.shadow.last = None;
                         let matrix = props.matrix(slot, units, ed.doc.extent);
                         let data = bytemuck::bytes_of(&matrix);
                         gpu.queue.write_buffer(
@@ -694,9 +766,19 @@ impl Painter {
         }
         let attachments = self.targets.as_ref().unwrap();
         let msaa = attachments.multisampled.as_ref();
-        let params = uniform(ed, size);
+        let base = uniform(ed, size);
+        let mut params = base;
         let cells = params[21] as u32;
-        if Some(params) != self.last_uniform {
+        if Some(base) != self.last_uniform || self.last_offset != offset {
+            // Translate in clip space, preserving perspective division and
+            // editor picking. Keep the unjittered key for change detection.
+            if offset != [0.; 2] {
+                for column in params[..16].chunks_exact_mut(4) {
+                    column[0] += 2. * offset[0] * column[3] / size[0] as f32;
+                    column[1] += 2. * offset[1] * column[3] / size[1] as f32;
+                }
+            }
+            self.last_offset = offset;
             let mut editing = params;
             if let Some(scene) = &self.scene {
                 if ed.show_building || ed.show_props {
@@ -714,9 +796,13 @@ impl Painter {
             }
             gpu.queue
                 .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&editing));
-            self.last_uniform = Some(params);
+            self.last_uniform = Some(base);
         }
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        if let Some(scene) = &self.scene {
+            self.shadow
+                .draw(gpu, &mut encoder, ed, scene, &params[80..84]);
+        }
         {
             let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
                 color_attachments: &[Some(w::RenderPassColorAttachment {
@@ -820,6 +906,7 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
     let cells = if mode == 0. { ed.terrain_cells() } else { 1 };
     let mut params = [0f32; FLOATS];
     params[..16].copy_from_slice(&ed.camera.matrix(view).to_cols_array());
+    params[116..120].copy_from_slice(&ed.camera.eye().to_array());
     let [w, h] = ed.doc.size;
     params[16..24].copy_from_slice(&[
         w as f32,

@@ -2,17 +2,42 @@ use super::*;
 use crate::document::{Diffuse, Model, Part};
 use openscp_app::package_service::native_render::Maps;
 
+#[cfg(test)]
+#[path = "facade_quality.rs"]
+mod quality;
+
 pub(super) struct Pipeline {
     pipeline: w::RenderPipeline,
     layout: w::BindGroupLayout,
     sampler: w::Sampler,
 }
 impl Pipeline {
-    pub(super) fn new(device: &w::Device, shared: &Pipelines, facade: bool) -> Self {
+    pub(super) fn new(gpu: &Gpu, shared: &Pipelines, facade: bool) -> Self {
+        let samples = shared.samples == 4
+            && facade
+            && gpu
+                .adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(w::DownlevelFlags::MULTISAMPLED_SHADING);
+        Self::build(&gpu.device, shared, facade, samples)
+    }
+    fn build(device: &w::Device, shared: &Pipelines, facade: bool, sample_shading: bool) -> Self {
         let format = shared.format;
         let global = &shared.layout;
         let shader = if facade {
-            model_shader(device, include_str!("facade.wgsl"))
+            // MSAA by itself still shades one point per pixel. On supported
+            // adapters evaluate the four fractional window/brick samples.
+            // Remove sample interpolation before parsing on downlevel hosts.
+            let source = include_str!("facade.wgsl");
+            if sample_shading {
+                model_shader(device, source)
+            } else {
+                model_shader(
+                    device,
+                    &source.replace("@interpolate(perspective, sample)", ""),
+                )
+            }
         } else {
             shared.shader.clone()
         };
@@ -44,14 +69,14 @@ impl Pipeline {
             entries: &inputs,
         });
         let diffuse_attrs = w::vertex_attr_array![2=>Float32x2];
-        let facade_attrs = w::vertex_attr_array![2=>Float32x4,3=>Float32x2];
+        let facade_attrs = w::vertex_attr_array![2=>Float32x4,3=>Float32x2,4=>Float32x3];
         let sampler = device.create_sampler(&w::SamplerDescriptor {
             address_mode_u: w::AddressMode::Repeat,
             address_mode_v: w::AddressMode::Repeat,
             mag_filter: w::FilterMode::Linear,
             min_filter: w::FilterMode::Linear,
             mipmap_filter: w::MipmapFilterMode::Linear,
-            anisotropy_clamp: 8,
+            anisotropy_clamp: if facade { 16 } else { 8 },
             ..Default::default()
         });
         let pipeline_layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
@@ -77,7 +102,11 @@ impl Pipeline {
                         attributes: &w::vertex_attr_array![0=>Float32x3,1=>Float32x3],
                     },
                     w::VertexBufferLayout {
-                        array_stride: if facade { 24 } else { 8 },
+                        array_stride: if facade {
+                            std::mem::size_of::<[f32; 9]>() as u64
+                        } else {
+                            8
+                        },
                         step_mode: w::VertexStepMode::Vertex,
                         attributes: if facade {
                             &facade_attrs
@@ -94,7 +123,14 @@ impl Pipeline {
                 } else {
                     "diffuse_pixel"
                 }),
-                compilation_options: Default::default(),
+                compilation_options: w::PipelineCompilationOptions {
+                    constants: if sample_shading {
+                        &[("footprint_scale", 0.5)]
+                    } else {
+                        &[]
+                    },
+                    ..Default::default()
+                },
                 targets: &[Some(format.into())],
             }),
             primitive: Default::default(),
@@ -312,7 +348,7 @@ pub(super) fn record(
         if let Some(layer) = &part.facade {
             let material = pipelines
                 .facade
-                .get_or_init(|| Pipeline::new(&gpu.device, pipelines, true));
+                .get_or_init(|| Pipeline::new(gpu, pipelines, true));
             let binding = facades.entry(Arc::as_ptr(&layer.maps)).or_insert_with(|| {
                 material.bind_facade(gpu, &layer.maps, &mut maps, &mut mips, uploaded)
             });
@@ -323,7 +359,7 @@ pub(super) fn record(
         } else if let Some(layer) = &part.texture {
             let material = pipelines
                 .diffuse
-                .get_or_init(|| Pipeline::new(&gpu.device, pipelines, false));
+                .get_or_init(|| Pipeline::new(gpu, pipelines, false));
             let same_size = images.entry(layer.image.dimensions()).or_default();
             let bytes = layer.image.as_raw().as_slice();
             let binding = if let Some((_, binding)) = same_size

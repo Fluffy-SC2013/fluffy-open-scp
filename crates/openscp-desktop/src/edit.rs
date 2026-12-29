@@ -3,6 +3,8 @@ use glam::{Mat4, Vec2, Vec3};
 use std::collections::VecDeque;
 #[path = "picking.rs"]
 mod picking;
+#[path = "projection.rs"]
+mod projection;
 #[path = "routes.rs"]
 mod routes;
 #[path = "terrain_tools.rs"]
@@ -35,6 +37,9 @@ impl Rect {
 pub struct Camera {
     pub zoom: f32,
     pub pan: Vec2,
+    pub perspective: bool,
+    pub pivot: Vec3,
+    orbit_distance: f32,
     pub pitch: f32,
     pub yaw: f32,
 }
@@ -43,19 +48,15 @@ impl Default for Camera {
         Self {
             zoom: 0.92,
             pan: Vec2::ZERO,
+            perspective: false,
+            pivot: Vec3::ZERO,
+            orbit_distance: projection::distance(),
             pitch: 0.,
             yaw: 0.,
         }
     }
 }
 impl Camera {
-    pub fn matrix(&self, view: Vec2) -> Mat4 {
-        let scale = Vec2::splat(self.zoom * view.min_element()) / view;
-        Mat4::from_translation(self.pan.extend(0.5))
-            * Mat4::from_scale((2. * scale).extend(-0.22))
-            * Mat4::from_rotation_x(-self.pitch)
-            * Mat4::from_rotation_z(self.yaw)
-    }
     pub fn zoom_at(&mut self, ndc: Vec2, delta: f32) {
         let prev = self.zoom;
         self.zoom = (prev * (delta * 0.0025).exp()).clamp(0.15, 96.);
@@ -153,11 +154,7 @@ pub struct Editor {
 }
 impl Editor {
     pub fn new(doc: Document) -> Self {
-        let mut camera = Camera::default();
-        if doc.has_models() {
-            camera.pitch = 0.92;
-            camera.yaw = 0.6
-        }
+        let camera = Camera::framed(&doc, doc.has_models());
         let dirty = Some(Rect::full(doc.size));
         Self {
             lot_slot: doc
@@ -237,9 +234,11 @@ impl Editor {
             self.selected = units
                 .iter()
                 .enumerate()
-                .map(|(i, u)| {
-                    let hit = vp.transform_point3(u.position / self.doc.extent).truncate();
-                    (i, ((hit - ndc) * view * 0.5).length())
+                .filter_map(|(i, u)| {
+                    let hit = vp.project_point3(u.position / self.doc.extent);
+                    (0. ..=1.)
+                        .contains(&hit.z)
+                        .then_some((i, ((hit.truncate() - ndc) * view * 0.5).length()))
                 })
                 .filter(|(_, d)| *d < 20.)
                 .min_by(|a, b| a.1.total_cmp(&b.1))

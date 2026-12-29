@@ -140,3 +140,143 @@ fn authored_scene_ground_uses_inverse_placement_and_remains_resident() {
     ed.show_ground = true;
     assert_eq!(frame(&mut ed), image);
 }
+
+fn saved_ground() -> (std::path::PathBuf, Document, serde_json::Value) {
+    use std::fs;
+    let root = project_dir("offline-lot");
+    let dir = root.join("assets/lot");
+    fs::create_dir_all(&dir).unwrap();
+    let scene = json!({
+        "$schema":"openscp.lot-asset/1",
+        "lot":{"size":[16,16],"tilePeriod":[16,16],"baseTile":8,
+          "colors":[[128,96,72,1],[128,96,72,2],[145,90,60,0],[120,47,23,1]],
+          "borderColors":[[64,64,64],[64,64,64],[64,64,64],[28,99,205]],
+          "borderWidths":[0.,0.,0.,0.1],"borderPatterns":[0,0,0,2],"mask":{"kind":"source"}},
+        "units":[{"kind":"light","transform":{"matrix":[1,0,0,0,1,0,0,0,1,0,0,0]}}]
+    });
+    let path = root.join("asset.lot.json");
+    fs::write(&path, scene.to_string()).unwrap();
+    image::RgbaImage::from_fn(8, 8, |x, _| {
+        image::Rgba([145u8, 90, 60, if x == 0 { 15 } else { 255 }])
+    })
+    .save(dir.join("mask.png"))
+    .unwrap();
+    let mask = image::RgbaImage::from_fn(8, 8, |x, _| {
+        image::Rgba(match x {
+            0 | 1 => [0u8; 4],
+            2 | 3 => [255, 0, 0, 0],
+            4 | 5 => [255, 255, 0, 0],
+            6 => [255, 255, 255, 128],
+            _ => [255, 255, 255, 255],
+        })
+    });
+    fs::write(dir.join("mask.rgba"), mask.as_raw()).unwrap();
+    image::RgbaImage::from_fn(16, 16, |x, y| {
+        image::Rgba(if x < 4 && (8..12).contains(&y) {
+            [32 + 10 * x as u8, 64 + 20 * (y as u8 - 8), 130, 255]
+        } else {
+            [0; 4]
+        })
+    })
+    .save(dir.join("surface.png"))
+    .unwrap();
+    image::RgbaImage::from_fn(32, 32, |x, _| {
+        image::Rgba(if (16..24).contains(&x) {
+            [180u8, 164, 237, 255]
+        } else {
+            [128, 128, 255, 255]
+        })
+    })
+    .save(dir.join("normal.png"))
+    .unwrap();
+    let crate::document::Loaded::Doc(mut doc) = crate::document::open(&path, Open::Auto).unwrap()
+    else {
+        panic!()
+    };
+    doc.extent = 16.;
+    crate::scene_floor::attach(&mut doc, &root, None, "", &Default::default()).unwrap();
+    (root, doc, scene)
+}
+
+#[test]
+#[ignore = "requires a Windows DirectX 12 adapter"]
+fn offline_source_white_filters_and_refined_uses_normal_not_dark_diffuse() {
+    let (root, doc, scene) = saved_ground();
+    let mut ed = Editor::new(doc);
+    ed.camera = Default::default();
+    ed.camera.zoom = 1.;
+    ed.show_units = false;
+    ed.white_model = true;
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    let mut painter = gpu.prepare(&ed.doc).unwrap();
+    ed.geometry_dirty = false;
+    ed.dirty = None;
+    let size = w::Extent3d {
+        width: 256,
+        height: 256,
+        depth_or_array_layers: 1,
+    };
+    let target = gpu.device.create_texture(&w::TextureDescriptor {
+        label: None,
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: w::TextureDimension::D2,
+        format: painter.format(),
+        usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let upload = painter.uploaded;
+    let mut frame = |ed: &mut Editor| {
+        painter.draw(&gpu, ed, [256, 256], &view).unwrap();
+        assert_eq!(upload, painter.uploaded);
+        let pixels = read_frame(&gpu, &target, size);
+        move |x: usize, y: usize| {
+            let k = 4 * (y * 256 + x);
+            [pixels[k + 2], pixels[k + 1], pixels[k]]
+        }
+    };
+    let white = frame(&mut ed);
+    // Source white = reversed U and non-flipped V, sampled once per plane.
+    assert_eq!(white(16, 144), [62, 84, 130]);
+    assert_eq!(white(16, 16), [62, 124, 130]);
+    assert_eq!(white(96, 144), [128, 96, 72]);
+    // The pixel centre x=208.5 falls 1/64 into the next texel. Filter
+    // border [28,99,205] and main [120,47,23] in linear sRGB, then encode.
+    assert_eq!(white(208, 144), [32, 98, 204]);
+    assert_eq!(white(255, 144), [120, 47, 23]);
+    let transition = white(64, 144);
+    assert!(transition[0] > 62 && transition[0] < 128);
+    ed.white_model = false;
+    let lit = frame(&mut ed);
+    assert!(
+        lit(96, 144)[0] > 80,
+        "covered texels must not sample the black diffuse pattern"
+    );
+    assert_ne!(
+        lit(96, 144),
+        lit(155, 144),
+        "same flat palette, different normal pattern"
+    );
+    assert!(lit(16, 144)[2] > lit(16, 144)[0]);
+    ed.time_of_day = 0.;
+    assert!(frame(&mut ed)(96, 144)[0] < lit(96, 144)[0]);
+    ed.white_model = true;
+    assert_eq!(frame(&mut ed)(96, 144), white(96, 144));
+    // v1 fallback: no raw RGBA. Recover the nearest quantised colour and
+    // preserve mask alpha below 16 as uncovered.
+    std::fs::remove_file(root.join("assets/lot/mask.rgba")).unwrap();
+    let mut doc = ed.doc;
+    crate::scene_floor::attach(&mut doc, &root, None, "", &Default::default()).unwrap();
+    let Content::Scene {
+        floor: Some(ground),
+        json,
+        ..
+    } = doc.content
+    else {
+        panic!()
+    };
+    assert_eq!(scene, json);
+    assert_eq!(&ground.mask[..8], &[0, 0, 0, 0, 0, 0, 255, 0]);
+}

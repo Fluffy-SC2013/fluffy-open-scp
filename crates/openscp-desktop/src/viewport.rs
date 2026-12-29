@@ -99,8 +99,8 @@ mod platform {
     }
 }
 pub struct Viewport {
-    #[cfg(debug_assertions)]
     pub presented: bool,
+    idle_sample: Option<usize>,
     surface: w::Surface<'static>,
     child: platform::Child,
     config: w::SurfaceConfiguration,
@@ -140,8 +140,8 @@ impl Viewport {
             surface,
             child,
             config,
-            #[cfg(debug_assertions)]
             presented: false,
+            idle_sample: None,
             rect: [0; 4],
             painter,
             gpu,
@@ -169,12 +169,18 @@ impl Viewport {
             return Ok(());
         }
         let resized = self.rect != rect;
-        if !resized
-            && !self
-                .painter
-                .changed(editor, [self.config.width, self.config.height])
-        {
-            return Ok(());
+        let dims = [self.config.width, self.config.height];
+        let interactive = resized || self.painter.changed(editor, dims);
+        if !interactive {
+            let Some(index) = self.idle_sample else {
+                return Ok(());
+            };
+            if index < 3 {
+                self.painter.refine(&self.gpu, editor, dims, index, None)?;
+                self.idle_sample = Some(index + 1);
+                window.request_animation_frame();
+                return Ok(());
+            }
         }
         if resized {
             self.child.place(rect)?;
@@ -203,17 +209,26 @@ impl Viewport {
             }
             _ => return Err(anyhow!("viewport.surface")),
         };
-        self.painter.draw(
-            &self.gpu,
-            editor,
-            [self.config.width, self.config.height],
-            &frame.texture.create_view(&Default::default()),
-        )?;
-        frame.present();
-        #[cfg(debug_assertions)]
-        {
-            self.presented = true;
+        let view = frame.texture.create_view(&Default::default());
+        if interactive {
+            self.painter.draw(
+                &self.gpu,
+                editor,
+                [self.config.width, self.config.height],
+                &view,
+            )?;
+            // Map and raster brushes keep their exact one-sample pixel grid.
+            self.idle_sample = editor.doc.has_models().then_some(0);
+            if self.idle_sample.is_some() {
+                window.request_animation_frame();
+            }
+        } else {
+            self.painter
+                .refine(&self.gpu, editor, dims, 3, Some(&view))?;
+            self.idle_sample = None;
         }
+        frame.present();
+        self.presented = true;
         Ok(())
     }
 }

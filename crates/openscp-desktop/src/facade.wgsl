@@ -11,7 +11,10 @@ struct Camera {
     zenith: vec4f,   // color + spherical average luminance
     horizon: vec4f,  // color + relief
     ground: vec4f,
+    lot_and_visibility: array<vec4f,4>,
+    eye: vec4f, // orthographic direction or perspective origin, in scene units
 }
+override footprint_scale: f32 = 1.;
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(0) var tint_map: texture_2d<f32>;
 @group(1) @binding(1) var linear: sampler;
@@ -23,17 +26,25 @@ struct Camera {
 
 struct Surface {
     @builtin(position) pos: vec4f,
-    @location(0) uv: vec4f,
-    @location(1) material: vec2f,
-    @location(2) model: vec3f,
-    @location(3) normal: vec3f,
+    @location(0) @interpolate(perspective, sample) uv: vec4f,
+    @location(1) @interpolate(perspective, sample) material: vec2f,
+    @location(2) @interpolate(perspective, sample) model: vec3f,
+    @location(3) @interpolate(perspective, sample) normal: vec3f,
+    @location(4) @interpolate(perspective, sample) tangent: vec3f,
 }
 
 @vertex fn facade_vertex(@location(0) pos:vec3f, @location(1) normal:vec3f,
                          @location(2) uv:vec4f, @location(3) material:vec2f,
+                         @location(4) tangent:vec3f,
                          @builtin(instance_index) instance:u32) -> Surface {
     let p=place(instance,pos,normal);
-    return Surface(camera.vp*vec4f(p.pos,1.), uv, material, p.pos*camera.dims.w, p.normal);
+    var t=tangent;
+    if instance!=0u {
+        let m=placements[instance];
+        let local=mat3x3f(m[0].xyz,m[1].xyz,m[2].xyz)*tangent;
+        t=select(tangent,normalize(local),dot(local,local)>1e-20);
+    }
+    return Surface(camera.vp*vec4f(p.pos,1.), uv, material, p.pos*camera.dims.w, p.normal,t);
 }
 
 // Guard against adjacent atlas tiles, including negative-scale mirrored windows.
@@ -164,7 +175,8 @@ fn sky_radiance(dir:vec3f)->vec3f {
     let base=textureLoad(params,vec2i(col,1),0);
     let top=textureLoad(params,vec2i(col,2),0);
     let padding=textureLoad(params,vec2i(col,3),0);
-    let eye=-normalize(vec3f(camera.vp[0].z,camera.vp[1].z,camera.vp[2].z));
+    let view=camera.eye.xyz*camera.dims.w-v.model;
+    let eye=select(camera.eye.xyz,normalize(view),camera.eye.w>0.);
     let n=normalize(v.normal+eye*1e-7);
     let forward=select(-n,n,dot(n,eye)>=0.);
     let px=dpdx(v.model);
@@ -175,8 +187,10 @@ fn sky_radiance(dir:vec3f)->vec3f {
     let base_uv=fract(v.uv.xy)*base.xy+base.zw;
     // Differentiate the unwrapped coordinates. Tile boundaries and large
     // padding must not trigger coarse atlas levels or blur the window motif.
-    let base_grad=mat2x2f(ux.xy*base.xy,uy.xy*base.xy);
-    let top_grad=mat2x2f(ux.zw*top.xy,uy.zw*top.xy);
+    // Derivatives are measured a full pixel apart, even in sample-rate
+    // shaders. Four equal-area samples each integrate a half-width footprint.
+    let base_grad=mat2x2f(ux.xy*base.xy,uy.xy*base.xy)*footprint_scale;
+    let top_grad=mat2x2f(ux.zw*top.xy,uy.zw*top.xy)*footprint_scale;
     let tint=base_tint(base_uv,base,base_grad[0],base_grad[1]);
     if tint.a<0.5 {discard;}
     var normal=atlas(normals,base_uv,base,base_grad);
@@ -186,7 +200,8 @@ fn sky_radiance(dir:vec3f)->vec3f {
     var brightness=tint.b;
     if all(abs(top.xy)>vec2f(1e-6)) {
         var tile=fract(v.uv.zw)*(1.+padding.xy)-padding.xy*0.5;
-        if camera.horizon.w>0. && textureDimensions(control).x>1u {
+        if camera.horizon.w>0. && textureDimensions(control).x>1u &&
+            (camera.eye.w==0. || dot(view,view)<=16000.) {
             let layer=tangent_frame(forward,px,py,ux.zw,uy.zw);
             tile=relief(tile,eye*layer,top,base_grad);
         }
@@ -204,14 +219,30 @@ fn sky_radiance(dir:vec3f)->vec3f {
         }
     }
     brightness*=2.;
-    let direction=frame*(normal.rgb*2.-0.9985);
+    // ApplyNormalMap: RW4 TANGENT0 has implicit positive handedness.
+    // Orthogonalize after interpolation, preserving the derivative frame
+    // separately for the interior boxes and the independent Top UVs.
+    var normal_frame=frame;
+    let bitangent=cross(n,v.tangent);
+    if dot(bitangent,bitangent)>1e-10 {
+        let b=normalize(bitangent);
+        let face=select(-1.,1.,dot(n,eye)>=0.);
+        normal_frame=mat3x3f(cross(b,n)*face,b*face,forward);
+    }
+    let direction=normal_frame*(normal.rgb*2.-0.9985);
     let mapped=select(forward,normalize(direction),dot(direction,direction)>1e-10);
-    let sun=camera.sun.xyz;
+    // ThreeViewer rotates the Z-up model by -90 degrees around X. Convert
+    // its key, fill and rim directions back into native scene space.
+    let sun=vec3f(camera.sun.x,-camera.sun.z,camera.sun.y);
     let sky_lum=dot(sky_radiance(mapped),vec3f(0.2126,0.7152,0.0722));
     let factor=mix(1.,clamp(sky_lum/camera.zenith.w,0.25,2.5),0.6);
     let daylight=mix(0.22,1.,camera.sun.w);
     let sun_mod=saturate(dot(sun,mapped));
-    let light=daylight*(0.50*factor+sun_mod*camera.sunlight.rgb);
+    let fill=saturate(dot(mapped,normalize(vec3f(-1.,0.8,0.4))));
+    let rim=saturate(dot(mapped,normalize(vec3f(0.4,1.,-0.6))));
+    let diffuse_lights=0.38*factor+2.2*sun_mod*camera.sunlight.rgb+
+        0.5*fill*vec3f(0.723055,0.791298,1.)+0.65*rim;
+    let light=daylight*(diffuse_lights/3.14159265);
     let exterior=color.rgb*brightness*normal.a;
     // effectiveSpecMode() selects B. Sun follows building4DeferredPS:
     // normalized Blinn-Phong with Schlick, plus independent glass reflection.

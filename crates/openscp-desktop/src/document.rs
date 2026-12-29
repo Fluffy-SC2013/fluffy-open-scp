@@ -18,9 +18,28 @@ use std::{
 /// Switching workbench tabs must never redirect an in-flight save.
 pub struct SceneFile {
     path: PathBuf,
-    revision: Vec<u8>,
+    revision: Arc<Vec<u8>>,
 }
 impl SceneFile {
+    /// Synchronize only the exact file and snapshot edited in the workbench.
+    /// Keep the viewport, unit transformations and undo history intact.
+    pub(crate) fn rebase_behavior(
+        &mut self,
+        scene: &mut Value,
+        before: &openscp_app::workflow::BehaviorSource,
+        after: &openscp_app::workflow::BehaviorSource,
+    ) -> bool {
+        if self.path != before.path
+            || self.path != after.path
+            || self.revision != before.revision
+            || openscp_app::workflow::merge_behavior(scene, &before.authored, &after.authored).is_err()
+        {
+            return false;
+        }
+        self.revision = after.revision.clone();
+        true
+    }
+
     fn save(&mut self, value: &Value) -> Result<()> {
         let data = serde_json::to_vec_pretty(value)?;
         ensure!(data.len() <= 512 * 1024 * 1024, "input.size");
@@ -29,11 +48,11 @@ impl SceneFile {
             meta.is_file()
                 && self.path.canonicalize()? == self.path
                 && meta.len() == self.revision.len() as u64
-                && fs::read(&self.path)? == self.revision,
+                && fs::read(&self.path)? == *self.revision,
             "scene.changed"
         );
         write_atomic(&self.path, &data, true)?;
-        self.revision = data;
+        self.revision = Arc::new(data);
         Ok(())
     }
 }
@@ -64,6 +83,7 @@ pub struct Vertex {
     pub color: [f32; 3],
 }
 pub struct Model {
+    pub radius: f32,
     pub vertices: Vec<Vertex>,
     pub parts: Vec<Part>,
     pub colored: usize,
@@ -176,7 +196,7 @@ pub fn open_with_game_data(path: &Path, mode: Open, game_data: Option<&Path>) ->
     {
         *source = Some(SceneFile {
             path: path.canonicalize()?,
-            revision: bytes,
+            revision: Arc::new(bytes),
         });
         if let Some(directory) = game_data
             && let Some((model, extent)) = scene_asset::load(json, directory, doc.extent)
@@ -384,13 +404,19 @@ impl Document {
                     ((hi + lo) * 0.5, (hi - lo).max_element().max(0.01) * 1.45)
                 };
                 ensure!(extent.is_finite(), "mesh.position");
+                // Compute the orbit bound in the decode pass. The UI never
+                // walks high-detail vertices to fit or switch projections.
+                let mut radius_squared = 0.0f32;
                 for v in &mut vertices {
-                    v.pos = ((Vec3::from(v.pos) - origin) / extent).into()
+                    let p=(Vec3::from(v.pos) - origin) / extent;
+                    radius_squared=radius_squared.max(p.length_squared());
+                    v.pos=p.into()
                 }
                 return Ok(Self {
                     name,
                     size: [1, 1],
                     content: Content::Mesh(Model {
+                        radius:radius_squared.sqrt(),
                         vertices,
                         parts,
                         colored,
