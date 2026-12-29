@@ -155,7 +155,7 @@ static void beforeShader(Device* d,Shader* shader){
         frame.done=city_vk::finish(d,true,cityChord(VK_F8),frame.depth,true);
         return;
     }
-    if(!shader)return;
+    if(!shader || !variantIndex.mayCombine(shader))return;
     // Look up the original key even when compilation of its twin was deferred.
     // Retail applyBloom targets offscreen HDRColor across all 4 quality tiers;
     // retail simpleQuad blits LDRColor -> BackBuffer directly before HUD UI.

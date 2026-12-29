@@ -23,6 +23,9 @@ using TextureWrite=HRESULT(WINAPI*)(Device*,DWORD,IDirect3DBaseTexture9*);
 static SlotTable<TextureWrite> textures;
 struct CubeBias { Device* device; DWORD requested; };
 static thread_local CubeBias cubeBias;
+enum class ReflectionType { Unknown, Other, Cube };
+struct Reflection { ReflectionType type; bool queried; };
+static thread_local Reflection reflection;
 static void restoreCubeBias(Device*);
 static SlotTable<Constants> vertex,pixel;
 using DiscreteSend=HRESULT(WINAPI*)(Device*,UINT,const int*,UINT);
@@ -104,7 +107,7 @@ static bool bindingCurrent(Device* d){
 static bool alreadyBound(Device* d,IDirect3DPixelShader9* value){
     return boundPixel.address==reinterpret_cast<uintptr_t>(value) && bindingCurrent(d);
 }
-// Retain only numbers, and only after a locked lookup confirmed the
+// Retain only numbers, and only after shader selection confirmed the
 // actual bound shader. Any new binding starts without a remembered request.
 static void rememberRequest(Request request){boundPixel.request=request;}
 static bool repeated(Device* d,Request request){
@@ -158,6 +161,7 @@ static HRESULT WINAPI begin(Device* d){
         memset(&fixedCache,0,sizeof(fixedCache));
         raster={};
         boundPixel={};
+        reflection={};
         stamp=generation;
         current=d;
     }
@@ -232,6 +236,7 @@ static void resume(){
         memset(&fixedCache,0,sizeof(fixedCache));
         raster={};
         boundPixel={};
+        reflection={};
         stamp=generation;
     }
 }
@@ -418,11 +423,25 @@ static void restoreCubeBias(Device* d){
 // A texture change does not reset sampler state. Restore the requested
 // value on a successful unbind or type change even if EA elides its next
 // SetSamplerState. No texture references or extra reads on other stages.
+static void reflectionBound(Device* d,IDirect3DBaseTexture9* value){
+    if(recording)return;
+    // A foreign thread must revoke the render thread's cached type.
+    if(!current && !disabled)invalidate();
+    // If the previous binding needed a bias, inspect its successor here.
+    // A second bind without a bias request returns to lazy inspection.
+    if(cubeBias.device!=d && !reflection.queried){
+        reflection.type=ReflectionType::Unknown;
+        return;
+    }
+    const bool cube=value && value->GetType()==D3DRTYPE_CUBETEXTURE;
+    if(current==d)reflection={cube?ReflectionType::Cube:ReflectionType::Other,false};
+    if(!cube)restoreCubeBias(d);
+}
 static HRESULT WINAPI setTexture(Device* d,DWORD i,IDirect3DBaseTexture9* value){
 #if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
     if(auto page=managed::asPage(value)){
         const HRESULT status=page->bindTo(d,i,textures.get(d));
-        if(i==6 && status==D3D_OK && cubeBias.device==d && !recording)restoreCubeBias(d);
+        if(i==6 && status==D3D_OK)reflectionBound(d,nullptr); // pages are always 2D
         return status;
     }
 #endif
@@ -430,8 +449,7 @@ static HRESULT WINAPI setTexture(Device* d,DWORD i,IDirect3DBaseTexture9* value)
 #ifdef OPENSCP_SCENE74
     if(i==0 && hr==D3D_OK && value)composite::sourceBound(d,value);
 #endif
-    if(i==6 && hr==D3D_OK && cubeBias.device==d && !recording &&
-       (!value || value->GetType()!=D3DRTYPE_CUBETEXTURE))restoreCubeBias(d);
+    if(i==6 && hr==D3D_OK)reflectionBound(d,value);
     return hr;
 }
 static HRESULT WINAPI setSampler(Device* d,DWORD i,D3DSAMPLERSTATETYPE k,DWORD v){
@@ -440,11 +458,18 @@ static HRESULT WINAPI setSampler(Device* d,DWORD i,D3DSAMPLERSTATETYPE k,DWORD v
     DWORD biasBits=0;
     if(scoped && eligible(d) && cubeLodBiasConfig(biasBits) &&
        (*reinterpret_cast<void***>(d))[65]==reinterpret_cast<void*>(setTexture)){
-        IDirect3DBaseTexture9* tex=nullptr;
-        if(d->GetTexture(6,&tex)==D3D_OK && tex){
-            if(tex->GetType()==D3DRTYPE_CUBETEXTURE)v=biasBits;
-            tex->Release();
+        // Remember only the resource type in the same validated scene as
+        // scalar writes. Never retain a COM address or cache a failed read.
+        reflection.queried=!drawCacheOff();
+        if(reflection.type==ReflectionType::Unknown || !reflection.queried){
+            IDirect3DBaseTexture9* tex=nullptr;
+            if(d->GetTexture(6,&tex)==D3D_OK){
+                reflection.type=tex && tex->GetType()==D3DRTYPE_CUBETEXTURE?
+                    ReflectionType::Cube:ReflectionType::Other;
+                if(tex)tex->Release();
+            }else reflection.type=ReflectionType::Unknown;
         }
+        if(reflection.type==ReflectionType::Cube)v=biasBits;
     }
     auto send=[&](){return sampler.get(d)(d,i,k,v);};
     const HRESULT hr=i<16 && unsigned(k)<16?scalar(d,256+i*16+unsigned(k),v,send):send();

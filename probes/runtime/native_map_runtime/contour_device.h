@@ -132,7 +132,9 @@ static Variant variants[64];
 // GetFunction/HeapAlloc thrashing across the ~1,500 shaders in 0x40212004.
 static constexpr unsigned UNRELATED_SETS = 4096;
 static constexpr unsigned UNRELATED_WAYS = 4;
-static IDirect3DPixelShader9* unrelated[UNRELATED_SETS][UNRELATED_WAYS];
+// Identity-only hits need no twin pointer or lifetime lock. The exclusive
+// writer clears a key before attaching any variant to the same shader.
+static std::atomic<IDirect3DPixelShader9*> unrelated[UNRELATED_SETS][UNRELATED_WAYS]{};
 static unsigned char unrelatedHand[UNRELATED_SETS];
 static unsigned bucket(IDirect3DPixelShader9* shader) {
     uintptr_t v = reinterpret_cast<uintptr_t>(shader);
@@ -148,15 +150,36 @@ static unsigned bucket(IDirect3DPixelShader9* shader) {
 struct VariantIndex {
     unsigned char head[256]{};
     unsigned char next[64]{};
+#if defined(OPENSCP_SCENE74) && defined(OPENSCP_SDK_PRELOAD)
+    // Published only after a full rebuild. A set bit still needs a locked
+    // lookup for collisions, device ownership and the selected pass.
+    std::atomic<unsigned> combine[8]{};
+    bool mayCombine(IDirect3DPixelShader9* key) const {
+        const unsigned b=bucket(key)%256;
+        return (combine[b/32].load(std::memory_order_acquire)&(1u<<(b%32)))!=0;
+    }
+#endif
 
     void rebuild(const Variant (&slots)[64]) {
+#if defined(OPENSCP_SCENE74) && defined(OPENSCP_SDK_PRELOAD)
+        unsigned mask[8]{};
+#endif
         memset(head, 0, sizeof(head));
         for (unsigned i = 64; i; --i) {
             if (!slots[i-1].key) continue;
-            auto& first = head[bucket(slots[i-1].key) % 256];
+            const unsigned b=bucket(slots[i-1].key)%256;
+            auto& first = head[b];
+#if defined(OPENSCP_SCENE74) && defined(OPENSCP_SDK_PRELOAD)
+            const auto mode=slots[i-1].mode;
+            if(mode==VariantMode::SimpleQuad || mode==VariantMode::ClearBloom)
+                mask[b/32]|=1u<<(b%32);
+#endif
             next[i-1] = first;
             first = static_cast<unsigned char>(i);
         }
+#if defined(OPENSCP_SCENE74) && defined(OPENSCP_SDK_PRELOAD)
+        for(unsigned i=0;i<8;++i)combine[i].store(mask[i],std::memory_order_release);
+#endif
     }
     unsigned first(IDirect3DPixelShader9* key) const {
         return head[bucket(key) % 256];
@@ -204,7 +227,7 @@ static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
     IDirect3DPixelShader9* toRelease[64] = {};
     unsigned relCount = 0;
     AcquireSRWLockExclusive(&variantLock);
-    for (auto& slot : unrelated[bucket(shader)]) if (slot == shader) slot = nullptr;
+    for (auto& slot : unrelated[bucket(shader)]) if (slot == shader) slot.store(nullptr,std::memory_order_release);
     bool removed = false;
     for (auto& v : variants) if (v.key == shader) {
         removed = true;
@@ -240,7 +263,7 @@ static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate,
     }
     const unsigned b = bucket(shader);
     auto& set = unrelated[b];
-    for (auto& slot : set) if (slot == shader) slot = nullptr;
+    for (auto& slot : set) if (slot == shader) slot.store(nullptr,std::memory_order_release);
     if (candidate) {
         auto& v = variants[nextVariant++ % 64];
         if (v.compiled) {
@@ -255,13 +278,13 @@ static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate,
     } else {
         bool placed = false;
         for (auto& slot : set) if (!slot) {
-            slot = shader;
+            slot.store(shader,std::memory_order_release);
             placed = true;
             break;
         }
         if (!placed) {
             const unsigned way = unrelatedHand[b]++ & (UNRELATED_WAYS - 1);
-            set[way] = shader;
+            set[way].store(shader,std::memory_order_release);
         }
     }
     if (changed) variantIndex.rebuild(variants);
@@ -282,7 +305,7 @@ inline void evictCreationCache() {
         }
     }
     variantIndex.rebuild(variants);
-    memset(unrelated, 0, sizeof(unrelated));
+    for(auto& set:unrelated)for(auto& slot:set)slot.store(nullptr,std::memory_order_release);
     publishVariants();
     for (unsigned i = 0; i < relCount; ++i) toRelease[i]->Release();
 }
@@ -606,21 +629,20 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
     IDirect3DPixelShader9* cached = nullptr;
     DWORD code[SHADER_WORDS];
     bool found = false;
-    AcquireSRWLockShared(&variantLock);
     const auto& set = unrelated[bucket(shader)];
-    if (set[0] == shader || set[1] == shader || set[2] == shader || set[3] == shader) {
+    if (set[0].load(std::memory_order_acquire)==shader || set[1].load(std::memory_order_acquire)==shader ||
+        set[2].load(std::memory_order_acquire)==shader || set[3].load(std::memory_order_acquire)==shader) {
 #ifdef OPENSCP_SDK_PRELOAD
         if(draw::alreadyBound(device,shader)){
             draw::rememberRequest(request);
-            ReleaseSRWLockShared(&variantLock);
             return D3D_OK;
         }
 #endif
-        ReleaseSRWLockShared(&variantLock);
         return origSet(device, shader);
     }
     VariantMode selected=VariantMode::Terrain;
     bool known=false;
+    AcquireSRWLockShared(&variantLock);
     for (unsigned link=variantIndex.first(shader); link; link=variantIndex.next[link-1]) {
         auto& v=variants[link-1];
         if (v.key != shader) continue;

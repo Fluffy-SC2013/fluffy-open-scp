@@ -1,4 +1,61 @@
 #pragma once
+static void checkSelectionHints(IDirect3DDevice9* dev){
+    using Microsoft::WRL::ComPtr;
+    namespace g=contour::draw;
+    // Deliberate bucket collision with a non-composite variant. Removing
+    // either combine pass must preserve any remaining candidate in the set.
+    static contour::Variant slots[64]{};
+    contour::VariantIndex index;
+    auto a=reinterpret_cast<IDirect3DPixelShader9*>(uintptr_t(0x10ff0));
+    auto b=reinterpret_cast<IDirect3DPixelShader9*>(uintptr_t(0x11ff0));
+    slots[0].key=a;slots[0].mode=contour::VariantMode::Terrain;
+    slots[1].key=b;slots[1].mode=contour::VariantMode::SimpleQuad;
+    slots[2].key=a;slots[2].mode=contour::VariantMode::ClearBloom;
+    index.rebuild(slots);
+    assert(index.mayCombine(a) && index.mayCombine(b));
+    slots[2].key=nullptr;
+    index.rebuild(slots);
+    assert(index.mayCombine(a) && index.mayCombine(b));
+    slots[1].key=nullptr;
+    index.rebuild(slots);
+    assert(!index.mayCombine(a) && !index.mayCombine(b) && index.first(a)==1);
+
+    // GetTexture at scene entry, consecutive requests, consecutive binds,
+    // then a state-block replay which changes s6 without SetTexture.
+    ComPtr<IDirect3DStateBlock9> saved,block;
+    ComPtr<IDirect3DCubeTexture9> cube;
+    ComPtr<IDirect3DTexture9> flat;
+    assert(dev->CreateStateBlock(D3DSBT_ALL,&saved)==S_OK);
+    assert(dev->CreateCubeTexture(8,4,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&cube,nullptr)==S_OK);
+    assert(dev->CreateTexture(8,8,4,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&flat,nullptr)==S_OK);
+    assert(dev->SetTexture(6,cube.Get())==S_OK);
+    const bool priorCity=city;
+    city=true;
+    assert(dev->BeginScene()==S_OK && g::eligible(dev));
+    auto check=[&](DWORD requested,bool isCube){
+        DWORD actual=0;
+        assert(dev->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,requested)==S_OK);
+        assert(dev->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&actual)==S_OK);
+        assert(actual==(isCube?g::cubeLodBiasOverrideBits:requested));
+    };
+    check(0,true);
+    check(0x3f000000u,true);
+    // D3DSBT_PIXELSTATE restores the bias but leaves the texture binding
+    // alone on 9On12. Capture the texture too for this transition.
+    assert(dev->CreateStateBlock(D3DSBT_ALL,&block)==S_OK);
+    assert(dev->SetTexture(6,flat.Get())==S_OK);
+    check(0,false);
+    assert(dev->SetTexture(6,cube.Get())==S_OK && dev->SetTexture(6,flat.Get())==S_OK);
+    check(0x3f000000u,false);
+    assert(block->Apply()==S_OK);
+    check(0,true);
+    assert(dev->SetTexture(6,nullptr)==S_OK);
+    check(0x3f000000u,false);
+    assert(dev->EndScene()==S_OK && saved->Apply()==S_OK);
+    city=priorCity;
+    puts("PASS shader candidate collisions, stage 6 prebound cube, alternating textures and replay");
+}
+
 // Isolate the exact FRC/MAD/fetch sequence on a scrolling textured quad.
 // Mips 0-2 are green, coarser mips white. Check eight sub-texel phases,
 // then minify enough that coarse sampling is actually required.
@@ -181,6 +238,7 @@ static void compareReturns(IDirect3DDevice9* dev,city_vk::Resolve& owner,
 #endif
 // Independent hardware exercise. Only this harness reads the result back.
 static void sceneTrial(IDirect3DDevice9* dev){
+    checkSelectionHints(dev);
     using Microsoft::WRL::ComPtr;
     FILE* stream=nullptr;
     wchar_t path[MAX_PATH]{};
