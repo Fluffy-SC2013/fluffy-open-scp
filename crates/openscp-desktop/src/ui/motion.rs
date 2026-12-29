@@ -1,4 +1,24 @@
 //! Shared motion preference and easing from the original design tokens.
+use super::Page;
+use gpui::{Animation, AnimationExt, AnyElement, Div, IntoElement, Styled};
+use std::time::Duration;
+
+/// DefaultLayout.vue .page-enter-active. Key only on route changes, so
+/// loading a result or moving the mouse doesn't restart the transition.
+/// The separate editor surface is composited outside GPUI.
+pub(super) fn route(page: Page, content: Div) -> AnyElement {
+    if page == Page::Editor || !motion_enabled() {
+        return content.into_any_element();
+    }
+    content
+        .with_animation(
+            ("route-enter", page as usize),
+            Animation::new(Duration::from_millis(280)).with_easing(ease),
+            |element, t| element.opacity(t),
+        )
+        .into_any_element()
+}
+
 pub(super) fn motion_enabled() -> bool {
     #[cfg(all(windows, not(test)))]
     {

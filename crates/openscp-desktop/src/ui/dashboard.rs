@@ -555,14 +555,14 @@ impl Studio {
             .flex_1()
             .relative()
             .children(hover.read(cx).overlay(d, p, w))
-            .child(summary::reveal(
+            .child(
                 scroll("overview")
                     .items_center()
                     .px(px(16.))
                     .py(px(12.))
                     .gap_0()
                     .child(content),
-            ))
+            )
     }
 }
 

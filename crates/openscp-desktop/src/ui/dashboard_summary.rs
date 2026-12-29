@@ -42,18 +42,6 @@ pub(super) fn warning(p: Palette) -> u32 {
 }
 
 pub(super) use super::super::motion::{bezier, ease, motion_enabled};
-pub(super) fn reveal(page: Stateful<Div>) -> AnyElement {
-    if !motion_enabled() {
-        return page.into_any_element();
-    }
-    page.with_animation(
-        "overview-enter",
-        Animation::new(Duration::from_millis(280)).with_easing(ease),
-        |page, t| page.opacity(t),
-    )
-    .into_any_element()
-}
-
 pub(super) fn stat(id: &'static str, n: String, font: f32, height: f32, tone: u32) -> AnyElement {
     let key: SharedString = format!("overview-{id}-{n}").into();
     let face = div()

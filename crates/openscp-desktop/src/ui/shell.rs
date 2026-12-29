@@ -829,7 +829,7 @@ impl Render for Studio {
                             .flex_1()
                             .h_full()
                             .child(top)
-                            .child(self.content(p, w, cx)),
+                            .child(motion::route(self.shell.page, self.content(p, w, cx))),
                     ),
             )
         };
