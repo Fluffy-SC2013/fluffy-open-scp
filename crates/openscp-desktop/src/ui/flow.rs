@@ -10,6 +10,8 @@ mod board;
 #[derive(Default)]
 pub(super) struct Flow {
     pub special: Option<special::Desk>,
+    pub cities: Option<map_cities::Layout>,
+    pub variant: Option<variant::Variant>,
     pub fields: resources::Fields,
     pub filters: Option<filters::Filters>,
     pub doc: Option<Snapshot>,
@@ -63,13 +65,18 @@ fn explain(error: String, l: Locale) -> String {
 impl Flow {
     pub fn clear(&mut self, cx: &mut Context<Studio>) {
         self.fields.release(cx);
+        if let Some(cities) = &mut self.cities {
+            cities.release(cx)
+        }
         if let Some(f) = &mut self.filters {
             f.release(cx)
         }
         *self = Self::default();
     }
     pub fn changed(&self, cx: &App) -> bool {
-        self.special.as_ref().is_some_and(|d| d.changed(cx))
+        self.cities.as_ref().is_some_and(|v| v.changed(cx))
+            || self.variant.as_ref().is_some_and(|v| v.changed(cx))
+            || self.special.as_ref().is_some_and(|d| d.changed(cx))
             || self.filters.as_ref().is_some_and(|d| d.changed(cx))
             || self.fields.modified
             || self.modified
@@ -172,6 +179,7 @@ impl Studio {
     pub(super) fn graph_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
         let f = &mut self.shell.flow;
         if self.shell.working
+            || f.cities.is_some()
             || f.show_images
             || !f.doc.as_ref().is_some_and(|d| !d.graph.nodes.is_empty())
         {
@@ -222,6 +230,9 @@ impl Studio {
         else {
             return;
         };
+        if variant::applicable(&self.shell.project) {
+            return self.load_variant(project, cx);
+        }
         if self.shell.project.kind_name == "map_resources" {
             return self.load_fields(project, cx);
         }
@@ -297,6 +308,12 @@ impl Studio {
     pub(super) fn save_flow(&mut self, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
+        }
+        if self.shell.flow.cities.is_some() {
+            return self.save_cities(cx);
+        }
+        if self.shell.flow.variant.is_some() {
+            return self.save_variant(cx);
         }
         if self.shell.project.kind_name == "map_resources" {
             return self.save_fields(cx);
@@ -451,6 +468,12 @@ impl Studio {
             .child(ctl("actions", "Actions", false, cx, |s, w, cx| {
                 s.go(Page::Actions, w, cx)
             }));
+        if flow.cities.is_some() {
+            return self.cities_view(p, cx, top);
+        }
+        if flow.variant.is_some() {
+            return self.variant_view(p, cx, top);
+        }
         if self.shell.project.kind_name == "map_resources" {
             return self.fields_view(p, cx, top);
         }
@@ -512,6 +535,13 @@ impl Studio {
                 kind == "map" && g.nodes.iter().any(|n| n.kind == "map-recipe"),
                 |d| {
                     d.child(ctl(
+                        "map-cities",
+                        l.t("城市布局", "City layout"),
+                        false,
+                        cx,
+                        |s, _, cx| s.open_cities(cx),
+                    ))
+                    .child(ctl(
                         "art",
                         l.t("地图图片", "Map images"),
                         flow.show_images,

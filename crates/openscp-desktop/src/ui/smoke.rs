@@ -361,6 +361,20 @@ impl Studio {
                                 s.show_artwork(cx)
                             }
                             75=>s.change_language(cx),
+                            760=>s.open_cities(cx),
+                            761=>{
+                                let form=&mut s.shell.flow.cities.as_mut().unwrap().form;
+                                form.select("/nameZh".to_owned(),w,cx,s.language).unwrap();
+                                form.set_text("测试地区",w,cx);
+                                s.save_flow(cx)
+                            }
+                            762=>{
+                                assert_eq!(s.shell.flow.cities.as_ref().unwrap().form.value["nameZh"],"测试地区");
+                                s.change_language(cx)
+                            }
+                            763=>{s.change_language(cx);s.load_flow(cx)}
+                            764=>s.open_cities(cx),
+                            765=>assert_eq!(s.shell.flow.cities.as_ref().unwrap().form.value["nameZh"],"测试地区"),
                             76=>{
                                 let dir=PathBuf::from(std::env::var("OPENSCP_DESKTOP_GRAPHICS").unwrap());
                                 let path=dir.parent().unwrap().to_string_lossy().to_string();
@@ -498,6 +512,7 @@ impl Studio {
                             }
                             122=>{
                                 let ed=s.editor.as_mut().unwrap();
+                                assert!(ed.doc.lot_atlas.is_some(), "missing shared Lot atlas");
                                 ed.radius=30;
                                 ed.line(Vec2::new(100.,120.),Vec2::new(408.,400.));
                                 ed.finish();
@@ -540,13 +555,32 @@ impl Studio {
                             130=>s.go(Page::Editor,w,cx),
                             131=>{assert!(s.viewport.is_some());s.change_language(cx)}
                             132=>s.change_language(cx),
+                            133=>{
+                                s.shell.project.kind=7;
+                                s.shell.target=field(w,cx,"Native variant");
+                                s.create_project(cx)
+                            }
+                            134=>s.go(Page::Workflow,w,cx),
+                            135=>s.variant_select("1A90129D",cx),
+                            136=>s.register_variant(cx),
+                            137=>{
+                                assert_eq!(s.shell.flow.variant.as_ref().unwrap().document()["vanillaVariant"]["unit"],"00B1B104:40E0C000:94C243EB");
+                                s.variant_title("Native plant",w,cx);
+                                s.save_flow(cx)
+                            }
+                            138=>s.load_flow(cx),
+                            139=>{
+                                assert_eq!(s.shell.flow.variant.as_ref().unwrap().document()["vanillaVariant"]["title"],"Native plant");
+                                s.change_language(cx)
+                            }
+                            140=>s.change_language(cx),
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
                                 w.remove_window();
                                 return true;
                             }
                         }
-                        step += 1;
+                        step = match step {75=>760,765=>76,_=>step+1};
                         cx.notify();
                         false
                     })

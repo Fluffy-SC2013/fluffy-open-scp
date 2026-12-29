@@ -5606,6 +5606,7 @@ name = "openscp-desktop"
 version = "0.12.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "bytemuck",
  "dbpf 0.12.0",
  "glam",

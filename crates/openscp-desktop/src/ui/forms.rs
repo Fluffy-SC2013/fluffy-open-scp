@@ -22,6 +22,12 @@ fn pointer(path: &str, key: &str) -> String {
 }
 fn field_name(key: &str, l: Locale) -> String {
     let pair = match key {
+        "regionName" => ("区域名称", "Region name"),
+        "regionDescription" => ("区域描述", "Region description"),
+        "cityName" => ("地区名称", "District name"),
+        "cityDescription" => ("地区描述", "District description"),
+        "seaLevel" => ("海平面 (m)", "Sea level (m)"),
+        "terrainOffset" => ("地形偏移 (m)", "Terrain offset (m)"),
         "seed" => ("种子", "Seed"),
         "language" => ("语言", "Language"),
         "asset" => ("资源文件", "Asset"),

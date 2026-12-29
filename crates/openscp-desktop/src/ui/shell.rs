@@ -26,6 +26,8 @@ mod flow;
 mod forms;
 #[path = "library.rs"]
 mod library;
+#[path = "map_cities.rs"]
+mod map_cities;
 #[path = "navigation.rs"]
 mod navigation;
 #[path = "numeric_labels.rs"]
@@ -40,6 +42,8 @@ mod special;
 mod studio_tools;
 #[path = "support.rs"]
 mod support;
+#[path = "variant.rs"]
+mod variant;
 #[path = "workbench.rs"]
 mod workbench;
 use library::{Buffer, Desk};
@@ -606,6 +610,7 @@ impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.mount_buffer(w, cx);
         self.mount_camera(w, cx);
+        self.mount_variant(w, cx);
         let p = *cx.global::<Palette>();
         let l = self.language;
         let tabs = self.tabs_view(p, cx);
