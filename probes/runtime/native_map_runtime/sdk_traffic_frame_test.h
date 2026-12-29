@@ -112,6 +112,29 @@ static void check(){
     assert(start(h,w.graphics,w.game,.01f,5,4,f));
     h.slots[0].frame=7;
     assert(start(h,w.graphics,w.game,.01f,6,4,f) && h.slots[0].frame==0);
+    unsigned slot=0;
+    rangeAt(w.graphics+0x1a4,&slot,4);
+    sim16::put(w.graphics+0x804,.01f);
+    assert(!stationary(f,0,7,1.f,0.f));
+    ++h.frame;assert(stationary(f,0,7,-1.f,0.f));
+    ++h.frame;assert(!stationary(f,0,7,-1.f,0.f));
+    ++h.frame;assert(!stationary(f,0,8,1.f,0.f));
+    w.stamp+=2;
+    ++h.frame;assert(!stationary(f,0,8,-1.f,0.f));
+    ++h.frame;assert(!stationary(f,1,8,0.f,0.f));
+    ++h.frame;assert(!stationary(f,0,8,1.f,0.f));
+    trafficMode::assisted=true;
+    Sample s{};Position p{};
+    auto braking=[&](unsigned tick,float x,float speed){
+        h.tick=tick;h.rate=10;h.alpha=.5f;++h.frame;
+        return interpolate(s,h,2,4,1,8,{x,0,0},{speed,0,0},p);
+    };
+    assert(!braking(1,0,10) && !braking(1,0,10));
+    assert(braking(2,1,10) && p.x==.5f);
+    assert(braking(3,1.75f,5) && p.x==1.375f);
+    assert(!braking(4,1.75f,0));
+    trafficMode::assisted=false;
+    puts("PASS pedestrian oscillation, continuous walking, slot reuse and bounded deceleration");
     _mm_setcsr(mxcsr);
     InterlockedExchangePointer(&sdkTerrain,prior);
     world=nullptr;
@@ -123,7 +146,7 @@ static void verify(Byte* base,bool enabled){
                     0x43c260u,0x1e4900u,0x321d3au,0x33dbdau,0x64adc0u,0x41efb0u,0x2ffd80u,0x2ff840u,0x281400u,0x2839f2u}){
         base[i]^=1;assert(!matches(base));base[i]^=1;
     }
-    auto site=[&](unsigned at,unsigned from,unsigned to){
+    auto site=[&](unsigned at,unsigned from,unsigned to,bool selected=true){
         unsigned hits=0;
         if(at==0x28b22c)assert(word(base+at)==from+0x400000);
         else assert(base[at]==0xe8 && target(base+at)==base+from);
@@ -133,13 +156,19 @@ static void verify(Byte* base,bool enabled){
                         unsigned(p.site)+5+word(p.after.data()+1)==to);
             ++hits;
         }
-        assert(hits==unsigned(enabled));
+        assert(hits==unsigned(enabled && selected));
     };
     site(0x2839f2,0x281400,unsigned(source));
     site(0x43c3e2,0x2ffd80,unsigned(volume));
     site(0x28c338,0x28ae40,unsigned(update));site(0x28b22c,0x27fda0,unsigned(vehicle));
     site(0x321d3a,0x64adc0,unsigned(orient<false>));site(0x33dbda,0x64adc0,unsigned(orient<true>));
     site(0x27fd82,0x41efb0,unsigned(light));site(0x27fe43,0x41efb0,unsigned(light));
-    puts("PASS EA transport eight destinations and sixteen mismatch guards");
+    assert(gaitLayout(base));
+    for(unsigned i:{0x28b64eu,0x28b7a4u,0x37f198u}){
+        base[i]^=1;assert(!gaitLayout(base));base[i]^=1;
+    }
+    site(0x28b64e,0x37f050,unsigned(gaitRetail),trafficMode::assisted);
+    site(0x28b7a4,0x37f050,unsigned(gaitRetail),trafficMode::assisted);
+    puts("PASS EA transport and optional pedestrian gait calls with mismatch guards");
 }
 }

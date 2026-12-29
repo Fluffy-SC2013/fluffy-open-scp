@@ -80,11 +80,14 @@ static void substeps(){
     puts("PASS EA55 strict two-way order, native ties, 4096 stationary hits, geometry/position/FTZ/restart");
 }
 #endif
-static bool safe,blocked;
+static bool safe,blocked,retry;
 static void __fastcall native(Byte*,void*,Byte*,unsigned,unsigned,unsigned){assert(!stage);stage=1;}
 static bool __fastcall test(Byte*,void*,Byte*,Byte*,unsigned j,unsigned,unsigned,Lane* seen){
+    if(retry && stage==2){
+        assert(requested==0 && j==2);requested=j;return safe;
+    }
     assert(stage==1 && seen[1].key==0 && seen[1].position==0.52f);
-    stage=2;requested=j;return safe;
+    stage=2;requested=j;return safe && !retry;
 }
 static float __fastcall at(Byte*,void*,float location,unsigned,unsigned){
     assert(stage==2);stage=3;return location;
@@ -202,6 +205,18 @@ static void run(){
     };
     for(unsigned i=0;i<3;i++)put(segments+16+i*4,1.f);
     safe=true;replay(5);assert(requested==0);
+    trafficMode::assisted=true;
+    retry=true;
+    replay(5);assert(requested==2);
+    safe=false;replay(2);assert(requested==2);
+    retry=false;safe=true;
+    put(rows[0]+4+0x15c,8.f);put(agent+0x15c,8.f);put(agent+0x160,8.f);
+    replay(1); // cruising, no gratuitous lane change
+    put(rows[0]+4+0x15c,0.f);replay(5);
+    put(agent+0x15c,0.f);put(agent+0x160,0.f);
+    put(agent+0x40,0x4000u);replay(1);assert(word(agent+0x40)==0x4000);
+    put(agent+0x40,0u);trafficMode::assisted=false;
+    puts("PASS assisted passing, both native vetoes, stable speed and reserved lane intent");
     put(segments+16,0.55f);replay(5);assert(requested==2);
     safe=false;blocked=true;replay(4);
     blocked=false;replay(5);

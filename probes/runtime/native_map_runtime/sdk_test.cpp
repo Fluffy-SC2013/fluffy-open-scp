@@ -695,6 +695,8 @@ static void verifyP0Entries(Byte* base,bool enabled){
     };
     entry(0x1e9b90,0x9208d8,sim16::beginFrame);
     entry(0x1e54d0,0x1e9c7c,sim16::update);
+    const bool originalEnabled=enabled;
+    enabled=enabled && !trafficMode::bypass;
     entry(0x1621e0,0x49f2ec,city14::enqueue);
     entry(0x162110,0x49f4b7,city12::pop);
     entry(0x162150,0x49f2cd,city12::remove);
@@ -719,6 +721,7 @@ static void verifyP0Entries(Byte* base,bool enabled){
     entry(0x43b6b0,0x324243,city14::share);
     entry(0x320a60,0x32e570,vehicles30::nextLane,vehicles30::enabled());
     entry(0x334b80,0x33604c,vehicles30::prepass,vehicles30::enabled());
+    enabled=originalEnabled;
     entry(0x4076d0,0x92a8bc,mesh::road);
     entry(0x409bb0,0x92a8ec,mesh::junction);
     entry(0x5bf60,0x8fdae4,retail::graphics);
@@ -980,10 +983,11 @@ int wmain(int argc,wchar_t** argv){
         if(mismatch)data[0x1e54d0]^=1; // Last SDK entry, private test buffer only.
         sim17::ruleClockCompatible=false;
         city12::road_edit::transport=nullptr;
+        trafficMode::configure(L"OpenSCP-map-runtime.ini");
         prepare(data);
         if(ea)verifyP0Entries(data,!mismatch);
-        if(ea)poseTest::verify(data,!mismatch);
-        if(ea)trafficTest::verify(data,!mismatch);
+        if(ea)poseTest::verify(data,!mismatch && !trafficMode::bypass);
+        if(ea)trafficTest::verify(data,!mismatch && !trafficMode::bypass);
         if(ea)outlineTest::verify(data,!mismatch);
         if(ea)volumeTest::verify(data,!mismatch);
         if(ea)bandTest::verify(data,!mismatch);
@@ -1002,7 +1006,7 @@ int wmain(int argc,wchar_t** argv){
             for(unsigned at:{0x39f41du,0x380e0u,0x37d80u,0x392b0u}){
                 data[at]^=1;assert(!city12::shadowLayout(data));data[at]^=1;
             }
-            assert(sim17::ruleClockCompatible && city12::road_edit::transport);
+            assert(sim17::ruleClockCompatible && bool(city12::road_edit::transport)==!trafficMode::bypass);
             assert(pools32::capacityLayout(data));
             for(unsigned at:{0x31ec30u,0x926c2cu,0x324282u}){
                 data[at]^=1;
@@ -1037,7 +1041,7 @@ int wmain(int argc,wchar_t** argv){
             puts("PASS SDK30 offline EA clock and transport selection, altered bodies rejected");
         }
         assert(sdkReady==!mismatch);
-        const unsigned laneEntry=ea && !mismatch && vehicles30::enabled()?2u:0u;
+        const unsigned laneEntry=ea && !mismatch && !trafficMode::bypass && vehicles30::enabled()?2u:0u;
         unsigned movement=0,commuteSlot=0;
 #ifdef OPENSCP_TRAFFIC64
         if(ea){
@@ -1129,7 +1133,10 @@ int wmain(int argc,wchar_t** argv){
                             !sdk_va::envFlag("OPENSCP_DISABLE_HEAP_GROWTH")?2u:0u));
 #endif
         const unsigned terrainSites=ea && !mismatch?8u:0u;
-        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot+growthSites+ruleSites+terrainSites);
+        // 22 route and capacity bindings, two pose and eight traffic frame sites.
+        const unsigned omitted=ea && !mismatch && trafficMode::bypass?32u:0u;
+        const unsigned gaitSites=ea && !mismatch && trafficMode::assisted?2u:0u;
+        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot+growthSites+ruleSites+terrainSites+gaitSites-omitted);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

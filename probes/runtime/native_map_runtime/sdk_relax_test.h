@@ -37,6 +37,31 @@ static void check(){
     }
     routes18::manager=owner;loadtest::mock(routes18::returnAllowed,allowed);
     roads[0].links[0]=3;roads[1].links[1]=4;roads[2].links[0]=7;roads[3].links[1]=0;
+    {
+        unsigned live[4]={},first[2]={0,2},entry[2]={};
+        setRange(graph,0x6c,live,sizeof(live));setRange(graph,0x130,first,sizeof(first));
+        roads[1].ends[0]=1;roads[1].links[0]=2;
+        routes18::Network net(route);
+        assert(net.load(0,0));
+        auto exits=[&](unsigned n,float cost){
+            unsigned links[]={0,3,4,7};float costs[]={10,20,cost,40};
+            unsigned result=routes18::throughExits(net,0,links,costs,n);
+            assert(links[0]==0 && costs[0]==10);
+            if(result<n)assert(links[1]==4 && costs[1]==cost && links[2]==7 && costs[2]==40);
+            return result;
+        };
+        assert(exits(4,30)==3 && exits(3,FLT_MAX)==3 && exits(2,30)==2);
+        live[2]=1;assert(exits(3,30)==3);live[2]=0;
+        for(auto& side:lists){
+            sim16::put(side+20,1u);assert(exits(4,30)==4);
+            sim16::put(side+20,0u);setRange(side+20,4,entry,8);assert(exits(4,30)==4);
+            memset(side+20,0,20);
+        }
+        first[1]=0;assert(exits(4,30)==4);
+        roads[1].ends[0]=roads[1].links[0]=0;
+        setRange(graph,0x130,heads,4);memset(graph+0x6c,0,12);
+        puts("PASS empty terminal avoidance, sole return, live edits and reserved destinations");
+    }
     nodes[1][1].g=3;nodes[0][2].g=4;nodes[1][3].g=11;
 #ifdef OPENSCP_TRAFFIC64
     if(traffic37::activeSession){

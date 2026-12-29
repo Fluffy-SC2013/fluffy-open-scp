@@ -98,6 +98,15 @@ static int choose(unsigned lane,unsigned count,const Lane* seen,float position,f
     }
     return target;
 }
+// A stationary obstruction can be a bus, emergency vehicle or another
+// queue. Use live motion, never an asset ID. A moving leader already
+// meeting our desired speed is not a reason to weave between lanes.
+static bool needsPass(const Byte* agent,const Byte* leader){
+    if(!leader)return false;
+    const float ahead=real(leader+0x15c),speed=real(agent+0x15c),goal=real(agent+0x160);
+    if(!(ahead>=0 && ahead<=500 && speed>=0 && speed<=500 && goal>=0 && goal<=500))return false;
+    return !ahead || ahead<(std::max)(speed,goal);
+}
 #ifdef OPENSCP_TRAFFIC64
 #include "sdk_vehicle_batch.h"
 // Only an actual lane trial needs the worker's whole-link prediction.
@@ -176,12 +185,15 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
         bool trial=changes<12 && !(flags&0x14237ea) && remaining>25 && seen[lane].key!=-1 &&
                    (agent[0x1d0]>=count || agent[0x1d0]==lane) &&
                    std::fabs(position-seen[lane].position)*length<85.f;
+        if(trafficMode::assisted && trial)
+            trial=!intent && needsPass(agent,seen[lane].agent);
         bool required=(intent || trial) && net.needed(agent,seg,count,remaining);
-        if(intent && !required){
+        if(intent && !required && !trafficMode::assisted){
             flags&=~0x1c000u;
             sim16::put(agent+0x40,flags);
         }
         int selected=-1;
+        unsigned veto=0;
         if(trial && !required){
 #ifdef OPENSCP_TRAFFIC64
             if(batch)++batch->stats[motion48::LaneTrials];
@@ -197,6 +209,7 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
                 // for every width, but only three lane ends travel over
                 // the wire. Score other widths here using live bounds.
                 unsigned candidate=count==3?result[4]:unsigned(choose(lane,count,seen,position,length,remaining));
+                veto=result[5];
                 if(result[6]!=UINT_MAX && candidate<count){
                     ++batch->stats[motion48::Checks];
                     // Keep the worker's front/rear veto on every candidate.
@@ -216,7 +229,17 @@ static void balance(Byte* obj,Byte* list,unsigned seg,unsigned dir,unsigned coun
             verified=nullptr;
 #endif
             bool allow=check(obj,entry,agent,target,seg,dir,seen);
-            if(!allow && seen[target].key==-1 &&
+            if(!allow && trafficMode::assisted){
+                // The owner can veto a gap even after a worker prediction.
+                // Try the other immediate neighbour at most once. Never
+                // bypass a front or rear veto, or start a second change.
+                const int other=choose(lane,count,seen,position,length,remaining,veto|(1u<<target));
+                if(other>=0){
+                    target=unsigned(other);
+                    allow=check(obj,entry,agent,target,seg,dir,seen);
+                }
+            }
+            if(!allow && !trafficMode::assisted && seen[target].key==-1 &&
                std::fabs(position-seen[lane].position)*length<20.f && real(agent+0x15c)<4.f &&
                remaining>=35.f && std::fabs(position-seen[target].bound)*length>=35.f){
                 auto road=reinterpret_cast<Byte*>(word(obj+0xdc));

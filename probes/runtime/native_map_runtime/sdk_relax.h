@@ -42,6 +42,46 @@ struct Network {
         return adjacent(roads(),count(),reinterpret_cast<unsigned*>(heads.start)[junction],ids,true);
     }
 };
+// 89C110 is the vehicle next-link selector. A shared reverse distance
+// field can make an empty cul-de-sac look reachable via its own return
+// edge. Exclude only proven empty terminal spurs, before the car enters
+// them. Never change the field itself, a requested reversal, or the last
+// way out. Any sink attachment (also a full or reserved stop) protects it.
+static unsigned throughExits(const Network& net,unsigned incoming,unsigned* ids,float* costs,unsigned n){
+    if(n<2)return n;
+    const auto live=range(net.graph,0x6c);
+    const auto a=range(net.route,0xac),b=range(net.route,0xbc);
+    unsigned skip=0;
+    bool alternative=false;
+    for(unsigned k=0;k<n;k++){
+        const unsigned edge=ids[k],seg=edge>>1,exitSide=(edge&1)^1;
+        if(seg==incoming)continue;
+        if(!live.has(seg,4) || (reinterpret_cast<const unsigned*>(live.start)[seg]&1))return n;
+        const auto& road=net.roads()[seg];
+        const unsigned next=road.links[exitSide]>>1;
+        if(next!=seg){
+            if(!net.segments.has(next,28) || !live.has(next,4) ||
+               (reinterpret_cast<const unsigned*>(live.start)[next]&1))return n;
+            alternative|=std::isfinite(costs[k]) && costs[k]<FLT_MAX;
+            continue;
+        }
+        const unsigned j=road.ends[exitSide];
+        if(!net.heads.has(j,4) || reinterpret_cast<const unsigned*>(net.heads.start)[j]!=(edge^1) ||
+           !a.has(seg,20) || !b.has(seg,20) || road.ends[0]==road.ends[1])return n;
+        auto empty=[&](Range rows){
+            auto row=reinterpret_cast<const Byte*>(rows.start)+20*seg;
+            auto sinks=range(row,4);
+            return !word(row) && sinks.validFor(8) && sinks.start==sinks.end;
+        };
+        if(empty(a) && empty(b))skip|=1u<<k;
+    }
+    if(!skip || !alternative)return n;
+    unsigned used=0;
+    for(unsigned k=0;k<n;k++)if(!(skip&(1u<<k))){
+        ids[used]=ids[k];costs[used++]=costs[k];
+    }
+    return used;
+}
 static unsigned __fastcall filter(Byte* route,void*,unsigned id,unsigned dir,unsigned* ids,float* costs){
     Network net(route);
     if(!inSdkCity() || !ids || !costs || !net.load(id,dir))return filterStock(route,id,dir,ids,costs);
@@ -54,6 +94,8 @@ static unsigned __fastcall filter(Byte* route,void*,unsigned id,unsigned dir,uns
         if(!net.enabled(i))continue;
         ids[used]=edge;costs[used++]=net.node(i,d)->g;
     }
+    if(trafficMode::assisted && _ReturnAddress()==image+0x49c154)
+        return throughExits(net,id,ids,costs,used);
     return used;
 }
 static void commitCost(Heap* heap,Node* v,const Relaxed& next){

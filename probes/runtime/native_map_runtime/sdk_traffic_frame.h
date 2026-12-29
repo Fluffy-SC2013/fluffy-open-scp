@@ -14,6 +14,8 @@ static Update nativeUpdate;
 static Submit nativeVehicle;
 static Align nativeAlign;
 static Light nativeLight;
+using SimData=void(__thiscall*)(Byte*,float,float,float,unsigned,unsigned long long*,unsigned*,float*);
+static SimData nativeSimData;
 
 struct Cadence {
     double carry=0;
@@ -55,6 +57,46 @@ struct Frame {
 };
 static thread_local Frame* current;
 static thread_local bool inside;
+// Both retail pedestrian display paths compute velocity from consecutive
+// poses. A short frame can turn a tiny alternating offset into a walk.
+// Check net planar progress over two frames using the retail idle threshold.
+// The transaction slot is shared with vehicles but the negative kind is
+// never a valid vehicle. A slot change or missing frame breaks the pair.
+static bool stationary(Frame& f,unsigned index,unsigned bits,float x,float y){
+    auto& h=*f.history;
+    const auto list=city12::road_edit::range(f.graphics,0x1a4);
+    if(!list.has(index,4))return false;
+    const unsigned slot=reinterpret_cast<const unsigned*>(list.start)[index];
+    if(slot>=h.slots.size())return false;
+    auto stamps=city12::road_edit::range(f.game,0x165c);
+    if(!stamps.has(slot,4))return false;
+    unsigned stamp=reinterpret_cast<const unsigned*>(stamps.start)[slot];
+    const float dt=scene::scalar(f.graphics+0x804);
+    if((stamp&1) || !(dt>0 && dt<=.1f) || !std::isfinite(x) || !std::isfinite(y))return false;
+    auto& s=h.slots[slot];
+    const bool pair=s.frame && s.frame+1==h.frame && s.kind==UINT_MAX && s.model==bits &&
+                    s.stamp==stamp && h.tick-s.tick<=1;
+    Position step{x*dt,y*dt,dt};
+    const auto prior=s.now;
+    if(s.frame==h.frame){s.frame=0;return false;}
+    s={h.frame,stamp,bits,h.tick,UINT_MAX,0,{},step,false,false};
+    if(!pair)return false;
+    const float dx=step.x+prior.x,dy=step.y+prior.y,time=dt+prior.z;
+    return dx*dx+dy*dy<=.1f*.1f*time*time;
+}
+static void __fastcall gait(Byte* object,unsigned index,float x,float y,float z,unsigned bits,
+                            unsigned long long* flags,unsigned* data,float* scale){
+    if(current && std::isfinite(z) && stationary(*current,index,bits,x,y))x=y=z=0.f;
+    nativeSimData(object,x,y,z,bits,flags,data,scale);
+}
+// 68B55D / 68B6CF use ESI as the index into graphics+1A4. Preserve the
+// original ECX receiver and the seven stack arguments (ret 1Ch).
+static __declspec(naked) void gaitRetail(){
+    __asm {
+        mov edx,esi
+        jmp gait
+    }
+}
 static History& history(){
     static thread_local History h;
     return h;
@@ -157,7 +199,15 @@ static bool interpolate(Sample& s,const History& h,unsigned stamp,unsigned model
         // Do not blend teleports, reversals, stopped agents or large
         // turns. A normal sample travels at most one velocity step.
         const float travel=x*x+y*y+z*z;
-        s.bracket=s.repeated && dot>0 && std::isfinite(dot) && travel<=dot;
+        bool continuous=s.repeated && travel<=dot;
+        if(trafficMode::assisted && s.bracket && dot>0){
+            // During braking the end velocity can be less than the step's
+            // average. Bound it by the preceding observed displacement.
+            const float previous=((s.now.x-s.before.x)*x+(s.now.y-s.before.y)*y+
+                                  (s.now.z-s.before.z)*z)*h.rate;
+            continuous|=travel<=previous && std::isfinite(previous);
+        }
+        s.bracket=continuous && dot>0 && std::isfinite(dot);
         s.before=s.now;s.now=p;s.tick=h.tick;s.repeated=false;
     }
     if(!s.bracket)return false;
@@ -263,6 +313,12 @@ static bool matches(const Byte* base){
            dig(0x2ffd80,0x50,0x06bec770) && dig(0x2ff840,0x27,0x459220be) &&
            dig(0x64adc0,0xd9,0x3557a044) && dig(0x41efb0,0x17a,0x33749165);
 }
+static bool gaitLayout(const Byte* base){
+    unsigned h=2166136261u;
+    for(unsigned i=0x37f050;i<0x37f235;i++)h=(h^base[i])*16777619u;
+    return h==0x792b00ceu && base[0x28b64e]==0xe8 && base[0x28b7a4]==0xe8 &&
+           word(base+0x28b64f)==0x37f050-0x28b653 && word(base+0x28b7a5)==0x37f050-0x28b7a9;
+}
 static void prepare(){
     if(!matches(image))return;
     nativeSource=reinterpret_cast<Source>(image+0x281400);
@@ -284,6 +340,11 @@ static void prepare(){
     add(0x33dbda,reinterpret_cast<Byte*>(orient<true>));
     add(0x27fd82,reinterpret_cast<Byte*>(light));
     add(0x27fe43,reinterpret_cast<Byte*>(light));
+    if(trafficMode::assisted && gaitLayout(image)){
+        nativeSimData=reinterpret_cast<SimData>(image+0x37f050);
+        add(0x28b64e,reinterpret_cast<Byte*>(gaitRetail));
+        add(0x28b7a4,reinterpret_cast<Byte*>(gaitRetail));
+    }
     Byte* site=image+0x28b22c;
     Bytes callback(4);
     auto fn=vehicle;
