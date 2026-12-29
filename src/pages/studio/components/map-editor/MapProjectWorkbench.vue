@@ -4,6 +4,7 @@ import { useEventListener } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import { open } from "@tauri-apps/plugin-dialog";
 import { tauriApi } from "@/api";
+import { useBuildFeedback } from "../asset/useBuildFeedback";
 import { useToast } from "@/composables/useToast";
 import { command } from "@/api/tauri";
 import EditorPackagesBar from "@/components/EditorPackagesBar.vue";
@@ -18,6 +19,7 @@ import FStartupLoading from "@/components/ui/FStartupLoading.vue";
 import MonacoEditor from "@/components/ui/MonacoEditor.vue";
 import SceneWorkbenchLayout from "../SceneWorkbenchLayout.vue";
 import AssetSourceTree from "../asset/AssetSourceTree.vue";
+import { entryFields, mapBuildIssues, mapIssueLocation } from "./mapBuildLimits";
 import MapEditorSidebar from "./MapEditorSidebar.vue";
 import MapEditorInspector from "./MapEditorInspector.vue";
 import MapHighwayExits from "./MapHighwayExits.vue";
@@ -42,6 +44,7 @@ const props = defineProps<{
 const emit = defineEmits<{ saved: []; ready: [] }>();
 const { t, te } = useI18n();
 const toast = useToast();
+const { buildError } = useBuildFeedback();
 const packages = useEditorPackages("terrain");
 provide(EDITOR_PACKAGES, packages);
 const editor = useMapProject(toRef(props, "project"));
@@ -93,7 +96,16 @@ const brush = computed(() =>
 const route = computed(() =>
   draft.value?.routes.find((item) => `route:${item.id}` === selected.value),
 );
-const pickingExits = shallowRef(false);
+const { pickingExits } = editor;
+watch([route, pickingExits], ([current, picking]) => {
+  editor.editingRoute.value = picking ? undefined : current?.id;
+});
+const editedRoute = computed(() => {
+  const current = route.value;
+  if (!current) return;
+  const previous = editor.renderedDraft.value?.routes.find(r => r.id === current.id);
+  return JSON.stringify(previous) === JSON.stringify(current) ? undefined : current;
+});
 const lift = shallowRef(0);
 const drawingRoad = computed(() => route.value?.manualElevation && !pickingExits.value && !busy.value);
 watch([selected, () => route.value?.vertices.at(-1)], ([,last]) => {
@@ -117,9 +129,12 @@ watch([selected, () => (route.value?.vertices.length ?? 0) >= 2], () => {
   pickingExits.value = false;
 });
 const previewRoutes = computed(() => preview.value?.resolvedRouteSpans ?? preview.value?.resolvedRoutes ?? draft.value?.routes ?? []);
+const exitSketch = computed(() => pickingExits.value
+  ? exitPreviews(previewRoutes.value, draft.value?.highwayExits ?? [], draft.value?.cities ?? [])
+  : undefined);
 const editorRoutes = computed(() => [
   ...previewRoutes.value,
-  ...exitPreviews(previewRoutes.value, draft.value?.highwayExits ?? [], draft.value?.cities ?? []),
+  ...exitPreviews(previewRoutes.value, editor.renderedDraft.value?.highwayExits ?? [], draft.value?.cities ?? []),
 ]);
 const selectedCity = computed(() =>
   selected.value.startsWith("city:") ? selected.value.slice(5) : null,
@@ -152,8 +167,26 @@ const resourcePreviewOptions = computed(() => {
     })),
   ];
 });
+const buildIssues = computed(() => {
+  const doc = draft.value;
+  if (!doc) return [];
+  const issues = mapBuildIssues(doc).map(key =>
+    [mapIssueLocation(doc, key), t(key)].filter(Boolean).join(" · "),
+  );
+  const missing = (["name", "version", "author"] as const)
+    .filter(key => !metadata.value[key].trim()).map(key => t("mapEditor." + key));
+  if (missing.length) issues.unshift(t("buildStages.metadata", { fields: missing.join(" / "), panel: t("mapEditor.basic") }));
+  if (recipe.value) {
+    for (const language of new Set(["zh-CN", "en-US", recipe.value.language])) {
+      const labels = recipe.value.labels[language];
+      const fields = entryFields.filter((_, i) => !labels?.[i]?.trim()).map(key => t("mapEditor." + key));
+      if (fields.length) issues.push(t("buildStages.mapLabelFields", { language, fields: fields.join(" / ") }));
+    }
+  }
+  return issues;
+});
 const displayError = computed(() =>
-  te(error.value) ? t(error.value) : error.value,
+  error.value.startsWith("map.routes.") ? buildError(error.value) : te(error.value) ? t(error.value) : error.value,
 );
 let fileRequest = 0;
 let ready = false;
@@ -245,13 +278,23 @@ async function chooseSource(group: "sources" | "shared_sources", key: string) {
     };
 }
 function newCity() {
-  if (draft.value) {
+  if (draft.value?.sideMeters === 8192 && !draft.value.cities.length) {
     const next = clone(draft.value);
     const city = addCity(next);
     draft.value = next;
     selected.value = `city:${city.uid}`;
   }
 }
+let shoreToast: number | undefined;
+function showShoreReminder() {
+  if (shoreToast !== undefined) toast.dismiss(shoreToast);
+  shoreToast = toast.warning(t("mapEditor.shoreReminder"), { duration: 6500 });
+}
+watch([() => draft.value?.autoShore, () => t("mapEditor.shoreReminder")], ([enabled]) => {
+  if (!toast.toasts.value.some(item => item.id === shoreToast)) return;
+  if (enabled || !draft.value) toast.dismiss(shoreToast!);
+  else showShoreReminder();
+});
 function newRoute(kind: RouteKind) {
   if (kind === "shore") return;
   if (draft.value) {
@@ -259,16 +302,14 @@ function newRoute(kind: RouteKind) {
     const route = appendRoute(next, kind);
     draft.value = next;
     selected.value = `route:${route.id}`;
+    if (kind === "shipping" && !next.autoShore) showShoreReminder();
   }
 }
 function removeSelection() {
-  if (!draft.value) return;
+  if (!draft.value || !selected.value.startsWith("route:")) return;
   draft.value = {
     ...draft.value,
-    highwayExits: draft.value.highwayExits?.filter(e => `route:${e.routeId}`!==selected.value && `city:${e.cityUid}`!==selected.value),
-    cities: draft.value.cities.filter(
-      (city) => `city:${city.uid}` !== selected.value,
-    ),
+    highwayExits: draft.value.highwayExits?.filter(e => `route:${e.routeId}` !== selected.value),
     routes: draft.value.routes.filter(
       (route) => `route:${route.id}` !== selected.value,
     ),
@@ -314,6 +355,7 @@ function stamp(x: number, y: number) {
     return;
   if (route.value) {
     if (pickingExits.value && route.value.kind === "highway") {
+      if (editedRoute.value) return;
       const highway = route.value;
       const vertices = previewRoutes.value.find(r => r.id === highway.id)?.vertices ?? highway.vertices;
       const fraction = nearestFraction(vertices, x, y);
@@ -493,6 +535,9 @@ useEventListener(window, "beforeunload", (event) => {
     <div v-if="appearance.error.value" role="status" class="map-error">
       {{ t(appearance.error.value) }}
     </div>
+    <div v-if="buildIssues.length" role="status" class="map-preparation">
+      {{ t("buildStages.mapPreparation", { issues: buildIssues.join(" ") }) }}
+    </div>
     <SceneWorkbenchLayout
       :key="file === 'package.json' ? 'config' : 'scene'"
       hide-lower
@@ -557,6 +602,7 @@ useEventListener(window, "beforeunload", (event) => {
             /></span>
             <h2>{{ t("mapEditor.emptyTitle") }}</h2>
             <p class="mapui-hint">{{ t("mapGeneration.sourceHint") }}</p>
+            <p class="mapui-hint">{{ t("mapEditor.unlockRoads") }}</p>
             <button
               type="button"
               class="mapui-button mapui-button-primary map-empty-action"
@@ -589,6 +635,8 @@ useEventListener(window, "beforeunload", (event) => {
             :show-roads="layers.roads"
             :show-vegetation="layers.vegetation"
             :editor-routes="editorRoutes"
+            :route-sketch="editedRoute"
+            :exit-sketch="exitSketch"
             :active-resource="activeResource"
             :resource-data="preview"
             :terrain-brush="terrainBrush"
@@ -682,11 +730,13 @@ useEventListener(window, "beforeunload", (event) => {
         >
           <template #exits>
             <MapHighwayExits
-              v-if="route?.kind === 'highway' && route.vertices.length >= 2"
+              v-if="route?.kind === 'highway'"
               v-model="draft"
               v-model:picking="pickingExits"
               :route-id="route.id"
-              :disabled="busy || !draft.cities.length"
+              :disabled="busy"
+              :point-count="route.vertices.length"
+              :aligning="pickingExits && !!editedRoute"
             />
           </template>
         </MapEditorInspector>
@@ -837,6 +887,12 @@ useEventListener(window, "beforeunload", (event) => {
 .preview-tools-action:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+.map-preparation {
+  padding: var(--space-xs) var(--space-lg);
+  font-size: var(--text-caption);
+  line-height: 1.6;
+  background: var(--surface-hover);
 }
 .map-error {
   font-size: var(--text-caption);

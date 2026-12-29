@@ -10,7 +10,7 @@ static int heightPixel(float world) {
 }
 static void __cdecl originalHeightCoordinates(const float* point,int* x,int* y) {
     *x=heightPixel(point[0]);*y=heightPixel(point[1])*4;
-    if(InterlockedIncrement(&heightQueries)==1)log("height: selected F0 sampled with 1024-column stride");
+    if(!heightQueries && !InterlockedCompareExchange(&heightQueries,1,0))log("height: selected F0 sampled with 1024-column stride");
 }
 static void prepareHeightSampling() {
     Byte* call=unique("E8 ?? ?? ?? ?? 8B 4C 24 48 F3 0F 10 0D ?? ?? ?? ?? C1 E1 08 03 4C 24 18 83 C4 0C 0F B7 04 4E","height.sample");

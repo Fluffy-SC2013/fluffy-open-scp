@@ -1,0 +1,90 @@
+#pragma once
+// Detached owner only. No game process or memory access.
+namespace test37 {
+using namespace traffic37;
+using namespace city12;
+template<class F> static void until(F ready){
+    DWORD start=GetTickCount();
+    while(!ready()){
+        assert(GetTickCount()-start<5000);
+        // 512 successive uploads may take eight seconds if each sleeps
+        // an entire 15.6 ms Windows timer quantum. Yield to the worker.
+        SwitchToThread();
+    }
+}
+static Session* start(const wchar_t* file){
+    auto s=new Session;
+    assert(s->launch(file));
+    activeSession=s;
+    InterlockedExchange(&enabled,1);
+    until([&]{return s->healthy();});
+    return s;
+}
+#include "sdk_batch39_test.h"
+static int run(const wchar_t* file){
+    _set_error_mode(_OUT_TO_STDERR);
+    setvbuf(stdout,nullptr,_IONBF,0);
+    Session invalid;
+    wchar_t me[1024]={};
+    GetModuleFileNameW(nullptr,me,_countof(me));
+    assert(!invalid.launch(me) && !invalid.launch(L"missing-traffic-worker.exe"));
+    auto s=start(file);
+    puts("PASS EA37 paired worker ready");
+    InterlockedExchangePointer(&sdkTerrain,state);
+    InterlockedIncrement(&meshEpoch);
+    unsigned version=routeEpoch();
+    constexpr unsigned n=262144;
+    std::vector<Road> roads(n);
+    for(unsigned i=0;i<n;i++)roads[i].links[0]=(i^1)*2;
+    published=new GraphSnapshot{};
+    published->rings.resize(2*n);
+    staging=std::make_unique<GraphSnapshot>();
+    staging->links.reset(new Links[n]);
+    schedule(roads.data(),n,version);
+    assert(!staging && !published);
+    until([&]{
+        schedule(roads.data(),n,version);
+        assert(activeSession==s);
+        return s->uploaded==n;
+    });
+    Ring page[16]={};
+    until([&]{return remotePage(version,n,2*n-16,page);});
+    assert(page[14].edge[0]==2*n-2 && page[14].edge[1]==2*n-4);
+    unsigned out[4]={};
+    assert(adjacent(roads.data(),n,2*n-2,out,true)==2 && out[1]==2*n-4);
+    roads[n-1].links[0]=2*n-2;
+    assert(adjacent(roads.data(),n,2*n-2,out,true)==1);
+    assert(!remotePage(version+1,n,0,page));
+    printf("PASS EA37 road ownership 262144, released %u bytes, mailbox %u, edit and epoch rejection\n",
+           n*(2*sizeof(Ring)+sizeof(Links)),sizeof(Shared));
+    Byte row[76]={};
+    float cars[4][5]={{.1f,0,.5f},{.2f,0,1.5f},{.3f,0,1.f},{.4f,0,.5f}};
+    sim16::put(row+16,replay64::bits(1));sim16::put(row+20,replay64::bits(1));
+    road_edit::Range list={unsigned(cars),unsigned(cars)+sizeof(cars),unsigned(cars)+sizeof(cars)};
+    float score[4]={};
+    auto gaps=[&]{return vehicles30::remoteSpaces(2,2,100,row,list,3,score);};
+    assert(!gaps());until(gaps);
+    assert(score[0]==32 && score[1]==.3f*100.f-8.f);
+    cars[3][0]=.5f;
+    assert(!gaps());until(gaps);assert(score[0]==42);
+    puts("PASS EA37 split lane, cached gap and stale vehicle rejection");
+    verify18::check();
+    check39(*s);
+    // Finish without reading or following any child's pointers.
+    InterlockedExchange(&s->memory->stop,1);SetEvent(s->wake.value);
+    assert(WaitForSingleObject(s->process.value,3000)==WAIT_OBJECT_0);
+    s->checked=GetTickCount()-100;
+    assert(!gaps() && !activeSession && !enabled);
+    clearGraphs();
+    assert(adjacent(roads.data(),n,2*n-2,out,false)==1);
+    verify18::check();
+    s=start(file);
+    Slot stalled={};stalled.state=1;stalled.tick=GetTickCount()-2500;
+    {Access access;assert(access.s==s && s->status(stalled)==1);}
+    assert(!activeSession && !enabled);
+    start(file);retire();clearGraphs();
+    assert(!activeSession && !enabled);
+    puts("PASS EA37 missing/wrong pair, child exit, local fallback, timeout, restart and teardown");
+    return 0;
+}
+}

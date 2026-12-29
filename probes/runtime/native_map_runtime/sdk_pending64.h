@@ -1,0 +1,81 @@
+// Included in routes18. Four numeric candidates per pool, with no
+// cross-call node addresses. Rebuild the inputs after the native query.
+static thread_local unsigned pendingIndex=UINT_MAX;
+struct PoolIndex {
+    unsigned prior=pendingIndex;
+    explicit PoolIndex(unsigned index){pendingIndex=index;}
+    ~PoolIndex(){pendingIndex=prior;}
+};
+struct PendingScope;
+static thread_local PendingScope* pendingScope;
+struct PendingScope {
+    PendingScope* prior=pendingScope;
+    bool allow=true;
+    PendingScope(){pendingScope=this;}
+    ~PendingScope(){pendingScope=prior;}
+};
+static bool consumePending(unsigned j,const Approach* rows,unsigned used,bool reverse,Relaxed* out){
+    if(!pendingScope || !pendingScope->allow || pendingIndex==UINT_MAX ||
+       !ReadAcquire(&traffic37::enabled) || (_mm_getcsr()&0xffc0)!=0x1f80)return false;
+    traffic37::Access access;
+    auto s=access.s;
+    if(!s)return false;
+    for(unsigned k=0;k<4;++k){
+        auto& q=s->memory->pending[(pendingIndex%32)+32*k];
+        auto& h=q.h;
+        if(s->status(h)!=2 || h.tag!=pendingIndex || h.epoch!=routeEpoch() ||
+           h.key!=j || h.count!=used || memcmp(rows,q.values,used*sizeof(Approach)))continue;
+        memcpy(out,q.result[reverse?1:0],used*sizeof(Relaxed));
+        InterlockedExchange(&h.state,0);
+        return true;
+    }
+    return false;
+}
+struct Candidate {unsigned junction,used; Approach rows[4];};
+static void prepareCandidate(Network& net,Heap* heap,unsigned rank,Candidate& job){
+    Node* v=heap->begin[rank];
+    for(unsigned d=0;d<2;++d){
+        auto range=net.side[d];
+        unsigned offset=unsigned(v)-range.start;
+        if(offset>=range.end-range.start || offset%16)continue;
+        unsigned id=offset/16;
+        auto live=road_edit::range(net.graph,0x6c);
+        if(!net.segments.has(id,28) || !live.has(id,4) ||
+           (reinterpret_cast<unsigned*>(live.start)[id]&1) || v->rank!=int(rank) ||
+           (v->g>v->rhs?v->rhs:v->g)>v->cost)return;
+        unsigned j=net.roads()[id].ends[d],edges[4];
+        auto n=net.exits(j,edges);
+        if(n<2 || n>4)return;
+        auto rows=job.rows;
+        Node* nodes[4]={};
+        unsigned used=gatherRows(net,heap,edges,n,rows,nodes);
+        if(used<2)return;
+        for(unsigned i=0;i<used;++i)
+            if(nodes[i]==net.node(id,d^1))rows[i].arc.downstream=v->g>v->rhs?v->rhs:FLT_MAX;
+        job.junction=j;job.used=used;
+        return;
+    }
+}
+static void offerPending(Byte* r,Heap* heap){
+    if(pendingIndex==UINT_MAX || !valid(heap) || heap->begin==heap->end ||
+       (_mm_getcsr()&0xffc0)!=0x1f80)return;
+    Network net(r);
+    if(!net.load(0,0) || !net.side[1].validFor(16))return;
+    Candidate jobs[4]={};
+    unsigned n=(std::min)(unsigned(heap->end-heap->begin),4u);
+    for(unsigned i=0;i<n;++i)prepareCandidate(net,heap,i,jobs[i]);
+    traffic37::Access access;
+    auto s=access.s;
+    if(!s)return;
+    bool queued=false;
+    for(unsigned i=0;i<n;++i){
+        auto& job=jobs[i];
+        if(!job.used)continue;
+        auto& q=s->memory->pending[(pendingIndex%32)+32*i];
+        if(s->status(q.h)==1)continue;
+        memcpy(q.values,job.rows,job.used*sizeof(Approach));
+        s->post(q.h,routeEpoch(),job.junction,job.used,pendingIndex,false);
+        queued=true;
+    }
+    if(queued && !SetEvent(s->wake.value))s->failed=true;
+}

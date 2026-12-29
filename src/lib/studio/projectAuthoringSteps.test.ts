@@ -3,16 +3,16 @@ import { authoringSchema, projectAuthoringSteps } from "./projectAuthoringSteps"
 it("uses the saved manifest type over a stale page hint and shows the actual filter flow", () => {
   const flow = projectAuthoringSteps({ manifest: { mod_type: "picture_filter" } }, "map");
   expect(flow.steps.map(s => [s.id, s.optional, s.target])).toEqual([
-    ["addFilter", false, "develop"], ["filterBase", false, "develop"],
-    ["filterParameters", false, "develop"], ["publication", true, "settings"],
+    ["filterSource", false, "develop"], ["addFilter", true, "develop"], ["filterBase", true, "develop"],
+    ["filterParameters", true, "develop"], ["publication", true, "settings"],
   ]);
   expect(flow.steps.every(s => !s.saved)).toBe(true);
 });
 it("reads saved filter defaults without inventing completion for missing or invalid bases", () => {
   const manifest = { mod_type: "picture_filter" };
-  const entries = [{ base: 0, parameters: { contrast: 1 } }];
-  expect(projectAuthoringSteps({ manifest, document: { entries } }).steps.slice(0, 3).every(s => s.saved)).toBe(true);
-  expect(projectAuthoringSteps({ manifest, document: { entries: [{ base: 99 }] } }).steps[1]?.saved).toBe(false);
+  const entries = [{ id: "default", base: 0, names: { zh: "默认", en: "Default" }, parameters: { exposure: 0, contrast: 1, saturation: 1, temperature: 0, tint: 0, gamma: 1, strength: 1 } }];
+  expect(projectAuthoringSteps({ manifest, document: { entries } }).steps.slice(1, 4).every(s => s.saved)).toBe(true);
+  expect(projectAuthoringSteps({ manifest, document: { entries: [{ base: 99 }] } }).steps[2]?.saved).toBe(false);
   expect(authoringSchema(manifest)).toBe("schemas/picture_filter/filters.json");
 });
 it("keeps type-specific tasks and optional defaults separate", () => {

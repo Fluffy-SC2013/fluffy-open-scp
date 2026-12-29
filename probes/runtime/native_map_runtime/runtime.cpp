@@ -3,9 +3,11 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <cstdint>
+#include <cmath>
 #include <cstring>
 #include <cstdio>
 #include <vector>
+#include <array>
 #include <string>
 #include <stdexcept>
 #include "recipe.h"
@@ -204,7 +206,7 @@ static void writeStatus(const char* state, const char* detail) {
         static_cast<unsigned>(mapEnvironments.size()),
         static_cast<unsigned>(patches.size()),
         contourEnabled ? "true" : "false",
-        contourEnabled ? "true" : "false",
+        contourEnabled && !mapEnvironments.empty() ? "true" : "false",
         jsonEscape(state).c_str(),
         jsonEscape(detail).c_str()
     );
@@ -225,10 +227,46 @@ static void releaseGrid() {
     for(unsigned i=0;i<962;i++)reinterpret_cast<void(__thiscall*)(void*)>(bucketDestroy)(grid+i*36);
     memset(grid,0,gridSize);log("zoning: released private grid");
 }
+#ifdef OPENSCP_SDK_PRELOAD
+// Separate from the authored-map flag. Both stock and authored cities have
+// terrain. Startup, menus and teardown must keep the stock loading contract.
+#ifdef OPENSCP_TRAFFIC64
+#include "sdk_traffic64.h"
+namespace city12 {static void clearGraphs();}
+#endif
+namespace sim17 {static void stop();}
+static void* volatile sdkTerrain;
+static volatile LONG meshEpoch,meshMap,meshScale;
+static volatile LONG meshLive;
+extern "C" void sdk_mesh_clear();
+extern "C" void sdk_mesh_source(const wchar_t*,unsigned,const unsigned*);
+static void releaseMeshes(){
+    if(InterlockedExchange(&meshLive,0)){
+        InterlockedIncrement(&meshEpoch);
+        sdk_mesh_clear();
+    }
+}
+static bool inSdkCity() {
+    // Aligned x86 pointer load. Publication and teardown remain interlocked.
+    return ReadPointerAcquire(&sdkTerrain)!=nullptr;
+}
+#endif
 static void __fastcall terrainInit(void* object,void*,void* config,void* envProps,void* game,
                                    unsigned newSystem,unsigned ecoSize,unsigned env) {
     InterlockedExchange(&active,0);
     terrain=object;
+#ifdef OPENSCP_SDK_PRELOAD
+    sim17::stop();
+    InterlockedIncrement(&meshEpoch);
+    releaseMeshes();
+    InterlockedExchange(&meshMap,LONG(env));
+    InterlockedExchange(&meshScale,LONG(ecoSize));
+    InterlockedExchangePointer(&sdkTerrain,object);
+#ifdef OPENSCP_TRAFFIC64
+    city12::clearGraphs();
+    if(hostPeTimestamp==0x69ebfe4d && hostImageSize==0xc6e000)traffic37::begin(selfModule);
+#endif
+#endif
     environment=knownMap(env)?env:0;
     if(environment)InterlockedExchange(&active,1);
     log(environment?"terrain: selected authored map":"terrain: stock map");
@@ -237,6 +275,16 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
 }
 static void __fastcall terrainEnd(void* object,void*) {
     if(reinterpret_cast<void**>(object)[6]==terrain) {
+#ifdef OPENSCP_SDK_PRELOAD
+        sim17::stop();
+        sdk_mesh_source(nullptr,0,nullptr);
+        InterlockedCompareExchangePointer(&sdkTerrain,nullptr,terrain);
+#ifdef OPENSCP_TRAFFIC64
+        traffic37::retire();
+        city12::clearGraphs();
+#endif
+        releaseMeshes();
+#endif
         InterlockedExchange(&active,0);terrain=nullptr;log("terrain: deactivated");
     }
     reinterpret_cast<void(__thiscall*)(void*)>(endOriginal)(object);
@@ -325,7 +373,17 @@ static void surface(Byte* site,unsigned length,std::initializer_list<Byte> scale
     body.push_back(0x9d);branch(body,dest,site+length);patch(site,length,emit(body));
 }
 
+#ifdef OPENSCP_SDK_PRELOAD
+extern "C" void openscp_sdk_preload();
+#include "sdk_entries.h"
+static bool sdkReady;
+extern "C" bool sdkMaterialsEnabled(){return sdkReady;}
+extern "C" bool sdkCityActive(){return sdkReady && inSdkCity();}
+#define OPENSCP_INSTALL_LABEL "installed map + SDK city runtime"
+#else
+#define OPENSCP_INSTALL_LABEL "installed 23 hooks"
 #include "traffic_observation.h"
+#endif
 #include "road_flattening.h"
 #include "ground_face.h"
 #include "terrain_surface_size.h"
@@ -346,6 +404,26 @@ static void prepare(Byte* capturedImage=nullptr) {
         if(!inImage(image+sections[i].VirtualAddress,sections[i].Misc.VirtualSize))throw std::runtime_error("invalid code section");
         executable.push_back({image+sections[i].VirtualAddress,sections[i].Misc.VirtualSize});
     }
+    Byte* terrainEntry=unique("89 86 20 7A 02 00 8B AE 24 7A 02 00 3B FD","terrain.init")-0x84;
+    expect(terrainEntry,{0x6a,0xff,0x64,0xa1,0,0,0,0});
+    Byte* endEntry=unique("53 56 8B F1 33 DB 38 5E 15 74 0F 8B 4E 18 3B CB 74 05","terrain.end");
+#ifdef OPENSCP_SDK_PRELOAD
+    // A stock installation needs only the city lifecycle and SDK entries.
+    // No zoning relocation, terrain scaling or authored-map patches.
+    if(mapEnvironments.empty()){
+        sdkReady=false;
+        codeMemory=reinterpret_cast<Byte*>(VirtualAlloc(nullptr,65536,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+        if(!codeMemory)throw std::runtime_error("runtime allocation failed");
+        terrainOriginal=trampoline(terrainEntry,8);patch(terrainEntry,8,reinterpret_cast<Byte*>(terrainInit));
+        endOriginal=trampoline(endEntry,6);patch(endEntry,6,reinterpret_cast<Byte*>(terrainEnd));
+        prepareRetail(nt);
+        DWORD prior;
+        if(!VirtualProtect(codeMemory,65536,PAGE_EXECUTE_READ,&prior))throw std::runtime_error("cannot protect private code");
+        FlushInstructionCache(GetCurrentProcess(),codeMemory,codeUsed);
+        sdkReady=true;
+        return;
+    }
+#endif
     Byte* projection=unique("D9 05 ?? ?? ?? ?? D9 1C 24 50 51 52 E8 ?? ?? ?? ?? D9 43 04 83 C4 0C","projection");
     expect(projection+30,{0xd9,0x05});expect(projection+50,{0xe8});
     Byte* width=reinterpret_cast<Byte*>(word(projection+2));
@@ -362,9 +440,6 @@ static void prepare(Byte* capturedImage=nullptr) {
     }
     constructor=unique("56 68 ?? ?? ?? ?? 68 ?? ?? ?? ?? 6A 31 8B F1 6A 24 56 E8 ?? ?? ?? ??","zoning.ctor");
     bucketDestroy=reinterpret_cast<void*>(word(constructor+2));bucketConstruct=reinterpret_cast<void*>(word(constructor+7));
-    Byte* terrainEntry=unique("89 86 20 7A 02 00 8B AE 24 7A 02 00 3B FD","terrain.init")-0x84;
-    expect(terrainEntry,{0x6a,0xff,0x64,0xa1,0,0,0,0});
-    Byte* endEntry=unique("53 56 8B F1 33 DB 38 5E 15 74 0F 8B 4E 18 3B CB 74 05","terrain.end");
     Byte* destroyEntry=unique("56 8B F1 8B 86 F8 06 00 00 85 C0 74 0F","zoning.dtor");
     if(word(destroyEntry+0x36)!=uint32_t(bucketDestroy))throw std::runtime_error("zoning destructor mismatch");
     if(!grid)grid=reinterpret_cast<Byte*>(VirtualAlloc(nullptr,gridSize,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
@@ -389,10 +464,26 @@ static void prepare(Byte* capturedImage=nullptr) {
     surface(stamp+0x4f,6,{0xf3,0x0f,0x58,0xc0,0xf3,0x0f,0x58,0xc0});
     surface(stamp+0x155,6,{0xd8,0xc0,0xd8,0xc0});surface(stamp+0x18a,6,{0xd8,0xc0,0xd8,0xc0});
     prepareHeightSampling();
+#ifndef OPENSCP_SDK_PRELOAD
     prepareTrafficObservation();
+#endif
     prepareRoadFlattening();
     prepareGroundFace();
     prepareSurfacePair();
+#ifdef OPENSCP_SDK_PRELOAD
+    // No sites are installed until prepare finishes. Keep the full map plan
+    // if any SDK entry fails validation, even after other entries matched.
+    const auto mapCount=patches.size(), mapBytes=codeUsed;
+    sdkReady=false;
+    try {
+        prepareRetail(nt);
+        sdkReady=true;
+    } catch(const std::runtime_error& error) {
+        patches.resize(mapCount);
+        codeUsed=mapBytes;
+        log(error.what());
+    }
+#endif
     DWORD old;
     if(!VirtualProtect(codeMemory,65536,PAGE_EXECUTE_READ,&old))throw std::runtime_error("cannot protect private code");
     FlushInstructionCache(GetCurrentProcess(),codeMemory,codeUsed);
@@ -455,14 +546,24 @@ static bool tryInstallWithRetry() {
     return false;
 }
 
+static void reportInstalled(bool deferred) {
+    const char* detail=deferred ? OPENSCP_INSTALL_LABEL " after deferred retry; disk EXE unchanged"
+                                : OPENSCP_INSTALL_LABEL "; disk EXE unchanged";
+#ifdef OPENSCP_SDK_PRELOAD
+    if(mapEnvironments.empty())detail="installed stock city SDK; disk EXE unchanged";
+    if(!sdkReady)detail="installed map only; SDK profile mismatch; disk EXE unchanged";
+#endif
+    log(detail);
+    writeStatus("active",detail);
+}
+
 static void prepareAndInstall() {
     try {
         prepare();
         contourEnabled = tryInstallWithRetry();
         if (contourEnabled) {
             InterlockedExchange(&bootState, 2);
-            log("runtime: installed 23 hooks; disk EXE unchanged");
-            writeStatus("active", "installed 23 hooks; disk EXE unchanged");
+            reportInstalled(false);
         } else {
             InterlockedExchange(&bootState, 1);
             log("runtime: installation deferred (thread or memory check failed)");
@@ -493,8 +594,7 @@ extern "C" void bootstrap() {
         contourEnabled = tryInstallWithRetry();
         if (contourEnabled) {
             InterlockedExchange(&bootState, 2);
-            log("runtime: installed 23 hooks after deferred retry; disk EXE unchanged");
-            writeStatus("active", "installed 23 hooks after deferred retry; disk EXE unchanged");
+            reportInstalled(true);
         }
         ReleaseSRWLockExclusive(&bootLock);
         return;
@@ -534,6 +634,11 @@ extern "C" void bootstrap() {
     log((std::string("graphics: d3d9 backend = ") + d3d9BackendLabel).c_str());
     environment=GetPrivateProfileIntW(L"map",L"environment",0,configuration);
     configuredEnvironment=environment;
+#ifdef OPENSCP_SDK_PRELOAD
+    // Once on the existing factory path, outside DllMain, before map discovery.
+    openscp_sdk_preload();
+#endif
+#ifndef OPENSCP_SDK_PRELOAD
     if(!environment || GetPrivateProfileIntW(L"map",L"width",0,configuration)!=8192) {
         InterlockedExchange(&bootState,-1);
         log("runtime: no enabled 8K descriptor");
@@ -541,9 +646,12 @@ extern "C" void bootstrap() {
         ReleaseSRWLockExclusive(&bootLock);
         return;
     }
+#endif
     try {
         mapEnvironments.clear();
-        discoverMaps(std::wstring(configuration,end+1)+L"..\\SimCityData\\");
+        if(environment && GetPrivateProfileIntW(L"map",L"width",0,configuration)==8192)
+            discoverMaps(std::wstring(configuration,end+1)+L"..\\SimCityData\\");
+#ifndef OPENSCP_SDK_PRELOAD
         if(mapEnvironments.empty()) {
             InterlockedExchange(&bootState,-1);
             log("runtime: no eligible 8K packages");
@@ -551,6 +659,7 @@ extern "C" void bootstrap() {
             ReleaseSRWLockExclusive(&bootLock);
             return;
         }
+#endif
     } catch(...) {
         InterlockedExchange(&bootState,-1);
         log("runtime: map discovery failed");

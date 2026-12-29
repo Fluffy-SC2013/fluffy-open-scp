@@ -25,7 +25,7 @@ import { nativeTreeAssets } from "./map-native-assets";
 import { createNativeRoads, hasNativeRoadNetwork } from "./map-native-roads";
 import { createMapWater } from "./map-water";
 import { createMapSceneRoot, mapToScene, sceneToMap } from "./map-coordinates";
-import { createEditorRoutes } from "./map-editor-routes";
+import { createEditorRoutes, createExitSketch, createRouteSketch, type EditorRoute, type RouteSketch } from "./map-editor-routes";
 import { routeBoundaryPoint } from "./map-route-boundary";
 import { createWindArrows } from "./wind-arrows";
 
@@ -39,6 +39,8 @@ const props = defineProps<{
     spans?: { entryId: number; vertices: [number, number, number][] }[];
   }[];
   routeEditing?: boolean;
+  routeSketch?: RouteSketch;
+  exitSketch?: EditorRoute[];
   roadTool?: { id: string; last?: [number,number,number]; lift: number; rail: boolean };
   /** 地块框层开关（默认开）。 */
   showPlots?: boolean;
@@ -91,6 +93,8 @@ let renderer: THREE.WebGLRenderer | null = null;
 let scene: THREE.Scene | null = null;
 let camera: THREE.PerspectiveCamera | null = null;
 let controls: OrbitControls | null = null;
+let updateExits: ((exits?: EditorRoute[]) => void) | undefined;
+let updateSketch: ((route?: RouteSketch) => void) | undefined;
 let root: THREE.Group | null = null;
 let plotGroup: THREE.Group | null = null;
 let vegetationGroup: THREE.Group | null = null;
@@ -783,10 +787,37 @@ async function build(data: Region3DData, preserveView = false) {
   } else {
     terrain.processQueue(256, Infinity);
   }
+  const tokens = getComputedStyle(container);
+  const colors = {
+    line: tokens.getPropertyValue("--info").trim(),
+    marker: tokens.getPropertyValue("--warning").trim(),
+  };
   if (props.editorRoutes) {
-    const routes = createEditorRoutes(data, props.editorRoutes, roadPixels, terrain.heightWorld);
-    routes.visible = props.showRoads !== false;
-    root.add(routes);
+    const network = new THREE.Group();
+    network.name = "editor-route-network";
+    network.visible = props.showRoads !== false;
+    root.add(network);
+    const base = props.editorRoutes;
+    const routes = createEditorRoutes(data, base, roadPixels, terrain.heightWorld);
+    const sketch = createRouteSketch(terrain.heightWorld, data.waterZ, colors);
+    const exits = createExitSketch(colors);
+    network.add(routes, sketch.group, exits.arrows);
+    // Hide the old interchange models during edits. Prepare the unsplit
+    // highway once per scene, then move only the arrow vertices on drag.
+    let roadsOnly: THREE.Group | undefined;
+    updateExits = (pending) => {
+      if (pending && !roadsOnly && base.some(r => r.kind === "exit")) {
+        roadsOnly = createEditorRoutes(data, base.filter(r => r.kind !== "exit"), roadPixels, terrain.heightWorld);
+        network.add(roadsOnly);
+      }
+      routes.visible = !pending || !roadsOnly;
+      if (roadsOnly) roadsOnly.visible = !!pending;
+      exits.arrows.visible = !!pending;
+      exits.update(pending ?? []);
+    };
+    updateExits(props.exitSketch);
+    updateSketch = sketch.update;
+    updateSketch(props.routeSketch);
   }
   const ringPositions = new THREE.BufferAttribute(new Float32Array(96 * 3), 3);
   ringPositions.setUsage(THREE.DynamicDrawUsage);
@@ -833,7 +864,7 @@ async function build(data: Region3DData, preserveView = false) {
       edges.setXYZ(i*2+1,x+dy*width,z,y-dx*width);
     }
     edges.needsUpdate = true;
-    guide.material.color.setHex(raised ? 0xffb547 : 0x35dcff);
+    guide.material.color.setStyle(raised ? colors.marker : colors.line);
     guide.visible = needsRenderFlag = true;
   }
 
@@ -1107,7 +1138,19 @@ function onResize() {
   needsRenderFlag = true; // 首帧/尺寸变化后必须有一次重绘，否则黑屏到下次交互
 }
 
+watch(() => props.exitSketch, (exits) => {
+  updateExits?.(exits);
+  needsRenderFlag = true;
+});
+
+watch(() => props.routeSketch, (route) => {
+  updateSketch?.(route);
+  needsRenderFlag = true;
+}, { deep: true });
+
 function disposeScene() {
+  updateSketch = undefined;
+  updateExits = undefined;
   painted.value = false;
   drawing=false;
   resumeBuild?.();

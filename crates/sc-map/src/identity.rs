@@ -1,6 +1,7 @@
 //! Opt-in namespace for a second authored region. The verified legacy recipe
 //! remains unchanged; only a project with an explicit identity is relocated.
 use dbpf::{Package, ResourceId};
+use sc_properties::region_authoring::city_zoom;
 use sc_properties::{Kind, PropertyFile, Value, region_3d::fnv1_lower as hash};
 use std::{
     collections::BTreeMap,
@@ -275,7 +276,11 @@ pub fn isolate(
                 .into();
             row.data = serde_json::to_vec(&json).map_err(|e| e.to_string())?;
         }
-        row.id = resource(row.id, &groups, template);
+        if let Some(uid) = uids.iter().find(|uid| row.id == city_zoom::resource(OLD, uid)) {
+            row.id = city_zoom::resource(template, uid);
+        } else {
+            row.id = resource(row.id, &groups, template);
+        }
     }
     built.map = dbpf::write_uncompressed_overlay(&rows).map_err(|e| e.to_string())?;
     for (ui, source) in built.ui.iter_mut().zip([launcher, panel]) {
@@ -326,6 +331,9 @@ pub fn verify(package: &Package, template: &str, number: &str) -> Result<(), Str
         return Err("mapEditor.invalidMapIdentity".into());
     }
     let uids: Vec<String> = matched.cities.iter().map(|(u, _, _, _)| u.clone()).collect();
+    for uid in &uids {
+        city_zoom::verify(package, template, uid)?;
+    }
     let old_groups = groups_with_uids(template, number, &uids);
     if package
         .entries()

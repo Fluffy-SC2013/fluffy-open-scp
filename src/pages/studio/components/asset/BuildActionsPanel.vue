@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { buildFailureRecord } from "@/lib/buildFailureRecord";
 import { useBuildFeedback } from "./useBuildFeedback";
 import { buildingNotice } from "./buildingFeedback";
 import SceneIssues from "./SceneIssues.vue";
@@ -35,7 +36,11 @@ const props = defineProps<{
 }>();
 
 const { t, locale } = useI18n();
-const { buildError } = useBuildFeedback();
+const { buildError: formatBuildError } = useBuildFeedback();
+function buildError(message: string, phase?: string) {
+  const mapPreflight = props.kind === "map" && (!phase || phase === "project-preflight");
+  return formatBuildError(message, mapPreflight ? "map::saved_project" : phase);
+}
 defineEmits<{locate: [issue: SceneIssue]}>();
 const issues = ref<SceneIssue[]>([]);
 let scan = 0;
@@ -283,7 +288,8 @@ function toggleStep(stage: string) {
 }
 
 function jobFailure(job: BuildJobDto) {
-  return buildError(job.error ?? "", job.events.find(event => event.kind.type === "failed")?.stage);
+  const { error, phase } = buildFailureRecord(job);
+  return buildError(error, phase);
 }
 
 const stepIcon = (status: StepView["status"]) =>
@@ -495,10 +501,10 @@ async function enqueueProject() {
                 </details>
               </li>
             </ol>
-            <p v-if="job.error" class="stage-error">{{ jobFailure(job) }}</p>
-            <details v-if="job.error && jobFailure(job) !== job.error" class="diagnostic">
+            <p v-if="job.status === 'failed' || job.error" class="stage-error">{{ jobFailure(job) }}</p>
+            <details v-if="buildFailureRecord(job).error" class="diagnostic">
               <summary>{{ t("buildStages.raw") }}</summary>
-              <pre class="diagnostic-body">{{ job.error }}</pre>
+              <pre class="diagnostic-body">{{ buildFailureRecord(job).error }}</pre>
             </details>
             <p v-if="!job.error && job.result" class="stage-result">
               {{ t("studio.assetWorkbench.actionsResources") }}:

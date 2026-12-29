@@ -538,7 +538,7 @@ const tabHint = computed(() => {
         <ProjectConfigOverview v-if="activeTab === 'overview'" :project="project" :manifest="manifest" :menu="menu" :logic="logic" :variant="isVanillaVariant" :advanced-text="advancedDirty ? advancedText : undefined" />
         <div v-else-if="activeTab === 'basic'" class="ppf-fields">
           <label class="ppf-field">
-            <span>{{ t("studio.assetWorkbench.projectConfig.name") }}</span>
+            <span>{{ t("studio.assetWorkbench.projectConfig.name") }} <template v-if="manifest.mod_type === 'assets'">{{ t("studioSetup.creation.required") }}</template></span>
             <input
               :value="stringField('name')"
               type="text"
@@ -547,7 +547,7 @@ const tabHint = computed(() => {
             />
           </label>
           <label class="ppf-field">
-            <span>{{ t("studio.assetWorkbench.projectConfig.version") }}</span>
+            <span>{{ t("studio.assetWorkbench.projectConfig.version") }} <template v-if="manifest.mod_type === 'assets'">{{ t("studioSetup.creation.required") }}</template></span>
             <input
               :value="stringField('version')"
               type="text"
@@ -556,7 +556,7 @@ const tabHint = computed(() => {
             />
           </label>
           <label class="ppf-field wide">
-            <span>{{ t("studio.assetWorkbench.projectConfig.description") }}</span>
+            <span>{{ t("studio.assetWorkbench.projectConfig.description") }} <template v-if="manifest.mod_type === 'assets'">{{ t("studioSetup.creation.required") }}</template></span>
             <input
               :value="stringField('description')"
               type="text"
@@ -567,7 +567,7 @@ const tabHint = computed(() => {
             />
           </label>
           <label class="ppf-field">
-            <span>{{ t("studio.assetWorkbench.projectConfig.author") }}</span>
+            <span>{{ t("studio.assetWorkbench.projectConfig.author") }} <template v-if="manifest.mod_type === 'assets'">{{ t("studioSetup.creation.required") }}</template></span>
             <input
               :value="stringField('author')"
               type="text"

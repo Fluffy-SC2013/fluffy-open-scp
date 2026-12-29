@@ -435,7 +435,7 @@ pub(super) fn open(root: &Path) -> Result<Value, String> {
         blank.generation.mode = "empty".into();
         blank.generation.native_heights = true;
         blank.generation.processing = Some(Processing::default());
-        blank.cities.clear();
+        // Keep the single centered 8192 m CityBox from defaults.
         blank.routes.clear();
         blank.air = false;
         return save(root, &json!({"revision":state.revision,"draft":blank,"recipe":recipe}));
@@ -570,9 +570,11 @@ pub(super) fn png(image: image::RgbaImage) -> Result<String, String> {
 }
 pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
     let d: Draft = serde_json::from_value(payload["draft"].clone()).map_err(|e| e.to_string())?;
-    let d = super::map_shore::migrate(d);
+    let mut d = super::map_shore::migrate(d);
     validate(&d)?;
     if d.generation.mode == "empty" { return Ok(json!({"empty":true})); }
+    let controls_before_snap = d.routes.clone();
+    if is_expanded_8k(&d) { super::map_boundary::resolve(&mut d)?; }
     let side = 512usize;
     // Terrain is absolute world height; only Terrain.sea_level and waterZ follow the draft.
     let center = d.generation.base;
@@ -712,8 +714,9 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
         }
     }
     let generated = prepared.is_some() || matches!(d.generation.mode.as_str(), "noise" | "grayscale");
-    let (resolved_routes, resolved_route_spans) = if !d.highway_exits.is_empty() || d.auto_shore == Some(true) || generated || d.generation.coast() > 0 || d.routes.iter().any(|r| r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
+    let (resolved_routes, resolved_route_spans) = if !d.highway_exits.is_empty() || d.auto_shore == Some(true) || generated || d.generation.coast() > 0 || d.routes.iter().any(|r| r.kind == "shipping" || r.snap_to_ground == Some(true) || r.smooth == Some(true)) {
         let mut heights=match prepared {Some(h)=>h,None=>super::map_editor_terrain::height_field(root,&d)?};
+        super::map_boundary::connect_shipping(&mut d, &heights);
         // Keep the authoring height preview independent of build-only freeboard.
         let shore_field = (d.auto_shore == Some(true) && d.routes.iter().any(|r| r.kind == "shipping" && r.vertices.len() > 1))
             .then(|| heights.clone());
@@ -737,8 +740,7 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
                 // Compiled routes may be resampled (smooth lanes, graded roads). Keep the
                 // authored control points so the editor draws the polyline between the
                 // points the map author placed, not one marker per generated sample.
-                let controls = d
-                    .routes
+                let controls = controls_before_snap
                     .iter()
                     .find(|r| r.id == c.route.id)
                     .filter(|r| r.vertices != c.route.vertices)
@@ -780,12 +782,11 @@ pub(super) fn preview(root: &Path, payload: &Value) -> Result<Value, String> {
         let spans_json: Vec<Value> = d
             .routes
             .iter()
-            .map(|r| {
-                json!({
-                    "id": r.id,
-                    "kind": r.kind,
-                    "vertices": r.vertices,
-                })
+            .zip(&controls_before_snap)
+            .map(|(r, original)| {
+                let mut row = json!({"id":r.id,"kind":r.kind,"vertices":r.vertices});
+                if r.vertices != original.vertices { row["controls"] = json!(original.vertices); }
+                row
             })
             .collect();
         (d.routes.clone(), spans_json)
@@ -949,7 +950,9 @@ mod tests {
         assert_eq!(initial["draft"]["generation"]["mode"],"empty");
         assert_eq!(initial["draft"]["generation"]["processing"],json!({"coast":100,"leveling":85,"erosion":40}));
         assert_eq!(initial["draft"]["routes"],json!([]));
-        assert_eq!(initial["draft"]["cities"],json!([]));
+        assert!(is_expanded_8k(&serde_json::from_value(initial["draft"].clone()).unwrap()));
+        assert_eq!(initial["draft"]["cities"][0]["x"], json!(0.0));
+        assert_eq!(initial["draft"]["cities"][0]["y"], json!(0.0));
         assert_eq!(preview(&root,&json!({"draft":initial["draft"]})).unwrap()["empty"],true);
         let mut draft: Draft = serde_json::from_value(initial["draft"].clone()).unwrap();
         assert_eq!(ensure_buildable(&draft).unwrap_err(),"mapEditor.terrainRequired");
@@ -959,7 +962,7 @@ mod tests {
         image.save(&input).unwrap();
         draft.generation.mode = "grayscale".into();
         draft.generation.asset = import_height(&root,&json!({"path":input})).unwrap()["asset"].as_str().unwrap().into();
-        // A remaining snapped rail must also preview without a highway or CityBox.
+        // A remaining snapped rail must also preview without a highway.
         draft.routes.push(Route {smooth: None,id:"rail".into(),kind:"rail".into(),manual_elevation: None, snap_to_ground:Some(true),vertices:vec![[0.,0.,0.],[64.,64.,0.]]});
         for sea in [-870.,-1000.,-800.] {
             draft.sea_level = sea;
@@ -1047,6 +1050,39 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn highway_boundary_preview_matches_build_without_rewriting_controls() {
+        let root = project();
+        let mut draft = defaults(523);
+        draft.routes.truncate(1);
+        draft.routes[0].vertices = vec![[-4.,-2.,-846.], [4.,2.,-846.]];
+        let original = json!(draft.routes[0].vertices);
+        let result = preview(&root,&json!({"draft":draft})).unwrap();
+        super::super::map_recipe::snap_route_ends(&mut draft).unwrap();
+        assert_eq!(result["resolvedRouteSpans"][0]["controls"], original);
+        assert_eq!(result["resolvedRoutes"][0]["vertices"],json!(draft.routes[0].vertices));
+        assert_eq!(draft.routes[0].vertices[0][0], -4096.);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn shipping_boundary_preview_matches_two_authored_points() {
+        let root = project();
+        let mut d = defaults(523);
+        d.routes.truncate(1);
+        let route = &mut d.routes[0];
+        route.kind = "shipping".into();
+        route.smooth = Some(true);
+        route.snap_to_ground = None;
+        route.vertices = vec![[-3116.574, -1822.6149, -863.], [-4096., -2996.2988, -863.]];
+        let points = json!(route.vertices);
+        let result = preview(&root, &json!({"draft":d})).unwrap();
+        let line = result["resolvedRoutes"][0]["vertices"].as_array().unwrap();
+        assert_eq!(line.first().unwrap(), &points[0]);
+        assert_eq!(line.last().unwrap(), &points[1]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn preview_keeps_authored_control_points_for_resampled_water_routes() {
         let root = project();
         let mut draft = defaults(523);
@@ -1069,6 +1105,8 @@ mod tests {
             .find(|route| route["id"] == "shipping")
             .unwrap();
         assert_eq!(shipping["controls"].as_array().unwrap().len(), 3);
+        assert_eq!(shipping["vertices"][0], shipping["controls"][0]);
+        assert_eq!(shipping["vertices"].as_array().unwrap().last().unwrap(), &shipping["controls"][2]);
         assert!(shipping["vertices"].as_array().unwrap().len() > 3);
         std::fs::remove_dir_all(root).unwrap();
     }

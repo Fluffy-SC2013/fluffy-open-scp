@@ -387,7 +387,14 @@ pub(crate) fn assert_expanded_cache_guard(root: &Path) {
     assert!(packaged.runtime().is_null());
     openscp_sdk::distribution::install::archive_install::install_archive(&packaged,&consumer_stage,|_|Ok(())).unwrap();
     assert!(!consumer.parent().unwrap().join("SimCity/SimCity-HalfCoast-8192-Frontage.exe").exists());
-    assert!(consumer.join("openscp-panel-runtime-v1.package").is_file());
+    // Map-only installs register the region in the priority MapUI overlay.
+    assert!(consumer.join("000_LauncherTweak.package").is_file());
+    assert!(!consumer.join("openscp-panel-runtime-v1.package").exists());
+    let ui = dbpf::Package::open(consumer.join("000_00000_000_000_OpenSCP_MapUI.package")).unwrap();
+    let id = dbpf::ResourceId { type_id: 0x67771f5c, group: 0x40464200, instance: 0x7ccc548c };
+    let script = String::from_utf8(ui.read(ui.entry(id).unwrap()).unwrap()).unwrap();
+    let template = manifest.extensions["org.openscp.map-ui"]["cards"][0]["template"].as_str().unwrap();
+    assert!(script.contains(&format!(r#"openSCPRegionTemplates=["{template}"]"#)));
     assert_eq!(fs::read(consumer.parent().unwrap().join("SimCity/d3d9.dll")).unwrap(), sc_map::native_8k::RUNTIME);
     let mut old = release;
     old.expanded_checks = None;

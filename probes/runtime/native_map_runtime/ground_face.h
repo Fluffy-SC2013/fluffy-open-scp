@@ -13,6 +13,7 @@ static Byte* faceArguments() {
     return unique("8B 47 44 8B 48 14 6A 00 68 00 01 00 00 E8 ?? ?? ?? ?? 8B 4C 24 08 5F 64 89 0D","ground.face") + 6;
 }
 
+#ifndef OPENSCP_SDK_PRELOAD
 static volatile LONG observedGrid;
 static void __cdecl observeGrid(unsigned face,unsigned eco,unsigned width) {
     if (!authoredMapActive() || InterlockedExchange(&observedGrid,1)) return;
@@ -22,6 +23,7 @@ static void __cdecl observeGrid(unsigned face,unsigned eco,unsigned width) {
     log(line);
 }
 
+#endif
 static void prepareGroundFace() {
     Byte* site=faceArguments();
     expect(target(site+7),{0x8b,0x44,0x24,0x04,0x56,0x8b,0xf1,0x8b,0xc8,0x0f,0xaf,0xc8});
@@ -33,6 +35,7 @@ static void prepareGroundFace() {
     branch(body,dest,site+7);
     patch(site,7,emit(body));
 
+#ifndef OPENSCP_SDK_PRELOAD
     // UpdatePhysicsMap after both IDIVs. EBX=face, ECX=width, [esp+4c]=eco.
     Byte* readback=unique("8B 40 14 8B 58 0C 89 44 24 28 8B C3 99 F7 7C 24 4C 8B 4C 24 54 8B 11 8B 74 24 50 89 5C 24 18 8B F8 8B 02 0F B7 48 0C 8B C1 99 F7 FB 8B 54 24 58 89 7C 24 14","ground.readback")+44;
     expect(readback,{0x8b,0x54,0x24,0x58,0x89,0x7c,0x24,0x14});
@@ -43,4 +46,5 @@ static void prepareGroundFace() {
     body.insert(body.end(),readback,readback+8);
     branch(body,dest,readback+8);
     patch(readback,8,emit(body));
+#endif
 }

@@ -161,9 +161,12 @@ pub(super) fn new_identity(manifest:&Value)->Value {
 
 /// Work on the loaded build copy before smoothing, roadbeds, exits and
 /// bootstrap generation. Keep interior junctions and authored elevations exact.
-fn snap_route_ends(draft: &mut super::map_editor::Draft) -> Result<(), String> {
+pub(super) fn snap_route_ends(draft: &mut super::map_editor::Draft) -> Result<(), String> {
+    let expanded = super::map_editor::is_expanded_8k(draft);
+    if expanded { super::map_boundary::resolve(draft)?; }
     let half = (draft.side_meters / 2.) as f32;
     for route in &mut draft.routes {
+        if expanded && super::map_boundary::through(&route.kind) { continue; }
         let points = &mut route.vertices;
         if points.len() < 2 {
             continue;
@@ -244,6 +247,7 @@ pub(super) fn build_draft(
         let side = super::map_editor_terrain::dims(&draft)?.0;
         sc_map::gray_coast::condition(&mut heights, side, draft.side_meters, draft.sea_level, 32., 100);
     }
+    super::map_boundary::connect_shipping(&mut draft, &heights);
     super::map_editor_terrain::apply_coastal_freeboard(&draft, &mut heights)?;
     let mut compiled_routes = super::map_ground_routes::compile(&draft, &heights)?;
     super::map_ground_routes::roadbed_compiled(&draft, &mut compiled_routes, &mut heights);
@@ -445,6 +449,7 @@ mod tests {
     fn border_endpoints_are_clamped_before_route_compilation() {
         let mut draft = super::super::map_editor::defaults(523);
         draft.routes.truncate(1);
+        draft.routes[0].kind = "road".into();
         for (input, expected) in [
             ([4096.01, -1023.93], [4096., -1023.]),
             ([-1e20, 55.8], [-4096., 55.]),

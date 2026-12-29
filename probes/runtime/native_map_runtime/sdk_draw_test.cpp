@@ -1,0 +1,490 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <cassert>
+#include <initializer_list>
+#include <cstdio>
+#include <cstring>
+#include "contour_device.h"
+#include "sdk_vertex_pool.h"
+
+static void checkImpostorUpload(IDirect3DDevice9* dev){
+    // Reproduce the original two-triangle order and the counts passed to
+    // SP::Draw. Every mapping has its own lifetime. No lock crosses a draw.
+    constexpr unsigned total=12279;
+    for(unsigned capacity:{2046u,4092u}){
+        IDirect3DIndexBuffer9* indices=nullptr;
+        assert(SUCCEEDED(dev->CreateIndexBuffer(capacity*12,D3DUSAGE_WRITEONLY,
+            D3DFMT_INDEX16,D3DPOOL_DEFAULT,&indices,nullptr)));
+        void* dst=nullptr;
+        assert(SUCCEEDED(indices->Lock(0,0,&dst,0)));
+        auto out=static_cast<unsigned short*>(dst);
+        for(unsigned v=0;v<4*capacity;v+=4)
+            for(unsigned k:{0u,1u,2u,0u,2u,3u})*out++=static_cast<unsigned short>(v+k);
+        assert(out==static_cast<unsigned short*>(dst)+6*capacity);
+        assert(SUCCEEDED(indices->Unlock()));
+        unsigned locks=0,bytes=0;
+        for(unsigned i=0;i<total;i+=capacity){
+            IDirect3DVertexBuffer9* vb=nullptr;
+            unsigned n=(total-i<capacity?total-i:capacity)*144;
+            assert(SUCCEEDED(dev->CreateVertexBuffer(n,D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&vb,nullptr)));
+            assert(SUCCEEDED(vb->Lock(0,n,&dst,0)));
+            memset(dst,0,n);
+            assert(SUCCEEDED(vb->Unlock()));
+            vb->Release();bytes+=n;++locks;
+        }
+        indices->Release();
+        assert(bytes==total*144 && locks==(capacity==2046?7u:4u));
+        printf("PASS D3D9 impostor %u quads per lock, %u locks, %u bytes\n",capacity,locks,bytes);
+    }
+}
+static void checkDynamicUpload(IDirect3DDevice9* dev){
+    checkImpostorUpload(dev);
+    // Reproduce the two EA ring lock modes using real DEFAULT buffers.
+    IDirect3DVertexBuffer9 *largerBuffer=nullptr,*smallerBuffer=nullptr;
+    constexpr DWORD usage=D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY;
+    assert(SUCCEEDED(dev->CreateVertexBuffer(8192,usage,0,D3DPOOL_DEFAULT,&largerBuffer,nullptr)));
+    assert(SUCCEEDED(dev->CreateVertexBuffer(4096,usage,0,D3DPOOL_DEFAULT,&smallerBuffer,nullptr)));
+    vertexPool::Entry low{smallerBuffer,4096,0,nullptr,nullptr};
+    vertexPool::Entry high{largerBuffer,8192,0,nullptr,&low};
+    unsigned bytes=0,locks=0;
+    for(unsigned i=0;i<32;i++){
+        low.busy=i&1;
+        const unsigned n=vertexPool::request(&high,3600);
+        assert(n==(low.busy?8192u:4096u));
+        auto vb=n==8192?largerBuffer:smallerBuffer;
+        for(unsigned offset:{0u,2160u}){
+            unsigned length=offset?1440:2160;
+            void* dst=nullptr;
+            assert(SUCCEEDED(vb->Lock(offset,length,&dst,offset?D3DLOCK_NOOVERWRITE:D3DLOCK_DISCARD)));
+            memset(dst,int(i),length);
+            assert(SUCCEEDED(vb->Unlock()));
+            bytes+=length;++locks;
+        }
+    }
+    assert(bytes==115200 && locks==64);
+    smallerBuffer->Release();largerBuffer->Release();
+    puts("PASS D3D9 dynamic ring 32 selections, 64 locks, 115200 bytes");
+}
+
+static bool city;
+extern "C" bool sdkMaterialsEnabled(){return true;}
+// Every retail instruction must survive in order, including alpha, light,
+// interior, sampler declarations and all output writes. Only the full
+// water profile can add texture reads (four depth taps, one HDR sample).
+static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,unsigned refine){
+    assert(*src++==0xffff0300 && *dst==0xffff0300);
+    while((*src&65535)==65534)src+=1+((*src>>16)&32767);
+    unsigned depth=0,hdr=0,reads=0,defs=0,loops=0,repeat=1;
+    auto words=unsigned(end-src);
+    for(unsigned j=1;j<2048;){
+        DWORD token=dst[j];
+        if(token==65535){
+            assert(src+1==end && *src==65535);
+            assert(repeat==1);
+            assert(words==688?(defs==2 && loops==2 && depth==15+refine && hdr==1 && reads==4):(!reads && !defs && !loops));
+            return;
+        }
+        unsigned n=1+((token>>24)&15);
+        assert(j+n<2048);
+        if(unsigned(end-src)>=n && !memcmp(src,dst+j,n*4))src+=n;
+        else {
+            unsigned op=token&65535;
+            // PR 42 marches 14 steps, refines four times, then verifies depth.
+            if(op==48){
+                assert(words==688 && n==6 && defs<2);
+                assert(dst[j+1]==0xf00f0001u+defs && dst[j+2]==(defs?refine:14u));
+                ++defs;
+            }else if(op==38){
+                assert(n==2 && repeat==1 && loops<defs && dst[j+1]==0xf0e40001u+loops);
+                repeat=loops?refine:14;
+                ++loops;
+            }else if(op==39){
+                assert(n==1 && repeat>1);
+                repeat=1;
+            }else {
+                assert(n>1 && op!=31);
+                if(op==81)assert((dst[j+1]&2047)>=218 && (dst[j+1]&2047)<=223);
+                else assert((dst[j+1]&0x70001800)==0);
+            }
+            if(op==66){
+                ++reads;
+                auto sampler=dst[j+3]&2047;
+                if(sampler==15)depth+=repeat;
+                if(sampler==12)hdr+=repeat;
+            }
+        }
+        j+=n;
+    }
+    assert(false);
+}
+static void checkMaterials(IDirect3DDevice9* dev){
+    wchar_t path[MAX_PATH]={};
+    if(!GetEnvironmentVariableW(L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
+    FILE* file=nullptr;
+    assert(!_wfopen_s(&file,path,L"rb") && file);
+    DWORD data[65536],output[2048],bytes=0;
+    unsigned count=0;
+    while(fread(&bytes,4,1,file)==1){
+        assert(bytes<=sizeof(data) && fread(data,1,bytes,file)==bytes);
+        const DWORD* body=data+1;
+        while((*body&65535)==65534)body+=1+((*body>>16)&32767);
+        unsigned n=unsigned(data+bytes/4-body);
+        assert(contour::sdk_material_candidate(n));
+        DWORD baseline[2048]={};
+        unsigned size=contour::sdk_material(body,n,baseline,2048);
+        assert(size && size<=2048);
+        for(bool compact:{false,true}){
+            for(unsigned mb:{512u,512u,64u}){
+                assert(contour::sdk_material_cached(body,n,output,compact,mb)==size);
+                if(!compact || n!=688)assert(!memcmp(output,baseline,size*4));
+            }
+            assert(contour::tryMaterial(data,output,compact));
+            verifyInsertions(data,data+bytes/4,output,compact?2:4);
+            IDirect3DPixelShader9* ps=nullptr;
+            assert(SUCCEEDED(dev->CreatePixelShader(output,&ps)) && ps);
+            assert(SUCCEEDED(dev->SetPixelShader(ps)));
+            assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+            ps->Release();
+            data[bytes/4-2]^=1;
+            assert(!contour::tryMaterial(data,output,compact));
+            data[bytes/4-2]^=1;
+        }
+        ++count;
+    }
+    fclose(file);
+    assert(count==75);
+    puts("PASS PR42 water SSR, facade, walls, shadows, light, clouds, air, bloom, film, 75 variants x 2 profiles, cold/warm/low memory and mismatch");
+}
+static void checkResidency(IDirect3DDevice9* dev){
+    namespace cache=contour::resident;
+    wchar_t path[MAX_PATH]={};
+    if(!GetEnvironmentVariableW(L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
+    FILE* file=nullptr;
+    assert(!_wfopen_s(&file,path,L"rb") && file);
+    assert(SUCCEEDED(dev->BeginScene()));
+    DWORD data[65536],body[2048],bytes=0;
+    unsigned entries=0,evictions=0;
+    while(fread(&bytes,4,1,file)==1){
+        assert(bytes<=sizeof(data) && fread(data,1,bytes,file)==bytes);
+        auto count=contour::tryMaterial(data,body);
+        assert(count && count<=2048);
+        auto existing=cache::lookup(dev,body,count,512);
+        if(existing)existing->Release();
+        else if(cache::store && cache::store->live==16)++evictions;
+        IDirect3DPixelShader9 *a=nullptr,*b=nullptr;
+        assert(dev->CreatePixelShader(data,&a)==D3D_OK && a);
+        assert(dev->CreatePixelShader(data,&b)==D3D_OK && a==b);
+        a->Release();b->Release();
+        auto hit=cache::lookup(dev,body,count,512);
+        assert(hit && hit==a);hit->Release();
+        body[count-2]^=1;
+        assert(!cache::lookup(dev,body,count,512));body[count-2]^=1;
+        assert(cache::store && cache::store->live<=16);
+        ++entries;
+    }
+    fclose(file);
+    assert(entries==75 && cache::store && cache::store->live==16);
+    assert(evictions>0 && evictions<=59);
+    printf("PASS paired shader creations: peak %u evictions %u\n",cache::store->live,evictions);
+    cache::trim(cache::budget(192));assert(cache::store->live==4);
+    cache::trim(cache::budget(64));assert(!cache::store);
+    IDirect3DPixelShader9* last=nullptr;
+    assert(dev->CreatePixelShader(data,&last)==D3D_OK && cache::store);
+    sceneDevice::lost();
+    assert(!cache::lookup(dev,body,1,512) && !cache::store);
+    sceneDevice::restored();last->Release();
+    assert(dev->CreatePixelShader(data,&last)==D3D_OK && cache::store);
+    assert(SUCCEEDED(dev->EndScene()) && !cache::store);
+    assert(SUCCEEDED(dev->SetPixelShader(last)));
+    assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+    last->Release();
+    puts("PASS nonterrain shader residency 75 paired creations, exact revision, cap 16/4/0, lost and scene release");
+}
+static bool authored;
+extern "C" bool authoredMapActive(){return authored;}
+static unsigned bindings;
+static HRESULT WINAPI countBinding(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
+    ++bindings;
+    return contour::originalSet.get(d)(d,ps);
+}
+static HRESULT WINAPI rejectBinding(IDirect3DDevice9*,IDirect3DPixelShader9*){
+    return D3DERR_INVALIDCALL;
+}
+static void checkTerrain(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
+    namespace g=contour::draw;
+    wchar_t path[MAX_PATH]={};
+    if(!GetEnvironmentVariableW(L"OPENSCP_CONTOUR_FIXTURE",path,MAX_PATH))return;
+    FILE* file=nullptr;
+    assert(!_wfopen_s(&file,path,L"rb") && file);
+    IDirect3DPixelShader9* retained[16]={};
+    DWORD lengths[2],before[8192],after[contour::SHADER_WORDS];
+    unsigned count=0;
+    assert(contour::twinBudget(127)==0 && contour::twinBudget(128)==8);
+    assert(contour::twinBudget(255)==8 && contour::twinBudget(256)==64);
+    authored=true;
+    while(fread(lengths,4,2,file)==2){
+        assert(lengths[0]<=8192 && lengths[1]<=contour::SHADER_WORDS);
+        assert(fread(before,4,lengths[0],file)==lengths[0]);
+        assert(fread(after,4,lengths[1],file)==lengths[1]);
+        assert(!contour::warmVariant(dev,after,127));
+        IDirect3DPixelShader9* ps=nullptr;
+        assert(SUCCEEDED(dev->CreatePixelShader(before,&ps)) && ps);
+        auto twin=[&]()->IDirect3DPixelShader9*{
+            for(auto& v:contour::variants)if(v.key==ps && v.device==dev)return v.compiled;
+            return nullptr;
+        };
+        if(contour::availableMB()>=256)assert(twin());
+        if(!count){
+            assert(SUCCEEDED(dev->Reset(&pp)) && !twin());
+        }
+        assert(SUCCEEDED(dev->BeginScene()) && g::eligible(dev));
+        for(bool active:{true,true,false,false,true}){
+            authored=active;
+            assert(SUCCEEDED(dev->SetPixelShader(ps)));
+            IDirect3DPixelShader9* actual=nullptr;
+            assert(SUCCEEDED(dev->GetPixelShader(&actual)) && actual && actual==(active?twin():ps));
+            DWORD code[8192];UINT bytes=sizeof(code);
+            assert(SUCCEEDED(actual->GetFunction(code,&bytes)) && bytes==lengths[active]*4);
+            assert(!memcmp(code,active?after:before,bytes));
+            actual->Release();
+        }
+        assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+        bindings=0;
+        for(unsigned i=0;i<256;++i)assert(g::submitShader(dev,ps,countBinding)==D3D_OK);
+        assert(bindings==1);
+        assert(FAILED(g::submitShader(dev,nullptr,rejectBinding)));
+        assert(g::submitShader(dev,ps,countBinding)==D3D_OK && bindings==2);
+        IDirect3DStateBlock9* block=nullptr;
+        assert(SUCCEEDED(dev->BeginStateBlock()));
+        assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+        assert(SUCCEEDED(dev->EndStateBlock(&block)) && block);
+        assert(g::submitShader(dev,ps,countBinding)==D3D_OK && bindings==3);
+        assert(SUCCEEDED(block->Apply()));
+        assert(g::submitShader(dev,ps,countBinding)==D3D_OK && bindings==4);
+        block->Release();
+        assert(SUCCEEDED(dev->SetPixelShader(nullptr)) && SUCCEEDED(dev->EndScene()));
+        if(count<16)retained[count]=ps;
+        else ps->Release();
+        ++count;
+    }
+    fclose(file);
+    assert(count>=16);
+    auto resident=[&](){
+        unsigned total=0;
+        for(auto& v:contour::variants)if(v.device==dev && v.compiled)++total;
+        return total;
+    };
+    assert(resident()==16);
+    contour::trimCompiled(dev,contour::twinBudget(200));
+    assert(resident()==8);
+    contour::trimCompiled(dev,contour::twinBudget(96));
+    assert(!resident());
+    for(auto ps:retained){
+        assert(SUCCEEDED(dev->SetPixelShader(ps)) && resident()==1);
+        assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+        ps->Release();
+        assert(!resident());
+    }
+    puts("PASS device-local terrain residency 16 to 8 to 0, lazy rebuild and final release");
+    authored=false;
+    printf("PASS %u terrain shader pairs, warm/reset/release, 256 identical bindings to 1, failure and state blocks\n",count);
+}
+extern "C" bool sdkCityActive(){return city;}
+extern "C" void mapDiagnostic(const char*){}
+static unsigned calls;
+static DWORD submitted;
+static HRESULT send(DWORD x){
+    ++calls;submitted=x;
+    return D3D_OK;
+}
+int main(){
+    namespace g=contour::draw;
+    auto factory=Direct3DCreate9(D3D_SDK_VERSION);
+    assert(factory);
+    D3DPRESENT_PARAMETERS pp{};
+    pp.Windowed=TRUE;
+    pp.BackBufferWidth=pp.BackBufferHeight=1;
+    pp.SwapEffect=D3DSWAPEFFECT_DISCARD;
+    pp.hDeviceWindow=GetDesktopWindow();
+    IDirect3DDevice9* dev=nullptr;
+    assert(SUCCEEDED(factory->CreateDevice(0,D3DDEVTYPE_HAL,pp.hDeviceWindow,
+        D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_MULTITHREADED,&pp,&dev)));
+    assert(!contour::sdk_material_candidate(1) && !contour::sdk_material_candidate(2048));
+    checkMaterials(dev);
+    contour::bind(dev,106,contour::createShader,contour::originalShader);
+    contour::bind(dev,107,contour::setShader,contour::originalSet);
+    g::install(dev);
+    assert(SUCCEEDED(dev->BeginScene()) && !g::eligible(dev));
+    assert(SUCCEEDED(dev->EndScene()));
+    city=true;
+    checkTerrain(dev,pp);
+    checkResidency(dev);
+    assert(!g::disabled && SUCCEEDED(dev->BeginScene()) && g::eligible(dev));
+    D3DCAPS9 caps{};
+    assert(SUCCEEDED(dev->GetDeviceCaps(&caps)));
+    for(unsigned stage:{0u,1u,15u}){
+        for(auto key:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER,D3DSAMP_MIPFILTER,D3DSAMP_MAXANISOTROPY}){
+            DWORD saved=0,read=0;
+            assert(SUCCEEDED(dev->GetSamplerState(stage,key,&saved)));
+            DWORD high=key==D3DSAMP_MAXANISOTROPY?caps.MaxAnisotropy:DWORD(D3DTEXF_LINEAR);
+            for(DWORD v:{1ul,high,high,saved}){
+                assert(SUCCEEDED(dev->SetSamplerState(stage,key,v)));
+                assert(SUCCEEDED(dev->GetSamplerState(stage,key,&read)) && read==v);
+            }
+        }
+    }
+    printf("PASS primary/secondary/depth filter readback incl AF %lu\n",caps.MaxAnisotropy);
+    for(unsigned i=0;i<800000;i++){
+        DWORD value=i/8;
+        g::scalar(dev,200,value,[&](){return send(value);});
+        assert(submitted==value);
+    }
+    assert(calls==100000);
+    for(unsigned i=0;i<8;i++){
+        DWORD read=0;
+        assert(SUCCEEDED(dev->SetTextureStageState(i,D3DTSS_CONSTANT,0xff123400+i)));
+        assert(SUCCEEDED(dev->GetTextureStageState(i,D3DTSS_CONSTANT,&read)) && read==0xff123400+i);
+    }
+    for(auto kind:{D3DRS_FILLMODE,D3DRS_SHADEMODE,D3DRS_DITHERENABLE,D3DRS_LASTPIXEL,
+                    D3DRS_CLIPPING,D3DRS_CLIPPLANEENABLE,D3DRS_MULTISAMPLEMASK,
+                    D3DRS_MULTISAMPLEANTIALIAS,D3DRS_DIFFUSEMATERIALSOURCE,
+                    D3DRS_SPECULARMATERIALSOURCE,D3DRS_AMBIENTMATERIALSOURCE,
+                    D3DRS_EMISSIVEMATERIALSOURCE,D3DRS_LOCALVIEWER,D3DRS_ANTIALIASEDLINEENABLE}){
+        DWORD oldValue=0,actual=0;
+        assert(SUCCEEDED(dev->GetRenderState(kind,&oldValue)));
+        for(auto v:{oldValue,oldValue}){
+            assert(SUCCEEDED(dev->SetRenderState(kind,v)));
+            assert(g::sdk_draw_scalar(&g::state,unsigned(kind),v,false));
+            assert(SUCCEEDED(dev->GetRenderState(kind,&actual)) && actual==v);
+        }
+    }
+    puts("PASS 14 additional state keys cached with D3D9 readback");
+    for(auto kind:{D3DRS_FOGCOLOR,D3DRS_TEXTUREFACTOR,D3DRS_AMBIENT,D3DRS_STENCILMASK,D3DRS_STENCILWRITEMASK,D3DRS_COLORWRITEENABLE1,
+                   D3DRS_BLENDFACTOR,D3DRS_DEPTHBIAS,D3DRS_SLOPESCALEDEPTHBIAS}){
+        for(DWORD dataWord:{0u,1u,1u,0u}){
+            DWORD back=0;
+            assert(SUCCEEDED(dev->SetRenderState(kind,dataWord)));
+            assert(SUCCEEDED(dev->GetRenderState(kind,&back)) && back==dataWord);
+        }
+    }
+    assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,TRUE)));
+    assert(SUCCEEDED(dev->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP)));
+    assert(SUCCEEDED(dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE)));
+    float data[12]={1,2,3,4,5,6,7,8,9,10,11,12},out[12]={};
+    for(unsigned i=0;i<2;++i){
+        assert(SUCCEEDED(dev->SetPixelShaderConstantF(0,data,3)));
+        assert(SUCCEEDED(dev->SetVertexShaderConstantF(0,data,3)));
+        assert(SUCCEEDED(dev->SetVertexShaderConstantF(1,data,1)));
+        assert(SUCCEEDED(dev->GetVertexShaderConstantF(0,out,3)));
+        assert(!memcmp(out+4,data,16) && !memcmp(out+8,data+8,16));
+        assert(SUCCEEDED(dev->GetPixelShaderConstantF(0,out,3)) && !memcmp(data,out,48));
+    }
+    float big[384]={},readback[384]={};
+    for(unsigned k=0;k<96;k++){
+        big[k*4]=float(k+1);
+        assert(SUCCEEDED(dev->SetVertexShaderConstantF(0,big,96)));
+        assert(SUCCEEDED(dev->GetVertexShaderConstantF(0,readback,96)));
+        assert(!memcmp(readback,big,sizeof(big)));
+    }
+    for(unsigned k=0;k<32;k++){
+        big[k*4+1]=float(100+k);
+        big[(95-k)*4+2]=float(200+k);
+        assert(SUCCEEDED(dev->SetVertexShaderConstantF(0,big,96)));
+        assert(SUCCEEDED(dev->GetVertexShaderConstantF(0,readback,96)));
+        assert(!memcmp(readback,big,sizeof(big)));
+    }
+    puts("PASS SDK15 sparse two-ended constant updates");
+    int ints[16]={1,2,3,4,5,6,7,8},got[16]={};
+    BOOL flags[4]={TRUE,FALSE,TRUE,FALSE};
+    for(unsigned i=0;i<3;i++){
+        assert(SUCCEEDED(dev->SetVertexShaderConstantI(0,ints,4)));
+        assert(SUCCEEDED(dev->SetPixelShaderConstantI(0,ints+4,2)));
+        assert(SUCCEEDED(dev->SetVertexShaderConstantB(0,flags,4)));
+        assert(SUCCEEDED(dev->SetPixelShaderConstantB(0,flags+1,2)));
+        assert(SUCCEEDED(dev->GetVertexShaderConstantI(0,got,4)) && !memcmp(got,ints,64));
+        assert(SUCCEEDED(dev->GetPixelShaderConstantI(0,got,2)) && !memcmp(got,ints+4,32));
+        assert(SUCCEEDED(dev->GetVertexShaderConstantB(0,got,4)) && !memcmp(got,flags,16));
+        assert(SUCCEEDED(dev->GetPixelShaderConstantB(0,got,2)) && !memcmp(got,flags+1,8));
+    }
+    D3DMATRIX identity={},shift={},gotMatrix={};
+    identity._11=identity._22=identity._33=identity._44=1.f;
+    shift=identity;shift._41=42.f;
+    for(auto kind:{D3DTS_WORLD,D3DTS_VIEW,D3DTS_PROJECTION,D3DTS_TEXTURE7}){
+        assert(SUCCEEDED(dev->SetTransform(kind,&identity)));
+        assert(SUCCEEDED(dev->SetTransform(kind,&identity)));
+        assert(SUCCEEDED(dev->MultiplyTransform(kind,&shift)));
+        assert(SUCCEEDED(dev->GetTransform(kind,&gotMatrix)) && gotMatrix._41==42.f);
+        assert(SUCCEEDED(dev->SetTransform(kind,&identity)));
+        assert(SUCCEEDED(dev->GetTransform(kind,&gotMatrix)) && gotMatrix._41==0.f);
+    }
+    D3DMATERIAL9 mat={},gotMaterial={};mat.Diffuse.r=0.5f;mat.Power=4.f;
+    assert(SUCCEEDED(dev->SetMaterial(&mat)) && SUCCEEDED(dev->SetMaterial(&mat)));
+    assert(SUCCEEDED(dev->GetMaterial(&gotMaterial)) && !memcmp(&mat,&gotMaterial,sizeof(mat)));
+    puts("PASS SDK18 fixed transforms, relative multiply and material");
+    D3DVIEWPORT9 vp={0,0,1,1,0.f,1.f},actualVp={};
+    RECT rect={0,0,1,1},actualRect={};
+    IDirect3DSurface9 *original=nullptr,*other=nullptr;
+    assert(SUCCEEDED(dev->GetRenderTarget(0,&original)));
+    assert(SUCCEEDED(dev->CreateRenderTarget(4,4,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&other,nullptr)));
+    for(unsigned round=0;round<2;round++){
+        for(unsigned k=0;k<2;k++){
+            assert(SUCCEEDED(dev->SetViewport(&vp)));
+            assert(SUCCEEDED(dev->SetScissorRect(&rect)));
+        }
+        assert(SUCCEEDED(dev->GetViewport(&actualVp)) && !memcmp(&vp,&actualVp,sizeof(vp)));
+        assert(SUCCEEDED(dev->GetScissorRect(&actualRect)) && EqualRect(&rect,&actualRect));
+        if(!round){
+            assert(SUCCEEDED(dev->SetRenderTarget(0,other)));
+            assert(SUCCEEDED(dev->GetViewport(&actualVp)) && actualVp.Width==4);
+        }
+    }
+    assert(SUCCEEDED(dev->SetRenderTarget(0,original)));
+    other->Release();original->Release();
+    puts("PASS SDK19 viewport, scissor, render target reset");
+    IDirect3DStateBlock9* block=nullptr;
+    assert(SUCCEEDED(dev->CreateStateBlock(D3DSBT_ALL,&block)));
+    assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)));
+    assert(SUCCEEDED(dev->SetVertexShaderConstantI(0,ints+4,1)));
+    assert(SUCCEEDED(block->Apply()));
+    assert(SUCCEEDED(dev->SetVertexShaderConstantI(0,ints+4,1)));
+    assert(SUCCEEDED(dev->GetVertexShaderConstantI(0,got,1)) && !memcmp(got,ints+4,16));
+    DWORD value;
+    assert(SUCCEEDED(dev->GetRenderState(D3DRS_ZWRITEENABLE,&value)) && value==TRUE);
+    assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)));
+    assert(SUCCEEDED(dev->GetRenderState(D3DRS_ZWRITEENABLE,&value)) && value==FALSE);
+    block->Release();
+    assert(SUCCEEDED(dev->EndScene()) && SUCCEEDED(dev->BeginScene()));
+    assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,TRUE)));
+    assert(SUCCEEDED(dev->BeginStateBlock()));
+    assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,TRUE)));
+    assert(SUCCEEDED(dev->EndStateBlock(&block)));
+    assert(!g::recording && g::eligible(dev));
+    assert(SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)));
+    assert(SUCCEEDED(block->Apply()));
+    assert(SUCCEEDED(dev->GetRenderState(D3DRS_ZWRITEENABLE,&value)) && value==TRUE);
+    block->Release();
+    assert(SUCCEEDED(dev->EndScene()));
+    for(int cycle=0;cycle<3;cycle++){
+        checkDynamicUpload(dev);
+        unsigned version=sceneDevice::current();
+        assert(!(version&1) && SUCCEEDED(dev->Reset(&pp)));
+        assert(sceneDevice::current()==version+2);
+        assert(SUCCEEDED(dev->BeginScene()) && g::eligible(dev));
+        assert(SUCCEEDED(dev->BeginStateBlock()));
+        assert(SUCCEEDED(dev->SetRenderState(D3DRS_FOGCOLOR,42)));
+        assert(SUCCEEDED(dev->EndStateBlock(&block)) && g::eligible(dev));
+        assert(SUCCEEDED(dev->SetRenderState(D3DRS_FOGCOLOR,1)));
+        assert(SUCCEEDED(block->Apply()) && g::eligible(dev));
+        assert(SUCCEEDED(dev->GetRenderState(D3DRS_FOGCOLOR,&value)) && value==42);
+        block->Release();
+        assert(SUCCEEDED(dev->EndScene()));
+    }
+    assert(SUCCEEDED(dev->Reset(&pp)));
+    assert(SUCCEEDED(dev->BeginScene()) && g::eligible(dev));
+    assert(SUCCEEDED(dev->SetRenderState(D3DRS_FOGCOLOR,1)));
+    assert(SUCCEEDED(dev->GetRenderState(D3DRS_FOGCOLOR,&value)) && value==1);
+    assert(SUCCEEDED(dev->EndScene()));
+    puts("PASS SDK28 device reset, fog, lighting and stage constants");
+    dev->Release();factory->Release();
+    puts("PASS D3D9 device: scalar synthetic 800000 -> 100000, constants, captured and recorded blocks");
+}

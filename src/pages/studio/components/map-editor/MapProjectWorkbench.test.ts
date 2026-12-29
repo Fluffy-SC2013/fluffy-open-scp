@@ -2,6 +2,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { defineComponent, nextTick } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { useToast } from "@/composables/useToast";
 import { i18n } from "@/locales";
 import MapProjectWorkbench from "./MapProjectWorkbench.vue";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -89,6 +90,8 @@ const viewer = defineComponent({
   props: {
     data: Object,
     editorRoutes: Array,
+    routeSketch: Object,
+    exitSketch: Array,
     selectedPlotUid: String,
     terrainEditing: Boolean,
     terrainBrush: Object,
@@ -251,6 +254,83 @@ describe("map project workbench", () => {
         vertices:[[0,-200,0],[0,-40,6],[0,40,6],[0,200,0]]});
     } finally { wrapper.unmount(); }
   });
+  it.each(["主航道", "铁路", "高速公路"])("sketches %s locally until Finish path", async (kind) => {
+    const wrapper = start();
+    const previews = () => vi.mocked(invoke).mock.calls.filter(([,args]) =>
+      (args as {request?: {action: string}})?.request?.action === "map-editor-preview").length;
+    try {
+      await vi.waitFor(() => expect(wrapper.find("[data-map-viewer]").exists()).toBe(true));
+      const initialCount = previews();
+      const viewer = wrapper.getComponent({ name: "MapViewer3D" });
+      await button(wrapper, "组件库").trigger("click");
+      await button(wrapper, kind).trigger("click");
+      const inspector = wrapper.getComponent({ name: "MapEditorInspector" });
+      expect(inspector.text()).toContain(kind === "高速公路" ? "首尾线段" : kind + "只需一端");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(inspector.text()).toContain(kind === "高速公路" ? "first and last segments" : "one connection");
+      i18n.global.locale.value = "zh-CN";
+      await nextTick();
+      for (const x of [10, 100, 200]) {
+        viewer.vm.$emit("terrainPoint", x, 200);
+        await nextTick();
+        if (kind === "高速公路")
+          expect(button(wrapper, "沿线放置出口").element.matches(":disabled")).toBe(x === 10);
+      }
+      expect(viewer.props("routeSketch").vertices).toHaveLength(3);
+      await new Promise(resolve => setTimeout(resolve, 260));
+      expect(previews()).toBe(initialCount);
+      await button(wrapper, "完成路径").trigger("click");
+      await vi.waitFor(() => expect(previews()).toBe(initialCount + 1));
+      expect(viewer.props("routeSketch")).toBeUndefined();
+    } finally {
+      wrapper.unmount();
+      useToast().clear();
+    }
+  });
+
+  it("shows highway prerequisites in the library and explains the route cap in both locales", async () => {
+    const wrapper = start();
+    try {
+      await vi.waitFor(() => expect(wrapper.find("[data-map-viewer]").exists()).toBe(true));
+      await button(wrapper, "组件库").trigger("click");
+      const sidebar = wrapper.getComponent({ name: "MapEditorSidebar" });
+      expect(sidebar.text()).toContain("满两个路径点");
+      const model = sidebar.props("modelValue");
+      sidebar.vm.$emit("update:modelValue", { ...model, routes: Array.from({ length: 256 },
+        (_, i) => ({ ...model.routes[0], id: String(i) })) });
+      await nextTick();
+      expect(button(wrapper, "高速公路").element.matches(":disabled")).toBe(true);
+      expect(sidebar.text()).toContain("已达 256 条路线的上限");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(sidebar.text()).toContain("remove an unused route");
+    } finally { wrapper.unmount(); }
+  });
+
+  it("explains the missing CityBox and enables exits once it is restored", async () => {
+    const wrapper = start();
+    try {
+      await vi.waitFor(() => expect(wrapper.find("[data-map-viewer]").exists()).toBe(true));
+      const sidebar = wrapper.getComponent({ name: "MapEditorSidebar" });
+      sidebar.vm.$emit("update:modelValue", { ...sidebar.props("modelValue"), cities: [] });
+      sidebar.vm.$emit("update:selected", "route:route-0");
+      await nextTick();
+      expect(button(wrapper, "沿线放置出口").element.matches(":disabled")).toBe(true);
+      expect(wrapper.getComponent({ name: "MapHighwayExits" }).text()).toContain("新增 CityBox");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(wrapper.getComponent({ name: "MapHighwayExits" }).text()).toContain("Add CityBox");
+      sidebar.vm.$emit("addCity");
+      await nextTick();
+      sidebar.vm.$emit("update:selected", "route:route-0");
+      await nextTick();
+      expect(button(wrapper, "Place exits along highway").element.matches(":disabled")).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("places two exits on one highway, moves and flips them independently and saves the draft", async () => {
     const wrapper = start();
     try {
@@ -258,6 +338,9 @@ describe("map project workbench", () => {
       await vi.waitFor(() => expect(wrapper.find("[data-map-viewer]").exists()).toBe(true));
       await wrapper.getComponent({ name: "MapEditorSidebar" }).vm.$emit("update:selected", "route:route-0");
       await nextTick();
+      const previews = () => vi.mocked(invoke).mock.calls.filter(([,args]) =>
+        (args as {request?: {action: string}})?.request?.action === "map-editor-preview").length;
+      const initialCount = previews();
       await button(wrapper, "沿线放置出口").trigger("click");
       const viewer = wrapper.getComponent({ name: "MapViewer3D" });
       viewer.vm.$emit("terrainPoint", 2040, -2048);
@@ -278,14 +361,26 @@ describe("map project workbench", () => {
         { routeId:"route-0", cityUid:"1026", fraction:0.65, side:"right" },
       ]);
       expect(draft.routes[0].vertices).toHaveLength(2);
-      expect(viewer.props("editorRoutes").filter((r: { kind: string })=>r.kind==="exit")).toHaveLength(2);
+      expect(viewer.props("exitSketch")).toHaveLength(2);
+      expect(viewer.props("exitSketch")[1].junction.mouth[0]).toBeGreaterThan(2048);
+      await new Promise(resolve => setTimeout(resolve, 260));
+      expect(previews()).toBe(initialCount);
       await button(wrapper, "结束放置").trigger("click");
+      await vi.waitFor(() => expect(previews()).toBe(initialCount + 1));
+      expect(viewer.props("editorRoutes").filter((r: { kind: string })=>r.kind==="exit")).toHaveLength(2);
+      sliders[1]!.vm.$emit("update:modelValue", 0.6);
+      await nextTick();
+      expect(viewer.props("exitSketch")[1].junction.center[1]).toBeCloseTo(819.2);
+      await new Promise(resolve => setTimeout(resolve, 260));
+      expect(previews()).toBe(initialCount + 1);
+      await button(wrapper, "结束放置").trigger("click");
+      await vi.waitFor(() => expect(previews()).toBe(initialCount + 2));
       const save = wrapper.findAll("button").find(b=>b.text().includes("保存") && !b.attributes("disabled"));
       expect(save).toBeDefined();
       await save!.trigger("click");
       await flushPromises();
       const requests = vi.mocked(invoke).mock.calls.map(([,args])=>(args as {request?:{action:string;payload?:{draft?:MapDraft}}})?.request);
-      expect(requests.find(r=>r?.action==="map-editor-save")?.payload?.draft?.highwayExits).toEqual(draft.highwayExits);
+      expect(requests.find(r=>r?.action==="map-editor-save")?.payload?.draft?.highwayExits).toEqual(panel.props("modelValue").highwayExits);
     } finally { wrapper.unmount(); }
   });
   it("offers every resource even without generator layers and places biome in basic config", async () => {
@@ -526,8 +621,16 @@ describe("map project workbench", () => {
       expect(
         wrapper.get(".project-tabs button[aria-selected=true]").text(),
       ).toBe("词条");
+      const regionName = wrapper.findAll(".field-group input")[0]!;
+      expect(regionName.attributes("aria-required")).toBe("true");
+      await regionName.setValue(" ");
+      expect(wrapper.get(".map-preparation").text()).toContain("package.json → 词条 → zh-CN 补齐「地区名称」");
+      await regionName.setValue("半水湾");
+      expect(wrapper.get(".map-preparation").text()).not.toContain("词条 → zh-CN");
       await wrapper.get(".project-tabs").trigger("keydown", { key: "ArrowUp" });
       const inputs = wrapper.findAll("fieldset input");
+      expect(inputs[2]!.attributes("aria-required")).toBe("true");
+      expect(inputs[3]!.attributes("aria-required")).toBe("false");
       await inputs[2]!.setValue("New author");
       await wrapper.get(".map-toolbar .save").trigger("click");
       await flushPromises();
@@ -548,6 +651,11 @@ describe("map project workbench", () => {
       await button(wrapper, "地图尺寸").trigger("click");
       const size = wrapper.findAllComponents(FSelect).find(select => select.props("options").some(option => option.value === "8192"))!;
       expect(size.props("modelValue")).toBe("8192");
+      expect(size.props("disabled")).toBe(true);
+      expect(size.props("options")).toHaveLength(1);
+      size.vm.$emit("update:modelValue", "16384");
+      await nextTick();
+      expect(size.props("modelValue")).toBe("8192");
       const sea = wrapper.get(".map-fields input[type=number]");
       await sea.setValue("-865");
       await sea.trigger("change");
@@ -567,7 +675,7 @@ describe("map project workbench", () => {
       wrapper.unmount();
     }
   });
-  it("selects a CityBox in the viewport and edits its position through the shared inspector", async () => {
+  it("keeps legacy dimensions visible but locks size and position in the inspector", async () => {
     const wrapper = start(16384);
     try {
       await vi.waitFor(() =>
@@ -581,24 +689,15 @@ describe("map project workbench", () => {
         wrapper.getComponent({ name: "MapViewer3D" }).props("selectedPlotUid"),
       ).toBe("1026");
       const fields = wrapper.findAll(".map-inspector input[type=number]");
-      await fields[0]!.setValue("512");
-      await fields[0]!.trigger("change");
-      await wrapper.get(".map-toolbar .save").trigger("click");
-      await flushPromises();
-      const save = vi
-        .mocked(invoke)
-        .mock.calls.find(
-          ([, args]) =>
-            (args as { request: { action: string } }).request?.action ===
-            "map-editor-save",
-        )!;
-      expect(
-        (
-          save[1] as {
-            request: { payload: { draft: MapProjectState["draft"] } };
-          }
-        ).request.payload.draft.cities[0],
-      ).toMatchObject({ size: 8192, x: 512 });
+      expect(fields).toHaveLength(2);
+      expect(fields.every(field => field.attributes("disabled") !== undefined)).toBe(true);
+      const size = wrapper.getComponent({ name: "MapEditorInspector" }).getComponent(FSelect);
+      expect(size.props("disabled")).toBe(true);
+      expect(wrapper.text()).toContain("16384 m");
+      expect(wrapper.text()).toContain("package.json → 地图尺寸");
+      expect(wrapper.text()).toContain("package.json → 基础配置");
+      expect(wrapper.text()).toContain("作者");
+      expect(wrapper.get(".map-toolbar .save").attributes("disabled")).toBeDefined();
     } finally {
       wrapper.unmount();
     }
@@ -654,6 +753,38 @@ describe("map project workbench", () => {
       expect(wrapper.text()).not.toContain("未保存");
     } finally {
       wrapper.unmount();
+    }
+  });
+  it("reminds authors about nearshore lanes only when adding shipping with the switch off", async () => {
+    const wrapper = start();
+    const toast = useToast();
+    toast.clear();
+    try {
+      await vi.waitFor(() => expect(wrapper.find("[data-map-viewer]").exists()).toBe(true));
+      const add = async (kind: string) => {
+        await button(wrapper, "组件库").trigger("click");
+        await button(wrapper, kind).trigger("click");
+      };
+      await add("铁路");
+      expect(toast.toasts.value).toHaveLength(0);
+      await add("主航道");
+      wrapper.getComponent({ name: "MapViewer3D" }).vm.$emit("terrainPoint", 100, 200);
+      await nextTick();
+      expect(toast.toasts.value).toHaveLength(1);
+      expect(toast.toasts.value[0]?.message).toContain("「地图尺寸」中开启「自动近岸航线」");
+      i18n.global.locale.value = "en-US";
+      await nextTick();
+      expect(toast.toasts.value[0]?.message).toContain("“Automatic nearshore lanes” in “Map size”");
+      i18n.global.locale.value = "zh-CN";
+      await nextTick();
+      await button(wrapper, "地图尺寸").trigger("click");
+      await wrapper.get('[aria-label="自动近岸航线"]').trigger("click");
+      expect(toast.toasts.value).toHaveLength(0);
+      await add("主航道");
+      expect(toast.toasts.value).toHaveLength(0);
+    } finally {
+      wrapper.unmount();
+      toast.clear();
     }
   });
   it("moves ship lanes with the water surface when the sea level changes", async () => {
@@ -756,17 +887,15 @@ describe("map project workbench", () => {
       expect(activeTab()).toBe("组件树");
       expect(sidebar().get(".mapui-row.selected").text()).toContain("铁路");
       await button(wrapper, "组件库").trigger("click");
-      await button(wrapper, "新增 CityBox").trigger("click");
-      expect(activeTab()).toBe("组件树");
-      expect(sidebar().get(".mapui-row.selected").text()).toBe("城市 1027");
-      await button(wrapper, "组件库").trigger("click");
+      expect(button(wrapper, "新增 CityBox").attributes("disabled")).toBeDefined();
       await button(wrapper, "添加算法层").trigger("click");
       expect(activeTab()).toBe("生成层");
       // Layer visibility is a map setting and stays on the shared Switch.
       await button(wrapper, "地图尺寸").trigger("click");
       expect(sidebar().text()).toContain("显示图层");
       expect(sidebar().text()).toContain("航空（机场门户）");
-      expect(sidebar().findAll("[role=switch]")).toHaveLength(6);
+      expect(sidebar().findAll("[role=switch]:not([disabled])")).toHaveLength(6);
+      expect(sidebar().get('[aria-label="' + i18n.global.t("mapEditor.autoClearAbandonedRci") + '"]').attributes("disabled")).toBeDefined();
       expect(sidebar().text()).not.toContain("自动海岸高程");
       const auto = sidebar().get('[aria-label="自动近岸航线"]');
       await auto.trigger("click");

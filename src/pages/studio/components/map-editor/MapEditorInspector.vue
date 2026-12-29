@@ -184,19 +184,14 @@ function removeVertex(index: number) {
           section="cities"
           :disabled="disabled"
         />
-        <button
-          type="button"
-          class="mapui-button mapui-button-danger remove"
-          :disabled="disabled"
-          @click="emit('remove')"
-        >
-          {{ t("mapEditor.remove") }}
-        </button>
       </template>
       <section v-else-if="route" class="mapui-panel route-properties">
         <strong class="mapui-card-title">{{
           t(`mapEditor.routeKinds.${route.kind}`)
         }}</strong>
+        <p v-if="route.kind === 'shipping' && draft.sideMeters === 8192" class="mapui-hint">{{ t("mapEditor.shippingBoundary") }}</p>
+        <p v-if="route.kind === 'rail' && draft.sideMeters === 8192" class="mapui-hint">{{ t("mapEditor.railBoundary") }}</p>
+        <p v-if="route.kind === 'highway' && draft.sideMeters === 8192" class="mapui-hint">{{ t("mapEditor.routeBoundary") }}</p>
         <p v-if="route.manualElevation" class="mapui-hint">{{ t("mapEditor.manualRoad") }}</p>
         <template v-else>
           <p class="mapui-hint">{{ t("mapEditor.routeHint") }}</p>

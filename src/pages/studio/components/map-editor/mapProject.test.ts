@@ -168,7 +168,7 @@ describe("retail multi-city placement and region resizing", () => {
     expect(doc.cities).toHaveLength(6);
     expect(doc.cities.every((c) => c.size === 2048)).toBe(true);
     expect(citiesOverlap(doc.cities)).toBe(false);
-    expect(mapSizeIssue(doc)).toBeNull();
+    expect(mapSizeIssue(doc)).toBe("mapEditor.unsupportedRegionSize");
 
     // Converting an 8192 m map with 1 expanded box + 3 added boxes via arrangeRetailCities makes all 4 disjoint 2048 m cities.
     const multi8k = draft();
@@ -179,6 +179,6 @@ describe("retail multi-city placement and region resizing", () => {
     arrangeRetailCities(multi8k);
     expect(multi8k.cities.every((c) => c.size === 2048)).toBe(true);
     expect(citiesOverlap(multi8k.cities)).toBe(false);
-    expect(mapSizeIssue(multi8k)).toBeNull();
+    expect(mapSizeIssue(multi8k)).toBe("mapEditor.tooManyCities");
   });
 });

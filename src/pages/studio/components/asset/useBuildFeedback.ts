@@ -1,14 +1,36 @@
 import { describeBehaviorConflict } from "./behaviorBuildDiagnostics";
 import { unsupportedPanelItems } from "./panel-editor/panelBuildDiagnostic";
-import { assetGuidance, buildIssue, mapReadback, stageAction } from "@/lib/buildGuidance";
+import { assetGuidance, buildIssue, mapReadback } from "@/lib/buildGuidance";
 import { buildQueueErrorKey } from "@/lib/buildQueueError";
 import { useI18n } from "vue-i18n";
 import { buildingFailure } from "./buildingFeedback";
-import { buildStageLabel } from "@/lib/buildStageLabel";
 
 export function useBuildFeedback() {
   const { t, te } = useI18n();
   function buildError(message: string, phase?: string): string {
+    const phaseId = phase ?? message.match(/^\[([\w:-]+)\]/)?.[1];
+    const detail = message.trim();
+    // Each line is a separate backend diagnostic. Keep the original order and
+    // do not infer a cause from the stage or from a neighboring diagnostic.
+    if (detail.includes("\n")) {
+      return detail.split(/\r?\n/).filter(line => line.trim()).map(line => buildError(line, phaseId)).join(" ");
+    }
+    const reason = detail.replace(/^\[([\w:-]+)\]\s*/, (prefix, id) => id === phaseId ? "" : prefix);
+    if (!detail) return t("buildStages.failed");
+    const fields = Array.from(reason.matchAll(/(?:^|metadata:\s*)Missing (author|description|version|name)(?=$|[;,.])/gi),
+      match => t("mapEditor." + match[1]!.toLowerCase()));
+    if (fields.length) return t("buildStages.metadata", {
+      fields: fields.join(" / "),
+      panel: t(phaseId === "map::saved_project" ? "mapEditor.basic" : "studio.assetWorkbench.projectConfig.tabBasic"),
+    });
+    const language = detail.match(/(?:Missing|Expected four nonempty) map labels for ([\w-]+)/)?.[1];
+    if (language) return t("buildStages.mapLanguage", { language });
+    const path = detail.match(/Missing map (?:source|build dependency) (.+)/)?.[1];
+    if (path) return t("buildStages.missingSource", { path });
+    const boundary = detail.match(/map\.routes\.(outside|reentry): (.+)/);
+    if (boundary) return t("buildStages." + boundary[1], { id: boundary[2] });
+    const id = detail.match(/map\.routes\.zeroLength: (.+)/)?.[1];
+    if (id) return t("buildStages.routeDetail", { id });
     const readback = mapReadback(message, t);
     if (readback) return readback;
     const building = buildingFailure(message, t);
@@ -24,6 +46,9 @@ export function useBuildFeedback() {
     if (message.includes("map.routes.invalidRoute")) return t("mapEditor.invalidRoute");
     const issue = buildIssue(message);
     if (issue) return t("buildStages." + issue);
+    for (const [code] of reason.matchAll(/\b(?:camera|road)_[a-z0-9_]+\b/g)) {
+      if (te("buildDiagnostics." + code)) return t("buildDiagnostics." + code);
+    }
     const found = buildQueueErrorKey(message);
     if (found && te(found)) return t(found);
     if (/\broad_frontage_donor_missing\b/.test(message))
@@ -82,15 +107,11 @@ export function useBuildFeedback() {
       if (te(key)) return t(key);
       if (code.startsWith("PANEL_RUNTIME_") && te("panelEditor.runtimeErrors." + code))
         return t("panelEditor.runtimeErrors." + code);
+      if (te("buildDiagnostics." + code)) return t("buildDiagnostics." + code);
       const guide = assetGuidance(code);
       if (guide) return t("buildStages." + guide);
     }
-    const phaseId = phase ?? message.match(/^\[([\w:-]+)\]/)?.[1];
-    if (!phaseId) return t("buildStages.failed");
-    return t("buildStages.stageFailed", {
-      stage: buildStageLabel(phaseId, t),
-      action: t("buildStages." + stageAction(phaseId)),
-    });
+    return reason ? t("buildStages.unknownFailure", { reason }) : t("buildStages.failed");
   }
 
   return { buildError };

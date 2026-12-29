@@ -17,6 +17,8 @@ mod lod;
 pub(crate) mod map_project;
 #[path = "mod_flow_map_recipe.rs"]
 mod map_recipe;
+#[path = "mod_flow_map_boundary.rs"]
+mod map_boundary;
 #[path = "mod_flow_native_8k.rs"]
 mod map_8k;
 #[path = "mod_flow_map_editor.rs"]
@@ -106,6 +108,25 @@ pub fn dispatch(
         "road-project-read" => crate::road_asset::read_project(root),
         "road-project-save" => crate::road_asset::save_project(root, &payload),
         "map-editor-open" => map_editor::open(root),
+        // Never call discover_or_adapt here: it can install build/reference.package.
+        "asset-editor-check-ground" => {
+            match crate::asset_build_m1::schema_discovery::discover(root) {
+                Ok(_) => Ok(json!({"required": false})),
+                Err(error) if error.starts_with("no asset schema found") => {
+                    let doc = read_json(&safe_path(root, "asset.lot.json")?)?;
+                    let wb = &doc["editor"]["workbench"];
+                    let style = &wb["lotStyle"];
+                    Ok(json!({
+                        "required": wb["modelRemoved"] != true && wb["source"] != "native"
+                            && wb.get("assetPath").or_else(|| wb.get("nativeLotm"))
+                                .and_then(Value::as_str).is_some_and(|path| !path.trim().is_empty()),
+                        "configured": style["authored"] == true || !style["sourceLot"].is_null()
+                    }))
+                }
+                Err(error) => Err(error),
+            }
+        }
+        "map-editor-check-saved" => map_discovery::check_saved(root),
         "map-editor-discover-sources" => map_discovery::discover(&payload),
         "map-editor-save" => map_editor::save(root,&payload),
         "map-editor-preview" => map_editor::preview(root,&payload),
@@ -1239,6 +1260,13 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
         sc_map::identity::verify(&check,
             identity["template"].as_str().ok_or("mapEditor.invalidMapIdentity")?,
             identity["region"].as_str().ok_or("mapEditor.invalidMapIdentity")?)?;
+    } else if has_map_recipe {
+        let templates = sc_properties::region_3d::parse_region_templates(&check);
+        let region = templates.iter().find(|t| t.name == "OpenSCPHalfCoast")
+            .ok_or("mapEditor.invalidMapIdentity")?;
+        for (uid, _, _, _) in &region.cities {
+            sc_properties::region_authoring::city_zoom::verify(&check, &region.name, uid)?;
+        }
     }
     if check.entries().len() != entries.len() {
         return Err("Output readback failed".into());
