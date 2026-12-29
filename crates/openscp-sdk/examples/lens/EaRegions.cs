@@ -38,6 +38,11 @@ internal sealed class EaRegions : IDisposable {
 #if EA72 && !RESTORE
     EaRegionReader remote;
 #endif
+#if EA74
+    const string WorkerName="Skyline74";
+#else
+    const string WorkerName="Skyline64";
+#endif
     readonly string worker;
     Dictionary<long,Block> last=new Dictionary<long,Block>();
     int serial,frame,failures;
@@ -46,7 +51,7 @@ internal sealed class EaRegions : IDisposable {
         write=output;
         this.pid=pid;
         reader=readerOnly;
-        worker=Path.Combine(Path.GetDirectoryName(image),"Skyline64.exe");
+        worker=Path.Combine(Path.GetDirectoryName(image),WorkerName+".exe");
         // EaIncident already holds the verified process handle throughout
         // this scope, preventing PID reuse. A denied query leaves totals on.
         Open();
@@ -88,7 +93,7 @@ internal sealed class EaRegions : IDisposable {
 
     // A worker observation proves process presence only, not frame delivery.
     void Worker(){
-        foreach(var p in Process.GetProcessesByName("Skyline64"))using(p)
+        foreach(var p in Process.GetProcessesByName(WorkerName))using(p)
         using(var h=OpenProcess(0x1000,false,p.Id)){
             var name=new StringBuilder(1024);
             int n=name.Capacity;
