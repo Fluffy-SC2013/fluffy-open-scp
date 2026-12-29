@@ -10,6 +10,30 @@ use std::{
     sync::Arc,
 };
 
+/// A revision belongs to the document, not to the currently selected project.
+/// Switching workbench tabs must never redirect an in-flight save.
+pub struct SceneFile {
+    path: PathBuf,
+    revision: Vec<u8>,
+}
+impl SceneFile {
+    fn save(&mut self, value: &Value) -> Result<()> {
+        let data = serde_json::to_vec_pretty(value)?;
+        ensure!(data.len() <= 512 * 1024 * 1024, "input.size");
+        let meta = fs::symlink_metadata(&self.path)?;
+        ensure!(
+            meta.is_file()
+                && self.path.canonicalize()? == self.path
+                && meta.len() == self.revision.len() as u64
+                && fs::read(&self.path)? == self.revision,
+            "scene.changed"
+        );
+        write_atomic(&self.path, &data, true)?;
+        self.revision = data;
+        Ok(())
+    }
+}
+
 pub enum Content {
     Height {
         data: Vec<u16>,
@@ -19,6 +43,7 @@ pub enum Content {
     },
     Texture(Vec<u8>),
     Scene {
+        source: Option<SceneFile>,
         json: Value,
         units: Vec<Unit>,
     },
@@ -101,7 +126,18 @@ pub fn open(path: &Path, mode: Open) -> Result<Loaded> {
     }
     ensure!(fs::metadata(path)?.len() <= 512 * 1024 * 1024, "input.size");
     let bytes = fs::read(path)?;
-    Ok(Loaded::Doc(Document::decode(name, &bytes, mode)?))
+    let mut doc = Document::decode(name, &bytes, mode)?;
+    if doc.name.eq_ignore_ascii_case("asset.lot.json")
+        && let Content::Scene { source, .. } = &mut doc.content
+        && fs::symlink_metadata(path)?.is_file()
+        && path.with_file_name("package.json").is_file()
+    {
+        *source = Some(SceneFile {
+            path: path.canonicalize()?,
+            revision: bytes,
+        });
+    }
+    Ok(Loaded::Doc(doc))
 }
 pub fn entry(file: &dbpf::Package, index: usize) -> Result<Document> {
     let row = file
@@ -310,7 +346,11 @@ impl Document {
         Ok(Self {
             name,
             size: [1, 1],
-            content: Content::Scene { json, units },
+            content: Content::Scene {
+                source: None,
+                json,
+                units,
+            },
             extent,
             sea: 0.,
             limit: 0,
@@ -324,6 +364,9 @@ impl Document {
             Content::Height {
                 project: Some(_),
                 ..
+            } | Content::Scene {
+                source: Some(_),
+                ..
             }
         )
     }
@@ -336,6 +379,19 @@ impl Document {
             } = &mut self.content
             {
                 return p.save(data).map_err(|e| anyhow!(e));
+            }
+            if let Content::Scene {
+                source: Some(source),
+                json,
+                units,
+            } = &mut self.content
+            {
+                let (value, dirty) = scene_changes(json, units)?;
+                if dirty {
+                    source.save(&value)?;
+                    *json = value;
+                }
+                return Ok(());
             }
             bail!("output.path")
         }
@@ -367,30 +423,8 @@ impl Document {
                     image::ExtendedColorType::Rgba8,
                 )?;
             }
-            Content::Scene { json, units } => {
-                let mut value = json.clone();
-                for unit in units {
-                    let m = &mut value["units"][unit.index]["transform"]["matrix"];
-                    let mut changed = false;
-                    for (i, v) in unit.position.to_array().into_iter().enumerate() {
-                        if m[i + 9].as_f64().map(|n| n as f32) != Some(v) {
-                            m[i + 9] = json!(v);
-                            changed = true
-                        }
-                    }
-                    if changed {
-                        let writes = &mut value["editor"]["workbench"]["writes"];
-                        if writes.is_null() {
-                            *writes = json!([])
-                        }
-                        let writes = writes
-                            .as_array_mut()
-                            .ok_or_else(|| anyhow!("scene.writes"))?;
-                        if !writes.contains(&json!(unit.family)) {
-                            writes.push(json!(unit.family))
-                        }
-                    }
-                }
+            Content::Scene { json, units, .. } => {
+                let (value, _) = scene_changes(json, units)?;
                 serde_json::to_writer_pretty(&mut out, &value)?;
             }
             Content::Mesh(_) => bail!("mesh.readOnly"),
@@ -398,4 +432,35 @@ impl Document {
         write_atomic(&path, &out.into_inner(), false)?;
         Ok(())
     }
+}
+
+fn scene_changes(json: &Value, units: &[Unit]) -> Result<(Value, bool)> {
+    let mut value = json.clone();
+    let mut dirty = false;
+    for unit in units {
+        ensure!(unit.position.is_finite(), "scene.matrix");
+        let m = &mut value["units"][unit.index]["transform"]["matrix"];
+        let mut changed = false;
+        for (i, v) in unit.position.to_array().into_iter().enumerate() {
+            if m[i + 9].as_f64().map(|n| n as f32) != Some(v) {
+                m[i + 9] = json!(v);
+                changed = true
+            }
+        }
+        if changed {
+            dirty = true;
+            let writes = &mut value["editor"]["workbench"]["writes"];
+            if writes.is_null() {
+                *writes = json!([])
+            }
+            let writes = writes
+                .as_array_mut()
+                .ok_or_else(|| anyhow!("scene.writes"))?;
+            if !writes.contains(&json!(unit.family)) {
+                writes.push(json!(unit.family))
+            }
+        }
+    }
+
+    Ok((value, dirty))
 }

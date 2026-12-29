@@ -185,6 +185,23 @@ impl Editor {
             self.geometry_dirty = true;
         }
     }
+    pub fn cycle_unit(&mut self, direction: i32) {
+        self.finish();
+        let Content::Scene { units, .. } = &self.doc.content else {
+            return;
+        };
+        if units.is_empty() {
+            return;
+        }
+        self.changed_units.extend(self.selected);
+        let current = self
+            .selected
+            .map(|i| i as i32)
+            .unwrap_or(if direction < 0 { 0 } else { -1 });
+        self.selected = Some((current + direction).rem_euclid(units.len() as i32) as usize);
+        self.changed_units.extend(self.selected);
+        self.geometry_dirty = true;
+    }
     pub fn translate(&mut self, delta: Vec3) {
         let (Some(i), Content::Scene { units, .. }) = (self.selected, &mut self.doc.content) else {
             return;

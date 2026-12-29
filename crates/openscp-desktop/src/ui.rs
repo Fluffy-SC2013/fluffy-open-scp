@@ -26,7 +26,8 @@ enum Action {
     Strength(i32),
     Ink([u8; 4]),
     Channel(u32),
-    Elevate(f32),
+    Nudge(Vec3),
+    CycleUnit(i32),
     Close,
 }
 #[derive(Clone, Copy, Default)]
@@ -311,8 +312,9 @@ impl Studio {
                         ed.tool = Tool::Paint
                     }
                     Action::Channel(c) => ed.channel = c,
-                    Action::Elevate(z) => {
-                        ed.translate(Vec3::Z * z);
+                    Action::CycleUnit(direction) => ed.cycle_unit(direction),
+                    Action::Nudge(delta) => {
+                        ed.translate(delta);
                         ed.finish()
                     }
                     _ => {}
@@ -542,7 +544,22 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
                     units.len(),
                     l.t("个场景标记", "scene markers")
                 )))
-                .child(b(Tool::Move, l.t("选择并移动", "Select and move")));
+                .child(b(Tool::Move, l.t("选择并移动", "Select and move")))
+                .child(
+                    row()
+                        .child(button(
+                            l.t("上一个", "Previous"),
+                            false,
+                            Action::CycleUnit(-1),
+                            cx,
+                        ))
+                        .child(button(
+                            l.t("下一个", "Next"),
+                            false,
+                            Action::CycleUnit(1),
+                            cx,
+                        )),
+                );
             if let Some(i) = ed.selected {
                 let u = &units[i];
                 side = side
@@ -551,11 +568,23 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
                         "{:.2}  {:.2}  {:.2}",
                         u.position.x, u.position.y, u.position.z
                     )))
-                    .child(
-                        row()
-                            .child(button("Z −", false, Action::Elevate(-0.5), cx))
-                            .child(button("Z +", false, Action::Elevate(0.5), cx)),
-                    )
+                    .children([("X", Vec3::X), ("Y", Vec3::Y), ("Z", Vec3::Z)].map(
+                        |(label, axis)| {
+                            row()
+                                .child(button(
+                                    format!("{label} −"),
+                                    false,
+                                    Action::Nudge(axis * -0.5),
+                                    cx,
+                                ))
+                                .child(button(
+                                    format!("{label} +"),
+                                    false,
+                                    Action::Nudge(axis * 0.5),
+                                    cx,
+                                ))
+                        },
+                    ))
             }
         }
         Content::Mesh(v) => {
@@ -903,7 +932,7 @@ impl Studio {
                     "Could not create a DirectX 12 viewport",
                 ),
                 "viewport.windows" => l.t("此视口需要 Windows", "This viewport requires Windows"),
-                "mapEditor.projectChanged" => l.t(
+                "scene.changed" | "mapEditor.projectChanged" => l.t(
                     "项目文件已变化，请重新打开项目",
                     "Project files changed. Reopen the project.",
                 ),

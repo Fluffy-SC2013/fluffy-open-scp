@@ -279,3 +279,62 @@ fn full_resolution_region_and_ecology() {
         painter.uploaded
     );
 }
+
+#[test]
+fn project_scene_save_undo_export_and_conflict() {
+    use super::document::{Loaded, open};
+    let root = project_dir("saved-scene");
+    let path = root.join("asset.lot.json");
+    let scene = json!({"editor":{"workbench":{"writes":["terrain"],"nodes":[{"custom":true}]}},"units":[
+        {"kind":"prop","bin":3,"transform":{"matrix":[1,0,0,0,1,0,0,0,1,4,5,6]}},
+        {"kind":"light","transform":{"matrix":[1,0,0,0,1,0,0,0,1,4,5,6]}},
+        {"kind":"pathPoint","x":25}]});
+    std::fs::write(&path, scene.to_string()).unwrap();
+    let Loaded::Doc(mut bare) = open(&path, Open::Auto).unwrap() else {
+        panic!()
+    };
+    assert!(!bare.project());
+    assert!(bare.save(None).is_err());
+    std::fs::write(root.join("package.json"), r#"{"mod_type":"assets"}"#).unwrap();
+    let Loaded::Doc(doc) = open(&path, Open::Auto).unwrap() else {
+        panic!()
+    };
+    let mut ed = Editor::new(doc);
+    assert!(ed.doc.project());
+    ed.cycle_unit(-1);
+    assert_eq!(ed.selected, Some(1));
+    ed.cycle_unit(1);
+    assert_eq!(ed.selected, Some(0));
+    ed.translate(Vec3::Y);
+    ed.finish();
+    ed.doc.save(None).unwrap();
+    let read =
+        || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap();
+    let saved = read();
+    assert_eq!(saved["units"][0]["transform"]["matrix"][10], 6.0);
+    assert_eq!(
+        saved["editor"]["workbench"]["writes"],
+        json!(["terrain", "props:3"])
+    );
+    assert_eq!(
+        saved["editor"]["workbench"]["nodes"],
+        scene["editor"]["workbench"]["nodes"]
+    );
+    assert_eq!(saved["units"][1], scene["units"][1]);
+    ed.history(false);
+    ed.doc.save(None).unwrap();
+    assert_eq!(read()["units"][0]["transform"]["matrix"][10], 5.0);
+    ed.cycle_unit(1);
+    ed.translate(Vec3::Z);
+    ed.finish();
+    std::fs::write(&path, b"external").unwrap();
+    assert_eq!(ed.doc.save(None).unwrap_err().to_string(), "scene.changed");
+    assert_eq!(std::fs::read(&path).unwrap(), b"external");
+    let copy = root.join("copy.json");
+    ed.doc.save(Some(copy.clone())).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(copy).unwrap()).unwrap();
+    assert_eq!(
+        v["editor"]["workbench"]["writes"],
+        json!(["terrain", "props:3", "lights"])
+    );
+}
