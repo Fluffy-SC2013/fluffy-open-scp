@@ -15,12 +15,44 @@ struct Window {
     unsigned start=0,size=0;
     Byte* data=nullptr;
 };
-// Use the verified v3.0 28-byte entry layout only to choose an eviction
-// victim. EA still parses every entry and owns all validation and errors.
+// Use the verified v3.0 28-byte entry layout only for cache policy.
+// EA still parses every entry and owns all validation and errors.
 // Never carry an index range across a close, reopen or write-shared mount.
 struct IndexRange {
     unsigned length=0,begin=0,end=0;
     bool known=false;
+    // A 16x16 pyramid has 256+64+16+4+1 records. The page loader
+    // alternates between two distant runs, one raw raster at a time.
+    // Keep offsets only, never pointers into a window that can be evicted.
+    static constexpr unsigned pages=341,ecoBytes=65536+20,heightBytes=131072+20;
+    unsigned eco=0,height=0;
+    void findTerrain(const Byte* table){
+        if(end-begin<8+2*pages*28 || word(table+4))return;
+        unsigned previous=96,lastType=0,lastGroup=0,run=0;
+        unsigned first=0,group=0,second=0;
+        for(unsigned i=8;i<end-begin;i+=28){
+            const auto row=table+i;
+            const unsigned type=word(row),g=word(row+4),at=word(row+12),packed=word(row+16);
+            const unsigned size=packed&0x7fffffffu;
+            if(at<previous || at>begin || size>begin-at)return;
+            if(at!=previous || type!=lastType || g!=lastGroup)run=0;
+            previous=at+size;lastType=type;lastGroup=g;
+            const unsigned expected=type==0x03e421ed?ecoBytes:type==0x03e421f0?heightBytes:0u;
+            if(!expected || packed!=(0x80000000u|expected) || word(row+20)!=expected ||
+               word(row+24)!=0x10000u){run=0;continue;}
+            if(++run!=pages)continue;
+            if(expected==ecoBytes && !first){first=previous-pages*ecoBytes;group=g;}
+            if(expected==heightBytes && first && group==g)second=previous-pages*heightBytes;
+        }
+        if(second){eco=first;height=second;}
+    }
+    unsigned readAhead(unsigned at,unsigned need,unsigned cap)const{
+        if(need<=ecoBytes && ecoBytes<cap && at-eco<pages*ecoBytes && (at-eco)%ecoBytes==0)
+            return ecoBytes;
+        if(need<=heightBytes && heightBytes<cap && at-height<pages*heightBytes && (at-height)%heightBytes==0)
+            return heightBytes;
+        return cap;
+    }
     void observe(const Window& w){
         if(!length)return;
         if(!w.start && w.size>=96){
@@ -29,13 +61,18 @@ struct IndexRange {
             if(word(h)!=0x46504244 || word(h+4)!=3 || word(h+8) || word(h+0x3c)!=3 ||
                !count || offset<96 || offset>length || bytes>length-offset ||
                8ull+28ull*count!=bytes){
-                begin=end=0;known=false;
+                begin=end=eco=height=0;known=false;
                 return;
             }
+            if(begin!=offset || end!=offset+bytes){eco=height=0;known=false;}
             begin=offset;end=offset+bytes;
         }
-        if(begin && w.start<=begin && begin-w.start<w.size && w.size-(begin-w.start)>=8)
-            known=word(w.data+(begin-w.start))==4;
+        if(begin && w.start<=begin && begin-w.start<w.size && w.size-(begin-w.start)>=8){
+            const auto table=w.data+(begin-w.start);
+            known=word(table)==4;
+            if(!known)eco=height=0;
+            else if(!eco && end-w.start<=w.size)findTerrain(table);
+        }
     }
     // Pin at most the two natural pages of a verified index. A
     // partial read starting somewhere in the tail must not displace
@@ -475,6 +512,9 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
     if(n-done<cap && acquireWindow(*s,cap)){
         unsigned start=next==UINT_MAX?tell(file,0):next;
         if(start<=INT_MAX-cap){
+            // Limit speculation only on exact terrain record boundaries.
+            // The allocation stays full-size and a spanning read is never cut.
+            if(s->index.eco && !done)cap=s->index.readAhead(start,n,cap);
             unsigned got=refill(*s,file,s->data,cap);
             if(got>cap)return UINT_MAX;
             s->start=start;s->size=got;s->physicalEnd=start+got;

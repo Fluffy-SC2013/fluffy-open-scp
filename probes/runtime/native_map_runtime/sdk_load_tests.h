@@ -275,6 +275,78 @@ static void indexVersions(){
     assert(!shortFile.known && !other.known);
     puts("PASS DBPF unknown version, bad count, offset wrap, truncation and unsupported index shape use ordinary eviction");
 }
+static void terrainReads(){
+    // Sparse input: only the DBPF metadata is materialized. Simulate the
+    // native 512-byte header read followed by the rest of a single page.
+    constexpr unsigned count=341,eco=65556,height=131092;
+    constexpr unsigned first=400000,second=first+count*eco+128,index=second+count*height;
+    constexpr unsigned bytes=8+28*count*2;
+    static unsigned table[bytes/4]={4,0};
+    static unsigned at,asked;
+    for(unsigned i=0;i<2*count;i++){
+        const unsigned size=i<count?eco:height;
+        const unsigned offset=i<count?first+i*eco:second+(i-count)*height;
+        const unsigned row[]={i<count?0x03e421edu:0x03e421f0u,77,i,offset,0x80000000u|size,size,0x10000};
+        memcpy(table+2+i*7,row,sizeof(row));
+    }
+    struct Source {
+        static bool __fastcall seek(Byte*,void*,int offset,unsigned origin){
+            assert(!origin && offset>=0);at=unsigned(offset);return true;
+        }
+        static unsigned __fastcall tell(Byte*,void*,unsigned origin){
+            assert(!origin);return at;
+        }
+        static unsigned __fastcall read(Byte*,void*,Byte* dst,unsigned n){
+            asked=n;n=(std::min)(n,index+bytes-at);
+            if(at==index)memcpy(dst,table,n);
+            else if(!at){
+                const unsigned header[]={0x46504244,3,0,0,0,0,0,0,0,2*count,0,bytes,0,0,0,3,index};
+                memset(dst,0,n);memcpy(dst,header,sizeof(header));
+            }else for(unsigned i=0;i<n;++i)dst[i]=Byte(at+i);
+            at+=n;return n;
+        }
+    };
+    mock(files::read,Source::read);mock(files::tell,Source::tell);mock(files::seek,Source::seek);
+    Byte file[0x22c]={};
+    Bytes out(height+1);
+    const unsigned cap=files::sdk_file_window();
+    auto mount=[&](){
+        auto s=files::bind(file,index+bytes);
+        assert(s && !s->index.eco && !s->index.height);
+        assert(files::reposition(file,nullptr,0,0) && files::consume(file,nullptr,out.data(),96)==96);
+        assert(files::reposition(file,nullptr,index,0) && files::consume(file,nullptr,out.data(),8)==8);
+        assert(s->index.known);
+        return s;
+    };
+    auto s=mount();
+    assert(s->index.eco==first && s->index.height==second);
+    auto check=[&](unsigned start,unsigned n,unsigned expected){
+        asked=0;
+        assert(files::reposition(file,nullptr,int(start),0));
+        assert(files::consume(file,nullptr,out.data(),n)==n && asked==expected);
+        assert(files::position(file,nullptr,0)==start+n);
+        for(unsigned j=0;j<n;++j)assert(out[j]==Byte(start+j));
+    };
+    check(second+height,512,height);
+    check(second+height+512,height-512,0);
+    check(first,eco,eco);
+    check(first+eco,eco+1,cap);
+    check(second+12*height+1,512,cap);
+    check(second+(count-1)*height,height,height);
+    files::detach(file);
+    // An unsupported codec, size, group or non-monotone offset in either
+    // run disables both hints on remount, including on the same file object.
+    for(unsigned field:{1u,3u,4u,5u,6u}){
+        unsigned& v=table[2+7*count+field];
+        v^=1;
+        auto fallback=mount();
+        assert(!fallback->index.eco && !fallback->index.height);
+        check(first,512,cap);
+        files::detach(file);
+        v^=1;
+    }
+    puts("PASS DBPF raw terrain paired windows, split and spanning reads, malformed or remounted index fallback");
+}
 static void windowBudget(){
     Byte owners[65][8]={};
     for(auto& f:owners)assert(files::bind(f));
@@ -586,6 +658,7 @@ static void meshes(){
 }
 }
 static void loadTests(){
-    loadtest::indexVersions();loadtest::streams();loadtest::remountDeltas();loadtest::windowBudget();loadtest::slots();loadtest::meshes();
+    loadtest::indexVersions();loadtest::streams();loadtest::remountDeltas();loadtest::terrainReads();
+    loadtest::windowBudget();loadtest::slots();loadtest::meshes();
     puts("PASS SDK26 bound materials, duplicate texture heads, contiguous dual window, interactive texture budget, cross-load meshes, pooled windows, seek/EOF, overflow slots/backpressure, path and junction mesh restore/invalidation");
 }
