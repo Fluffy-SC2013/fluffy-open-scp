@@ -1,0 +1,171 @@
+//! A child swap chain gives the editor its own depth buffer. GPUI owns all
+//! pointer input. No surface readback is needed to composite a frame.
+use super::{
+    edit::Editor,
+    gpu::{Gpu, Painter},
+};
+use anyhow::{Result, anyhow};
+use gpui::{Bounds, Pixels, Window};
+use wgpu as w;
+#[cfg(windows)]
+mod platform {
+    use super::*;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle, Win32WindowHandle};
+    use windows::{
+        Win32::{Foundation::HWND, UI::WindowsAndMessaging::*},
+        core::w,
+    };
+    pub struct Child(pub HWND);
+    impl Drop for Child {
+        fn drop(&mut self) {
+            // Only runs on GPUI's window thread, after the swap chain has dropped.
+            unsafe {
+                let _ = DestroyWindow(self.0);
+            }
+        }
+    }
+    impl Child {
+        pub fn new(window: &Window, gpu: &Gpu) -> Result<(Self, w::Surface<'static>)> {
+            let RawWindowHandle::Win32(parent) = HasWindowHandle::window_handle(window)?.as_raw()
+            else {
+                return Err(anyhow!("viewport.window"));
+            };
+            // A disabled child passes hit testing to its parent, including drags.
+            let child = Self(unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    None,
+                    WS_CHILD | WS_DISABLED | WS_CLIPSIBLINGS,
+                    0,
+                    0,
+                    32,
+                    32,
+                    Some(HWND(parent.hwnd.get() as _)),
+                    None,
+                    None,
+                    None,
+                )?
+            });
+            let handle =
+                Win32WindowHandle::new(std::num::NonZeroIsize::new(child.0.0 as isize).unwrap());
+            // SAFETY: Viewport stores the surface before the child and releases
+            // both on the UI thread before the GPUI parent window closes.
+            let surface = unsafe {
+                gpu.instance
+                    .create_surface_unsafe(w::SurfaceTargetUnsafe::RawHandle {
+                        raw_display_handle: Some(
+                            raw_window_handle::WindowsDisplayHandle::new().into(),
+                        ),
+                        raw_window_handle: RawWindowHandle::Win32(handle),
+                    })?
+            };
+            Ok((child, surface))
+        }
+        pub fn place(&self, [x, y, w, h]: [i32; 4]) -> Result<()> {
+            unsafe {
+                SetWindowPos(
+                    self.0,
+                    None,
+                    x,
+                    y,
+                    w,
+                    h,
+                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+                )?;
+            }
+            Ok(())
+        }
+    }
+}
+#[cfg(not(windows))]
+mod platform {
+    use super::*;
+    pub struct Child;
+    impl Child {
+        pub fn new(_: &Window, _: &Gpu) -> Result<(Self, w::Surface<'static>)> {
+            Err(anyhow!("viewport.windows"))
+        }
+        pub fn place(&self, _: [i32; 4]) -> Result<()> {
+            Ok(())
+        }
+    }
+}
+pub struct Viewport {
+    surface: w::Surface<'static>,
+    child: platform::Child,
+    config: w::SurfaceConfiguration,
+    rect: [i32; 4],
+    painter: Painter,
+    gpu: Gpu,
+}
+impl Viewport {
+    pub fn new(window: &Window, gpu: Gpu, ed: &Editor) -> Result<Self> {
+        let (child, surface) = platform::Child::new(window, &gpu)?;
+        let mut config = surface
+            .get_default_config(&gpu.adapter, 1, 1)
+            .ok_or_else(|| anyhow!("viewport.adapter"))?;
+        if let Some(fmt) = surface
+            .get_capabilities(&gpu.adapter)
+            .formats
+            .into_iter()
+            .find(w::TextureFormat::is_srgb)
+        {
+            config.format = fmt
+        }
+        config.present_mode = w::PresentMode::AutoVsync;
+        let painter = Painter::new(&gpu, config.format, ed)?;
+        Ok(Self {
+            surface,
+            child,
+            config,
+            rect: [0; 4],
+            painter,
+            gpu,
+        })
+    }
+    pub fn draw(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        editor: &mut Editor,
+    ) -> Result<()> {
+        let rect = [
+            bounds.origin.x,
+            bounds.origin.y,
+            bounds.size.width,
+            bounds.size.height,
+        ]
+        .map(|p| (f32::from(p) * window.scale_factor()).round() as i32);
+        if rect[2] <= 0 || rect[3] <= 0 {
+            return Ok(());
+        }
+        if self.rect != rect {
+            self.child.place(rect)?;
+            if self.rect[2..] != rect[2..] {
+                self.config.width = rect[2] as u32;
+                self.config.height = rect[3] as u32;
+                self.surface.configure(&self.gpu.device, &self.config);
+            }
+            self.rect = rect;
+        }
+        let frame = match self.surface.get_current_texture() {
+            w::CurrentSurfaceTexture::Success(f) | w::CurrentSurfaceTexture::Suboptimal(f) => f,
+            w::CurrentSurfaceTexture::Timeout | w::CurrentSurfaceTexture::Occluded => return Ok(()),
+            w::CurrentSurfaceTexture::Outdated | w::CurrentSurfaceTexture::Lost => {
+                self.rect = [0; 4];
+                window.refresh();
+                return Ok(());
+            }
+            _ => return Err(anyhow!("viewport.surface")),
+        };
+        self.painter.draw(
+            &self.gpu,
+            editor,
+            [self.config.width, self.config.height],
+            &frame.texture.create_view(&Default::default()),
+        )?;
+        frame.present();
+        Ok(())
+    }
+}

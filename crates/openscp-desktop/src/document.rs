@@ -1,0 +1,362 @@
+use anyhow::{Result, anyhow, bail, ensure};
+use glam::Vec3;
+use image::{DynamicImage, ImageBuffer, ImageFormat};
+use openscp_project::{MapProject, write_atomic};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+pub enum Content {
+    Height {
+        data: Vec<u16>,
+        project: Option<Box<MapProject>>,
+    },
+    Texture(Vec<u8>),
+    Scene {
+        json: Value,
+        units: Vec<Unit>,
+    },
+    Mesh(Vec<Vertex>),
+}
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub struct Vertex {
+    pub pos: [f32; 3],
+    pub normal: [f32; 3],
+    pub color: [f32; 3],
+}
+pub struct Unit {
+    pub index: usize,
+    pub family: String,
+    pub position: Vec3,
+}
+pub struct Document {
+    pub name: String,
+    pub size: [u32; 2],
+    pub content: Content,
+    pub extent: f32,
+    pub sea: f32,
+    pub limit: u16,
+    pub scale: f32,
+}
+#[derive(Clone, Copy, PartialEq)]
+pub enum Open {
+    Auto,
+    Height,
+    Texture,
+}
+pub struct Package {
+    pub file: Arc<dbpf::Package>,
+    pub name: String,
+}
+pub enum Loaded {
+    Doc(Document),
+    Package(Package),
+}
+pub fn open(path: &Path, mode: Open) -> Result<Loaded> {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    if path.is_dir() || name.eq_ignore_ascii_case("package.json") {
+        let root = if path.is_dir() {
+            path
+        } else {
+            path.parent().unwrap()
+        };
+        let (project, data) = MapProject::open(root).map_err(|e| anyhow!(e))?;
+        let n = project.side() as u32;
+        return Ok(Loaded::Doc(Document {
+            name: root
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            size: [n, n],
+            extent: project.meters() as f32,
+            sea: project.water() as f32,
+            limit: project.maximum(),
+            scale: project.raw_per_meter() as f32,
+            content: Content::Height {
+                data,
+                project: Some(Box::new(project)),
+            },
+        }));
+    }
+    if name.to_ascii_lowercase().ends_with(".package") {
+        return Ok(Loaded::Package(Package {
+            file: Arc::new(dbpf::Package::open(path)?),
+            name,
+        }));
+    }
+    ensure!(fs::metadata(path)?.len() <= 512 * 1024 * 1024, "input.size");
+    let bytes = fs::read(path)?;
+    Ok(Loaded::Doc(Document::decode(name, &bytes, mode)?))
+}
+pub fn entry(file: &dbpf::Package, index: usize) -> Result<Document> {
+    let row = file
+        .entries()
+        .get(index)
+        .ok_or_else(|| anyhow!("entry.index"))?;
+    ensure!(row.decompressed_size <= 512 * 1024 * 1024, "input.size");
+    Document::decode(row.id.to_string(), &file.read(row)?, Open::Auto)
+}
+fn bounds(w: u32, h: u32) -> Result<()> {
+    ensure!(
+        (1..=8192).contains(&w) && (1..=8192).contains(&h),
+        "input.size"
+    );
+    Ok(())
+}
+impl Document {
+    pub fn decode(name: String, bytes: &[u8], mode: Open) -> Result<Self> {
+        if name.to_ascii_lowercase().ends_with(".json") {
+            return Self::scene(name, serde_json::from_slice(bytes)?);
+        }
+        if let Ok(format) = image::guess_format(bytes) {
+            let (w, h) =
+                image::ImageReader::with_format(Cursor::new(bytes), format).into_dimensions()?;
+            bounds(w, h)?;
+            let im = image::load_from_memory_with_format(bytes, format)?;
+            if mode == Open::Height
+                || (mode == Open::Auto && matches!(im, DynamicImage::ImageLuma16(_)) && w == h)
+            {
+                ensure!(w == h && w >= 2, "map.terrain.invalidImageDimensions");
+                let mut field = im.into_luma16();
+                image::imageops::flip_vertical_in_place(&mut field);
+                return Ok(Self::height(name, w, field.into_raw()));
+            }
+            return Self::texture(name, w, h, im.into_rgba8().into_raw());
+        }
+        if let Ok(file) = rw4::Rw4File::parse(bytes) {
+            let mut vertices = Vec::new();
+            for s in file.sections_of_type(rw4::SectionType::MESH) {
+                let mesh = file.decode_mesh(bytes, s.number)?;
+                if !mesh.is_exportable() {
+                    continue;
+                }
+                ensure!(
+                    vertices.len() + mesh.triangles.len() * 3 <= 6_000_000,
+                    "input.size"
+                );
+                for tri in mesh.triangles {
+                    for i in tri {
+                        let v = mesh
+                            .vertices
+                            .get(i as usize)
+                            .ok_or_else(|| anyhow!("mesh.index"))?;
+                        let pos = v.position().ok_or_else(|| anyhow!("mesh.position"))?;
+                        ensure!(Vec3::from(pos).is_finite(), "mesh.position");
+                        vertices.push(Vertex {
+                            pos,
+                            normal: v.normal().unwrap_or([0., 0., 1.]),
+                            color: [0.52, 0.68, 0.72],
+                        });
+                    }
+                }
+            }
+            if !vertices.is_empty() {
+                let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+                for v in &vertices {
+                    lo = lo.min(v.pos.into());
+                    hi = hi.max(v.pos.into())
+                }
+                let extent = (hi - lo).max_element().max(0.01) * 1.45;
+                for v in &mut vertices {
+                    v.pos = ((Vec3::from(v.pos) - (hi + lo) * 0.5) / extent).into()
+                }
+                return Ok(Self {
+                    name,
+                    size: [1, 1],
+                    content: Content::Mesh(vertices),
+                    extent,
+                    sea: 0.,
+                    limit: 0,
+                    scale: 1.,
+                });
+            }
+            if let Some(s) = file.sections_of_type(rw4::SectionType::TEXTURE).next() {
+                let tex = file.decode_texture(bytes, s.number)?;
+                bounds(tex.width.into(), tex.height.into())?;
+                return Self::texture(
+                    name,
+                    tex.width.into(),
+                    tex.height.into(),
+                    tex.decode_top_mip_rgba()?,
+                );
+            }
+        }
+        if let Ok(tex) = rw4::raster::RasterImage::parse(bytes) {
+            bounds(tex.width, tex.height)?;
+            return Self::texture(name, tex.width, tex.height, tex.decode_top_mip_rgba()?);
+        }
+        bail!("input.unsupported")
+    }
+    pub fn height(name: String, side: u32, data: Vec<u16>) -> Self {
+        Self {
+            name,
+            size: [side, side],
+            content: Content::Height {
+                data,
+                project: None,
+            },
+            extent: 8192.,
+            sea: -870.,
+            limit: 65535,
+            scale: sc_map::native_height::RAW_PER_METER as f32,
+        }
+    }
+    pub fn texture(name: String, w: u32, h: u32, rgba: Vec<u8>) -> Result<Self> {
+        bounds(w, h)?;
+        ensure!(rgba.len() == w as usize * h as usize * 4, "texture.size");
+        Ok(Self {
+            name,
+            size: [w, h],
+            content: Content::Texture(rgba),
+            extent: w.max(h) as f32,
+            sea: 0.,
+            limit: 0,
+            scale: 1.,
+        })
+    }
+    pub fn scene(name: String, json: Value) -> Result<Self> {
+        let rows = json["units"]
+            .as_array()
+            .ok_or_else(|| anyhow!("scene.units"))?;
+        ensure!(rows.len() <= 100_000, "input.size");
+        ensure!(
+            json["editor"].is_null() || json["editor"].is_object(),
+            "scene.writes"
+        );
+        ensure!(
+            json["editor"]["workbench"].is_null() || json["editor"]["workbench"].is_object(),
+            "scene.writes"
+        );
+        let mut units = Vec::new();
+        let mut extent = 32f32;
+        for (index, u) in rows.iter().enumerate() {
+            let family = match u["kind"].as_str() {
+                Some("prop") => {
+                    let bin = if u["bin"].is_null() {
+                        0
+                    } else {
+                        u["bin"].as_u64().ok_or_else(|| anyhow!("scene.bin"))?
+                    };
+                    ensure!(bin < sc_properties::lot_unit::PROP_BINS as u64, "scene.bin");
+                    format!("props:{bin}")
+                }
+                Some("light") => "lights".into(),
+                Some("effect") => "effects".into(),
+                Some("decal") => "decals".into(),
+                Some("spawner") => "spawners".into(),
+                _ => continue,
+            };
+            let Some(m) = u.pointer("/transform/matrix") else {
+                continue;
+            };
+            let matrix: [f32; 12] = serde_json::from_value(m.clone())?;
+            let position = Vec3::from_slice(&matrix[9..]);
+            ensure!(position.is_finite(), "scene.matrix");
+            extent = extent.max(position.abs().max_element() * 2.6);
+            units.push(Unit {
+                index,
+                position,
+                family,
+            });
+        }
+        ensure!(!units.is_empty(), "scene.empty");
+        Ok(Self {
+            name,
+            size: [1, 1],
+            content: Content::Scene { json, units },
+            extent,
+            sea: 0.,
+            limit: 0,
+            scale: 1.,
+        })
+    }
+    pub fn project(&self) -> bool {
+        matches!(
+            &self.content,
+            Content::Height {
+                project: Some(_),
+                ..
+            }
+        )
+    }
+    pub fn save(&mut self, path: Option<PathBuf>) -> Result<()> {
+        if path.is_none() {
+            if let Content::Height {
+                project: Some(p),
+                data,
+            } = &mut self.content
+            {
+                return p.save(data).map_err(|e| anyhow!(e));
+            }
+            bail!("output.path")
+        }
+        let path = path.unwrap();
+        let ext = if matches!(self.content, Content::Scene { .. }) {
+            "json"
+        } else {
+            "png"
+        };
+        ensure!(
+            path.extension()
+                .is_some_and(|v| v.eq_ignore_ascii_case(ext)),
+            "output.type"
+        );
+        let [w, h] = self.size;
+        let mut out = Cursor::new(Vec::new());
+        match &self.content {
+            Content::Height { data, .. } => {
+                let mut gray = ImageBuffer::from_raw(w, h, data.clone()).unwrap();
+                image::imageops::flip_vertical_in_place(&mut gray);
+                DynamicImage::ImageLuma16(gray).write_to(&mut out, ImageFormat::Png)?;
+            }
+            Content::Texture(pixels) => {
+                use image::ImageEncoder;
+                image::codecs::png::PngEncoder::new(&mut out).write_image(
+                    pixels,
+                    w,
+                    h,
+                    image::ExtendedColorType::Rgba8,
+                )?;
+            }
+            Content::Scene { json, units } => {
+                let mut value = json.clone();
+                for unit in units {
+                    let m = &mut value["units"][unit.index]["transform"]["matrix"];
+                    let mut changed = false;
+                    for (i, v) in unit.position.to_array().into_iter().enumerate() {
+                        if m[i + 9].as_f64().map(|n| n as f32) != Some(v) {
+                            m[i + 9] = json!(v);
+                            changed = true
+                        }
+                    }
+                    if changed {
+                        let writes = &mut value["editor"]["workbench"]["writes"];
+                        if writes.is_null() {
+                            *writes = json!([])
+                        }
+                        let writes = writes
+                            .as_array_mut()
+                            .ok_or_else(|| anyhow!("scene.writes"))?;
+                        if !writes.contains(&json!(unit.family)) {
+                            writes.push(json!(unit.family))
+                        }
+                    }
+                }
+                serde_json::to_writer_pretty(&mut out, &value)?;
+            }
+            Content::Mesh(_) => bail!("mesh.readOnly"),
+        }
+        write_atomic(&path, &out.into_inner(), false)?;
+        Ok(())
+    }
+}
