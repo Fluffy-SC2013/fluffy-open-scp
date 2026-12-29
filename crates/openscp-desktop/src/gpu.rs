@@ -15,11 +15,13 @@ pub struct Gpu {
     pub adapter: w::Adapter,
     pub device: w::Device,
     pub queue: w::Queue,
-    pipelines: Arc<Mutex<HashMap<w::TextureFormat, Arc<Pipelines>>>>,
+    pipelines: Arc<Mutex<HashMap<(w::TextureFormat, u32), Arc<Pipelines>>>>,
 }
 impl Gpu {
     pub fn precompile(&self) {
-        let common = self.for_format(w::TextureFormat::Bgra8UnormSrgb);
+        let format = w::TextureFormat::Bgra8UnormSrgb;
+        self.for_format(format, false);
+        let common = self.for_format(format, true);
         common
             .diffuse
             .get_or_init(|| materials::Pipeline::new(&self.device, &common, false));
@@ -27,12 +29,34 @@ impl Gpu {
             .facade
             .get_or_init(|| materials::Pipeline::new(&self.device, &common, true));
     }
-    fn for_format(&self, format: w::TextureFormat) -> Arc<Pipelines> {
+    fn for_format(&self, format: w::TextureFormat, model: bool) -> Arc<Pipelines> {
+        // Keep large brush canvases single-sampled. On discrete GPUs resolve
+        // 3D edges without changing any uploaded model, mask or texture data.
+        let samples = if model
+            && self.adapter.get_info().device_type == w::DeviceType::DiscreteGpu
+            && self
+                .adapter
+                .get_texture_format_features(format)
+                .flags
+                .contains(
+                    w::TextureFormatFeatureFlags::MULTISAMPLE_X4
+                        | w::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE,
+                )
+            && self
+                .adapter
+                .get_texture_format_features(w::TextureFormat::Depth32Float)
+                .flags
+                .contains(w::TextureFormatFeatureFlags::MULTISAMPLE_X4)
+        {
+            4
+        } else {
+            1
+        };
         self.pipelines
             .lock()
             .unwrap()
-            .entry(format)
-            .or_insert_with(|| Arc::new(Pipelines::new(&self.device, format)))
+            .entry((format, samples))
+            .or_insert_with(|| Arc::new(Pipelines::new(&self.device, format, samples)))
             .clone()
     }
     /// Compile for the preferred Windows swap-chain format and enqueue the
@@ -113,6 +137,7 @@ mod mipmaps;
 // The surface format determines pipeline compatibility. Documents keep their
 // own mutable bindings, but can share immutable pipelines on the same device.
 struct Pipelines {
+    samples: u32,
     layout: w::BindGroupLayout,
     format: w::TextureFormat,
     shader: w::ShaderModule,
@@ -132,7 +157,7 @@ fn model_shader(device: &w::Device, source: &str) -> w::ShaderModule {
 }
 
 impl Pipelines {
-    fn new(d: &w::Device, format: w::TextureFormat) -> Self {
+    fn new(d: &w::Device, format: w::TextureFormat, samples: u32) -> Self {
         let shader = model_shader(d, include_str!("view.wgsl"));
         let layout = d.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
             label: None,
@@ -202,7 +227,10 @@ impl Pipelines {
                     },
                     ..Default::default()
                 },
-                multisample: Default::default(),
+                multisample: w::MultisampleState {
+                    count: samples,
+                    ..Default::default()
+                },
                 depth_stencil: Some(w::DepthStencilState {
                     format: w::TextureFormat::Depth32Float,
                     depth_write_enabled: Some(true),
@@ -233,6 +261,7 @@ impl Pipelines {
         Self {
             layout,
             format,
+            samples,
             shader,
             grid,
             mesh,
@@ -259,6 +288,38 @@ struct SceneModels {
     // Consecutive runs of markers for units with no corresponding mesh.
     markers: Vec<std::ops::Range<u32>>,
 }
+struct Attachments {
+    size: [u32; 2],
+    depth: w::TextureView,
+    multisampled: Option<w::TextureView>,
+}
+impl Attachments {
+    fn new(device: &w::Device, p: &Pipelines, size: [u32; 2]) -> Self {
+        let attachment = |format| {
+            device
+                .create_texture(&w::TextureDescriptor {
+                    label: Some("OpenSCP viewport"),
+                    size: w::Extent3d {
+                        width: size[0],
+                        height: size[1],
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: p.samples,
+                    dimension: w::TextureDimension::D2,
+                    format,
+                    usage: w::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        Self {
+            size,
+            depth: attachment(w::TextureFormat::Depth32Float),
+            multisampled: (p.samples > 1).then(|| attachment(p.format)),
+        }
+    }
+}
 pub struct Painter {
     scene: Option<SceneModels>,
     pipelines: Arc<Pipelines>,
@@ -267,7 +328,7 @@ pub struct Painter {
     uniform: w::Buffer,
     input: w::Texture,
     bindings: w::BindGroup,
-    depth: Option<([u32; 2], w::TextureView)>,
+    targets: Option<Attachments>,
     geometry: Option<(w::Buffer, u32)>,
     pub uploaded: u64,
 }
@@ -275,12 +336,16 @@ impl Painter {
     pub fn new(gpu: &Gpu, format: w::TextureFormat, ed: &Editor) -> Result<Self> {
         Self::from_doc(gpu, format, &ed.doc)
     }
+    #[cfg(test)]
+    pub fn sample_count(&self) -> u32 {
+        self.pipelines.samples
+    }
     pub fn format(&self) -> w::TextureFormat {
         self.pipelines.format
     }
     fn from_doc(gpu: &Gpu, format: w::TextureFormat, doc: &Document) -> Result<Self> {
         let d = &gpu.device;
-        let pipelines = gpu.for_format(format);
+        let pipelines = gpu.for_format(format, doc.has_models());
         let make_uniform = || {
             d.create_buffer(&w::BufferDescriptor {
                 label: None,
@@ -461,7 +526,7 @@ impl Painter {
             uniform,
             input,
             bindings,
-            depth: None,
+            targets: None,
             geometry: None,
             uploaded,
         })
@@ -551,7 +616,7 @@ impl Painter {
     pub fn changed(&self, ed: &Editor, size: [u32; 2]) -> bool {
         ed.dirty.is_some()
             || ed.geometry_dirty
-            || self.depth.as_ref().is_none_or(|(s, _)| *s != size)
+            || self.targets.as_ref().is_none_or(|a| a.size != size)
             || self.last_uniform != Some(uniform(ed, size))
     }
     pub fn draw(
@@ -621,16 +686,11 @@ impl Painter {
             }
             ed.geometry_dirty = false;
         }
-        if self.depth.as_ref().is_none_or(|(dims, _)| *dims != size) {
-            let image = texture(
-                &gpu.device,
-                size,
-                w::TextureFormat::Depth32Float,
-                w::TextureUsages::RENDER_ATTACHMENT,
-            );
-            self.depth = Some((size, image.create_view(&Default::default())))
+        if self.targets.as_ref().is_none_or(|a| a.size != size) {
+            self.targets = Some(Attachments::new(&gpu.device, &self.pipelines, size));
         }
-        let depth = &self.depth.as_ref().unwrap().1;
+        let attachments = self.targets.as_ref().unwrap();
+        let msaa = attachments.multisampled.as_ref();
         let params = uniform(ed, size);
         let cells = params[21] as u32;
         if Some(params) != self.last_uniform {
@@ -654,9 +714,9 @@ impl Painter {
         {
             let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
                 color_attachments: &[Some(w::RenderPassColorAttachment {
-                    view: target,
+                    view: msaa.unwrap_or(target),
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target: msaa.map(|_| target),
                     ops: w::Operations {
                         load: w::LoadOp::Clear(w::Color {
                             r: 0.009,
@@ -664,11 +724,15 @@ impl Painter {
                             b: 0.022,
                             a: 1.,
                         }),
-                        store: w::StoreOp::Store,
+                        store: if msaa.is_some() {
+                            w::StoreOp::Discard
+                        } else {
+                            w::StoreOp::Store
+                        },
                     },
                 })],
                 depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
-                    view: depth,
+                    view: &attachments.depth,
                     depth_ops: Some(w::Operations {
                         load: w::LoadOp::Clear(1.),
                         store: w::StoreOp::Discard,

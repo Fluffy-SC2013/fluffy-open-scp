@@ -98,7 +98,10 @@ impl Pipeline {
                 targets: &[Some(format.into())],
             }),
             primitive: Default::default(),
-            multisample: Default::default(),
+            multisample: w::MultisampleState {
+                count: shared.samples,
+                ..Default::default()
+            },
             depth_stencil: Some(w::DepthStencilState {
                 format: w::TextureFormat::Depth32Float,
                 depth_write_enabled: Some(true),
@@ -292,7 +295,7 @@ pub(super) fn record(
                 depth_read_only: false,
                 stencil_read_only: true,
             }),
-            sample_count: 1,
+            sample_count: pipelines.samples,
             multiview: None,
         });
     // Avoid hashing large images. Repeated resources in adjacent parts

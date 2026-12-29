@@ -120,6 +120,7 @@ fn gpu_uploads_only_brush_bounds() {
         Document::texture("texture".into(), 8192, 8192, vec![127; 8192 * 8192 * 4]).unwrap(),
     );
     let mut painter = Painter::new(&gpu, fmt, &tex).unwrap();
+    assert_eq!(painter.sample_count(), 1);
     painter.draw(&gpu, &mut tex, [512, 512], &view).unwrap();
     let base = painter.uploaded;
     assert_eq!(base, 268435456);
@@ -923,6 +924,34 @@ fn native_variant_scene_keeps_building_resident() {
     let night = frame(&mut painter, &mut ed);
     ed.powered = false;
     let blackout = frame(&mut painter, &mut ed);
+    if std::env::var_os("OPENSCP_SCENE_REVIEW").is_some() {
+        let review = project_dir("scene-review");
+        for (state, pixels) in [
+            ("day", &building),
+            ("white", &white),
+            ("night", &night),
+            ("outage", &blackout),
+        ] {
+            let mut rgba = pixels.clone();
+            if matches!(
+                painter.format(),
+                w::TextureFormat::Bgra8UnormSrgb | w::TextureFormat::Bgra8Unorm
+            ) {
+                for p in rgba.chunks_exact_mut(4) {
+                    p.swap(0, 2);
+                }
+            }
+            image::save_buffer(
+                review.join(format!("{state}.png")),
+                &rgba,
+                size.width,
+                size.height,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+        eprintln!("Scene review: {}", review.display());
+    }
     ed.show_building = false;
     let empty = frame(&mut painter, &mut ed);
     ed.show_units = true;
@@ -1141,6 +1170,8 @@ fn dense_model_camera_and_white_mode_keep_resources_resident() {
     let mut painter = gpu.prepare(&ed.doc).unwrap();
     ed.dirty = None;
     ed.geometry_dirty = false;
+    eprintln!("Model samples per pixel = {}", painter.sample_count());
+    assert!(matches!(painter.sample_count(), 1 | 4));
     let prep = start.elapsed().as_secs_f64() * 1e3;
     assert_eq!(painter.uploaded, expected);
     painter.draw(&gpu, &mut ed, dims, &target).unwrap();
