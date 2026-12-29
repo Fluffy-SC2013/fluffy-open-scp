@@ -36,6 +36,10 @@ fn flatten(nodes: Vec<CodeTreeNode>, out: &mut Vec<CodeTreeNode>) {
 impl Studio {
     pub(super) fn choose_project(&mut self, p: ModProjectView, cx: &mut Context<Self>) {
         if self.shell.project.selected.as_ref().map(|v| v.id) != Some(p.id) {
+            if self.flow_guard(cx) {
+                return;
+            }
+            self.shell.flow = Default::default();
             let generation = self.shell.project.generation + 1;
             self.shell.project = Project {
                 selected: Some(p),
@@ -51,6 +55,9 @@ impl Studio {
         self.fetch_files(cx)
     }
     pub(super) fn create_project(&mut self, cx: &mut Context<Self>) {
+        if self.flow_guard(cx) {
+            return;
+        }
         let request = ModProjectCreateRequest {
             name: val(&self.shell.target, cx),
             group_id: self.shell.project.group,
@@ -165,6 +172,9 @@ impl Studio {
         .detach()
     }
     pub(super) fn save_project_details(&mut self, cx: &mut Context<Self>) {
+        if self.flow_guard(cx) {
+            return;
+        }
         let Some(edit) = &self.shell.project.editing else {
             return;
         };
@@ -548,6 +558,9 @@ impl Studio {
         }
     }
     pub(super) fn build_project(&mut self, cx: &mut Context<Self>) {
+        if self.flow_guard(cx) {
+            return;
+        }
         let Some(project) = self.shell.project.selected.clone() else {
             return;
         };

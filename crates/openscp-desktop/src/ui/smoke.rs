@@ -297,6 +297,59 @@ impl Studio {
     }
                             58=>s.preview_resource(false,Some(rw4::raster::RasterView::Alpha),cx),
                             59=>s.close_browser(cx),
+                            60=>{
+                                s.shell.target=field(w,cx,"Native assets");
+                                s.shell.description=field(w,cx,"GPUI");
+                                s.shell.author=field(w,cx,"Author");
+                                s.shell.project.kind=0;
+                                s.create_project(cx)
+                            }
+                            61=>s.go(Page::Workflow,w,cx),
+                            62=>{
+                                let g=&s.shell.flow.doc.as_ref().unwrap().graph;
+                                let i=g.nodes.iter().position(|n|n.kind=="building-asset").unwrap();
+                                s.choose_flow_node(i,cx)
+                            }
+                            63=>{
+                                let g=&s.shell.flow.doc.as_ref().unwrap().graph;
+                                let target=g.nodes[s.shell.flow.selected].id.clone();
+                                s.flow_link("texture-input-1",&target,Some(4),true,cx)
+                            }
+                            64=>{
+                                let g=&s.shell.flow.doc.as_ref().unwrap().graph;
+                                assert_eq!(s.shell.flow.form.value["slot4"],"texture-input-1");
+                                let i=g.nodes.iter().position(|n|n.kind=="output").unwrap();
+                                s.choose_flow_node(i,cx)
+                            }
+                            65=>s.shell.flow.form.select("/file".into(),w,cx,s.language).unwrap(),
+                            66=>{
+                                s.shell.flow.form.set_text("out.package",w,cx);
+                                assert!(s.shell.other_changed(cx));
+                                s.save_flow(cx)
+                            }
+                            67=>{
+                                assert_eq!(s.shell.flow.form.value["file"],"out.package");
+                                assert!(!s.shell.flow.changed(cx));
+                                s.shell.target=field(w,cx,"Native world");
+                                s.shell.project.kind=1;
+                                s.create_project(cx)
+                            }
+                            68=>s.go(Page::Workflow,w,cx),
+                            69=>s.initialize_flow("half-coast",cx),
+                            70=>s.show_artwork(cx),
+                            71=>{
+                                let file=root.join("cover.png");
+                                ::image::RgbaImage::from_pixel(800,600,::image::Rgba([54,132,79,255])).save(&file).unwrap();
+                                s.start_crop(0,file,cx)
+                            }
+                            72=>s.finish_crop(cx),
+                            73=>s.save_flow(cx),
+                            74=>{
+                                assert!(s.shell.flow.form.value["images"]["thumb"].as_str().unwrap().ends_with(".png"));
+                                s.change_language(cx);
+                                s.show_artwork(cx)
+                            }
+                            75=>s.change_language(cx),
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
                                 w.remove_window();

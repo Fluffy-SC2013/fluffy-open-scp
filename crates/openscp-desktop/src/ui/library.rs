@@ -752,6 +752,13 @@ impl Studio {
                 .as_ref()
                 .filter(|_| page == Page::Files);
             if let Some(pr) = project {
+                side = side.child(ctl(
+                    "open-workflow",
+                    Page::Workflow.title(l),
+                    true,
+                    cx,
+                    |s, w, cx| s.go(Page::Workflow, w, cx),
+                ));
                 if self.shell.project.camera {
                     side = side.child(ctl(
                         "open-camera",

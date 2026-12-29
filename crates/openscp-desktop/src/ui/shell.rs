@@ -18,6 +18,10 @@ mod analysis;
 mod camera;
 #[path = "dashboard.rs"]
 mod dashboard;
+#[path = "flow.rs"]
+mod flow;
+#[path = "forms.rs"]
+mod forms;
 #[path = "library.rs"]
 mod library;
 #[path = "navigation.rs"]
@@ -128,6 +132,7 @@ pub(super) enum Page {
     Notes,
     Packages,
     Projects,
+    Workflow,
     Files,
     Actions,
     Editor,
@@ -156,6 +161,7 @@ impl Page {
             Self::Docs => l.t("文档工作区", "Document workspace"),
             Self::Notes => l.t("笔记工作区", "Notes workspace"),
             Self::Projects => l.t("开发工作台", "Development studio"),
+            Self::Workflow => l.t("项目工作流", "Project workflow"),
             Self::Files => l.t("项目文件", "Project files"),
             Self::Actions => "Actions",
             Self::Editor => l.t("场景与地图", "Scene & map"),
@@ -180,6 +186,7 @@ pub(super) struct Shell {
     camera: camera::CameraDesk,
     desk: Desk,
     buffer: Option<Buffer>,
+    flow: flow::Flow,
     project: Project,
     browser: Browser,
     group_input: Entity<InputState>,
@@ -214,6 +221,7 @@ impl Shell {
             support: support::Support::new(w, cx),
             camera: camera::CameraDesk::default(),
             desk: Desk::default(),
+            flow: Default::default(),
             project: Project::default(),
             browser: Browser::new(w, cx),
             buffer: None,
@@ -460,6 +468,7 @@ impl Studio {
             Page::Maps | Page::Raster => self.list_sources(cx),
             Page::Overrides => self.load_roots(cx),
             Page::Camera | Page::Knowledge | Page::Rendering | Page::Engine | Page::Search => {}
+            Page::Workflow => self.load_flow(cx),
             Page::Files => self.fetch_files(cx),
             Page::Actions => self.fetch_jobs(cx),
             Page::Packages => self.scan_packages(cx),
@@ -485,6 +494,18 @@ impl Studio {
             Page::Settings => self.settings_view(p, cx),
             Page::Docs | Page::Notes | Page::Files => self.library_view(p, w, cx),
             Page::Projects => self.projects_view(p, cx),
+            Page::Workflow => {
+                self.flow_view(p, cx)
+                    .on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| {
+                        if (e.keystroke.modifiers.control || e.keystroke.modifiers.platform)
+                            && e.keystroke.key == "s"
+                            && s.shell.flow.changed(cx)
+                        {
+                            s.save_flow(cx);
+                            cx.stop_propagation()
+                        }
+                    }))
+            }
             Page::Actions => self.actions_view(p, cx),
             Page::Packages => self.packages_view(p, cx),
             Page::Activity => self.activity_view(p, cx),
@@ -535,6 +556,7 @@ impl Studio {
                             page,
                             Page::Overview
                                 | Page::Camera
+                                | Page::Workflow
                                 | Page::Knowledge
                                 | Page::Rendering
                                 | Page::Engine

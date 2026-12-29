@@ -43,7 +43,8 @@ impl Support {
 }
 impl Shell {
     pub(crate) fn other_changed(&self, cx: &App) -> bool {
-        self.browser.property_changed(cx)
+        self.flow.changed(cx)
+            || self.browser.property_changed(cx)
             || self.camera.changed(cx)
             || !val(&self.support.title, cx).is_empty()
             || !val(&self.support.body, cx).is_empty()

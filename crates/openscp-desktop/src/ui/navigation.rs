@@ -76,6 +76,7 @@ const SECTIONS: &[Section] = &[
             (Page::Distribution, IconName::FolderOpen),
             (Page::Activity, IconName::ChartPie),
             (Page::Files, IconName::Folder),
+            (Page::Workflow, IconName::Frame),
             (Page::Actions, IconName::SquareTerminal),
         ],
     ),
