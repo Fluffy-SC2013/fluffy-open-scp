@@ -106,6 +106,24 @@ fn map_panel_inline_pick_layers_camera_and_fullscreen() {
     cx.simulate_resize(size(px(1420.), px(940.)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("region-empty").is_some());
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            s.shell.tools.map.scope_error = Some("test package read error".into());
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let warning = cx
+        .debug_bounds("map-scope-error")
+        .expect("package scope error");
+    assert!(warning.size.height > px(0.));
+    assert!(warning.bottom() < cx.debug_bounds("region-empty").unwrap().top());
+    cx.update(|_, cx| {
+        view.update(cx, |s, _| {
+            assert!(s.failed.is_none());
+            s.shell.tools.map.scope_error = None;
+        })
+    });
     install_frame(&view, cx);
     let initial = cx.debug_bounds("map-stage").unwrap();
     let details = cx.debug_bounds("region-inspector").unwrap();

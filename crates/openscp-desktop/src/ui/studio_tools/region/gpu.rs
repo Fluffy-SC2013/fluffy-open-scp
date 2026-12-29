@@ -13,6 +13,9 @@ use glam::Vec2;
 use image::RgbaImage;
 use std::time::Instant;
 use wgpu::{self as w, util::DeviceExt};
+#[path = "road_mask.rs"]
+mod vegetation;
+
 const COLOR: w::TextureFormat = w::TextureFormat::Bgra8UnormSrgb;
 const DEPTH: w::TextureFormat = w::TextureFormat::Depth32Float;
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -611,7 +614,8 @@ impl Scene {
         #[cfg(test)]
         checkpoint("road images and uploads");
         ensure!(current());
-        let trees = surface.forest();
+        let mask = vegetation::road_mask(&eco);
+        let trees = surface.forest(&mask);
         #[cfg(test)]
         {
             checkpoint("vegetation placement");

@@ -20,7 +20,8 @@ impl Panel {
                 .gap_2()
                 .text_center()
                 .child(
-                    Icon::new(IconName::Map)
+                    Icon::default()
+                        .path("lucide/MapPin.svg")
                         .size(px(28.))
                         .text_color(rgb(p.muted)),
                 )
@@ -29,7 +30,7 @@ impl Panel {
                     p,
                     l.t(
                         "点击左侧地图中的城市或伟大工程槽位，查看详情。",
-                        "Select a city or Great Work site on the map for details.",
+                        "Render the region, then choose a city or great work slot.",
                     ),
                 ));
         };
@@ -55,7 +56,7 @@ impl Panel {
             .child(muted(
                 p,
                 if city {
-                    format!("{} {}", l.t("城市地块", "City site"), site.uid)
+                    format!("{} {}", l.t("城市地块", "City Site"), site.uid)
                 } else {
                     site_name(l, site)
                 },
@@ -68,7 +69,15 @@ impl Panel {
                     info.description.clone()
                 }
             });
-            body=body.child(div().py_2().text_size(px(13.)).line_height(px(21.)).child(description.unwrap_or_else(||l.t("当前语言的城市介绍未包含在已安装资源中。","The installed resources do not include this city description in the current language.").into())));
+            body = body.child(div().py_2().text_size(px(13.)).line_height(px(21.)).child(
+                description.unwrap_or_else(|| {
+                    l.t(
+                        "当前语言的城市介绍未包含在已安装资源中。",
+                        "The installed assets do not include a city description in this language.",
+                    )
+                    .into()
+                }),
+            ));
         }
         if let Some(info) = &site.info {
             let yn = |v: bool| {
@@ -80,15 +89,18 @@ impl Panel {
             };
             for (key, value) in [
                 (
-                    l.t("可建设比例", "Buildable land"),
+                    l.t("可建设比例", "Buildable area"),
                     info.buildable.map(|v| format!("{v}%")),
                 ),
                 (
                     l.t("风力等级", "Wind rating"),
                     info.wind.map(|v| format!("{v} / 3")),
                 ),
-                (l.t("铁路连接", "Rail link"), info.rail.map(yn)),
-                (l.t("航运连接", "Shipping link"), info.shipping.map(yn)),
+                (l.t("铁路连接", "Rail connection"), info.rail.map(yn)),
+                (
+                    l.t("航运连接", "Shipping connection"),
+                    info.shipping.map(yn),
+                ),
             ] {
                 if let Some(v) = value {
                     body = body.child(field(key, v));
@@ -97,25 +109,25 @@ impl Panel {
         }
         body = body
             .child(field(
-                l.t("中心坐标", "Center"),
+                l.t("中心坐标", "Center coordinates"),
                 format!("{:.0}, {:.0} m", site.x, site.y),
             ))
             .child(field(
-                l.t("场地高程", "Elevation"),
+                l.t("场地高程", "Site elevation"),
                 format!("{:.1} m", site.z),
             ));
         if city {
             body = body
                 .child(field(
-                    l.t("城市范围", "City area"),
+                    l.t("城市范围", "City extent"),
                     "2,048 × 2,048 m".into(),
                 ))
                 .child(field(
-                    l.t("城市资源组", "Resource group"),
-                    summary
-                        .environment
-                        .clone()
-                        .unwrap_or_else(|| l.t("暂无可用资源信息", "Unavailable").into()),
+                    l.t("城市资源组", "City resource group"),
+                    summary.environment.clone().unwrap_or_else(|| {
+                        l.t("暂无可用资源信息", "No resource information available")
+                            .into()
+                    }),
                 ))
                 .child(
                     heading(l.t("城市资源信息", "City resources"))
@@ -128,24 +140,24 @@ impl Panel {
                 body = body.child(muted(
                     p,
                     format!(
-                        "{}  {} {} · {} {} · {} {} · {} {}",
-                        l.t("游戏介绍等级（0–3）", "Game ratings (0–3)"),
-                        l.t("煤", "Coal"),
+                        "{} {} {} · {} {} · {} {} · {} {}",
+                        l.t("游戏介绍等级（0–3）：", "Game ratings (0–3):"),
+                        l.t("煤", "coal"),
                         format_level(info.coal),
-                        l.t("油", "Oil"),
+                        l.t("油", "oil"),
                         format_level(info.oil),
-                        l.t("矿", "Ore"),
+                        l.t("矿", "ore"),
                         format_level(info.ore),
-                        l.t("地下水", "Water"),
+                        l.t("地下水", "groundwater"),
                         format_level(info.water)
                     ),
                 ));
             }
-            body=body.child(muted(p,l.t("显示初始网格中非零资源的面积占比，不代表可开采储量。","Coverage measures the share of occupied cells in the initial grid. It does not measure extractable reserves.")));
+            body=body.child(muted(p,l.t("显示初始网格中非零资源的面积占比，不代表可开采储量。","Coverage is the area occupied by nonzero cells in the initial grid. It does not measure extractable reserves.")));
             for (i, key) in [
                 l.t("煤矿", "Coal"),
-                l.t("原矿", "Ore"),
-                l.t("原油", "Oil"),
+                l.t("原矿", "Raw Ore"),
+                l.t("原油", "Crude Oil"),
                 l.t("城市地下水", "City Groundwater"),
                 l.t("森林", "Forest"),
                 l.t("土壤", "Soil"),
@@ -191,6 +203,10 @@ impl Panel {
                     cx.notify();
                 }
             })
+            .when(enabled, |d| {
+                d.tab_index(10 + i as isize)
+                    .focus(|d| d.border_color(rgb(p.brand)))
+            })
             .debug_selector(move || format!("region-resource-{i}"))
             .h(px(24.))
             .px_2()
@@ -200,7 +216,7 @@ impl Panel {
                 d.opacity(0.42).cursor_default().tooltip(move |w, cx| {
                     Tooltip::new(l.t(
                         "该资源没有可用的静态分布数据",
-                        "No static distribution data for this resource.",
+                        "No static distribution is available for this resource.",
                     ))
                     .build(w, cx)
                 })
@@ -249,6 +265,8 @@ impl Panel {
                     m.drag = None;
                     cx.notify();
                 })
+                .tab_index(20)
+                .focus(|d| d.border_color(rgb(p.brand)))
                 .debug_selector(|| "region-full".into())
                 .gap_0()
                 .size(px(28.))
@@ -265,7 +283,7 @@ impl Panel {
                     Tooltip::new(if full {
                         l.t("关闭", "Close")
                     } else {
-                        l.t("全屏检查", "Fullscreen")
+                        l.t("全屏检查", "Inspect fullscreen")
                     })
                     .build(w, cx)
                 }),

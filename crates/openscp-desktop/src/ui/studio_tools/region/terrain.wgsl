@@ -148,14 +148,22 @@ struct Asset {
     @location(3) placement: vec4f,
 };
 @vertex fn model(v:Asset)->Out{
-    let angle=fract(dot(v.placement.xy,vec2f(.373,.173)))*6.283185;
-    let rot=mat2x2f(cos(angle),sin(angle),-sin(angle),cos(angle));
+    // Authored road geometry is already in world space. Tree assets use
+    // map-native-assets.ts's local X quarter-turn followed by cellRandom(gx,gy,8).
+    if all(v.placement.xyz == vec3f(0.)) {
+        return position(v.point, v.uv, v.normal);
+    }
+    let cell=vec2i(floor(v.placement.xy / 32.));
+    var seed=bitcast<u32>(cell.x)*374761393u ^ bitcast<u32>(cell.y)*668265263u ^ 8u;
+    seed=(seed ^ (seed >> 13u))*1274126177u;
+    let angle=f32(seed ^ (seed >> 16u))*(6.283185307179586/4294967296.);
+    let rot=mat2x2f(cos(angle),-sin(angle),-sin(angle),-cos(angle));
     let p=vec3f(rot*v.point.xy,v.point.z)*v.placement.w+v.placement.xyz;
     return position(p,v.uv,vec3f(rot*v.normal.xy,v.normal.z));
 }
 @fragment fn texture_color(v:Out)->@location(0) vec4f{
     let col=textureSample(diffuse,wrap,v.uv);
-    if col.a<.45 {discard;}
+    if col.a<.5 {discard;}
     let n=normalize(v.normal+vec3f(0.,0.,.001));
     return fog(v.p,col.rgb*(.51+.62*max(0.,dot(n,normalize(vec3f(9.,8.,22.))))));
 }

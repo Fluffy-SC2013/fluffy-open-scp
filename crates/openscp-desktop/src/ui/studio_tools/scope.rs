@@ -140,29 +140,46 @@ impl Studio {
         }
     }
     fn load_sources(&mut self, map: bool, path: Option<String>, cx: &mut Context<Self>) {
-        self.service(
-            cx,
-            move |a| {
-                let files = load(a, path, map)?;
-                let regions = if map && let Some(path) = files.current() {
-                    service::map_panel::map_panel_list_regions(path).map_err(support::invalid)?
-                } else {
-                    vec![]
-                };
-                Ok((files, regions))
-            },
-            move |s, (files, regions), cx| {
-                if map {
+        if map {
+            if self.shell.working {
+                return;
+            }
+            self.shell.tools.map.scope_error = None;
+            let requested = path.clone();
+            self.service(
+                cx,
+                move |a| Ok(load(a, path, true)),
+                move |s, result, cx| {
                     let m = &mut s.shell.tools.map;
                     m.reset(cx);
-                    m.sources = files;
-                    m.regions = regions;
-                } else {
-                    let r = &mut s.shell.tools.raster;
-                    r.sources = files;
-                    r.clear(cx);
-                    s.raster_list(cx);
-                }
+                    m.regions.clear();
+                    match result {
+                        Ok(files) => {
+                            m.sources = files;
+                            if !m.sources.paths.is_empty() {
+                                s.map_file(0, cx);
+                            }
+                        }
+                        Err(error) => {
+                            m.sources = Sources {
+                                directory: requested.unwrap_or_default(),
+                                ..Default::default()
+                            };
+                            m.scope_error = Some(error_text(error));
+                        }
+                    }
+                },
+            );
+            return;
+        }
+        self.service(
+            cx,
+            move |a| load(a, path, false),
+            move |s, files, cx| {
+                let r = &mut s.shell.tools.raster;
+                r.sources = files;
+                r.clear(cx);
+                s.raster_list(cx);
             },
         )
     }
@@ -237,13 +254,18 @@ impl Studio {
                     .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx)),
             )
             .child(muted(p, status).flex_none())
-            .child(ctl(
-                "editor-select",
-                l.t("选择 SimCityData", "Choose SimCityData"),
-                false,
-                cx,
-                move |s, _, cx| s.select_sources(map, cx),
-            ))
+            .child(
+                ctl(
+                    "editor-select",
+                    l.t("选择 SimCityData", "Choose SimCityData"),
+                    false,
+                    cx,
+                    move |s, _, cx| s.select_sources(map, cx),
+                )
+                .when(map, |d| {
+                    d.tab_index(0).focus(|d| d.border_color(rgb(p.brand)))
+                }),
+            )
             .child(
                 ctl(
                     "editor-retry",
@@ -255,6 +277,10 @@ impl Studio {
                     },
                 )
                 .border_0()
+                .when(map, |d| {
+                    d.tab_index(1)
+                        .focus(|d| d.border_1().border_color(rgb(p.brand)))
+                })
                 .bg(rgb(p.bg)),
             );
         stack()
@@ -267,6 +293,20 @@ impl Studio {
                     .border_b_1()
                     .border_color(rgb(p.line))
                     .child(bar)
+                    .when_some(t.map.scope_error.as_ref().filter(|_|map),|d, error|{
+                        let raw=error.clone();
+                        d.child(
+                            muted(p,l.t(
+                                "无法读取资源。请选择含 SimCity_App.package、SimCity_Game.package 的 SimCityData 文件夹，不要选择 SimCityUserData。",
+                                "Choose the SimCityData folder containing SimCity_App.package and SimCity_Game.package, not SimCityUserData, then retry.",
+                            ))
+                            .id("map-scope-error")
+                            .debug_selector(||"map-scope-error".into())
+                            .px_3()
+                            .pb_2()
+                            .tooltip(move|w,cx|Tooltip::new(raw.clone()).build(w,cx)),
+                        )
+                    })
                     .when(!sources.missing.is_empty(), |d| {
                         d.child(
                             muted(

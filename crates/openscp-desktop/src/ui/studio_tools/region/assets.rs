@@ -348,7 +348,7 @@ impl Surface<'_> {
             })
             .collect()
     }
-    pub fn forest(&self) -> Vec<Vec<[f32; 4]>> {
+    pub fn forest(&self, roads: &[u8]) -> Vec<Vec<[f32; 4]>> {
         let mut trees = vec![vec![]; self.dto.forest_models.len().max(1)];
         let step = self.dto.meters_per_pixel;
         let origin = Vec2::from(self.dto.origin_world);
@@ -374,8 +374,7 @@ impl Surface<'_> {
                         if x < 0 || x >= n || y < 0 || y >= n {
                             return false;
                         }
-                        let rgb = self.eco.get_pixel(x as u32, y as u32);
-                        rgb[1] == 0 && rgb[2] == 0
+                        roads[(y * n + x) as usize] == 1
                     })
                 }) {
                     continue;

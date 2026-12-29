@@ -178,7 +178,11 @@ impl Panel {
     }
 }
 impl Studio {
-    pub(super) fn map_file(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(in crate::ui::shell::studio_tools) fn map_file(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
         let m = &mut self.shell.tools.map;
         let Some(path) = m.sources.paths.get(index).cloned() else {
             return;

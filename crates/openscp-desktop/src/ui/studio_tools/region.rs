@@ -42,8 +42,8 @@ const KINDS: [(&str, &str, u32); 7] = [
     ("城市地下水", "City Groundwater", 0x2f86eb),
     ("森林", "Forest", 0x2e9e44),
     ("煤矿", "Coal", 0x4a423c),
-    ("原矿", "Ore", 0xf0b429),
-    ("原油", "Oil", 0x26221f),
+    ("原矿", "Raw Ore", 0xf0b429),
+    ("原油", "Crude Oil", 0x26221f),
 ];
 const IDS: [u32; 7] = [
     0x28f896a4, 0, 0x0f92dc56, 0x1d52be3e, 0xd779c976, 0xd74af22b, 0x76d10ff2,
@@ -55,6 +55,7 @@ type Image = Arc<RenderImage>;
 
 pub(super) struct Panel {
     pub sources: Sources,
+    pub scope_error: Option<String>,
     pub regions: Vec<RegionSummaryDto>,
     group: Option<usize>,
     preview: Option<Plan>,
@@ -111,12 +112,16 @@ fn site_name(l: Locale, plot: &Region3DPlot) -> String {
     if plot.kind == "greatwork" {
         l.t("伟大工程位", "Great Work Site").into()
     } else {
-        title(
-            l,
-            &plot.name,
-            &plot.name_en,
-            &format!("{} {}", l.t("城市地块", "City site"), plot.uid),
-        )
+        if l.0 {
+            plot.name_en
+                .clone()
+                .unwrap_or_else(|| format!("{} {}", l.t("城市地块", "City Site"), plot.uid))
+        } else {
+            plot.name
+                .clone()
+                .or_else(|| plot.name_en.clone())
+                .unwrap_or_else(|| plot.uid.to_string())
+        }
     }
 }
 
@@ -223,7 +228,7 @@ fn prepare(
         sea: dto.water_z,
         peak: engine.peak,
         water: engine.water_present,
-        roads: engine.road_count() > 0,
+        roads: dto.road_assets.is_some(),
         engine: Some(Box::new(engine)),
     })
 }
@@ -249,6 +254,7 @@ impl Panel {
             fullscreen: false,
             narrow: None,
             sources: Default::default(),
+            scope_error: None,
             regions: vec![],
             group: None,
             preview: None,
@@ -295,7 +301,7 @@ fn picker(
     let icon = if package {
         "lucide/Package.svg"
     } else {
-        "lucide/Map.svg"
+        "lucide/MapPin.svg"
     };
     let width = px(if package { 320. } else { 300. });
     let owner = cx.weak_entity();
@@ -309,6 +315,8 @@ fn picker(
             v.icon(Icon::default().path(icon).size(px(14.)))
         })
         .child(div().min_w_0().truncate().child(label))
+        .tab_index(if package { 1 } else { 2 })
+        .tab_stop(!empty)
         .dropdown_caret(true);
     if empty {
         return div().opacity(0.48).child(button).into_any_element();
@@ -370,7 +378,7 @@ impl Studio {
                 .iter()
                 .map(|r| {
                     format!(
-                        "{} ({})",
+                        "{}（{}）",
                         title(l, &r.display_name, &r.display_name_en, &r.group),
                         r.plot_count
                     )
@@ -386,7 +394,7 @@ impl Studio {
         );
         let busy = m.loader.busy();
         let ready = m.group.is_some() && !busy && !self.shell.working;
-        let top = stack().flex_1().min_w_0().gap_3().child(
+        let top = stack().tab_group().flex_1().min_w_0().gap_3().child(
             row()
                 .flex_none()
                 .flex_wrap()
@@ -409,7 +417,10 @@ impl Studio {
                         ctl(
                             "region-render",
                             if busy && m.group.is_some() {
-                                l.t("渲染中…", "Rendering…")
+                                l.t(
+                                    "渲染中…（首次含 ED 求解，较慢）",
+                                    "Rendering… (first pass solves ED, takes a while)",
+                                )
                             } else {
                                 l.t("渲染", "Render")
                             },
@@ -424,23 +435,10 @@ impl Studio {
                         .h(px(34.))
                         .flex_row_reverse()
                         .px_3()
-                        .child(
-                            canvas(
-                                |_, _, _| (),
-                                |b, _, w, _| {
-                                    let mut path = PathBuilder::stroke(px(1.25));
-                                    let p = |x, y| b.origin + point(px(x), px(y));
-                                    path.move_to(p(3., 2.));
-                                    path.line_to(p(12., 7.));
-                                    path.line_to(p(3., 12.));
-                                    path.line_to(p(3., 2.));
-                                    if let Ok(stroke) = path.build() {
-                                        w.paint_path(stroke, rgb(0xffffff));
-                                    }
-                                },
-                            )
-                            .size(px(14.)),
-                        )
+                        .child(Icon::default().path("lucide/Play.svg").size(px(14.)))
+                        .when(ready, |d| {
+                            d.tab_index(3).focus(|d| d.border_color(rgb(p.ink)))
+                        })
                         .when(!ready, |d| d.opacity(0.48).cursor_default()),
                     ),
                 ),
@@ -471,6 +469,8 @@ impl Studio {
                                 }
                             },
                         )
+                        .tab_index(4)
+                        .focus(|d| d.border_color(rgb(p.brand)))
                         .debug_selector(|| "map-retry".into()),
                     ),
             )
@@ -489,7 +489,7 @@ impl Studio {
             } else {
                 l.t(
                     "选择已加载的资源包和区域，点击「渲染」查看地图。",
-                    "Choose a loaded package and region, then click Render to preview the map.",
+                    "Choose a loaded package and a region, then click Render to preview the map.",
                 )
             };
             let lattice = canvas(
@@ -545,6 +545,7 @@ impl Studio {
 
         let title = title(l, &r.display_name, &r.display_name_en, &r.group);
         let viewer = card
+            .tab_group()
             .relative()
             .child(m.toolbar(data, title, p, cx))
             .child(m.plot(p, cx, data))
@@ -555,10 +556,10 @@ impl Studio {
             return viewer;
         }
         let notice=match data.status.as_str(){
-            "invalid"=>Some(l.t("静态地图模板缺失或校验失败。城市资源和原生路网不可用。","The static regional template could not be validated. City resources and native roads are unavailable.")),
-            "ready" if !data.roads=>Some(l.t("未加载道路材质。请检查同目录的 SimCity_Game.package。","Road materials are unavailable. Check SimCity_Game.package in the same folder.")),
+            "invalid"=>Some(l.t("静态地图模板缺失或校验失败。城市资源和原生路网不可用。","The static map template is missing or failed validation. City resources and native roads are unavailable.")),
+            "ready" if !data.roads=>Some(l.t("缺少同目录的 SimCity_Game.package，无法显示道路材质。","SimCity_Game.package is missing from this directory. Road materials are unavailable.")),
             "ready"=>None,
-            _=>Some(l.t("未找到同目录的 SimCityDataEP1.package。城市资源和原生路网不可用。","SimCityDataEP1.package is missing. City resources and native roads are unavailable.")),
+            _=>Some(l.t("未找到同目录的 SimCityDataEP1.package。城市资源和原生路网不可用。","SimCityDataEP1.package is missing from this directory. City resources and native roads are unavailable.")),
         };
         top.when_some(notice, |d, msg| d.child(muted(p, msg)))
             .child(

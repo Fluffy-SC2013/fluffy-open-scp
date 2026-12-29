@@ -39,6 +39,35 @@ struct Overlay {
     sea: f32,
     peak: f32,
 }
+// MapViewer3D's height ruler rounds a quarter interval to 50 m.
+fn ruler_step(height: f32) -> f32 {
+    ((height / 200.).round() * 50.).max(250.)
+}
+
+// The great work marker is a world-space octahedron, drawn after the
+// terrain exactly like the depthTest=false overlay in MapViewer3D.
+fn gem_faces(center: Vec3, eye: Vec3) -> impl Iterator<Item = ([Vec3; 3], u32)> {
+    let sun = Vec3::new(9000., 8000., 22000.).normalize();
+    (0..8).filter_map(move |i| {
+        let sx = if i & 1 == 0 { 1. } else { -1. };
+        let sy = if i & 2 == 0 { 1. } else { -1. };
+        let sz = if i & 4 == 0 { 1. } else { -1. };
+        let n = Vec3::new(sx, sy, sz).normalize();
+        let a = center + Vec3::X * (140. * sx);
+        if (eye - a).dot(n) <= 0. {
+            return None;
+        }
+        let vertices = [
+            a,
+            center + Vec3::Y * (140. * sy),
+            center + Vec3::Z * (140. * sz),
+        ];
+        let light = (0.58 + n.dot(sun).max(0.) * 0.55).min(1.12);
+        let pink = (224. * light) as u32;
+        let green = (64. * light) as u32;
+        Some((vertices, (pink << 16) | (green << 8) | pink))
+    })
+}
 impl Overlay {
     fn paint(&self, b: Bounds<Pixels>, shot: Shot, w: &mut Window, cx: &mut App, l: Locale) {
         let aspect = shot.aspect();
@@ -72,28 +101,41 @@ impl Overlay {
         let y = self.origin.y;
         let z = self.sea + 20.;
         let edge = y + self.span + 1500.;
-        for (start, axis, normal, offset) in [
-            (Vec3::new(x, edge, z), Vec3::X, Vec3::Y, x),
-            (Vec3::new(x - 1500., y, z), Vec3::Y, Vec3::NEG_X, y),
+        let corner = Vec3::new(x - 1500., edge, self.sea);
+        let height = (self.peak - self.sea).max(0.);
+        let ink = 0x4a9eff;
+        for (start, axis, tick, offset, len, step) in [
+            (Vec3::new(x, edge, z), Vec3::X, Vec3::Y, x, self.span, 2048.),
+            (
+                Vec3::new(x - 1500., y, z),
+                Vec3::Y,
+                Vec3::NEG_X,
+                y,
+                self.span,
+                2048.,
+            ),
+            (corner, Vec3::Z, Vec3::Z, 0., height, ruler_step(height)),
         ] {
-            stroke(&[start, start + axis * self.span], blue, 1., w);
-            let mut prev: Option<Vec2> = None;
-            for d in (0..=self.span as u32).step_by(2048) {
-                let a = start + axis * d as f32;
-                stroke(&[a, a + normal * 160.], blue, 1., w);
-                if let Some(p) = project(a + normal * 500.)
+            let end = start + axis * len;
+            let arm = tick * 90.;
+            stroke(&[start + arm, end + arm], ink, 1., w);
+            for p in [start, end] {
+                stroke(&[p - arm, p + arm], ink, 1., w);
+            }
+            let count = (len / step).floor() as u32;
+            for i in 0..=count {
+                let d = i as f32 * step;
+                let a = start + axis * d;
+                stroke(&[a, a + tick * 150.], ink, 1., w);
+                if (i == count || i % 2 == 0)
+                    && let Some(p) = project(a + tick * 320.)
                     && b.contains(&p)
-                    && prev.is_none_or(|v| v.distance(xy(p)) > 42.)
                 {
-                    label(&format!("{:.0}m", offset + d as f32), p, blue, 10., w, cx);
-                    prev = Some(xy(p));
+                    label(&format!("{:.0}m", offset + d), p, blue, 10., w, cx);
                 }
             }
         }
-        let corner = Vec3::new(x - 1500., edge, self.sea);
-        let height = self.peak - self.sea;
-        stroke(&[corner, corner + Vec3::Z * height], blue, 1.1, w);
-        if let Some(p) = project(corner + Vec3::Z * (height + 320.))
+        if let Some(p) = project(corner + Vec3::Z * (height * 0.5 + 200.) + Vec3::Y * 380.)
             && b.contains(&p)
         {
             label(
@@ -120,18 +162,18 @@ impl Overlay {
                         .push(mark.pos + Vec2::from_angle(TAU * n as f32 / 64.).extend(0.) * 768.);
                 }
                 let p = mark.pos + Vec3::Z * 220.;
-                stroke(
-                    &[
-                        p + Vec3::Z * 140.,
-                        p + Vec3::X * 140.,
-                        p - Vec3::Z * 140.,
-                        p - Vec3::X * 140.,
-                        p + Vec3::Z * 140.,
-                    ],
-                    0xe040e0,
-                    2.,
-                    w,
-                );
+                for (face, color) in gem_faces(p, shot.camera.eye()) {
+                    if let [Some(a), Some(b), Some(c)] = face.map(project) {
+                        let mut tri = PathBuilder::fill();
+                        tri.move_to(a);
+                        tri.line_to(b);
+                        tri.line_to(c);
+                        tri.line_to(a);
+                        if let Ok(face) = tri.build() {
+                            w.paint_path(face, rgb(color));
+                        }
+                    }
+                }
             } else {
                 for v in [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.], [-1., -1.]] {
                     points.push(mark.pos + Vec2::from(v).extend(0.) * 1024.);
@@ -440,13 +482,15 @@ impl Panel {
                         cx.notify();
                     }
                 })
+                .tab_index(21)
+                .focus(|d| d.border_color(rgb(p.brand)))
                 .debug_selector(|| "region-reset".into())
                 .absolute()
                 .top_2()
                 .right_2()
                 .gap_0()
                 .size(px(30.))
-                .child(Icon::default().path("lucide/RotateCw.svg").size(px(15.)))
+                .child(Icon::default().path("lucide/RotateCcw.svg").size(px(15.)))
                 .tooltip(move |w, cx| Tooltip::new(l.t("复位视角", "Reset view")).build(w, cx)),
             )
             .child(
@@ -458,21 +502,39 @@ impl Panel {
                     .child(chip(format!(
                         "{:.1} km {}",
                         data.extent / 1000.,
-                        l.t("见方（居中范围步长 4096 m）", "square (4,096 m steps)")
+                        l.t(
+                            "见方（居中范围步长 4096 m）",
+                            "square (centered extents in 4096 m steps)"
+                        )
                     )))
-                    .child(chip(format!(
-                        "{:.1} {} {:.1} {}",
-                        data.spacing,
-                        l.t("m/采样 · 近处", "m/sample · near"),
-                        mesh,
-                        l.t("m/格", "m/cell")
-                    ))),
+                    .child(chip(if l.0 {
+                        format!("{:.1} m/sample · {:.1} m/cell nearby", data.spacing, mesh)
+                    } else {
+                        format!("{:.1} m/采样 · 近处 {:.1} m/格", data.spacing, mesh)
+                    })),
             )
     }
 }
 #[cfg(test)]
 mod tests {
-    use super::visible;
+    use super::{Vec3, gem_faces, ruler_step, visible};
+    #[test]
+    fn map_height_ruler_and_great_work_follow_world_geometry() {
+        assert_eq!(ruler_step(800.), 250.);
+        assert_eq!(ruler_step(1300.), 350.);
+        let center = Vec3::Z * 220.;
+        let eye = Vec3::new(9000., 7000., 19000.);
+        let faces: Vec<_> = gem_faces(center, eye).collect();
+        assert_eq!(faces.len(), 4);
+        assert!(
+            faces
+                .iter()
+                .all(|(face, _)| face.iter().all(|p| p.distance(center) == 140.))
+        );
+        assert!(faces.iter().any(|(_, color)| *color != faces[0].1));
+        assert_eq!(gem_faces(center, Vec3::Z * 9000.).count(), 4);
+    }
+
     #[test]
     fn map_resource_overlays_suspend_water_and_forest_but_retain_roads() {
         let flags = [true; 4];
