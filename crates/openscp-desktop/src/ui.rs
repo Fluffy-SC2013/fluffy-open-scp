@@ -1,3 +1,5 @@
+#[path = "ui/lot_controls.rs"]
+mod lot_controls;
 #[path = "ui/route_controls.rs"]
 mod route_controls;
 mod shell;
@@ -23,6 +25,8 @@ enum Action {
     Redo,
     Save(bool),
     Fit,
+    Display(bool),
+    Lot(crate::edit::LotAction),
     Select(Tool),
     Radius(i32),
     Strength(i32),
@@ -45,11 +49,14 @@ pub struct Studio {
     language: Locale,
     focus: FocusHandle,
     gpu: Option<Gpu>,
+    prepared: Option<crate::gpu::Painter>,
     viewport: Option<Viewport>,
     editor: Option<Editor>,
     package: Option<Package>,
     bounds: Bounds<Pixels>,
     drag: Option<Vec2>,
+    navigation_drag: Option<(MouseButton, Vec2)>,
+    shell_test: bool,
     busy: bool,
     failed: Option<String>,
     saved: bool,
@@ -69,11 +76,14 @@ impl Studio {
             shell: Shell::new(window, cx),
             focus,
             gpu: None,
+            prepared: None,
             viewport: None,
             editor: None,
             package: None,
             bounds: Default::default(),
             drag: None,
+            navigation_drag: None,
+            shell_test: false,
             busy: false,
             failed: None,
             saved: false,
@@ -131,34 +141,46 @@ impl Studio {
         self.failed = None;
         self.saved = false;
         cx.notify();
-        let need_gpu = self.gpu.is_none();
+        let mut gpu = self.gpu.clone();
         let task = cx.background_executor().spawn(async move {
             let result = op()?;
-            let gpu = if need_gpu && matches!(result, Loaded::Doc(_)) {
-                Some(Gpu::new().await?)
+            let prepared = if let Loaded::Doc(doc) = &result {
+                if gpu.is_none() {
+                    gpu = Some(Gpu::new().await?)
+                }
+                Some(gpu.as_ref().unwrap().prepare(doc)?)
             } else {
                 None
             };
-            Ok::<_, anyhow::Error>((result, gpu))
+            Ok::<_, anyhow::Error>((result, gpu, prepared))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
                 s.busy = false;
                 match result {
-                    Ok((loaded, gpu)) => {
+                    Ok((loaded, gpu, prepared)) => {
+                        s.prepared = prepared;
                         if let Some(gpu) = gpu {
                             s.gpu = Some(gpu)
                         }
                         s.navigate(Page::Editor, cx);
                         s.viewport = None;
                         s.drag = None;
+                        s.navigation_drag = None;
                         s.editor = None;
                         if !keep {
                             s.package = None
                         }
                         match loaded {
-                            Loaded::Doc(doc) => s.editor = Some(Editor::new(doc)),
+                            Loaded::Doc(doc) => {
+                                let mut ed = Editor::new(doc);
+                                if s.prepared.is_some() {
+                                    ed.dirty = None;
+                                    ed.geometry_dirty = false
+                                }
+                                s.editor = Some(ed)
+                            }
                             Loaded::Package(p) => s.package = Some(p),
                         }
                     }
@@ -290,6 +312,8 @@ impl Studio {
                 };
                 ed.finish();
                 match a {
+                    Action::Display(white) => ed.white_model = white,
+                    Action::Lot(cmd) => ed.lot_action(cmd),
                     Action::Undo => ed.history(false),
                     Action::Redo => ed.history(true),
                     Action::Fit => {
@@ -297,6 +321,10 @@ impl Studio {
                             ed.geometry_dirty = true
                         }
                         ed.camera = Camera::default();
+                        if matches!(ed.doc.content, Content::Mesh(_)) {
+                            ed.camera.pitch = 0.92;
+                            ed.camera.yaw = 0.6
+                        }
                         ed.tool = Tool::Pan;
                         ed.cursor = None
                     }
@@ -354,6 +382,14 @@ impl Studio {
         }
         let ndc =
             (xy(pos) - xy(self.bounds.origin)) / view * Vec2::new(2., -2.) + Vec2::new(-1., 1.);
+        if ed.tool == Tool::Sample {
+            if down {
+                ed.sample_lot(ed.pick(ndc, view));
+                cx.notify()
+            }
+            self.drag = None;
+            return;
+        }
         let prev = if down { ndc } else { self.drag.unwrap_or(ndc) };
         if down {
             ed.finish();
@@ -391,6 +427,57 @@ impl Studio {
         self.saved = false;
         cx.notify()
     }
+    fn camera_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ed) = self.editor.as_mut() else {
+            return;
+        };
+        if self.busy || self.drag.is_some() {
+            return;
+        }
+        if e.button == MouseButton::Right
+            && (!matches!(
+                ed.doc.content,
+                Content::Mesh(_) | Content::Scene { .. } | Content::Height { .. }
+            ) || ed.tool.brush()
+                || matches!(ed.tool, Tool::Move | Tool::Route))
+        {
+            return;
+        }
+        ed.finish();
+        self.focus.focus(window);
+        self.navigation_drag = Some((e.button, xy(e.position)));
+        cx.notify()
+    }
+    fn camera_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) -> bool {
+        let Some((button, prev)) = self.navigation_drag else {
+            return false;
+        };
+        let view = Vec2::new(
+            self.bounds.size.width.into(),
+            self.bounds.size.height.into(),
+        );
+        if e.pressed_button != Some(button) || self.busy || view.min_element() <= 0. {
+            self.navigation_drag = None;
+            return false;
+        }
+        let Some(ed) = self.editor.as_mut() else {
+            return false;
+        };
+        let now = xy(e.position);
+        self.navigation_drag = Some((button, now));
+        let delta = (now - prev) * Vec2::new(2., -2.) / view;
+        if button == MouseButton::Middle {
+            ed.camera.pan += delta
+        } else {
+            ed.camera.yaw += delta.x * 2.;
+            ed.camera.pitch = (ed.camera.pitch + delta.y * 2.).clamp(0., 1.48)
+        }
+        cx.notify();
+        true
+    }
+    fn camera_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.navigation_drag = None
+    }
     fn end_drag(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.drag = None;
         if let Some(ed) = self.editor.as_mut() {
@@ -404,9 +491,12 @@ impl Studio {
             return Ok(());
         };
         if self.viewport.is_none() {
-            ed.dirty = Some(crate::edit::Rect::full(ed.doc.size));
-            ed.geometry_dirty = true;
-            self.viewport = Some(Viewport::new(window, self.gpu.clone().unwrap(), ed)?)
+            self.viewport = Some(Viewport::new(
+                window,
+                self.gpu.clone().unwrap(),
+                ed,
+                self.prepared.take(),
+            )?)
         }
         self.viewport.as_mut().unwrap().draw(bounds, window, ed)?;
         Ok(())
@@ -513,6 +603,9 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Stateful<Div> {
                 }
             }
         }
+        Content::Texture(_) if ed.doc.lot.is_some() => {
+            side = side.child(lot_controls::controls(ed, l, cx))
+        }
         Content::Texture(_) => {
             let mut colors = row();
             for (i, color) in [
@@ -613,6 +706,22 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Stateful<Div> {
         }
         Content::Mesh(v) => {
             side = side
+                .child(caption(l.t("着色模式", "Shading")))
+                .child(
+                    row()
+                        .child(button(
+                            l.t("精细", "Detailed"),
+                            !ed.white_model,
+                            Action::Display(false),
+                            cx,
+                        ))
+                        .child(button(
+                            l.t("白模", "White"),
+                            ed.white_model,
+                            Action::Display(true),
+                            cx,
+                        )),
+                )
                 .child(caption(format!(
                     "{} {}",
                     v.len() / 3,
@@ -644,6 +753,9 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Stateful<Div> {
                 Action::Strength(1),
             ),
         ] {
+            if ed.doc.lot.is_some() && id == 1 {
+                continue;
+            }
             side = side.child(
                 row()
                     .id(("adjust", id as usize))
@@ -753,7 +865,17 @@ impl Studio {
                 ed.doc.size[0],
                 ed.doc.size[1],
                 ed.camera.zoom * 100.,
-                l.t("滚轮缩放 · 拖动操作", "Scroll to zoom · Drag to edit")
+                if matches!(ed.doc.content, Content::Mesh(_) | Content::Scene { .. }) {
+                    l.t(
+                        "滚轮缩放 · 中键平移 · 右键旋转",
+                        "Wheel to zoom · Middle to pan · Right to orbit",
+                    )
+                } else {
+                    l.t(
+                        "滚轮缩放 · 中键平移 · 左键编辑",
+                        "Wheel to zoom · Middle to pan · Left to edit",
+                    )
+                }
             );
             let this = cx.weak_entity();
             body = body
@@ -767,10 +889,21 @@ impl Studio {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|s, e: &MouseDownEvent, _, cx| {
-                                s.pointer(e.position, true, cx)
+                                if s.navigation_drag.is_none() {
+                                    s.pointer(e.position, true, cx)
+                                }
                             }),
                         )
+                        .on_mouse_down(MouseButton::Middle, cx.listener(Self::camera_down))
+                        .on_mouse_down(MouseButton::Right, cx.listener(Self::camera_down))
+                        .on_mouse_up(MouseButton::Middle, cx.listener(Self::camera_up))
+                        .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::camera_up))
+                        .on_mouse_up(MouseButton::Right, cx.listener(Self::camera_up))
+                        .on_mouse_up_out(MouseButton::Right, cx.listener(Self::camera_up))
                         .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                            if s.camera_move(e, cx) {
+                                return;
+                            }
                             if e.pressed_button != Some(MouseButton::Left)
                                 && s.drag.take().is_some()
                             {
@@ -813,7 +946,7 @@ impl Studio {
                                                     window.defer(cx, |w, _| w.remove_window());
                                                 }
                                                 window.defer(cx, |w, _| w.refresh());
-                                            } else if s.smoke {
+                                            } else if s.smoke && !s.shell_test {
                                                 s.smoke_frames += 1;
                                                 if s.smoke_frames == 1 {
                                                     eprintln!("OpenSCP viewport ready");
@@ -976,6 +1109,22 @@ impl Studio {
                     "文件过大或尺寸不支持，高度图须为正方形，最长边 8192 像素",
                     "Unsupported size. Heightmaps must be square. Maximum dimension is 8192 px.",
                 ),
+                "lot.invalid" | "lot.file" | "lot.mask" | "lot.incomplete" => l.t(
+                    "Lot 配置或遮罩缺失、无效或过大。",
+                    "Missing, invalid or oversized Lot metadata or mask.",
+                ),
+                "lot.project" | "lot.scene" => l.t(
+                    "项目或场景不支持地面编辑。",
+                    "This project or scene does not support Lot editing.",
+                ),
+                "lot.changed" => l.t(
+                    "Lot 文件已在外部修改，请重新加载。",
+                    "Lot files changed externally. Reload to continue.",
+                ),
+                "lot.rollback" => l.t(
+                    "无法恢复原文件，请检查地面文件后重试。",
+                    "Could not restore all files. Check the Lot files before retrying.",
+                ),
                 "input.unsupported" => l.t(
                     "暂不支持预览该资源",
                     "Preview unavailable for this resource",
@@ -1029,6 +1178,26 @@ impl Studio {
             .text_size(px(14.))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 if !e.keystroke.modifiers.control && !e.keystroke.modifiers.platform {
+                    if let Some(ed) = s.editor.as_ref() {
+                        let key = e.keystroke.key.as_str();
+                        let command = match key {
+                            "w" if matches!(ed.doc.content, Content::Mesh(_)) => {
+                                Action::Display(!ed.white_model)
+                            }
+                            "f" => Action::Fit,
+                            "[" => Action::Radius(-2),
+                            "]" => Action::Radius(2),
+                            "b" if ed.doc.lot.is_some() => Action::Select(Tool::Paint),
+                            "e" if ed.doc.lot.is_some() => Action::Select(Tool::Erase),
+                            "i" if ed.doc.lot.is_some() => Action::Select(Tool::Sample),
+                            "1" | "2" | "3" | "4" if ed.doc.lot.is_some() => Action::Lot(
+                                crate::edit::LotAction::Use(usize::from(key.as_bytes()[0] - b'1')),
+                            ),
+                            _ => return,
+                        };
+                        s.action(command, w, cx);
+                        cx.stop_propagation();
+                    }
                     return;
                 }
                 let action = match e.keystroke.key.as_str() {
@@ -1043,9 +1212,9 @@ impl Studio {
             }))
             .child(bar)
             .when_some(
-                self.editor
-                    .as_ref()
-                    .filter(|v| matches!(v.doc.content, Content::Texture(_))),
+                self.editor.as_ref().filter(|v| {
+                    v.doc.lot.is_none() && matches!(v.doc.content, Content::Texture(_))
+                }),
                 |d, ed| d.child(self.raster_controls(ed, cx)),
             )
             .child(body)

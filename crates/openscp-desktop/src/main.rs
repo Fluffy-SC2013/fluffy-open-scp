@@ -10,6 +10,14 @@ mod viewport;
 use gpui::{prelude::*, *};
 use std::path::PathBuf;
 fn main() {
+    // GPUI 0.2.2 creates a topmost DirectComposition visual. That covers
+    // every child HWND, including our DX12 canvas. Use GPUI's native HWND
+    // swap chain so Windows can composite the child above the editor.
+    #[cfg(windows)]
+    // SAFETY: first instruction in main, before GPUI starts any threads.
+    unsafe {
+        std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1");
+    }
     let initial = std::env::args_os().nth(1).map(PathBuf::from);
     #[cfg(debug_assertions)]
     let start = std::time::Instant::now();

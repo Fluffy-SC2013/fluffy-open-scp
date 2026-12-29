@@ -5,6 +5,7 @@ struct Camera {
     // Mode, grid resolution, water, channel
     settings: vec4<f32>,
     brush: vec4<f32>,
+    lot: array<vec4<f32>, 4>,
 };
 @group(0) @binding(0) var<uniform> c: Camera;
 @group(0) @binding(1) var data: texture_2d<u32>;
@@ -20,10 +21,11 @@ fn sample_raw(p:vec2<i32>)->vec4<u32>{
 fn altitude(p:vec2<i32>)->f32{
     return f32(sample_raw(p).r)/c.dims.z-1024.;
 }
-@vertex fn grid(@builtin(vertex_index) idx:u32)->Vary{
-    let offsets=array<vec2<u32>,6>(vec2u(0,0),vec2u(1,0),vec2u(1,1),vec2u(0,0),vec2u(1,1),vec2u(0,1));
+// One strip per row. Upper then lower preserves the original (0,0) to
+// (1,1) diagonal and winding, reusing vertices at every interior edge.
+@vertex fn grid(@builtin(vertex_index) idx:u32,@builtin(instance_index) row:u32)->Vary{
     let n=u32(c.settings.y);
-    let cell=vec2u((idx/6)%n,(idx/6)/n)+offsets[idx%6];
+    let cell=vec2u(idx/2u,row+1u-(idx%2u));
     let uv=vec2f(cell)/f32(n);
     let p=(uv-0.5)*c.dims.xy/max(c.dims.x,c.dims.y);
     var z=0.;
@@ -34,7 +36,8 @@ fn altitude(p:vec2<i32>)->f32{
 }
 @vertex fn mesh(@location(0) pos:vec3f,@location(1) normal:vec3f,@location(2) color:vec3f)->Vary{
     let light=0.36+0.64*max(0.,dot(normalize(normal),normalize(vec3f(-0.48,0.32,0.82))));
-    return Vary(c.vp*vec4f(pos,1.),vec2f(-1.),color*light);
+    let albedo=select(color, vec3f(0.76,0.78,0.8), c.settings.x==4.);
+    return Vary(c.vp*vec4f(pos,1.),vec2f(-1.),albedo*light);
 }
 @fragment fn shade(v:Vary)->@location(0) vec4f{
     if v.uv.x<0. {return vec4f(v.color,1.);}
@@ -64,6 +67,16 @@ fn altitude(p:vec2<i32>)->f32{
         }
         let water=mix(vec3f(0.011,0.055,0.12),vec3f(0.055,0.42,0.49),smoothstep(-75.,1.,h));
         color=select(water*(0.66+light*0.4),land*light,h>=0.);
+    }else if c.settings.x==3.{
+        // Lot masks are authored bottom-up. Use the last enabled mask at 128 or higher
+        // before converting the result once for the sRGB render target.
+        let weights=sample_raw(i);
+        var albedo=vec3f(91.,125.,66.)/255.;
+        for(var slot=0u;slot<4u;slot+=1u){
+            let layer=c.lot[slot];
+            if layer.a>0. && weights[slot]>=128u {albedo=layer.rgb;}
+        }
+        color=select(pow((albedo+0.055)/1.055,vec3f(2.4)),albedo/12.92,albedo<=vec3f(0.04045));
     }else if c.settings.x==1.{
         let rgba=vec4f(sample_raw(i))/255.;
         let checker=select(0.16,0.26,((u32(v.pos.x/12.)+u32(v.pos.y/12.))&1u)!=0u);

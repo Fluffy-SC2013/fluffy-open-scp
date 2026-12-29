@@ -278,6 +278,77 @@ fn full_resolution_region_and_ecology() {
         "region {group:08x} 4096 height, 2048 ecology, 4 views share {} uploaded bytes",
         painter.uploaded
     );
+    let dims = [1920, 1080];
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: dims[0],
+            height: dims[1],
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: fmt,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let base = painter.uploaded;
+    editor.channel = 0;
+    editor.camera.pitch = 0.66;
+    let mut times = vec![];
+    for frame in 0..30 {
+        let start = std::time::Instant::now();
+        editor.camera.yaw = 0.5 + 0.007 * frame as f32;
+        painter.draw(&gpu, &mut editor, dims, &view).unwrap();
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        times.push(start.elapsed().as_secs_f64() * 1e3);
+    }
+    times.sort_by(f64::total_cmp);
+    eprintln!(
+        "4096 terrain 1080p orbit GPU-complete 30 frames p50 {:.2} ms p95 {:.2} ms",
+        times[14], times[28]
+    );
+    assert_eq!(painter.uploaded, base);
+    let inclined = read_frame(&gpu, &target, target.size());
+    assert!(inclined.chunks_exact(4).any(|p| p != &inclined[..4]));
+    editor.camera.pitch = 0.;
+    editor.camera.yaw = 0.;
+    editor.radius = 12;
+    editor.tool = Tool::Raise;
+    painter.draw(&gpu, &mut editor, dims, &view).unwrap();
+    let flat = read_frame(&gpu, &target, target.size());
+    assert!(flat != inclined);
+    let mut pos = Vec2::splat(2048.);
+    times.clear();
+    for _ in 0..30 {
+        let start = std::time::Instant::now();
+        let next = pos + Vec2::X * 2.;
+        editor.line(pos, next);
+        painter.draw(&gpu, &mut editor, dims, &view).unwrap();
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        times.push(start.elapsed().as_secs_f64() * 1e3);
+        pos = next;
+    }
+    times.sort_by(f64::total_cmp);
+    let patch = painter.uploaded - base;
+    eprintln!(
+        "4096 terrain 1080p 30 brush frames {patch} bytes, p50 {:.2} ms p95 {:.2} ms",
+        times[14], times[28]
+    );
+    assert!(patch > 0 && patch <= 30 * 24 * 24 * 2);
+    editor.finish();
+    editor.history(false);
+    painter.draw(&gpu, &mut editor, dims, &view).unwrap();
+    assert!(
+        flat == read_frame(&gpu, &target, target.size()),
+        "undo restores the original terrain frame"
+    );
 }
 
 #[test]
@@ -363,40 +434,7 @@ fn real_rw4_texture_changes_rendered_pixels() {
         view_formats: &[],
     });
     let target = texture.create_view(&Default::default());
-    let render = |ed: &mut Editor| {
-        let mut painter = Painter::new(&gpu, format, ed).unwrap();
-        ed.geometry_dirty = true;
-        painter.draw(&gpu, ed, [256, 256], &target).unwrap();
-        let upload = painter.uploaded;
-        painter.draw(&gpu, ed, [256, 256], &target).unwrap();
-        assert_eq!(upload, painter.uploaded);
-        let pixels = gpu.device.create_buffer(&w::BufferDescriptor {
-            label: None,
-            size: 256 * 256 * 4,
-            usage: w::BufferUsages::MAP_READ | w::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_buffer(
-            texture.as_image_copy(),
-            w::TexelCopyBufferInfo {
-                buffer: &pixels,
-                layout: w::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(1024),
-                    rows_per_image: Some(256),
-                },
-            },
-            size,
-        );
-        gpu.queue.submit([encoder.finish()]);
-        let slice = pixels.slice(..);
-        slice.map_async(w::MapMode::Read, |result| result.unwrap());
-        gpu.device.poll(w::PollType::wait_indefinitely()).unwrap();
-        let data = slice.get_mapped_range().to_vec();
-        pixels.unmap();
-        data
-    };
+    let read = || read_frame(&gpu, &texture, size);
     for (index, entry) in pkg
         .entries()
         .iter()
@@ -423,23 +461,53 @@ fn real_rw4_texture_changes_rendered_pixels() {
         if !model.parts.iter().any(|v| v.texture.is_some()) {
             continue;
         }
+        let triangles = model.vertices.len() / 3;
         let mut ed = Editor::new(doc);
-        let before = render(&mut ed);
+        let mut painter = gpu.prepare(&ed.doc).unwrap();
+        ed.dirty = None;
+        ed.geometry_dirty = false;
+        let size = [256, 256];
+        painter.draw(&gpu, &mut ed, size, &target).unwrap();
+        let before = read();
+        let uploaded = painter.uploaded;
+        assert!(!painter.changed(&ed, size));
+        ed.white_model = true;
+        assert!(painter.changed(&ed, size));
+        painter.draw(&gpu, &mut ed, size, &target).unwrap();
+        let white = read();
+        ed.white_model = false;
+        painter.draw(&gpu, &mut ed, size, &target).unwrap();
+        assert_eq!(uploaded, painter.uploaded);
+        assert!(
+            read() == before,
+            "restoring detailed materials must restore the original pixels"
+        );
         let Content::Mesh(model) = &mut ed.doc.content else {
             unreachable!()
         };
         for part in &mut model.parts {
             part.texture = None
         }
-        let after = render(&mut ed);
+        // The original no-texture fallback remains independently testable.
+        let mut fallback = Painter::new(&gpu, format, &ed).unwrap();
+        fallback.draw(&gpu, &mut ed, size, &target).unwrap();
+        let after = read();
         let changed = before
             .chunks_exact(4)
             .zip(after.chunks_exact(4))
             .filter(|(a, b)| a != b)
             .count();
         if changed >= 32 {
+            assert!(
+                before != white,
+                "white mode must remove material and palette colors"
+            );
+            assert!(
+                after != white,
+                "a fallback material and a white mesh are different views"
+            );
             eprintln!(
-                "RW4 {} textured vs plain: {changed} changed pixels",
+                "RW4 {}: {triangles} triangles, {changed} textured pixels, {uploaded} resident vertex/UV/texture bytes",
                 entry.id
             );
             return;
@@ -523,4 +591,245 @@ fn route_undo_and_save_roundtrip() {
         panic!()
     };
     assert!(data == prior);
+}
+
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn dense_model_camera_and_white_mode_keep_resources_resident() {
+    use super::document::{Diffuse, Model, Part, Vertex};
+    use wgpu as w;
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    let side = 320;
+    let mut vertices = Vec::<Vertex>::with_capacity(6 * side * side);
+    let mut parts = vec![];
+    for band in 0..32 {
+        let start = vertices.len() as u32;
+        let mut uv = vec![];
+        for y in band * side / 32..(band + 1) * side / 32 {
+            for x in 0..side {
+                for (dx, dy) in [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)] {
+                    let u = (x + dx) as f32 / side as f32;
+                    let v = (y + dy) as f32 / side as f32;
+                    vertices.push(Vertex {
+                        pos: [u - 0.5, v - 0.5, 0.],
+                        normal: [0., 0., 1.],
+                        color: [0.33, 0.8, 0.1],
+                    });
+                    uv.push([u, v]);
+                }
+            }
+        }
+        let texture = (band % 4 != 0).then(|| Diffuse {
+            image: image::RgbaImage::from_pixel(256, 256, image::Rgba([30, 60, 90, 255])),
+            uv,
+        });
+        parts.push(Part {
+            range: start..vertices.len() as u32,
+            texture,
+        });
+    }
+    let expected = vertices.len() as u64 * 36 + (vertices.len() as u64 * 3 / 4) * 8 + 256 * 256 * 4;
+    let mut doc = Document::height("dense".into(), 2, vec![0; 4]);
+    doc.content = Content::Mesh(Model {
+        vertices,
+        parts,
+        colored: 8,
+    });
+    doc.size = [1, 1];
+    let mut ed = Editor::new(doc);
+    let format = w::TextureFormat::Bgra8UnormSrgb;
+    let dims = [1920, 1080];
+    let texture = gpu.device.create_texture(&w::TextureDescriptor {
+        label: None,
+        size: w::Extent3d {
+            width: dims[0],
+            height: dims[1],
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: w::TextureDimension::D2,
+        format,
+        usage: w::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let target = texture.create_view(&Default::default());
+    let start = std::time::Instant::now();
+    let mut painter = gpu.prepare(&ed.doc).unwrap();
+    ed.dirty = None;
+    ed.geometry_dirty = false;
+    let prep = start.elapsed().as_secs_f64() * 1e3;
+    assert_eq!(painter.uploaded, expected);
+    painter.draw(&gpu, &mut ed, dims, &target).unwrap();
+    gpu.device.poll(w::PollType::wait_indefinitely()).unwrap();
+    let first = start.elapsed().as_secs_f64() * 1e3;
+    assert_eq!(painter.uploaded, expected);
+    assert!(!painter.changed(&ed, dims));
+    assert!(painter.changed(&ed, [1280, 720]));
+    let mut elapsed = vec![];
+    for frame in 0..60 {
+        let start = std::time::Instant::now();
+        ed.white_model = frame % 2 == 0;
+        ed.camera.yaw += 0.012;
+        ed.camera.pitch = 0.84;
+        ed.camera.pan = Vec2::new(frame as f32 / 1200., 0.);
+        ed.camera.zoom_at(Vec2::ZERO, 1.);
+        assert!(painter.changed(&ed, dims));
+        painter.draw(&gpu, &mut ed, dims, &target).unwrap();
+        gpu.device.poll(w::PollType::wait_indefinitely()).unwrap();
+        elapsed.push(start.elapsed().as_secs_f64() * 1e3);
+        assert!(!painter.changed(&ed, dims));
+        assert_eq!(painter.uploaded, expected);
+    }
+    elapsed.sort_by(f64::total_cmp);
+    eprintln!(
+        "{} 1920x1080 204800 triangles / 32 parts. Background preparation {prep:.2} ms, total through GPU-complete first frame {first:.2} ms, 60 alternating material/camera GPU-complete frames p50 {:.2} ms p95 {:.2} ms, mesh/texture upload delta 0 bytes",
+        gpu.adapter.get_info().name,
+        elapsed[29],
+        elapsed[56]
+    );
+}
+
+fn read_frame(gpu: &Gpu, texture: &wgpu::Texture, size: wgpu::Extent3d) -> Vec<u8> {
+    use wgpu as w;
+    let pixels = gpu.device.create_buffer(&w::BufferDescriptor {
+        label: None,
+        size: u64::from(size.width * size.height * 4),
+        usage: w::BufferUsages::MAP_READ | w::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        w::TexelCopyBufferInfo {
+            buffer: &pixels,
+            layout: w::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.width * 4),
+                rows_per_image: Some(size.height),
+            },
+        },
+        size,
+    );
+    gpu.queue.submit([encoder.finish()]);
+    let slice = pixels.slice(..);
+    slice.map_async(w::MapMode::Read, |result| result.unwrap());
+    gpu.device.poll(w::PollType::wait_indefinitely()).unwrap();
+    let data = slice.get_mapped_range().to_vec();
+    pixels.unmap();
+    data
+}
+
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn gpu_lot_masks_palette_orientation_and_incremental_brush() {
+    use crate::edit::LotAction;
+    use wgpu as w;
+    let root = project_dir("gpu-lot");
+    std::fs::write(root.join("package.json"), r#"{"mod_type":"assets"}"#).unwrap();
+    let mut ed = Editor::new(Document::painted_lot(&root, [128., 128.]).unwrap());
+    ed.camera.zoom = 1.;
+    for (i, c) in [[255, 60, 50], [40, 255, 0], [0, 50, 220], [200, 20, 240]]
+        .into_iter()
+        .enumerate()
+    {
+        ed.lot_action(LotAction::Use(i));
+        ed.lot_action(LotAction::Color(c));
+    }
+    let [w, h] = ed.doc.size;
+    let Content::Texture(ref mut mask) = ed.doc.content else {
+        unreachable!()
+    };
+    for (i, rgba) in mask.chunks_exact_mut(4).enumerate() {
+        let x = i % w as usize;
+        let y = i / w as usize;
+        rgba.copy_from_slice(&if y < h as usize / 2 {
+            if x < w as usize / 2 {
+                [127, 0, 0, 0]
+            } else {
+                [128, 0, 0, 0]
+            }
+        } else if x < w as usize / 2 {
+            [255, 255, 255, 127]
+        } else {
+            [255, 255, 255, 128]
+        })
+    }
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    let mut painter = gpu.prepare(&ed.doc).unwrap();
+    ed.geometry_dirty = false;
+    ed.dirty = None;
+    let size = w::Extent3d {
+        width: 256,
+        height: 256,
+        depth_or_array_layers: 1,
+    };
+    let target = gpu.device.create_texture(&w::TextureDescriptor {
+        label: None,
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: w::TextureDimension::D2,
+        format: painter.format(),
+        usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    painter.draw(&gpu, &mut ed, [256, 256], &view).unwrap();
+    let original = painter.uploaded;
+    assert_eq!(original, u64::from(w * h * 4));
+    let pixels = read_frame(&gpu, &target, size);
+    let pixel = |pixels: &[u8], x: usize, y: usize| {
+        let at = (y * 256 + x) * 4;
+        [pixels[at + 2], pixels[at + 1], pixels[at]]
+    };
+    let close = |actual: [u8; 3], expected: [u8; 3]| {
+        assert!(
+            actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1),
+            "{actual:?} vs {expected:?}"
+        )
+    };
+    close(pixel(&pixels, 64, 192), [91, 125, 66]);
+    close(pixel(&pixels, 192, 192), [255, 60, 50]);
+    close(pixel(&pixels, 64, 64), [0, 50, 220]);
+    close(pixel(&pixels, 192, 64), [200, 20, 240]);
+    ed.lot_action(LotAction::Color([128, 127, 56]));
+    assert!(painter.changed(&ed, [256, 256]));
+    painter.draw(&gpu, &mut ed, [256, 256], &view).unwrap();
+    close(
+        pixel(&read_frame(&gpu, &target, size), 192, 64),
+        [128, 127, 56],
+    );
+    assert_eq!(original, painter.uploaded);
+    ed.radius = 8;
+    let mut times = vec![];
+    let mut pos = Vec2::new(0.25 * w as f32, 0.25 * h as f32);
+    for _ in 0..30 {
+        let start = std::time::Instant::now();
+        let next = pos + Vec2::X;
+        ed.line(pos, next);
+        assert!(painter.changed(&ed, [256, 256]));
+        painter.draw(&gpu, &mut ed, [256, 256], &view).unwrap();
+        gpu.device.poll(w::PollType::wait_indefinitely()).unwrap();
+        times.push(start.elapsed().as_secs_f64() * 1e3);
+        pos = next;
+    }
+    ed.finish();
+    let delta = painter.uploaded - original;
+    times.sort_by(f64::total_cmp);
+    assert!(delta > 0 && delta <= 30 * 18 * 18 * 4);
+    close(
+        pixel(&read_frame(&gpu, &target, size), 64, 192),
+        [128, 127, 56],
+    );
+    ed.history(false);
+    painter.draw(&gpu, &mut ed, [256, 256], &view).unwrap();
+    close(
+        pixel(&read_frame(&gpu, &target, size), 64, 192),
+        [91, 125, 66],
+    );
+    eprintln!(
+        "Lot {w}x{h}, 30 brush frames {delta} bytes, p50 {:.2} ms p95 {:.2} ms",
+        times[14], times[28]
+    );
 }

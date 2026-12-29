@@ -88,6 +88,7 @@ pub struct Document {
     pub sea: f32,
     pub limit: u16,
     pub scale: f32,
+    pub lot: Option<Box<openscp_project::lot::Ground>>,
     pub raster_id: Option<dbpf::ResourceId>,
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -128,6 +129,7 @@ pub fn open(path: &Path, mode: Open) -> Result<Loaded> {
             extent: project.meters() as f32,
             sea: project.water() as f32,
             limit: project.maximum(),
+            lot: None,
             raster_id: None,
             scale: project.raw_per_meter() as f32,
             content: Content::Height {
@@ -323,6 +325,7 @@ impl Document {
                     extent,
                     sea: 0.,
                     limit: 0,
+                    lot: None,
                     raster_id: None,
                     scale: 1.,
                 });
@@ -356,6 +359,7 @@ impl Document {
             extent: 8192.,
             sea: -870.,
             limit: 65535,
+            lot: None,
             raster_id: None,
             scale: sc_map::native_height::RAW_PER_METER as f32,
         }
@@ -394,6 +398,7 @@ impl Document {
             extent: w.max(h) as f32,
             sea: 0.,
             limit: 0,
+            lot: None,
             raster_id: None,
             scale: 1.,
         })
@@ -455,11 +460,30 @@ impl Document {
             extent,
             sea: 0.,
             limit: 0,
+            lot: None,
             raster_id: None,
             scale: 1.,
         })
     }
+    pub fn painted_lot(root: &Path, size: [f64; 2]) -> Result<Self> {
+        let (lot, [w, h], mask) =
+            openscp_project::lot::Ground::open(root, size).map_err(|e| anyhow!(e))?;
+        let mut doc = Self::texture(
+            root.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            w,
+            h,
+            mask,
+        )?;
+        doc.lot = Some(Box::new(lot));
+        Ok(doc)
+    }
     pub fn project(&self) -> bool {
+        if self.lot.is_some() {
+            return true;
+        }
         matches!(
             &self.content,
             Content::Height {
@@ -473,6 +497,9 @@ impl Document {
     }
     pub fn save(&mut self, path: Option<PathBuf>) -> Result<()> {
         if path.is_none() {
+            if let (Some(lot), Content::Texture(data)) = (&mut self.lot, &self.content) {
+                return lot.save(data).map_err(|e| anyhow!(e));
+            }
             if let Content::Height {
                 project: Some(p),
                 data,

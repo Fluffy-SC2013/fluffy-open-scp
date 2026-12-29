@@ -27,13 +27,17 @@ fn isolated() -> (Arc<Services>, PathBuf) {
 impl Studio {
     pub(crate) fn smoke_shell(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.smoke = true;
+        self.shell_test = true;
         let (app, root) = isolated();
         self.shell.services = Some(app);
         self.go(Page::Overview, w, cx);
         cx.spawn_in(w, async move |this, cx| {
             let mut step = 0;
-            for _ in 0..600 {
-                if std::env::var_os("OPENSCP_SMOKE_REVIEW").is_some() && step==34 {
+            let review=std::env::var("OPENSCP_SMOKE_REVIEW").unwrap_or_default();
+            let mut reviewed=std::collections::HashSet::new();
+            for _ in 0..1200 {
+                if (review.split(',').any(|n|n.parse::<usize>().ok()==Some(step)) || (review=="1"&&step==34)) && reviewed.insert(step){
+                    eprintln!("Review frame {step}");
                     cx.background_executor()
                         .timer(Duration::from_secs(12))
                         .await;
@@ -44,6 +48,12 @@ impl Studio {
                 let done = this
                     .update_in(cx, |s, w, cx| {
                         if s.busy || s.shell.working || s.shell.desk.pending.is_some() {
+                            return false;
+                        }
+                        // The asynchronous request can finish in the same tick,
+                        // before GPUI has painted the newly installed document.
+                        if matches!(step, 122 | 127 | 131) && s.failed.is_none() && s.viewport.is_none() {
+                            cx.notify();
                             return false;
                         }
                         if step != 11 {
@@ -473,6 +483,63 @@ impl Studio {
                                 s.change_language(cx)
                             }
                             118=>s.change_language(cx),
+                            119=>{
+                                s.shell.target=field(w,cx,"Painted Lot");
+                                s.shell.project.kind=0;
+                                s.create_project(cx)
+                            }
+                            120=>s.open_lot(w,cx),
+                            121=>{
+                                assert!(s.editor.as_ref().is_some_and(|v|v.doc.lot.is_some()));
+                                assert!(s.viewport.is_some());
+                                s.action(Action::Lot(crate::edit::LotAction::Use(2)),w,cx);
+                                s.action(Action::Lot(crate::edit::LotAction::Color([182,109,90])),w,cx);
+                                s.action(Action::Lot(crate::edit::LotAction::Raised(true)),w,cx);
+                            }
+                            122=>{
+                                let ed=s.editor.as_mut().unwrap();
+                                ed.radius=30;
+                                ed.line(Vec2::new(100.,120.),Vec2::new(408.,400.));
+                                ed.finish();
+                                assert!(ed.changed());
+                                s.action(Action::Undo,w,cx)
+                            }
+                            123=>s.action(Action::Redo,w,cx),
+                            124=>s.action(Action::Save(false),w,cx),
+                            125=>{assert!(!s.editor.as_ref().unwrap().changed());s.open_lot(w,cx)}
+                            126=>{
+                                let ed=s.editor.as_mut().unwrap();
+                                assert_eq!(ed.lot_slot,2);
+                                ed.sample_lot(Vec2::new(250.,260.));
+                                assert_eq!(ed.tool==Tool::Paint,true);
+                                let Content::Texture(pixels)=&ed.doc.content else{unreachable!()};
+                                assert_eq!(&pixels[(260*512+250)*4..(260*512+250)*4+4],&[0,0,255,0]);
+                                s.request(false,move||{
+                                    let path=std::env::var("OPENSCP_DESKTOP_GRAPHICS")?;
+                                    let file=dbpf::Package::open(path)?;
+                                    let index=file.entries().iter().position(|v|v.id.type_id==0x2f4e681b&&v.id.instance==0xabad48b2).unwrap();
+                                    Ok(Loaded::Doc(document::entry(&file,index)?))
+                                },cx)
+                            }
+                            127=>{
+                                assert!(s.viewport.is_some());
+                                assert!(matches!(s.editor.as_ref().unwrap().doc.content,Content::Mesh(_)));
+                                s.action(Action::Display(true),w,cx)
+                            }
+                            128=>{
+                                let ed=s.editor.as_mut().unwrap();
+                                assert!(ed.white_model&&!ed.geometry_dirty&&ed.dirty.is_none()&&!ed.changed());
+                                ed.camera.yaw+=0.5;
+                                ed.camera.zoom_at(Vec2::ZERO,90.);
+                                s.action(Action::Display(false),w,cx)
+                            }
+                            129=>{
+                                assert!(!s.editor.as_ref().unwrap().white_model);
+                                s.go(Page::Overview,w,cx)
+                            }
+                            130=>s.go(Page::Editor,w,cx),
+                            131=>{assert!(s.viewport.is_some());s.change_language(cx)}
+                            132=>s.change_language(cx),
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
                                 w.remove_window();

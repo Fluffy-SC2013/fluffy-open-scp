@@ -133,6 +133,25 @@ impl Studio {
             },
         )
     }
+    pub(super) fn open_lot(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self
+            .shell
+            .project
+            .selected
+            .as_ref()
+            .and_then(|v| v.folder_path.as_deref())
+            .map(PathBuf::from)
+        else {
+            return;
+        };
+        self.confirm_view(w, cx, move |s, cx| {
+            s.request(
+                false,
+                move || document::Document::painted_lot(&root, [32., 32.]).map(Loaded::Doc),
+                cx,
+            )
+        })
+    }
     pub(super) fn open_project_view(&mut self, path: &str, w: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self
             .shell

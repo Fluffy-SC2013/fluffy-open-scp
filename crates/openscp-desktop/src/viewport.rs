@@ -107,7 +107,12 @@ pub struct Viewport {
     gpu: Gpu,
 }
 impl Viewport {
-    pub fn new(window: &Window, gpu: Gpu, ed: &Editor) -> Result<Self> {
+    pub fn new(
+        window: &Window,
+        gpu: Gpu,
+        ed: &mut Editor,
+        prepared: Option<Painter>,
+    ) -> Result<Self> {
         let (child, surface) = platform::Child::new(window, &gpu)?;
         let mut config = surface
             .get_default_config(&gpu.adapter, 1, 1)
@@ -116,12 +121,19 @@ impl Viewport {
             .get_capabilities(&gpu.adapter)
             .formats
             .into_iter()
-            .find(w::TextureFormat::is_srgb)
+            .filter(w::TextureFormat::is_srgb)
+            .max_by_key(|f| *f == w::TextureFormat::Bgra8UnormSrgb)
         {
             config.format = fmt
         }
         config.present_mode = w::PresentMode::AutoVsync;
-        let painter = Painter::new(&gpu, config.format, ed)?;
+        let painter = if let Some(painter) = prepared.filter(|p| p.format() == config.format) {
+            painter
+        } else {
+            ed.dirty = Some(crate::edit::Rect::full(ed.doc.size));
+            ed.geometry_dirty = true;
+            Painter::new(&gpu, config.format, ed)?
+        };
         Ok(Self {
             surface,
             child,
@@ -152,7 +164,15 @@ impl Viewport {
         if rect[2] <= 0 || rect[3] <= 0 {
             return Ok(());
         }
-        if self.rect != rect {
+        let resized = self.rect != rect;
+        if !resized
+            && !self
+                .painter
+                .changed(editor, [self.config.width, self.config.height])
+        {
+            return Ok(());
+        }
+        if resized {
             self.child.place(rect)?;
             if self.rect[2..] != rect[2..] {
                 self.config.width = rect[2] as u32;
@@ -163,7 +183,15 @@ impl Viewport {
         }
         let frame = match self.surface.get_current_texture() {
             w::CurrentSurfaceTexture::Success(f) | w::CurrentSurfaceTexture::Suboptimal(f) => f,
-            w::CurrentSurfaceTexture::Timeout | w::CurrentSurfaceTexture::Occluded => return Ok(()),
+            w::CurrentSurfaceTexture::Timeout => {
+                self.rect[0] = i32::MIN;
+                window.refresh();
+                return Ok(());
+            }
+            w::CurrentSurfaceTexture::Occluded => {
+                self.rect[0] = i32::MIN;
+                return Ok(());
+            }
             w::CurrentSurfaceTexture::Outdated | w::CurrentSurfaceTexture::Lost => {
                 self.rect = [0; 4];
                 window.refresh();

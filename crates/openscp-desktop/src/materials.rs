@@ -1,26 +1,18 @@
 use super::*;
 use crate::document::{Diffuse, Model};
 
-pub(super) struct Materials {
+pub(super) struct Pipeline {
     pipeline: w::RenderPipeline,
-    parts: Vec<(std::ops::Range<u32>, Option<Layer>)>,
+    layout: w::BindGroupLayout,
+    sampler: w::Sampler,
 }
-struct Layer {
-    binding: w::BindGroup,
-    uv: w::Buffer,
-}
-impl Materials {
-    pub(super) fn new(
-        gpu: &Gpu,
-        model: &Model,
+impl Pipeline {
+    fn new(
+        device: &w::Device,
         global: &w::BindGroupLayout,
         shader: &w::ShaderModule,
         format: w::TextureFormat,
-    ) -> Option<Self> {
-        if !model.parts.iter().any(|p| p.texture.is_some()) {
-            return None;
-        }
-        let device = &gpu.device;
+    ) -> Self {
         let layout = device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
             label: Some("RW4 material"),
             entries: &[
@@ -92,74 +84,153 @@ impl Materials {
             multiview_mask: None,
             cache: None,
         });
-        let upload = |diffuse: &Diffuse| {
-            let image = &diffuse.image;
-            let texture = device.create_texture_with_data(
-                &gpu.queue,
-                &w::TextureDescriptor {
-                    label: Some("RW4 diffuse"),
-                    size: w::Extent3d {
-                        width: image.width(),
-                        height: image.height(),
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: w::TextureDimension::D2,
-                    format: w::TextureFormat::Rgba8UnormSrgb,
-                    usage: w::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                },
-                w::util::TextureDataOrder::LayerMajor,
-                image.as_raw(),
-            );
-            let binding = device.create_bind_group(&w::BindGroupDescriptor {
-                label: Some("RW4 diffuse"),
-                layout: &layout,
-                entries: &[
-                    w::BindGroupEntry {
-                        binding: 0,
-                        resource: w::BindingResource::TextureView(
-                            &texture.create_view(&Default::default()),
-                        ),
-                    },
-                    w::BindGroupEntry {
-                        binding: 1,
-                        resource: w::BindingResource::Sampler(&sampler),
-                    },
-                ],
-            });
-            let uv = device.create_buffer_init(&w::util::BufferInitDescriptor {
-                label: Some("RW4 UV"),
-                contents: bytemuck::cast_slice(&diffuse.uv),
-                usage: w::BufferUsages::VERTEX,
-            });
-            Layer { binding, uv }
-        };
-        let parts = model
-            .parts
-            .iter()
-            .map(|p| (p.range.clone(), p.texture.as_ref().map(upload)))
-            .collect();
-        Some(Self { pipeline, parts })
-    }
-    pub(super) fn draw(
-        &self,
-        pass: &mut w::RenderPass<'_>,
-        vertices: &w::Buffer,
-        plain: &w::RenderPipeline,
-    ) {
-        for (range, layer) in &self.parts {
-            let start = u64::from(range.start) * std::mem::size_of::<Vertex>() as u64;
-            pass.set_vertex_buffer(0, vertices.slice(start..));
-            if let Some(layer) = layer {
-                pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(1, &layer.binding, &[]);
-                pass.set_vertex_buffer(1, layer.uv.slice(..));
-            } else {
-                pass.set_pipeline(plain)
-            }
-            pass.draw(0..range.end - range.start, 0..1);
+        Self {
+            pipeline,
+            layout,
+            sampler,
         }
     }
+    fn upload(&self, gpu: &Gpu, diffuse: &Diffuse) -> w::BindGroup {
+        let device = &gpu.device;
+        let layout = &self.layout;
+        let sampler = &self.sampler;
+        let image = &diffuse.image;
+        let texture = device.create_texture_with_data(
+            &gpu.queue,
+            &w::TextureDescriptor {
+                label: Some("RW4 diffuse"),
+                size: w::Extent3d {
+                    width: image.width(),
+                    height: image.height(),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: w::TextureDimension::D2,
+                format: w::TextureFormat::Rgba8UnormSrgb,
+                usage: w::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            w::util::TextureDataOrder::LayerMajor,
+            image.as_raw(),
+        );
+        device.create_bind_group(&w::BindGroupDescriptor {
+            label: Some("RW4 diffuse"),
+            layout,
+            entries: &[
+                w::BindGroupEntry {
+                    binding: 0,
+                    resource: w::BindingResource::TextureView(
+                        &texture.create_view(&Default::default()),
+                    ),
+                },
+                w::BindGroupEntry {
+                    binding: 1,
+                    resource: w::BindingResource::Sampler(sampler),
+                },
+            ],
+        })
+    }
+}
+
+// Each model owns one immutable draw list, including material and UV bindings.
+// Camera movement updates only the global uniform. White mode bypasses the
+// bundle and draws the very same position and normal buffer in one call.
+pub(super) fn record(
+    gpu: &Gpu,
+    pipelines: &Pipelines,
+    model: &Model,
+    vertices: &w::Buffer,
+    bindings: &w::BindGroup,
+    uploaded: &mut u64,
+) -> Option<w::RenderBundle> {
+    if !model.parts.iter().any(|v| v.texture.is_some()) {
+        return None;
+    }
+    let material = pipelines.diffuse.get_or_init(|| {
+        Pipeline::new(
+            &gpu.device,
+            &pipelines.layout,
+            &pipelines.shader,
+            pipelines.format,
+        )
+    });
+    // One flat upload keeps all UV slices alive until the encoder finishes.
+    let size = model
+        .parts
+        .iter()
+        .filter_map(|p| p.texture.as_ref())
+        .map(|t| t.uv.len() as u64 * 8)
+        .sum::<u64>();
+    let uv = gpu.device.create_buffer(&w::BufferDescriptor {
+        label: Some("RW4 UV"),
+        size,
+        usage: w::BufferUsages::VERTEX,
+        mapped_at_creation: true,
+    });
+    {
+        let mut bytes = uv.slice(..).get_mapped_range_mut();
+        let mut offset = 0;
+        for layer in model.parts.iter().filter_map(|p| p.texture.as_ref()) {
+            let data = bytemuck::cast_slice(&layer.uv);
+            bytes
+                .slice(offset..offset + data.len())
+                .copy_from_slice(data);
+            offset += data.len()
+        }
+    }
+    uv.unmap();
+    *uploaded += size;
+    let mut offset = 0u64;
+    let mut encoder = gpu
+        .device
+        .create_render_bundle_encoder(&w::RenderBundleEncoderDescriptor {
+            label: Some("RW4 model"),
+            color_formats: &[Some(pipelines.format)],
+            depth_stencil: Some(w::RenderBundleDepthStencil {
+                format: w::TextureFormat::Depth32Float,
+                depth_read_only: false,
+                stencil_read_only: true,
+            }),
+            sample_count: 1,
+            multiview: None,
+        });
+    // Avoid hashing large images. Repeated resources in adjacent parts
+    // are byte-checked, with bounded history per dimension.
+    let mut images: HashMap<(u32, u32), Vec<(&[u8], w::BindGroup)>> = HashMap::new();
+    encoder.set_bind_group(0, bindings, &[]);
+    for part in &model.parts {
+        let range = part.range.clone();
+        let start = u64::from(range.start) * std::mem::size_of::<Vertex>() as u64;
+        encoder.set_vertex_buffer(0, vertices.slice(start..));
+        if let Some(layer) = &part.texture {
+            let same_size = images.entry(layer.image.dimensions()).or_default();
+            let bytes = layer.image.as_raw().as_slice();
+            let binding = if let Some((_, binding)) = same_size
+                .iter()
+                .rev()
+                .find(|(candidate, _)| *candidate == bytes)
+            {
+                binding.clone()
+            } else {
+                let binding = material.upload(gpu, layer);
+                if same_size.len() == 8 {
+                    same_size.remove(0);
+                }
+                same_size.push((bytes, binding.clone()));
+                *uploaded += bytes.len() as u64;
+                binding
+            };
+            encoder.set_pipeline(&material.pipeline);
+            encoder.set_bind_group(1, &binding, &[]);
+            encoder.set_vertex_buffer(1, uv.slice(offset..));
+            offset += layer.uv.len() as u64 * 8;
+        } else {
+            encoder.set_pipeline(&pipelines.mesh);
+        }
+        encoder.draw(0..range.end - range.start, 0..1);
+    }
+    Some(encoder.finish(&w::RenderBundleDescriptor {
+        label: Some("RW4 model"),
+    }))
 }

@@ -60,6 +60,7 @@ impl Camera {
 }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tool {
+    Sample,
     Pan,
     Orbit,
     Raise,
@@ -80,6 +81,7 @@ impl Tool {
 }
 #[derive(Clone)]
 enum Change {
+    Style(serde_json::Value, bool),
     Routes(Vec<openscp_project::Route>, routes::Selection),
     Patch(Rect, Vec<u8>),
     Move(usize, Vec3),
@@ -90,11 +92,23 @@ struct Stroke {
     after: u64,
     changes: Vec<Change>,
     bytes: usize,
+    painted: bool,
 }
 const HISTORY_BYTES: usize = 96 * 1024 * 1024;
+#[derive(Clone, Copy)]
+pub enum LotAction {
+    Use(usize),
+    Color([u8; 3]),
+    Pattern(i64, bool),
+    Raised(bool),
+    Apply,
+}
 pub struct Editor {
+    pub lot_slot: usize,
+    covered: std::collections::HashSet<(u32, u32)>,
     pub doc: Document,
     pub camera: Camera,
+    pub white_model: bool,
     pub tool: Tool,
     pub radius: u32,
     pub power: u32,
@@ -124,8 +138,15 @@ impl Editor {
         }
         let dirty = Some(Rect::full(doc.size));
         Self {
+            lot_slot: doc
+                .lot
+                .as_ref()
+                .and_then(|l| l.meta["slots"].as_array()?.iter().position(|v| v == true))
+                .unwrap_or(0),
+            covered: Default::default(),
             doc,
             camera,
+            white_model: false,
             tool: Tool::Pan,
             radius: 12,
             power: 8,
@@ -147,6 +168,9 @@ impl Editor {
             target: None,
         }
     }
+    pub fn lot_palette(&self) -> Option<[[f32; 4]; 4]> {
+        self.doc.lot.as_ref().map(|v| v.palette())
+    }
     pub fn changed(&self) -> bool {
         self.revision != self.saved || !self.pending.changes.is_empty()
     }
@@ -167,7 +191,7 @@ impl Editor {
             .inverse()
             .transform_point3(ndc.extend(0.5));
         let size = Vec2::from_array(self.doc.size.map(|v| v as f32));
-        let y = if matches!(self.doc.content, Content::Texture(_)) {
+        let y = if self.doc.lot.is_none() && matches!(self.doc.content, Content::Texture(_)) {
             -p.y
         } else {
             p.y
@@ -190,6 +214,23 @@ impl Editor {
                 .map(|(i, _)| i);
             self.changed_units.extend(self.selected);
             self.geometry_dirty = true;
+        }
+    }
+    pub fn sample_lot(&mut self, position: Vec2) {
+        let [w, h] = self.doc.size;
+        if self.doc.lot.is_none()
+            || position.min_element() < 0.
+            || position.x >= w as f32
+            || position.y >= h as f32
+        {
+            return;
+        }
+        if let Content::Texture(mask) = &self.doc.content {
+            let start = (position.y as usize * w as usize + position.x as usize) * 4;
+            if let Some(i) = mask[start..start + 4].iter().rposition(|&v| v >= 128) {
+                self.lot_slot = i;
+                self.tool = Tool::Paint
+            }
         }
     }
     pub fn cycle_unit(&mut self, direction: i32) {
@@ -234,9 +275,106 @@ impl Editor {
             self.stamp(from.lerp(to, i as f32 / steps as f32))
         }
     }
+    // One copy per touched tile per gesture. Interpolated dabs overlap, so
+    // retaining a full before-image per dab wastes most of the undo budget.
+    fn capture(&mut self, r: Rect, bpp: usize) {
+        let [w, h] = self.doc.size;
+        const TILE: u32 = 32;
+        let x0 = r.x / TILE;
+        let y0 = r.y / TILE;
+        let x1 = (r.x + r.w).div_ceil(TILE);
+        let y1 = (r.y + r.h).div_ceil(TILE);
+        let reserve =
+            (x1 - x0) as usize * (y1 - y0) as usize * (TILE as usize * TILE as usize * bpp + 48);
+        if self.pending.bytes + reserve > HISTORY_BYTES {
+            let target = self.target;
+            self.finish();
+            self.target = target
+        }
+        let bytes: &[u8] = match &self.doc.content {
+            Content::Texture(data) => data,
+            Content::Height { data, .. } => bytemuck::cast_slice(data),
+            _ => return,
+        };
+        for by in y0..y1 {
+            for bx in x0..x1 {
+                if !self.covered.insert((bx, by)) {
+                    continue;
+                }
+                let x = bx * TILE;
+                let y = by * TILE;
+                let patch = Rect {
+                    x,
+                    y,
+                    w: TILE.min(w - x),
+                    h: TILE.min(h - y),
+                };
+                let len = patch.w as usize * bpp;
+                let mut saved = Vec::with_capacity(len * patch.h as usize);
+                for row in y..y + patch.h {
+                    let start = (row as usize * w as usize + x as usize) * bpp;
+                    saved.extend_from_slice(&bytes[start..start + len])
+                }
+                self.pending.bytes += saved.len() + 48;
+                self.pending.changes.push(Change::Patch(patch, saved))
+            }
+        }
+    }
+    pub fn lot_action(&mut self, action: LotAction) {
+        self.finish();
+        let Some(lot) = &mut self.doc.lot else { return };
+        let old = lot.meta.clone();
+        let applied = lot.applied;
+        let slot = self.lot_slot;
+        match action {
+            LotAction::Use(i) if i < 4 => {
+                self.lot_slot = i;
+                lot.meta["slots"][i] = serde_json::json!(true);
+                self.tool = Tool::Paint;
+            }
+            LotAction::Color(rgb) => {
+                let pattern = lot.meta["colors"][slot][3].clone();
+                lot.meta["colors"][slot] = serde_json::json!([rgb[0], rgb[1], rgb[2], pattern]);
+                lot.meta["slots"][slot] = serde_json::json!(true);
+                self.tool = Tool::Paint
+            }
+            LotAction::Pattern(delta, base) => {
+                let value = if base {
+                    &mut lot.meta["baseTile"]
+                } else {
+                    &mut lot.meta["colors"][slot][3]
+                };
+                *value =
+                    serde_json::json!((value.as_i64().unwrap_or_default() + delta).rem_euclid(16));
+            }
+            LotAction::Raised(on) => {
+                for (key, value) in [
+                    ("borderWidths", 0.015),
+                    ("colorHeights", 0.5),
+                    ("borderHeights", 0.8),
+                ] {
+                    if lot.meta[key].is_null() {
+                        lot.meta[key] = serde_json::json!([0, 0, 0, 0])
+                    }
+                    lot.meta[key][slot] = serde_json::json!(if on { value } else { 0. })
+                }
+                if lot.meta["outlineSlots"].is_null() {
+                    lot.meta["outlineSlots"] = serde_json::json!([false, false, false, false])
+                }
+                lot.meta["outlineSlots"][slot] = serde_json::json!(true);
+            }
+            LotAction::Apply if lot.can_apply => lot.applied = true,
+            _ => return,
+        }
+        if lot.meta != old || lot.applied != applied {
+            self.pending.bytes = old.to_string().len() + 48;
+            self.pending.changes.push(Change::Style(old, applied));
+            self.finish();
+        }
+    }
     fn stamp(&mut self, p: Vec2) {
         let [w, h] = self.doc.size;
-        let rad = self.radius as f32;
+        let rad = self.radius.clamp(1, 256) as f32;
         if p.x < 0. || p.y < 0. || p.x >= w as f32 || p.y >= h as f32 {
             return;
         }
@@ -252,22 +390,36 @@ impl Editor {
         } else {
             4
         };
-        let len = (r.w * r.h) as usize * step;
-        if self.pending.bytes + len + 48 > HISTORY_BYTES {
-            self.finish()
+        if r.w == 0 || r.h == 0 {
+            return;
         }
-        let mut old = Vec::with_capacity(len);
+        if self.doc.lot.is_some()
+            && self.tool == Tool::Paint
+            && self.doc.lot.as_ref().unwrap().meta["slots"][self.lot_slot] != true
+        {
+            let lot = self.doc.lot.as_mut().unwrap();
+            self.pending
+                .changes
+                .push(Change::Style(lot.meta.clone(), lot.applied));
+            self.pending.bytes += lot.meta.to_string().len() + 48;
+            lot.meta["slots"][self.lot_slot] = serde_json::json!(true)
+        }
+        self.capture(r, step);
+
+        let mut dx2 = [0f32; 514];
+        for (k, d2) in dx2[..r.w as usize].iter_mut().enumerate() {
+            let d = (x as usize + k) as f32 + 0.5 - p.x;
+            *d2 = d * d
+        }
         let mut changed = false;
         let stride = w as usize;
         for j in y..y + r.h {
             let start = j as usize * stride + x as usize;
             let end = start + r.w as usize;
-            let weight = |i: u32| {
-                (1. - (Vec2::new(i as f32 + 0.5, j as f32 + 0.5) - p).length() / rad).max(0.)
-            };
+            let dy = j as f32 + 0.5 - p.y;
+            let weight = |i: u32| (1. - (dx2[(i - x) as usize] + dy * dy).sqrt() / rad).max(0.);
             match &mut self.doc.content {
                 Content::Height { data, .. } => {
-                    old.extend_from_slice(bytemuck::cast_slice(&data[start..end]));
                     let target = *self
                         .target
                         .get_or_insert(data[p.y as usize * stride + p.x as usize]);
@@ -290,7 +442,19 @@ impl Editor {
                     }
                 }
                 Content::Texture(data) => {
-                    old.extend_from_slice(&data[start * 4..end * 4]);
+                    if self.doc.lot.is_some() {
+                        let mut ink = [0; 4];
+                        if self.tool != Tool::Erase {
+                            ink[self.lot_slot] = 255
+                        }
+                        for (i, cell) in data[start * 4..end * 4].chunks_exact_mut(4).enumerate() {
+                            if dx2[i] + dy * dy <= rad * rad && cell != ink {
+                                cell.copy_from_slice(&ink);
+                                changed = true;
+                            }
+                        }
+                        continue;
+                    }
                     for i in x..x + r.w {
                         let k = (j * w + i) as usize * 4;
                         let opacity = (weight(i) * 2.).min(1.) * (self.power as f32 / 16.).min(1.);
@@ -321,13 +485,24 @@ impl Editor {
             }
         }
         if changed {
-            self.pending.bytes += old.len() + 48;
-            self.pending.changes.push(Change::Patch(r, old));
+            self.pending.painted = true;
             self.invalidate(r)
         }
     }
     pub fn finish(&mut self) {
         self.target = None;
+        if !self.covered.is_empty() {
+            self.covered.clear();
+            if !self.pending.painted
+                && self
+                    .pending
+                    .changes
+                    .iter()
+                    .all(|v| matches!(v, Change::Patch(..)))
+            {
+                self.pending = Stroke::default()
+            }
+        }
         if self.pending.changes.is_empty() {
             return;
         }
@@ -355,6 +530,11 @@ impl Editor {
         stroke.changes.reverse();
         for change in &mut stroke.changes {
             match change {
+                Change::Style(meta, applied) => {
+                    let lot = self.doc.lot.as_mut().unwrap();
+                    std::mem::swap(meta, &mut lot.meta);
+                    std::mem::swap(applied, &mut lot.applied);
+                }
                 Change::Routes(previous, selection) => {
                     if let Content::Height {
                         project: Some(p), ..
@@ -400,5 +580,59 @@ impl Editor {
             self.revision = stroke.before;
             self.redo.push(stroke)
         }
+    }
+}
+
+#[cfg(test)]
+mod performance {
+    use super::*;
+    #[test]
+    fn continuous_terrain_stroke() {
+        let side = 8192;
+        let mut ed = Editor::new(Document::height(
+            "perf".into(),
+            side,
+            vec![8000; side as usize * side as usize],
+        ));
+        ed.tool = Tool::Raise;
+        ed.radius = 96;
+        ed.dirty = None;
+        let mut times = Vec::new();
+        let mut previous = Vec2::splat(2000.);
+        for i in 1..=240 {
+            let t = std::time::Instant::now();
+            let next = Vec2::new(
+                2000. + (i as f32 * 4.),
+                2000. + 80. * (i as f32 / 40.).sin(),
+            );
+            ed.line(previous, next);
+            previous = next;
+            times.push(t.elapsed());
+        }
+        ed.finish();
+        times.sort();
+        eprintln!(
+            "8192 terrain / 240 input samples / radius 96: median {:?} p95 {:?} history {} bytes",
+            times[120], times[228], ed.history_bytes
+        );
+        assert!(ed.changed());
+        assert!(ed.history_bytes < 1024 * 1024);
+        let index = 2000 * side as usize + 2000;
+        let Content::Height { data, .. } = &ed.doc.content else {
+            unreachable!()
+        };
+        let raised = data[index];
+        assert!(raised > 8000);
+        ed.history(false);
+        assert!(!ed.changed());
+        let Content::Height { data, .. } = &ed.doc.content else {
+            unreachable!()
+        };
+        assert!(data.iter().all(|v| *v == 8000));
+        ed.history(true);
+        let Content::Height { data, .. } = &ed.doc.content else {
+            unreachable!()
+        };
+        assert_eq!(data[index], raised);
     }
 }

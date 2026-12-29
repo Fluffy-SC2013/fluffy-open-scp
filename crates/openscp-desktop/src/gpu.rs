@@ -1,9 +1,13 @@
 use crate::{
-    document::{Content, Vertex},
-    edit::Editor,
+    document::{Content, Document, Vertex},
+    edit::{Editor, Rect},
 };
 use anyhow::{Result, ensure};
 use glam::{Vec2, Vec3};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, OnceLock},
+};
 use wgpu::{self as w, util::DeviceExt};
 #[derive(Clone)]
 pub struct Gpu {
@@ -11,8 +15,29 @@ pub struct Gpu {
     pub adapter: w::Adapter,
     pub device: w::Device,
     pub queue: w::Queue,
+    pipelines: Arc<Mutex<HashMap<w::TextureFormat, Arc<Pipelines>>>>,
 }
 impl Gpu {
+    /// Compile for the preferred Windows swap-chain format and enqueue the
+    /// initial uploads on the loader thread. The first frame reuses this exact
+    /// painter; there is no second model or retained staging copy.
+    pub fn prepare(&self, doc: &Document) -> Result<Painter> {
+        let mut painter = Painter::from_doc(self, w::TextureFormat::Bgra8UnormSrgb, doc)?;
+        match &doc.content {
+            Content::Mesh(model) => painter.set_geometry(self, doc, &model.vertices)?,
+            Content::Scene { units, .. } => {
+                let vertices = units
+                    .iter()
+                    .flat_map(|unit| marker(unit, doc.extent, false))
+                    .collect::<Vec<_>>();
+                painter.set_geometry(self, doc, &vertices)?;
+            }
+            _ => painter.upload(self, doc, Rect::full(doc.size)),
+        }
+        // Flush the queue's pending texture writes without blocking for the GPU.
+        self.queue.submit([]);
+        Ok(painter)
+    }
     pub async fn new() -> Result<Self> {
         // Use DXGI on Windows. On hybrid systems the default headless
         // adapter may have no presentation modes for the GPUI child HWND.
@@ -36,6 +61,7 @@ impl Gpu {
             adapter,
             device,
             queue,
+            pipelines: Default::default(),
         })
     }
 }
@@ -62,64 +88,19 @@ fn texture(
 }
 #[path = "materials.rs"]
 mod materials;
-pub struct Painter {
-    materials: Option<materials::Materials>,
+// The surface format determines pipeline compatibility. Documents keep their
+// own mutable bindings, but can share immutable pipelines on the same device.
+struct Pipelines {
+    layout: w::BindGroupLayout,
+    format: w::TextureFormat,
+    shader: w::ShaderModule,
+    diffuse: OnceLock<materials::Pipeline>,
     grid: w::RenderPipeline,
     mesh: w::RenderPipeline,
-    uniform: w::Buffer,
-    input: w::Texture,
-    bindings: w::BindGroup,
-    depth: Option<w::Texture>,
-    geometry: Option<(w::Buffer, u32)>,
-    pub uploaded: u64,
 }
-impl Painter {
-    pub fn new(gpu: &Gpu, format: w::TextureFormat, ed: &Editor) -> Result<Self> {
-        let d = &gpu.device;
+impl Pipelines {
+    fn new(d: &w::Device, format: w::TextureFormat) -> Self {
         let shader = d.create_shader_module(w::include_wgsl!("view.wgsl"));
-        let uniform = d.create_buffer(&w::BufferDescriptor {
-            label: None,
-            size: 112,
-            usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let fmt = if matches!(ed.doc.content, Content::Texture(_)) {
-            w::TextureFormat::Rgba8Uint
-        } else {
-            w::TextureFormat::R16Uint
-        };
-        let input = texture(
-            d,
-            ed.doc.size,
-            fmt,
-            w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
-        );
-        let ecology = match &ed.doc.content {
-            Content::Height {
-                ground: Some(data), ..
-            } => Some(data),
-            _ => None,
-        };
-        let side = if ecology.is_some() { 2048 } else { 1 };
-        let ground = texture(
-            d,
-            [side, side],
-            w::TextureFormat::Rgba8Uint,
-            w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
-        );
-        if let Some(data) = ecology {
-            ensure!(data.len() == (side * side * 4) as usize, "region.ecology");
-            gpu.queue.write_texture(
-                ground.as_image_copy(),
-                data,
-                w::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(side * 4),
-                    rows_per_image: None,
-                },
-                ground.size(),
-            );
-        }
         let layout = d.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
             label: None,
             entries: &[
@@ -155,28 +136,6 @@ impl Painter {
                 },
             ],
         });
-        let bindings = d.create_bind_group(&w::BindGroupDescriptor {
-            label: None,
-            layout: &layout,
-            entries: &[
-                w::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                w::BindGroupEntry {
-                    binding: 1,
-                    resource: w::BindingResource::TextureView(
-                        &input.create_view(&Default::default()),
-                    ),
-                },
-                w::BindGroupEntry {
-                    binding: 2,
-                    resource: w::BindingResource::TextureView(
-                        &ground.create_view(&Default::default()),
-                    ),
-                },
-            ],
-        });
         let pipe_layout = d.create_pipeline_layout(&w::PipelineLayoutDescriptor {
             label: None,
             bind_group_layouts: &[Some(&layout)],
@@ -192,7 +151,14 @@ impl Painter {
                     compilation_options: Default::default(),
                     buffers,
                 },
-                primitive: Default::default(),
+                primitive: w::PrimitiveState {
+                    topology: if name == "grid" {
+                        w::PrimitiveTopology::TriangleStrip
+                    } else {
+                        w::PrimitiveTopology::TriangleList
+                    },
+                    ..Default::default()
+                },
                 multisample: Default::default(),
                 depth_stencil: Some(w::DepthStencilState {
                     format: w::TextureFormat::Depth32Float,
@@ -220,19 +186,115 @@ impl Painter {
                 attributes: &w::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3],
             }],
         );
-        let mut uploaded = ecology.map_or(0, |v| v.len() as u64);
-        let materials = if let Content::Mesh(model) = &ed.doc.content {
-            for layer in model.parts.iter().filter_map(|p| p.texture.as_ref()) {
-                uploaded += layer.image.len() as u64 + (layer.uv.len() * 8) as u64;
-            }
-            materials::Materials::new(gpu, model, &layout, &shader, format)
-        } else {
-            None
-        };
-        Ok(Self {
-            materials,
+
+        Self {
+            layout,
+            format,
+            shader,
             grid,
             mesh,
+            diffuse: OnceLock::new(),
+        }
+    }
+}
+const FLOATS: usize = 44;
+pub struct Painter {
+    pipelines: Arc<Pipelines>,
+    materials: Option<w::RenderBundle>,
+    last_uniform: Option<[f32; FLOATS]>,
+    uniform: w::Buffer,
+    input: w::Texture,
+    bindings: w::BindGroup,
+    depth: Option<([u32; 2], w::TextureView)>,
+    geometry: Option<(w::Buffer, u32)>,
+    pub uploaded: u64,
+}
+impl Painter {
+    pub fn new(gpu: &Gpu, format: w::TextureFormat, ed: &Editor) -> Result<Self> {
+        Self::from_doc(gpu, format, &ed.doc)
+    }
+    pub fn format(&self) -> w::TextureFormat {
+        self.pipelines.format
+    }
+    fn from_doc(gpu: &Gpu, format: w::TextureFormat, doc: &Document) -> Result<Self> {
+        let d = &gpu.device;
+        let pipelines = gpu
+            .pipelines
+            .lock()
+            .unwrap()
+            .entry(format)
+            .or_insert_with(|| Arc::new(Pipelines::new(d, format)))
+            .clone();
+        let uniform = d.create_buffer(&w::BufferDescriptor {
+            label: None,
+            size: (FLOATS * std::mem::size_of::<f32>()) as u64,
+            usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fmt = if matches!(doc.content, Content::Texture(_)) {
+            w::TextureFormat::Rgba8Uint
+        } else {
+            w::TextureFormat::R16Uint
+        };
+        let input = texture(
+            d,
+            doc.size,
+            fmt,
+            w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
+        );
+        let ecology = match &doc.content {
+            Content::Height {
+                ground: Some(data), ..
+            } => Some(data),
+            _ => None,
+        };
+        let side = if ecology.is_some() { 2048 } else { 1 };
+        let ground = texture(
+            d,
+            [side, side],
+            w::TextureFormat::Rgba8Uint,
+            w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
+        );
+        if let Some(data) = ecology {
+            ensure!(data.len() == (side * side * 4) as usize, "region.ecology");
+            gpu.queue.write_texture(
+                ground.as_image_copy(),
+                data,
+                w::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(side * 4),
+                    rows_per_image: None,
+                },
+                ground.size(),
+            );
+        }
+        let bindings = d.create_bind_group(&w::BindGroupDescriptor {
+            label: None,
+            layout: &pipelines.layout,
+            entries: &[
+                w::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                w::BindGroupEntry {
+                    binding: 1,
+                    resource: w::BindingResource::TextureView(
+                        &input.create_view(&Default::default()),
+                    ),
+                },
+                w::BindGroupEntry {
+                    binding: 2,
+                    resource: w::BindingResource::TextureView(
+                        &ground.create_view(&Default::default()),
+                    ),
+                },
+            ],
+        });
+        let uploaded = ecology.map_or(0, |v| v.len() as u64);
+        Ok(Self {
+            pipelines,
+            materials: None,
+            last_uniform: None,
             uniform,
             input,
             bindings,
@@ -241,41 +303,89 @@ impl Painter {
             uploaded,
         })
     }
-    fn upload(&mut self, gpu: &Gpu, ed: &mut Editor) {
-        if let Some(r) = ed.dirty.take() {
-            let (bytes, bpp): (&[u8], u32) = match &ed.doc.content {
-                Content::Height { data, .. } => (bytemuck::cast_slice(data), 2),
-                Content::Texture(data) => (data, 4),
-                _ => return,
-            };
-            let width = ed.doc.size[0];
-            let offset = ((r.y * width + r.x) * bpp) as usize;
-            let len = (((r.h - 1) * width + r.w) * bpp) as usize;
-            gpu.queue.write_texture(
-                w::TexelCopyTextureInfo {
-                    texture: &self.input,
-                    mip_level: 0,
-                    origin: w::Origin3d {
-                        x: r.x,
-                        y: r.y,
-                        z: 0,
-                    },
-                    aspect: w::TextureAspect::All,
+    fn upload(&mut self, gpu: &Gpu, doc: &Document, r: Rect) {
+        let (bytes, bpp): (&[u8], u32) = match &doc.content {
+            Content::Height { data, .. } => (bytemuck::cast_slice(data), 2),
+            Content::Texture(data) => (data, 4),
+            _ => return,
+        };
+        let width = doc.size[0];
+        let offset = ((r.y * width + r.x) * bpp) as usize;
+        let len = (((r.h - 1) * width + r.w) * bpp) as usize;
+        gpu.queue.write_texture(
+            w::TexelCopyTextureInfo {
+                texture: &self.input,
+                mip_level: 0,
+                origin: w::Origin3d {
+                    x: r.x,
+                    y: r.y,
+                    z: 0,
                 },
-                &bytes[offset..offset + len],
-                w::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(width * bpp),
-                    rows_per_image: None,
-                },
-                w::Extent3d {
-                    width: r.w,
-                    height: r.h,
-                    depth_or_array_layers: 1,
-                },
-            );
-            self.uploaded += u64::from(r.w * r.h * bpp);
+                aspect: w::TextureAspect::All,
+            },
+            &bytes[offset..offset + len],
+            w::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * bpp),
+                rows_per_image: None,
+            },
+            w::Extent3d {
+                width: r.w,
+                height: r.h,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.uploaded += u64::from(r.w * r.h * bpp);
+    }
+    fn set_geometry(&mut self, gpu: &Gpu, doc: &Document, vertices: &[Vertex]) -> Result<()> {
+        let bytes = bytemuck::cast_slice(vertices);
+        ensure!(
+            bytes.len() as u64 <= gpu.device.limits().max_buffer_size,
+            "input.size"
+        );
+        // Routes are regenerated when zoom changes their screen-space
+        // handles. Keep the backing allocation while the path fits.
+        if vertices.is_empty() {
+            self.geometry = None;
+        } else if let Some((buffer, n)) = &mut self.geometry
+            && bytes.len() as u64 <= buffer.size()
+        {
+            gpu.queue.write_buffer(buffer, 0, bytes);
+            *n = vertices.len() as u32;
+        } else {
+            self.geometry = Some((
+                gpu.device
+                    .create_buffer_init(&w::util::BufferInitDescriptor {
+                        label: Some("scene"),
+                        contents: bytes,
+                        usage: w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST,
+                    }),
+                vertices.len() as u32,
+            ));
         }
+        self.uploaded += bytes.len() as u64;
+        if let Content::Mesh(model) = &doc.content
+            && let Some((vertices, _)) = &self.geometry
+        {
+            self.materials = materials::record(
+                gpu,
+                &self.pipelines,
+                model,
+                vertices,
+                &self.bindings,
+                &mut self.uploaded,
+            );
+        }
+
+        Ok(())
+    }
+    // Compare before waiting for a swap-chain image. A hidden/repositioned
+    // child must still present once even when all camera settings match.
+    pub fn changed(&self, ed: &Editor, size: [u32; 2]) -> bool {
+        ed.dirty.is_some()
+            || ed.geometry_dirty
+            || self.depth.as_ref().is_none_or(|(s, _)| *s != size)
+            || self.last_uniform != Some(uniform(ed, size))
     }
     pub fn draw(
         &mut self,
@@ -284,10 +394,15 @@ impl Painter {
         size: [u32; 2],
         target: &w::TextureView,
     ) -> Result<()> {
-        self.upload(gpu, ed);
-        if ed.geometry_dirty {
+        if let Some(region) = ed.dirty.take() {
+            self.upload(gpu, &ed.doc, region);
+        }
+        if ed.geometry_dirty
+            || (matches!(ed.doc.content, Content::Mesh(_)) && self.geometry.is_none())
+        {
             if let Content::Scene { units, .. } = &ed.doc.content
-                && let Some((buffer, _)) = &self.geometry
+                && let Some((buffer, count)) = &self.geometry
+                && units.len() * 12 == *count as usize
             {
                 // Moves and undo replace the twelve vertices of the affected
                 // marker. Selection changes also update the old highlight.
@@ -318,78 +433,28 @@ impl Painter {
                     }
                     _ => &[],
                 };
-                let bytes = bytemuck::cast_slice(vertices);
-                ensure!(
-                    bytes.len() as u64 <= gpu.device.limits().max_buffer_size,
-                    "input.size"
-                );
-                self.geometry = (!vertices.is_empty()).then(|| {
-                    (
-                        gpu.device
-                            .create_buffer_init(&w::util::BufferInitDescriptor {
-                                label: Some("scene"),
-                                contents: bytes,
-                                usage: w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST,
-                            }),
-                        vertices.len() as u32,
-                    )
-                });
-                self.uploaded += bytes.len() as u64;
+                self.set_geometry(gpu, &ed.doc, vertices)?;
                 ed.changed_units.clear();
             }
             ed.geometry_dirty = false;
         }
-        if self
-            .depth
-            .as_ref()
-            .is_none_or(|d| [d.width(), d.height()] != size)
-        {
-            self.depth = Some(texture(
+        if self.depth.as_ref().is_none_or(|(dims, _)| *dims != size) {
+            let image = texture(
                 &gpu.device,
                 size,
                 w::TextureFormat::Depth32Float,
                 w::TextureUsages::RENDER_ATTACHMENT,
-            ))
+            );
+            self.depth = Some((size, image.create_view(&Default::default())))
         }
-        let depth = self
-            .depth
-            .as_ref()
-            .unwrap()
-            .create_view(&Default::default());
-        let view = Vec2::from_array(size.map(|v| v as f32));
-        let mode = match ed.doc.content {
-            Content::Height { .. } => 0.,
-            Content::Texture(_) => 1.,
-            _ => 2.,
-        };
-        let cells = if mode == 0. && ed.camera.pitch > 0. {
-            ed.doc.size[0].min(640)
-        } else {
-            1
-        };
-        let mut params = [0f32; 28];
-        params[..16].copy_from_slice(&ed.camera.matrix(view).to_cols_array());
-        let [w, h] = ed.doc.size;
-        params[16..24].copy_from_slice(&[
-            w as f32,
-            h as f32,
-            ed.doc.scale,
-            ed.doc.extent,
-            mode,
-            cells as f32,
-            ed.doc.sea,
-            ed.channel as f32,
-        ]);
-        if let Some(p) = ed.cursor.filter(|_| ed.tool.brush()) {
-            params[24..].copy_from_slice(&[
-                p.x,
-                p.y,
-                ed.radius as f32,
-                1.2 * (w.max(h) as f32) / (ed.camera.zoom * view.min_element()),
-            ]);
+        let depth = &self.depth.as_ref().unwrap().1;
+        let params = uniform(ed, size);
+        let cells = params[21] as u32;
+        if Some(params) != self.last_uniform {
+            gpu.queue
+                .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&params));
+            self.last_uniform = Some(params);
         }
-        gpu.queue
-            .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&params));
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
@@ -408,7 +473,7 @@ impl Painter {
                     },
                 })],
                 depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
-                    view: &depth,
+                    view: depth,
                     depth_ops: Some(w::Operations {
                         load: w::LoadOp::Clear(1.),
                         store: w::StoreOp::Discard,
@@ -419,14 +484,14 @@ impl Painter {
             });
             pass.set_bind_group(0, &self.bindings, &[]);
             if !matches!(ed.doc.content, Content::Mesh(_)) {
-                pass.set_pipeline(&self.grid);
-                pass.draw(0..6 * cells * cells, 0..1);
+                pass.set_pipeline(&self.pipelines.grid);
+                pass.draw(0..2 * (cells + 1), 0..cells);
             }
             if let Some((v, n)) = &self.geometry {
-                if let Some(materials) = &self.materials {
-                    materials.draw(&mut pass, v, &self.mesh)
+                if let Some(bundle) = self.materials.as_ref().filter(|_| !ed.white_model) {
+                    pass.execute_bundles([bundle]);
                 } else {
-                    pass.set_pipeline(&self.mesh);
+                    pass.set_pipeline(&self.pipelines.mesh);
                     pass.set_vertex_buffer(0, v.slice(..));
                     pass.draw(0..*n, 0..1);
                 }
@@ -435,6 +500,49 @@ impl Painter {
         gpu.queue.submit([encoder.finish()]);
         Ok(())
     }
+}
+
+fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
+    let view = Vec2::from_array(size.map(|v| v as f32));
+    let palette = ed.lot_palette();
+    let mode = match ed.doc.content {
+        Content::Height { .. } => 0.,
+        Content::Texture(_) if palette.is_some() => 3.,
+        Content::Texture(_) => 1.,
+        Content::Mesh(_) if ed.white_model => 4.,
+        _ => 2.,
+    };
+    let cells = if mode == 0. && ed.camera.pitch > 0. {
+        ed.doc.size[0].min(640)
+    } else {
+        1
+    };
+    let mut params = [0f32; FLOATS];
+    params[..16].copy_from_slice(&ed.camera.matrix(view).to_cols_array());
+    let [w, h] = ed.doc.size;
+    params[16..24].copy_from_slice(&[
+        w as f32,
+        h as f32,
+        ed.doc.scale,
+        ed.doc.extent,
+        mode,
+        cells as f32,
+        ed.doc.sea,
+        ed.channel as f32,
+    ]);
+    if let Some(p) = ed.cursor.filter(|_| ed.tool.brush()) {
+        params[24..28].copy_from_slice(&[
+            p.x,
+            p.y,
+            ed.radius as f32,
+            1.2 * (w.max(h) as f32) / (ed.camera.zoom * view.min_element()),
+        ]);
+    }
+
+    if let Some(palette) = palette {
+        params[28..].copy_from_slice(palette.as_flattened());
+    }
+    params
 }
 
 fn marker(u: &crate::document::Unit, extent: f32, selected: bool) -> [Vertex; 12] {

@@ -759,6 +759,19 @@ impl Studio {
                     cx,
                     |s, w, cx| s.go(Page::Workflow, w, cx),
                 ));
+                if matches!(
+                    self.shell.project.kind_name.as_str(),
+                    "assets" | "vanilla_variant"
+                ) && pr.folder_path.is_some()
+                {
+                    side = side.child(ctl(
+                        "lot-paint",
+                        l.t("绘制 Lot 地面", "Paint Lot ground"),
+                        false,
+                        cx,
+                        |s, w, cx| s.open_lot(w, cx),
+                    ))
+                }
                 if self.shell.project.camera {
                     side = side.child(ctl(
                         "open-camera",
