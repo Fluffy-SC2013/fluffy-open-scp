@@ -7,6 +7,8 @@
 // SimCity-dev-ida.c:299141-299253 Raster::Lock/Unlock uses texture-level
 // locks. cAtlas::CopyPixels (1070734) also reads these after initial upload.
 // Only native textures cross the driver boundary.
+extern "C" bool sdkCityActive();
+extern "C" bool sdkCityFrameReady();
 namespace managed {
 using Microsoft::WRL::ComPtr;
 using Texture=IDirect3DTexture9;
@@ -29,6 +31,24 @@ static Page* head;
 static std::atomic<const void*> pageTable;
 static bool active(){return pageTable.load(std::memory_order_acquire)!=nullptr;}
 static const void* tableOf(const void* p){return *reinterpret_cast<const void* const*>(p);}
+
+// The initial population, reset and low-VA paths still retire every large
+// upload. A live atlas rewrite already targets resident storage. Let a small
+// burst queue in order without stalling playback on an EVENT per atlas.
+// Keep the pending burst per worker below the 64 MiB staging allowance.
+struct RewriteBudget {
+    UINT bytes=0;
+    bool drain(UINT size,bool interactive){
+        constexpr UINT limit=64u<<20;
+        if(!interactive || size>=limit-bytes){
+            bytes=0;
+            return true;
+        }
+        bytes+=size;
+        return false;
+    }
+};
+static thread_local RewriteBudget rewrites;
 
 struct Level {
     UINT width=0,height=0,offset=0;
@@ -68,6 +88,10 @@ struct Page final : Texture {
     volatile LONG refs=1;
     ComPtr<Device> device;
     ComPtr<Texture> native;
+    // GetTexture only needs object identity. It must never wait for a
+    // different page's CPU write, upload, promotion or device call.
+    std::atomic<Base*> identity{nullptr};
+    std::atomic<Base*> promoting{nullptr};
     D3DFORMAT format;
     UINT count;
     Level levels[13]{};
@@ -76,6 +100,7 @@ struct Page final : Texture {
     DWORD priority=0;
     bool managed=false;
     bool bound=false;
+    bool initialized=false;
 
     Page(Device* d,Texture* gpu,D3DFORMAT fmt,UINT n):device(d),native(gpu),format(fmt),count(n){}
     ~Page(){
@@ -96,6 +121,7 @@ struct Page final : Texture {
         if(!levels[0].map(file))return false;
         levels[0].unmap();
         Guard guard(listLock);
+        identity.store(native.Get(),std::memory_order_release);
         pageTable.store(tableOf(this),std::memory_order_release);
         next=head;
         head=this;
@@ -176,9 +202,15 @@ struct Page final : Texture {
         result->SetPriority(priority);
         // RenderWare caches texture identity. It may not call SetTexture
         // again after a surface write, so update every still-bound stage.
+        promoting.store(result.Get(),std::memory_order_release);
         hr=replaceBindings(result.Get());
-        if(FAILED(hr))return hr;
+        if(FAILED(hr)){
+            promoting.store(nullptr,std::memory_order_release);
+            return hr;
+        }
         native.Swap(result);
+        identity.store(native.Get(),std::memory_order_release);
+        promoting.store(nullptr,std::memory_order_release);
         managed=true;
         CloseHandle(file);
         file=nullptr;
@@ -252,7 +284,7 @@ struct Page final : Texture {
         return hr;
     }
     HRESULT resolve(){
-        if(managed)return D3D_OK;
+        if(managed || (native && !dirty))return D3D_OK;
         if(locked())return D3DERR_INVALIDCALL;
         const bool restoring=!native;
         if(restoring){
@@ -261,6 +293,7 @@ struct Page final : Texture {
                                           0,format,D3DPOOL_DEFAULT,&native,nullptr);
             if(FAILED(hr))return hr;
             native->SetPriority(priority);
+            identity.store(native.Get(),std::memory_order_release);
         }
         for(UINT i=0;i<count;++i)if(dirty&(1u<<i)){
             const HRESULT hr=upload(i);
@@ -277,7 +310,7 @@ struct Page final : Texture {
         // holds CPU locks. cD3D9_Player::SetTexture ignores the HRESULT
         // (SimCity-dev-ida.c:365466), so refusing the bind here would leave
         // the previous draw's texture installed. Use the last GPU image.
-        HRESULT hr=native && locked()?D3D_OK:resolve();
+        HRESULT hr=native && (!dirty || locked())?D3D_OK:resolve();
         if(FAILED(hr) && (hr==D3DERR_DEVICELOST || FAILED(promote())))return hr;
         hr=send(d,slotIndex,native.Get());
         if(SUCCEEDED(hr))bound=true;
@@ -303,7 +336,8 @@ struct Page final : Texture {
     }
     HRESULT WINAPI UnlockRect(UINT i) override{
         if(i>=count)return D3DERR_INVALIDCALL;
-        bool uploadedBase=false;
+        bool rewrite=false;
+        UINT uploaded=0;
         {
             Guard guard(lock);
             if(managed)return native->UnlockRect(i);
@@ -315,13 +349,20 @@ struct Page final : Texture {
             // them in ascending order (1070873-1070920). The last unlock
             // can be a read lock, or a 1x1 mip, while level zero is dirty.
             if(!dirty || !native || locked())return D3D_OK;
-            uploadedBase=(dirty&1u)!=0;
+            if(dirty&1u){
+                rewrite=initialized;
+                // Charge the complete pyramid even on a single-level write.
+                uploaded=levels[count-1].offset+levels[count-1].size();
+            }
             // CPU ownership succeeds even if the device is lost. Retain the
             // dirty bits and retry on the next PreLoad or SetTexture.
             if(FAILED(resolve()))return D3D_OK;
+            if(uploaded)initialized=true;
         }
         // Pace the largest level itself, irrespective of mip write order.
-        if(uploadedBase)paceUpload(device.Get());
+        if(uploaded && rewrites.drain(uploaded,rewrite && sdkCityActive() &&
+                                      sdkCityFrameReady() && !sdk_va::streaming.tight()))
+            paceUpload(device.Get());
         return D3D_OK;
     }
     HRESULT WINAPI AddDirtyRect(const RECT* r) override{
@@ -342,7 +383,9 @@ static void dropGpu(Device* d){
     for(Page* p=head;p;p=p->next)if(p->device.Get()==d){
         Guard hold(p->lock);
         if(!p->managed){
+            p->identity.store(nullptr,std::memory_order_release);
             p->native.Reset();
+            p->initialized=false;
             p->bound=false;
             p->dirty=(1u<<p->count)-1;
         }
@@ -351,16 +394,18 @@ static void dropGpu(Device* d){
 static HRESULT WINAPI getTexture(Device* d,DWORD slotIndex,Base** out){
     HRESULT hr=reads.get(d)(d,slotIndex,out);
     if(FAILED(hr) || !out || !*out || !active())return hr;
-    Guard guard(listLock);
+    Base* const bound=*out;
+    AcquireSRWLockShared(&listLock);
     for(Page* p=head;p;p=p->next){
-        Guard hold(p->lock);
-        if(p->native.Get()==*out){
+        if(p->promoting.load(std::memory_order_acquire)==bound ||
+           p->identity.load(std::memory_order_acquire)==bound){
             p->AddRef();
-            (*out)->Release();
             *out=p;
             break;
         }
     }
+    ReleaseSRWLockShared(&listLock);
+    if(bound!=*out)bound->Release();
     return hr;
 }
 // A managed texture is neither a SYSTEMMEM source nor a DEFAULT destination.

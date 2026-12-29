@@ -100,7 +100,12 @@ static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
     assert(dev->SetTexture(1,tex.Get())==D3D_OK);
     assert(dev->EndStateBlock(&captured)==D3D_OK);
     assert(captured->Apply()==D3D_OK);
-    assert(dev->GetTexture(1,&bound)==D3D_OK && bound.Get()==tex.Get());
+    {
+        // A native texture readback must not need the upload lock, even
+        // when this very atlas is being rewritten by a worker.
+        pages::Guard uploading(page->lock);
+        assert(dev->GetTexture(1,&bound)==D3D_OK && bound.Get()==tex.Get());
+    }
     assert(dev->UpdateTexture(tex.Get(),tex.Get())==D3DERR_INVALIDCALL);
     assert(dev->SetTexture(1,nullptr)==D3D_OK);
     captured.Reset();
@@ -142,6 +147,39 @@ static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         assert(tex->UnlockRect(11)==D3D_OK && !page->dirty);
     }
     puts("PASS 9On12 atlas: bind while locked, all 12 old colors then 12 new, one flush, readonly tail");
+    {
+        const bool priorCity=city,priorReady=frameReady;
+        const auto priorBudget=sdk_va::streaming;
+        city=true;
+        frameReady=true;
+        sdk_va::streaming={false,UINT64_MAX};
+        auto rewrite=[&](){
+            D3DLOCKED_RECT rect{};
+            assert(tex->LockRect(0,&rect,nullptr,0)==D3D_OK);
+            assert(tex->UnlockRect(0)==D3D_OK && !page->dirty);
+        };
+        const LONG start=draw::pacedFlushes;
+        for(UINT i=0;i<3;++i)rewrite();
+        assert(draw::pacedFlushes==start);
+        rewrite();
+        assert(draw::pacedFlushes==start+1);
+        sdk_va::streaming.limited=true;
+        rewrite();
+        assert(draw::pacedFlushes==start+2);
+        sdk_va::streaming.limited=false;
+        frameReady=false;
+        rewrite();
+        assert(draw::pacedFlushes==start+3);
+        frameReady=true;
+        city=false;
+        rewrite();
+        assert(draw::pacedFlushes==start+4);
+        city=priorCity;
+        frameReady=priorReady;
+        sdk_va::streaming=priorBudget;
+        checkPagedPixels(dev,tex.Get());
+        puts("PASS 9On12 atlas: lock-independent GetTexture, four live writes one drain, low VA/load/menu each drain");
+    }
     RECT box={1,2,2,3};
     D3DLOCKED_RECT lr{};
     assert(tex->LockRect(11,&lr,&box,0)==D3DERR_INVALIDCALL);
