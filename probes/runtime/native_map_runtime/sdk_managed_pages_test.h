@@ -1,7 +1,7 @@
 #pragma once
 // Independent 9On12 device only. Pyramid colors differ at every level.
 // Render + read back to check native uploads separately from the CPU view.
-static void checkPagedPixels(IDirect3DDevice9* dev,IDirect3DTexture9* tex){
+static void checkPagedPixels(IDirect3DDevice9* dev,IDirect3DTexture9* tex,DWORD color=0x80402010u){
     using Microsoft::WRL::ComPtr;
     ComPtr<IDirect3DStateBlock9> state;
     ComPtr<IDirect3DSurface9> original,rt,copy;
@@ -28,7 +28,7 @@ static void checkPagedPixels(IDirect3DDevice9* dev,IDirect3DTexture9* tex){
         assert(dev->GetRenderTargetData(rt.Get(),copy.Get())==D3D_OK);
         D3DLOCKED_RECT r{};
         assert(copy->LockRect(&r,nullptr,D3DLOCK_READONLY)==D3D_OK);
-        assert(*static_cast<DWORD*>(r.pBits)==0x80402010u+m);
+        assert(*static_cast<DWORD*>(r.pBits)==color+m);
         assert(copy->UnlockRect()==D3D_OK);
     }
     assert(dev->SetRenderTarget(0,original.Get())==D3D_OK);
@@ -115,6 +115,33 @@ static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         assert(tex->UnlockRect(m)==D3D_OK && !page->locked());
         assert(tex->UnlockRect(m)==D3DERR_INVALIDCALL);
     }
+    // Reproduce cAtlas::LockAddAllUnlock. A simultaneous draw must retain
+    // all twelve old colors until the worker releases its final level.
+    DWORD oldColor=0x80402010u;
+    for(DWORD color:{0x90203040u,0x80402010u}){
+        const auto uploads=draw::pacedFlushes;
+        for(UINT m=0;m<12;++m){
+            D3DLOCKED_RECT locked{};
+            assert(tex->LockRect(m,&locked,nullptr,0)==D3D_OK);
+            std::fill_n(static_cast<DWORD*>(locked.pBits),(2048u>>m)*(2048u>>m),color+m);
+        }
+        for(UINT m=0;m<11;++m)assert(tex->UnlockRect(m)==D3D_OK);
+        checkPagedPixels(dev,tex.Get(),oldColor);
+        assert(draw::pacedFlushes==uploads);
+        assert(tex->UnlockRect(11)==D3D_OK);
+        assert(draw::pacedFlushes==uploads+1 && !page->dirty && !page->managed);
+        checkPagedPixels(dev,tex.Get(),color);
+        oldColor=color;
+    }
+    {
+        D3DLOCKED_RECT r{};
+        assert(tex->LockRect(11,&r,nullptr,D3DLOCK_READONLY)==D3D_OK);
+        assert(tex->LockRect(0,&r,nullptr,0)==D3D_OK);
+        assert(tex->UnlockRect(0)==D3D_OK && page->dirty);
+        checkPagedPixels(dev,tex.Get());
+        assert(tex->UnlockRect(11)==D3D_OK && !page->dirty);
+    }
+    puts("PASS 9On12 atlas: bind while locked, all 12 old colors then 12 new, one flush, readonly tail");
     RECT box={1,2,2,3};
     D3DLOCKED_RECT lr{};
     assert(tex->LockRect(11,&lr,&box,0)==D3DERR_INVALIDCALL);

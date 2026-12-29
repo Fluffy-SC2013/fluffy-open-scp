@@ -273,7 +273,11 @@ struct Page final : Texture {
     HRESULT bindTo(Device* d,DWORD slotIndex,TextureWrite send){
         if(device.Get()!=d)return D3DERR_INVALIDCALL;
         Guard guard(lock);
-        HRESULT hr=resolve();
+        // Native managed textures remain bindable while the atlas worker
+        // holds CPU locks. cD3D9_Player::SetTexture ignores the HRESULT
+        // (SimCity-dev-ida.c:365466), so refusing the bind here would leave
+        // the previous draw's texture installed. Use the last GPU image.
+        HRESULT hr=native && locked()?D3D_OK:resolve();
         if(FAILED(hr) && (hr==D3DERR_DEVICELOST || FAILED(promote())))return hr;
         hr=send(d,slotIndex,native.Get());
         if(SUCCEEDED(hr))bound=true;
@@ -299,20 +303,25 @@ struct Page final : Texture {
     }
     HRESULT WINAPI UnlockRect(UINT i) override{
         if(i>=count)return D3DERR_INVALIDCALL;
+        bool uploadedBase=false;
         {
             Guard guard(lock);
             if(managed)return native->UnlockRect(i);
             auto& mip=levels[i];
             if(!mip.view)return D3DERR_INVALIDCALL;
             mip.unmap();
-            if(mip.flags&(D3DLOCK_READONLY|D3DLOCK_NO_DIRTY_UPDATE))return D3D_OK;
-            dirty|=1u<<i;
+            if(!(mip.flags&(D3DLOCK_READONLY|D3DLOCK_NO_DIRTY_UPDATE)))dirty|=1u<<i;
+            // cAtlas::LockAddAllUnlock locks every mip, then releases
+            // them in ascending order (1070873-1070920). The last unlock
+            // can be a read lock, or a 1x1 mip, while level zero is dirty.
+            if(!dirty || !native || locked())return D3D_OK;
+            uploadedBase=(dirty&1u)!=0;
             // CPU ownership succeeds even if the device is lost. Retain the
             // dirty bits and retry on the next PreLoad or SetTexture.
-            if(!native || FAILED(resolve()))return D3D_OK;
+            if(FAILED(resolve()))return D3D_OK;
         }
         // Pace the largest level itself, irrespective of mip write order.
-        if(!i)paceUpload(device.Get());
+        if(uploadedBase)paceUpload(device.Get());
         return D3D_OK;
     }
     HRESULT WINAPI AddDirtyRect(const RECT* r) override{
