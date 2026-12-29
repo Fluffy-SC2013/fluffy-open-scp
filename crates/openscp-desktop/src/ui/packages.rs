@@ -1,9 +1,12 @@
 use super::*;
 #[path = "property.rs"]
 mod property;
+#[path = "resource_preview.rs"]
+mod resource_preview;
 use package::{ExportFormat as Format, TgiDto as Tgi};
 pub(super) struct Browser {
     edit: Option<property::PropertyDraft>,
+    preview: Option<resource_preview::Preview>,
     regions: Vec<sc_properties::region_map::RegionSummary>,
     files: Vec<PackageFile>,
     pub(super) current: Option<package::OpenPackageResponse>,
@@ -20,6 +23,7 @@ impl Browser {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
         Self {
             edit: None,
+            preview: None,
             regions: vec![],
             files: vec![],
             current: None,
@@ -33,7 +37,10 @@ impl Browser {
             export: None,
         }
     }
-    fn clear(&mut self) {
+    fn clear(&mut self, cx: &mut Context<Studio>) {
+        if let Some(resource_preview::Preview::Image { image, .. }) = self.preview.take() {
+            cx.defer(move |cx| cx.drop_image(image, None));
+        }
         self.hex = None;
         self.props = None;
         self.stats = None;
@@ -143,7 +150,7 @@ impl Studio {
             },
             move |s, (v, regions), cx| {
                 let b = &mut s.shell.browser;
-                b.clear();
+                b.clear(cx);
                 b.regions = regions;
                 b.current = Some(v);
                 b.filter = None;
@@ -169,7 +176,7 @@ impl Studio {
             move |a| a.block_on(package::close_package(&a.state, id)),
             |s, _, cx| {
                 let b = &mut s.shell.browser;
-                b.clear();
+                b.clear(cx);
                 b.current = None;
                 b.selected = None;
                 b.filter = None;
@@ -218,7 +225,7 @@ impl Studio {
             return;
         }
         let b = &mut self.shell.browser;
-        b.clear();
+        b.clear(cx);
         b.selected = Some(t.clone());
         if props {
             let lang = self.language.t("zh-CN", "en-US").to_owned();
@@ -240,13 +247,26 @@ impl Studio {
             self.service(
                 cx,
                 move |a| {
+                    let file = a.package(id)?;
+                    let entry = file
+                        .entry(t.clone().into())
+                        .ok_or_else(|| support::invalid("resource.notFound"))?;
+                    let size = if entry.compressed {
+                        u64::from(entry.decompressed_size)
+                    } else {
+                        entry.stored_len()
+                    };
+                    let length = size
+                        .saturating_sub(offset)
+                        .min(package::RESOURCE_BYTES_MAX as u64)
+                        as usize;
                     a.block_on(package::read_resource_bytes(
                         &a.state,
                         package::ReadResourceBytesRequest {
                             package_id: id,
                             tgi: t,
                             offset,
-                            length: package::RESOURCE_BYTES_MAX,
+                            length,
                         },
                     ))
                 },
@@ -267,9 +287,9 @@ impl Studio {
                     service::stats::PackageStatisticsRequest { paths },
                 ))
             },
-            |s, v, _| {
+            |s, v, cx| {
                 let b = &mut s.shell.browser;
-                b.clear();
+                b.clear(cx);
                 b.stats = Some(v);
                 b.selected = None
             },
@@ -569,6 +589,8 @@ impl Studio {
         if let Some(t) = &b.selected {
             let a = t.clone();
             let c = t.clone();
+            let view =
+                (t.type_id == studio_tools::RASTER).then_some(rw4::raster::RasterView::Quantized);
             right = right.child(heading(key(t))).child(
                 row()
                     .flex_wrap()
@@ -578,6 +600,20 @@ impl Studio {
                         false,
                         cx,
                         move |s, _, cx| s.inspect(a.clone(), 0, false, cx),
+                    ))
+                    .child(ctl(
+                        "preview-text",
+                        l.t("文本", "Text"),
+                        matches!(b.preview, Some(resource_preview::Preview::Text { .. })),
+                        cx,
+                        |s, _, cx| s.preview_resource(true, None, cx),
+                    ))
+                    .child(ctl(
+                        "preview-image",
+                        l.t("图像", "Image"),
+                        matches!(b.preview, Some(resource_preview::Preview::Image { .. })),
+                        cx,
+                        move |s, _, cx| s.preview_resource(false, view, cx),
                     ))
                     .when(t.type_id == sc_properties::PROPERTY_RESOURCE_TYPE, |d| {
                         d.child(ctl(
@@ -661,6 +697,17 @@ impl Studio {
                     v.error.as_deref().unwrap_or_default()
                 ),
             ))
+        }
+        if let Some(preview) = &b.preview {
+            return stack().flex_1().gap_3().child(top).child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .flex_1()
+                    .min_h_0()
+                    .child(left)
+                    .child(right.child(preview.display(p, cx))),
+            );
         }
         let mut details = scroll("details").overflow_x_scroll();
         if let Some(data) = &b.hex {

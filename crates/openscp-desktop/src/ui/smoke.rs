@@ -284,6 +284,19 @@ impl Studio {
                                     assert_eq!(file.get(2).unwrap().scalar(),Some(&sc_properties::Value::Bool(true)));
                                 }
                             }
+                            55=>s.browse(root.join("a.package").display().to_string(),cx),
+                            56=>{
+                                let v=&s.shell.browser.current.as_ref().unwrap().resources.items[0];
+                                s.inspect(v.tgi.clone(),0,false,cx)
+                            }
+                            57=>{
+        let hex=s.shell.browser.hex.as_ref().unwrap();
+        assert_eq!(hex.total_length,hex.bytes.len() as u64);
+        assert!(hex.bytes.len()<package::RESOURCE_BYTES_MAX);
+        s.preview_resource(false,Some(rw4::raster::RasterView::Quantized),cx)
+    }
+                            58=>s.preview_resource(false,Some(rw4::raster::RasterView::Alpha),cx),
+                            59=>s.close_browser(cx),
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
                                 w.remove_window();
