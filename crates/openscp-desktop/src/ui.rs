@@ -7,6 +7,8 @@ mod route_controls;
 #[path = "ui/scene_controls.rs"]
 mod scene_controls;
 mod shell;
+#[path = "ui/terrain_controls.rs"]
+mod terrain_controls;
 use super::{
     document::{self, Content, Loaded, Open, Package},
     edit::{Camera, Editor, Tool},
@@ -534,7 +536,13 @@ impl Studio {
         let ndc =
             (xy(pos) - xy(self.bounds.origin)) / view * Vec2::new(2., -2.) + Vec2::new(-1., 1.);
         if ed.tool == Tool::Sample {
-            if down {
+            if matches!(ed.doc.content, Content::Height { .. }) {
+                ed.cursor = ed.brush_hit(ndc, view);
+                if down {
+                    ed.sample_terrain();
+                }
+                cx.notify()
+            } else if down {
                 ed.sample_lot(ed.pick(ndc, view));
                 cx.notify()
             }
@@ -769,7 +777,8 @@ fn tools(
                         .child(b(Tool::Raise, l.t("抬高", "Raise")))
                         .child(b(Tool::Lower, l.t("降低", "Lower"))),
                 )
-                .child(b(Tool::Level, l.t("平整", "Level")));
+                .child(b(Tool::Level, l.t("平整", "Level")))
+                .child(terrain_controls::controls(ed, l, cx));
             if ground.is_some() {
                 let mut channels = row().flex_wrap();
                 for (i, name) in [
@@ -1415,7 +1424,11 @@ impl Studio {
                             "]" => Action::Radius(2),
                             "b" if ed.doc.lot.is_some() => Action::Select(Tool::Paint),
                             "e" if ed.doc.lot.is_some() => Action::Select(Tool::Erase),
-                            "i" if ed.doc.lot.is_some() => Action::Select(Tool::Sample),
+                            "i" if ed.doc.lot.is_some()
+                                || matches!(ed.doc.content, Content::Height { .. }) =>
+                            {
+                                Action::Select(Tool::Sample)
+                            }
                             "1" | "2" | "3" | "4" if ed.doc.lot.is_some() => Action::Lot(
                                 crate::edit::LotAction::Use(usize::from(key.as_bytes()[0] - b'1')),
                             ),

@@ -5,6 +5,8 @@ use std::collections::VecDeque;
 mod picking;
 #[path = "routes.rs"]
 mod routes;
+#[path = "terrain_tools.rs"]
+mod terrain_tools;
 pub use routes::RouteAction;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,6 +70,7 @@ pub enum Tool {
     Raise,
     Lower,
     Level,
+    Smooth,
     Paint,
     Erase,
     Move,
@@ -77,7 +80,7 @@ impl Tool {
     pub fn brush(self) -> bool {
         matches!(
             self,
-            Self::Raise | Self::Lower | Self::Level | Self::Paint | Self::Erase
+            Self::Raise | Self::Lower | Self::Level | Self::Smooth | Self::Paint | Self::Erase
         )
     }
 }
@@ -116,6 +119,7 @@ pub struct Editor {
     pub powered: bool,
     pub show_building: bool,
     pub show_units: bool,
+    pub terrain: terrain_tools::TerrainTools,
     pub show_ground: bool,
     pub unit_step: f32,
     pub relief: bool,
@@ -168,6 +172,7 @@ impl Editor {
             powered: true,
             show_building: true,
             show_units: true,
+            terrain: Default::default(),
             show_ground: true,
             unit_step: 0.5,
             relief: false,
@@ -456,6 +461,10 @@ impl Editor {
         if r.w == 0 || r.h == 0 {
             return;
         }
+        if self.tool == Tool::Smooth {
+            self.smooth_terrain(p, r, rad);
+            return;
+        }
         if self.doc.lot.is_some()
             && self.tool == Tool::Paint
             && self.doc.lot.as_ref().unwrap().meta["slots"][self.lot_slot] != true
@@ -483,9 +492,11 @@ impl Editor {
             let weight = |i: u32| (1. - (dx2[(i - x) as usize] + dy * dy).sqrt() / rad).max(0.);
             match &mut self.doc.content {
                 Content::Height { data, .. } => {
-                    let target = *self
-                        .target
-                        .get_or_insert(data[p.y as usize * stride + p.x as usize]);
+                    let target = self.terrain.reference().unwrap_or_else(|| {
+                        *self
+                            .target
+                            .get_or_insert(data[p.y as usize * stride + p.x as usize])
+                    });
                     for i in x..x + r.w {
                         let v = &mut data[j as usize * stride + i as usize];
                         let delta = match self.tool {
