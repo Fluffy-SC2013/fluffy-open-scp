@@ -17,6 +17,9 @@ static class Launch49 {
         var ini=Path.Combine(root,"SimCity","OpenSCP-map-runtime.ini");
         var dll=Path.Combine(root,"SimCity","d3d9.dll");
         Launch48.Verify(Path.Combine(root,"SimCity","SimCity.exe"),Bundle.Host.ToUpperInvariant());
+#if EA79 && !EA78
+#error EA79 requires the EA78 graphics worker and rollback profile.
+#endif
 #if EA78 && !EA77
 #error EA78 requires the paired EA77 recovery profile.
 #endif
@@ -234,7 +237,9 @@ static class Launch49 {
                 var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
                 var dawn=Activate(Bundle.Root,files);
                 if(Restore) {
-#if EA78
+#if EA79
+                    MessageBox.Show(Launch48.T("已恢复 78-EA。请运行 Start-78-EA.exe。","Restored 78-EA. Run Start-78-EA.exe."),"OpenSCP");
+#elif EA78
                     MessageBox.Show(Launch48.T("已恢复 77-EA。请运行 Start-77-EA.exe。","Restored 77-EA. Run Start-77-EA.exe."),"OpenSCP");
 #elif EA77
                     MessageBox.Show(Launch48.T("已恢复 76-EA。请运行 Start-76-EA.exe。","Restored 76-EA. Run Start-76-EA.exe."),"OpenSCP");

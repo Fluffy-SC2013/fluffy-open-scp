@@ -35,7 +35,7 @@ function Read-EaBundle([string]$Exe) {
 }
 
 function Get-EaGraphicsImage([string]$kitName) {
-    if ($kitName -eq '78-EA') { return 'Skyline78.exe' }
+    if ($kitName -in '78-EA','79-EA') { return 'Skyline78.exe' }
     if ($kitName -eq '77-EA') { return 'Skyline77.exe' }
     if ($kitName -in '74-EA','75-EA','76-EA') { return 'Skyline74.exe' }
     return 'Skyline64.exe'
@@ -135,7 +135,7 @@ foreach ($kit in $kits) {
         }
     }
     $graphicsHash = $workerHash
-    if ($kit.Name -in '74-EA','75-EA','76-EA','77-EA','78-EA') {
+    if ($kit.Name -in '74-EA','75-EA','76-EA','77-EA','78-EA','79-EA') {
         $image = Get-EaGraphicsImage $kit.Name
         $graphicsPath = Join-Path $game "SimCity/$image"
         [OpenScp.EaDelivery]::CheckLabel($graphicsPath)
