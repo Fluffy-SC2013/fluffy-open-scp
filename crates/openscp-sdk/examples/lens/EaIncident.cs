@@ -135,7 +135,7 @@ internal sealed class EaIncident : IDisposable {
             long start=0;
             var timer=Stopwatch.StartNew();
             long next=0;
-#if EA71
+#if EA71 && !EA77
             using(var regions=new EaRegions(pid,image,Write)){
 #endif
             while(WaitForSingleObject(h,0)==258){
@@ -152,7 +152,7 @@ internal sealed class EaIncident : IDisposable {
                         p.Refresh();
                         Write("memory virtual="+p.VirtualMemorySize64+" private="+p.PrivateMemorySize64+" working_set="+p.WorkingSet64);
                     });
-#if EA71
+#if EA71 && !EA77
                     regions.Sample();
                     next=timer.ElapsedMilliseconds+300;
 #else
@@ -163,7 +163,7 @@ internal sealed class EaIncident : IDisposable {
                 prev=dialog;stalled=hung;
                 if(WaitForSingleObject(h,350)!=258)break;
             }
-#if EA71
+#if EA71 && !EA77
             }
 #endif
             uint status;
