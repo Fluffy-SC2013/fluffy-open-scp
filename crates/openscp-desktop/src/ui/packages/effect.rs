@@ -7,6 +7,18 @@ use service::effect_service::{
     directory::{DirectoryPreview, read_effect_directory},
 };
 use std::time::Instant;
+#[path = "particles.rs"]
+mod particles;
+struct Stage {
+    effect: Arc<EffectDefinition>,
+    engine: Option<particles::Stage>,
+    frame: Option<Arc<RenderImage>>,
+    last: Option<([u32; 2], Vec3, u32, Instant)>,
+    orbit: Vec3,
+    paused: bool,
+    drag: Option<Point<Pixels>>,
+}
+
 #[derive(serde::Deserialize)]
 struct Visual {
     index: usize,
@@ -29,22 +41,23 @@ pub(super) struct Directory {
     exports: usize,
     partial: bool,
     selected: Option<usize>,
-    effect: Option<Arc<EffectDefinition>>,
-    since: Instant,
-    paused: Option<Duration>,
+    stage: Option<Stage>,
 }
-fn read_visual(
-    a: &Services,
-    id: u64,
-    tgi: Tgi,
-    n: usize,
-) -> Result<Arc<EffectDefinition>, CommandError> {
+fn read_visual(a: &Services, id: u64, tgi: Tgi, n: usize) -> Result<Stage, CommandError> {
     let DirectoryPreview::Selection(v) =
         a.block_on(read_effect_directory(&a.state, id, tgi, Some(n)))?
     else {
         return Err(support::invalid("effect.selection"));
     };
-    Ok(Arc::new(v))
+    Ok(Stage {
+        engine: Some(particles::Stage::new(&v)),
+        effect: Arc::new(v),
+        frame: None,
+        last: None,
+        orbit: Vec3::Z,
+        paused: false,
+        drag: None,
+    })
 }
 impl Directory {
     pub(super) fn read(a: &Services, id: u64, tgi: Tgi) -> Result<Self, CommandError> {
@@ -66,16 +79,14 @@ impl Directory {
             .or_else(|| items.iter().find(|v| v.emitters > 0))
             .or_else(|| items.first())
             .map(|v| v.index);
-        let effect = selected.and_then(|n| read_visual(a, id, tgi, n).ok());
+        let stage = selected.and_then(|n| read_visual(a, id, tgi, n).ok());
         Ok(Self {
             items,
             imports,
             exports,
             partial,
             selected,
-            effect,
-            since: Instant::now(),
-            paused: None,
+            stage,
         })
     }
     pub(super) fn display(
@@ -85,7 +96,7 @@ impl Directory {
         query: &Entity<InputState>,
     ) -> Div {
         let l = p.language;
-        let paused = self.paused.is_some();
+
         let q = val(query, cx).to_lowercase();
         let mut pane = stack().flex_1().child(
             deck::toolbar(p)
@@ -107,10 +118,14 @@ impl Directory {
                     d.child(muted(p, l.t("部分解析", "Partial index")))
                 }),
         );
-        if let Some(effect) = self.effect.as_ref().filter(|v| !v.emitters.is_empty()) {
-            let effect = effect.clone();
-            let since = self.since;
-            let stop = self.paused;
+
+        if let Some(stage) = self
+            .stage
+            .as_ref()
+            .filter(|stage| !stage.effect.emitters.is_empty())
+        {
+            let effect = &stage.effect;
+            let paused = stage.paused;
             pane = pane
                 .child(
                     deck::toolbar(p)
@@ -124,14 +139,8 @@ impl Directory {
                             false,
                             cx,
                             |s, _, cx| {
-                                if let Some(deck::ContentView::Effect(e)) =
-                                    &mut s.shell.browser.deck.content
-                                {
-                                    if let Some(elapsed) = e.paused.take() {
-                                        e.since = Instant::now() - elapsed
-                                    } else {
-                                        e.paused = Some(e.since.elapsed())
-                                    }
+                                if let Some(e) = active(s) {
+                                    e.paused = !e.paused;
                                     cx.notify()
                                 }
                             },
@@ -148,28 +157,12 @@ impl Directory {
                             },
                         ),
                 )
-                .child(
-                    div()
-                        .w_full()
-                        .h(relative(0.35))
-                        .overflow_hidden()
-                        .bg(rgb(p.bg))
-                        .child(
-                            canvas(
-                                |_, _, _| {},
-                                move |area, _, w, _| {
-                                    let t = stop.unwrap_or_else(|| since.elapsed()).as_secs_f32();
-                                    draw(&effect, t, area, w);
-                                    if !paused {
-                                        w.request_animation_frame()
-                                    }
-                                },
-                            )
-                            .size_full(),
-                        ),
-                );
+                .child(stage.display(p, cx));
         } else {
             pane = pane.child(muted(p, l.t("没有可预览的发射器", "No previewable emitters")).p_2())
+        }
+        if self.items.is_empty() {
+            return pane;
         }
         let owner = cx.weak_entity();
         let selected = self.selected;
@@ -192,6 +185,9 @@ impl Directory {
                     .small(),
             ),
         )
+        .when(rows.is_empty(), |d| {
+            d.child(muted(p, l.t("没有匹配项", "No matches")).p_2())
+        })
         .child(
             uniform_list("effect-directory", rows.len(), move |range, _, _| {
                 range
@@ -212,17 +208,20 @@ impl Directory {
                                     let Some((package_id, tgi)) = s.shell.browser.selected() else {
                                         return;
                                     };
+                                    let token = s.shell.browser.deck.generation;
                                     s.service(
                                         cx,
                                         move |a| read_visual(a, package_id, tgi, id),
-                                        move |s, e, _| {
+                                        move |s, e, cx| {
+                                            if s.shell.browser.deck.generation != token {
+                                                return;
+                                            }
                                             if let Some(deck::ContentView::Effect(d)) =
                                                 &mut s.shell.browser.deck.content
                                             {
                                                 d.selected = Some(id);
-                                                d.effect = Some(e);
-                                                d.since = Instant::now();
-                                                d.paused = None;
+                                                d.release(cx);
+                                                d.stage = Some(e);
                                             }
                                         },
                                     )
@@ -237,65 +236,138 @@ impl Directory {
         )
     }
 }
-fn draw(effect: &EffectDefinition, time: f32, area: Bounds<Pixels>, w: &mut Window) {
-    let origin = area.center();
-    let radius = f32::from(area.size.width.min(area.size.height)) * 0.38;
-    let mut particles = Vec::new();
-    let mut extent = 0.01f32;
-    for emitter in effect.emitters.iter().take(64) {
-        let p = &emitter.particle;
-        let tr = &emitter.transform;
-        let lifetime = ((p.life[0] + p.life[1]) * 0.5).clamp(0.01, 120.);
-        let count = (p.rate.first().copied().unwrap_or(1.) * lifetime)
-            .ceil()
-            .clamp(1., 60.) as usize;
-        for i in 0..count {
-            let f = i as f32 / count as f32;
-            let t = (time / lifetime + f).fract();
-            let a = t * lifetime;
-            let sample = |v: &[f32], fallback: f32| {
-                v.get(((v.len().saturating_sub(1)) as f32 * t).round() as usize)
-                    .copied()
-                    .unwrap_or(fallback)
-            };
-            let q = Vec3::new((f * 7.).fract(), (f * 13.).fract(), (f * 17.).fract());
-            let mix = |lo: [f32; 3], hi: [f32; 3]| {
-                Vec3::from_array(lo) + (Vec3::from_array(hi) - Vec3::from_array(lo)) * q
-            };
-            let dir = mix(p.emit_direction_min, p.emit_direction_max).normalize_or_zero();
-            let vel = dir * (p.emit_speed[0] + (p.emit_speed[1] - p.emit_speed[0]) * q.x);
-            let acc = Vec3::from_array(p.direction_force) - Vec3::Z * p.gravity_strength;
-            let xyz = mix(p.emit_volume_min, p.emit_volume_max) + vel * a + acc * a * a * 0.5;
-            let world = Vec3::from_array(tr.offset)
-                + glam::Mat3::from_cols_array(&tr.rotation) * xyz * tr.scale;
-            let size = sample(&p.size, 0.1).abs() * tr.scale.abs();
-            let alpha = sample(&p.alpha, 1.);
-            let [r, g, b] = p
-                .color
-                .get(((p.color.len().saturating_sub(1)) as f32 * t).round() as usize)
-                .copied()
-                .unwrap_or([1.; 3]);
-            let color = [r, g, b, alpha]
-                .iter()
-                .fold(0u32, |n, v| (n << 8) | ((*v).clamp(0., 1.) * 255.) as u32);
-            if !world.is_finite() || !size.is_finite() {
-                continue;
-            }
-            let pos = Vec2::new(world.x, world.y * 0.3 - world.z);
-            extent = extent.max(pos.length() + size);
-            particles.push((pos, size, color));
+
+fn active(s: &mut Studio) -> Option<&mut Stage> {
+    let deck::ContentView::Effect(dir) = s.shell.browser.deck.content.as_mut()? else {
+        return None;
+    };
+    dir.stage.as_mut()
+}
+impl Directory {
+    pub(super) fn release(&mut self, cx: &mut Context<Studio>) {
+        if let Some(frame) = self.stage.take().and_then(|s| s.frame) {
+            resource_preview::release_image(frame, cx)
         }
     }
-    for (pos, diameter, color) in particles {
-        let r = (diameter * radius / extent * 0.5).clamp(0.75, 64.);
-        let x = origin.x + px(pos.x * radius / extent - r);
-        let y = origin.y + px(pos.y * radius / extent - r);
-        w.paint_quad(
-            fill(
-                Bounds::new(point(x, y), gpui::size(px(2. * r), px(2. * r))),
-                rgba(color),
+}
+impl Stage {
+    fn display(&self, p: Palette, cx: &Context<Studio>) -> Stateful<Div> {
+        let owner = cx.weak_entity();
+        let active_effect = self.effect.clone();
+        let busy = self.engine.is_none();
+        let last = self.last;
+        let orbit = self.orbit;
+        let paused = self.paused;
+        let clock = canvas(
+            |_, _, _| (),
+            move |bounds, _, w, cx| {
+                if busy {
+                    return;
+                }
+                let size = model::dimensions(
+                    [bounds.size.width.into(), bounds.size.height.into()],
+                    w.scale_factor().min(1.5),
+                );
+                if let Some((old, rotation, bg, _)) = last
+                    && old == size
+                    && rotation == orbit
+                    && bg == p.bg
+                    && paused
+                {
+                    return;
+                }
+                cx.defer(move |cx| {
+                    let _ = owner.update(cx, |s, cx| {
+                        if s.shell.page != Page::Packages {
+                            return;
+                        }
+                        let Some(stage) = active(s) else { return };
+                        if !Arc::ptr_eq(&active_effect, &stage.effect) {
+                            return;
+                        }
+                        let Some(mut engine) = stage.engine.take() else {
+                            return;
+                        };
+                        let now = Instant::now();
+                        let dt = if paused {
+                            0.
+                        } else {
+                            last.map_or(0., |(_, _, _, then)| then.elapsed().as_secs_f64())
+                        };
+                        stage.last = Some((size, orbit, p.bg, now));
+                        let target = active_effect.clone();
+                        let task = cx.background_executor().spawn(async move {
+                            let frame = engine.paint(&target, dt, size, orbit, p.bg);
+                            (engine, frame)
+                        });
+                        cx.spawn(async move |this, cx| {
+                            let (engine, frame) = task.await;
+                            if !paused
+                                && let Some(delay) =
+                                    Duration::from_millis(30).checked_sub(now.elapsed())
+                            {
+                                cx.background_executor().timer(delay).await
+                            }
+                            let _ = this.update(cx, |s, cx| {
+                                let Some(stage) = active(s) else { return };
+                                if !Arc::ptr_eq(&active_effect, &stage.effect) {
+                                    return;
+                                }
+                                stage.engine = Some(engine);
+                                if let Some(old) = stage.frame.replace(frame) {
+                                    resource_preview::release_image(old, cx)
+                                }
+                                cx.notify()
+                            });
+                        })
+                        .detach();
+                    });
+                })
+            },
+        )
+        .absolute()
+        .size_full();
+        div()
+            .id("pkg-effect-stage")
+            .w_full()
+            .h(relative(0.35))
+            .relative()
+            .overflow_hidden()
+            .bg(rgb(p.bg))
+            .when_some(self.frame.clone(), |d, frame| {
+                d.child(img(frame).size_full().object_fit(ObjectFit::Contain))
+            })
+            .child(clock)
+            .on_scroll_wheel(cx.listener(|s, e: &ScrollWheelEvent, _, cx| {
+                if let Some(stage) = active(s) {
+                    let dy: f32 = e.delta.pixel_delta(px(28.)).y.into();
+                    stage.orbit.z = (stage.orbit.z * (-dy / 290.).exp()).clamp(0.05, 30.);
+                    cx.stop_propagation();
+                    cx.notify()
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                    if let Some(stage) = active(s) {
+                        stage.drag = Some(e.position);
+                        if e.click_count == 2 {
+                            stage.orbit = Vec3::Z;
+                            cx.notify()
+                        }
+                    }
+                }),
             )
-            .corner_radii(px(r)),
-        );
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                if let Some(stage) = active(s)
+                    && e.pressed_button == Some(MouseButton::Left)
+                    && let Some(prev) = stage.drag.replace(e.position)
+                {
+                    stage.orbit.x -= f32::from(e.position.x - prev.x) * 0.01;
+                    stage.orbit.y =
+                        (stage.orbit.y + f32::from(e.position.y - prev.y) * 0.01).clamp(-1.9, 1.2);
+                    cx.notify()
+                }
+            }))
     }
 }

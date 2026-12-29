@@ -354,13 +354,13 @@ impl Studio {
             },
         );
         let body = if let Some(media) = &b.media {
-            media.display(p, cx)
+            media.display(p, b.workspace.codecs, cx)
         } else if b.deck.busy || b.deck.error.is_some() {
             self.package_preview_status(p, cx)
         } else if b.deck.model.is_some() {
             self.package_model(p, cx)
         } else if let Some(v) = &b.preview {
-            v.display(p, cx, b.deck.zoom)
+            v.display(p, cx, b)
         } else if let Some(v) = &b.props {
             self.property_summary(v, p, cx)
         } else if let Some(v) = &b.hex {

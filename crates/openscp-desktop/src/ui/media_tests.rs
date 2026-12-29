@@ -235,3 +235,21 @@ fn local_decoders_read_a_transient_and_bounded_silent_video() {
     let last = player::decode_video(&folder, 40).unwrap();
     assert_eq!(last.len(), 4)
 }
+
+#[test]
+fn hide_missing_decoders_without_losing_direct_exports_or_bank_inspection() {
+    use super::{AUDIO, BANK_TYPE, Codecs, Format, VIDEO};
+    for audio in [false, true] {
+        for video in [false, true] {
+            let c = Codecs { audio, video };
+            assert!(c.preview(AUDIO) && c.preview(BANK_TYPE));
+            assert_eq!(c.preview(VIDEO), video);
+            assert!(c.export(Format::Raw) && c.export(Format::Vp6));
+            assert_eq!(c.export(Format::Wav), audio);
+            assert_eq!(c.export(Format::Mp4), video);
+            for f in [Format::Flac, Format::Ogg, Format::Mp3] {
+                assert_eq!(c.export(f), audio && video);
+            }
+        }
+    }
+}

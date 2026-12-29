@@ -14,6 +14,36 @@ mod write;
 const AUDIO: u32 = 0x0D9E_5710;
 const VIDEO: u32 = 0x3768_40D7;
 const PAGE: usize = 36;
+
+/// Captured while a media package is opened on a worker. Resolving the
+/// application directory and PATH during layout would block every hover.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Codecs {
+    pub(super) audio: bool,
+    video: bool,
+}
+
+impl Codecs {
+    pub(super) fn detect() -> Self {
+        let tools = service::detect_media_tools();
+        Self {
+            audio: tools.vgmstream.available,
+            video: tools.ffmpeg.available,
+        }
+    }
+    pub(super) fn preview(self, kind: u32) -> bool {
+        // Audio banks still expose their source tables and lossless WEM data.
+        kind != VIDEO || self.video
+    }
+    pub(super) fn export(self, format: Format) -> bool {
+        match format {
+            Format::Wav => self.audio,
+            Format::Mp3 | Format::Ogg | Format::Flac => self.audio && self.video,
+            Format::Mp4 => self.video,
+            _ => true,
+        }
+    }
+}
 pub(super) fn supported(kind: u32) -> bool {
     matches!(kind, AUDIO | BANK_TYPE | VIDEO)
 }
@@ -206,7 +236,7 @@ impl Panel {
             .map(|(i, _)| i)
             .collect()
     }
-    pub(super) fn display(&self, p: Palette, cx: &Context<Studio>) -> Div {
+    pub(super) fn display(&self, p: Palette, codecs: Codecs, cx: &Context<Studio>) -> Div {
         let l = p.language;
         let mut body = stack().flex_1().gap_2();
         if let Some(v) = &self.player {
@@ -294,7 +324,7 @@ impl Panel {
                     )
                     .truncate(),
                 );
-                if self.player.is_none() {
+                if self.player.is_none() && codecs.audio {
                     actions = actions.child(ctl(
                         "audio-preview",
                         l.t("加载试听", "Load audio"),
@@ -335,7 +365,7 @@ impl Panel {
                 actions = actions.child(muted(p, current.status(l)))
             }
             body = body.child(actions);
-        } else if self.player.is_none() {
+        } else if self.player.is_none() && codecs.audio {
             body = body.child(muted(
                 p,
                 l.t("没有可播放的音源。", "No playable audio source."),

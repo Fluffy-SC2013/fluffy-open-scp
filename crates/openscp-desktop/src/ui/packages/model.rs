@@ -7,7 +7,7 @@ use wgpu as w;
 // Match the measured GPUI stage, not the whole right column. Alignment is
 // applied to the COPY pitch only, never to the camera aspect or display size.
 // Keep very large monitors within the region viewer's render-pixel budget.
-fn dimensions(logical: [f32; 2], scale: f32) -> [u32; 2] {
+pub(super) fn dimensions(logical: [f32; 2], scale: f32) -> [u32; 2] {
     let [width, height] = logical.map(|n| if n.is_finite() { n.max(0.) } else { 0. });
     let scale = if scale.is_finite() && scale > 0. {
         scale

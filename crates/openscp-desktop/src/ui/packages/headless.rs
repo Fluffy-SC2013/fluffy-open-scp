@@ -18,7 +18,8 @@ fn fixture(app: &mut TestAppContext) -> (Entity<Studio>, &mut VisualTestContext)
         gpui_component::init(cx);
         apply_controls(Palette::new(Locale(false), true), cx)
     });
-    let (pane, cx) = app.add_window_view(|w, cx| {
+    let mut handle = None;
+    let (_, cx) = app.add_window_view(|w, cx| {
         let view = cx.new(|cx| {
             let mut s = Studio::new(w, cx);
             s.smoke = true;
@@ -26,10 +27,14 @@ fn fixture(app: &mut TestAppContext) -> (Entity<Studio>, &mut VisualTestContext)
             s.shell.working = true;
             s
         });
-        cx.observe(&view, |_, _, cx| cx.notify()).detach();
-        Pane(view)
+        handle = Some(view.clone());
+        let pane = cx.new(|cx| {
+            cx.observe(&view, |_, _, cx| cx.notify()).detach();
+            Pane(view)
+        });
+        gpui_component::Root::new(pane, w, cx)
     });
-    let view = cx.update(|_, cx| pane.read(cx).0.clone());
+    let view = handle.unwrap();
     cx.simulate_resize(gpui::size(px(358.), px(590.)));
     cx.run_until_parked();
     (view, cx)
@@ -201,5 +206,44 @@ fn package_preview_hides_unavailable_actions_and_copies_the_current_tgi() {
         let s = view.read(cx);
         assert_eq!(s.shell.page, Page::Packages);
         assert!(!s.shell.browser.deck.prop.specialized);
+    });
+}
+
+#[test]
+fn package_source_search_virtual_lines_select_and_copy() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = fixture(&mut app);
+    let body = format!("unitRule 地图\r\n{}UnitRule 城市\n", "end\n".repeat(4600));
+    select(&view, cx, 0x08068aec, body.len(), false);
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            let b = &mut s.shell.browser;
+            b.workspace.preview_mode = true;
+            b.preview =
+                Some(super::resource_preview::text_bytes(0x08068aec, body.as_bytes()).unwrap());
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    visible(cx, "pkg-src-selection", false);
+    visible(cx, "src-next", false);
+    visible(cx, "pkg-src-lines", true);
+    click(cx, "pkg-src-copy");
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some(body.as_str())
+        )
+    });
+    click(cx, "pkg-src-find");
+    cx.simulate_input("unit");
+    cx.run_until_parked();
+    click(cx, "src-next");
+    click(cx, "pkg-src-selection");
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("Unit")
+        )
     });
 }

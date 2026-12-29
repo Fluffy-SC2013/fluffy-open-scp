@@ -8,11 +8,7 @@ pub(super) enum Preview {
         view: Option<RasterView>,
         levels: u32,
     },
-    Text {
-        pages: Vec<String>,
-        page: usize,
-        encoding: &'static str,
-    },
+    Text(Box<source::Source>),
 }
 const MAX_SIDE: u32 = 1536;
 fn display_image(
@@ -173,9 +169,6 @@ pub(super) fn text_bytes(t: u32, data: &[u8]) -> Result<Preview, CommandError> {
     } else {
         data
     };
-    preview_text(data)
-}
-fn preview_text(data: &[u8]) -> Result<Preview, CommandError> {
     let (text, encoding) = if data.starts_with(&[255, 254]) || data.starts_with(&[254, 255]) {
         let le = data[0] == 255;
         if data.len() % 2 != 0 {
@@ -227,25 +220,13 @@ fn preview_text(data: &[u8]) -> Result<Preview, CommandError> {
     } else {
         (text, encoding)
     };
-    let mut pages = vec![];
-    let mut tail = text.as_str();
-    while tail.len() > 16384 {
-        let mut n = 16384;
-        while !tail.is_char_boundary(n) {
-            n -= 1
-        }
-        if let Some(newline) = tail[..n].rfind('\n') {
-            n = newline + 1
-        }
-        pages.push(tail[..n].to_owned());
-        tail = &tail[n..]
-    }
-    pages.push(tail.to_owned());
-    Ok(Preview::Text {
-        pages,
-        page: 0,
-        encoding,
-    })
+    Ok(Preview::Text(Box::new(source::Source::new(
+        t, text, encoding,
+    ))))
+}
+
+fn preview_text(data: &[u8]) -> Result<Preview, CommandError> {
+    text_bytes(0, data)
 }
 impl Studio {
     fn zoom_package_image(&mut self, step: f32, cx: &mut Context<Self>) {
@@ -342,68 +323,11 @@ impl Browser {
     }
 }
 impl Preview {
-    pub(super) fn display(&self, p: Palette, cx: &Context<Studio>, zoom: Option<f32>) -> Div {
+    pub(super) fn display(&self, p: Palette, cx: &Context<Studio>, browser: &Browser) -> Div {
+        let zoom = browser.deck.zoom;
         let l = p.language;
         match self {
-            Self::Text {
-                pages,
-                page,
-                encoding,
-            } => {
-                let n = *page;
-                let step = |delta: isize| {
-                    move |s: &mut Studio, _: &mut Window, cx: &mut Context<Studio>| {
-                        if let Some(Self::Text { page, pages, .. }) = &mut s.shell.browser.preview {
-                            *page = page.saturating_add_signed(delta).min(pages.len() - 1);
-                            cx.notify()
-                        }
-                    }
-                };
-                stack()
-                    .flex_1()
-                    .gap_1()
-                    .child(
-                        deck::toolbar(p)
-                            .when(n > 0, |d| {
-                                d.child(ctl("text-prev", "‹", false, cx, step(-1)))
-                            })
-                            .child(muted(
-                                p,
-                                format!("{encoding}    {} / {}", n + 1, pages.len()),
-                            ))
-                            .when(n + 1 < pages.len(), |d| {
-                                d.child(ctl("text-next", "›", false, cx, step(1)))
-                            })
-                            .child(ctl(
-                                "copy-page",
-                                l.t("全部复制", "Copy all"),
-                                false,
-                                cx,
-                                |s, _, cx| {
-                                    if let Some(Self::Text { pages, .. }) = &s.shell.browser.preview
-                                    {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            pages.concat(),
-                                        ))
-                                    }
-                                },
-                            )),
-                    )
-                    .child(
-                        scroll("source-code")
-                            .px_2()
-                            .py_1()
-                            .overflow_x_scroll()
-                            .child(
-                                div()
-                                    .font_family("Consolas")
-                                    .flex_none()
-                                    .whitespace_nowrap()
-                                    .line_height(px(18.))
-                                    .child(pages[n].clone()),
-                            ),
-                    )
-            }
+            Self::Text(source) => source.display(p, cx, browser),
             Self::Image {
                 image,
                 size,
@@ -514,17 +438,15 @@ mod tests {
         assert!(!super::looks_text(&[0, 0, 2]));
         assert!(!super::looks_text(&[]));
         assert!(super::looks_text("路网 · v1".as_bytes()));
-        let Preview::Text { pages, .. } = super::text_bytes(0x0a98eaf0, b"\x01\x02\x03{}").unwrap()
+        let Preview::Text(v) = super::text_bytes(0x0a98eaf0, b"\x01\x02\x03{}").unwrap() else {
+            panic!()
+        };
+        assert_eq!(v.body.as_str(), "{}");
+        let Preview::Text(v) = super::text_bytes(0x0469a3f7, b"Light\0\x01\0void main()").unwrap()
         else {
             panic!()
         };
-        assert_eq!(pages.concat(), "{}");
-        let Preview::Text { pages, .. } =
-            super::text_bytes(0x0469a3f7, b"Light\0\x01\0void main()").unwrap()
-        else {
-            panic!()
-        };
-        assert_eq!(pages.concat(), "Light⟦3B⟫void main()");
+        assert_eq!(v.body.as_str(), "Light⟦3B⟫void main()");
     }
     #[test]
     fn rotation_preserves_frame_bytes_after_four_turns() {
@@ -542,18 +464,18 @@ mod tests {
     #[test]
     fn preview_preserves_multibyte_characters_and_bom() {
         let text = "汉字🗺".repeat(5000);
-        let Preview::Text { pages, .. } = preview_text(text.as_bytes()).unwrap() else {
+        let Preview::Text(v) = preview_text(text.as_bytes()).unwrap() else {
             panic!()
         };
-        assert_eq!(pages.concat(), text);
+        assert_eq!(v.body.as_str(), text);
         let utf16: Vec<u8> = std::iter::once(0xfeff)
             .chain(text.encode_utf16())
             .flat_map(u16::to_le_bytes)
             .collect();
-        let Preview::Text { pages, .. } = preview_text(&utf16).unwrap() else {
+        let Preview::Text(v) = preview_text(&utf16).unwrap() else {
             panic!()
         };
-        assert_eq!(pages.concat(), text);
+        assert_eq!(v.body.as_str(), text);
         assert!(preview_text(&[255, 254, 0]).is_err());
     }
 }

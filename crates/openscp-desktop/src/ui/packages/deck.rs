@@ -15,6 +15,7 @@ pub(super) struct Deck {
     pub(super) busy: bool,
     pub(super) unsupported: bool,
     pub(super) generation: u64,
+    pub(super) reader: source::Reader,
     pub(super) zoom: Option<f32>,
     pub(super) meshes: bool,
     pub(super) textures: bool,
@@ -31,8 +32,10 @@ impl Deck {
         if let Some(m) = self.model.take() {
             m.release(cx)
         }
-        if let Some(ContentView::Sections(mut s)) = self.content.take() {
-            s.release(cx)
+        match self.content.take() {
+            Some(ContentView::Sections(mut s)) => s.release(cx),
+            Some(ContentView::Effect(mut e)) => e.release(cx),
+            _ => {}
         }
         *self = Self {
             generation: self.generation.wrapping_add(1),
@@ -152,13 +155,15 @@ impl Browser {
                     }
                 })
         });
-        available(
+        let mut formats = available(
             t.type_id,
             size,
             self.deck.meshes,
             self.deck.textures,
             self.export_target(Format::Wav).is_some(),
-        )
+        );
+        formats.retain(|&f| self.workspace.codecs.export(f));
+        formats
     }
 }
 impl Deck {
@@ -274,7 +279,8 @@ impl Browser {
                     row.stored_size
                 })
             });
-        preview_allowed(length, same && self.deck.unsupported)
+        self.workspace.codecs.preview(t.type_id)
+            && preview_allowed(length, same && self.deck.unsupported)
     }
 }
 fn read(a: &Services, package_id: u64, tgi: Tgi, l: Locale) -> Result<Read, CommandError> {
@@ -478,7 +484,7 @@ impl ContentView {
         let list = scroll("package-detail-list").px_3().py_2().gap_1();
         let body = match self {
             Self::Sections(s) => {
-                return s.display(p, cx, b.deck.zoom, b.deck.sections_scroll.clone());
+                return s.display(p, cx, b, b.deck.sections_scroll.clone());
             }
             Self::Effect(e) => return e.display(p, cx, &b.effect_query),
             Self::Font(f) => return f.display(p),

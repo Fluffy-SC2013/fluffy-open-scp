@@ -126,6 +126,7 @@ impl Tab {
 }
 pub(super) struct Workspace {
     pub tabs: Vec<Tab>,
+    pub codecs: media::Codecs,
     pub tree: Tree,
     pub root: Option<String>,
     pub default_import: bool,
@@ -156,6 +157,7 @@ impl Workspace {
             .unwrap_or([0.23, 0.25]);
         Self {
             tabs: vec![],
+            codecs: media::Codecs::default(),
             tree: Tree::default(),
             root: None,
             default_import: false,

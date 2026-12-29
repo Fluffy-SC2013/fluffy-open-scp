@@ -19,6 +19,8 @@ mod model;
 mod properties;
 #[path = "packages/sections.rs"]
 mod sections;
+#[path = "packages/source.rs"]
+mod source;
 
 #[path = "packages/inspect.rs"]
 mod details;
@@ -49,6 +51,7 @@ pub(super) struct Browser {
     regions: Vec<sc_properties::region_map::RegionSummary>,
     workspace: Workspace,
     pub(super) current: Option<package::OpenPackageResponse>,
+    code_focus: FocusHandle,
     query: Entity<InputState>,
     effect_query: Entity<InputState>,
     filter: Option<u32>,
@@ -78,6 +81,7 @@ impl Browser {
         )
         .detach();
         Self {
+            code_focus: cx.focus_handle(),
             effect_query,
             notes: None,
             edit: None,
@@ -191,10 +195,18 @@ impl Studio {
                     } else {
                         vec![]
                     };
-                    Ok((opened, regions))
+                    let codecs = file
+                        .entries()
+                        .iter()
+                        .any(|v| media::supported(v.id.type_id))
+                        .then(media::Codecs::detect);
+                    Ok((opened, regions, codecs))
                 })
             },
-            move |s, (v, regions), cx| {
+            move |s, (v, regions, codecs), cx| {
+                if let Some(codecs) = codecs {
+                    s.shell.browser.workspace.codecs = codecs;
+                }
                 let id = v.package.package_id;
                 s.shell.browser.workspace.remember(v, regions);
                 s.activate_browser(id, raster, cx)

@@ -32,7 +32,7 @@ impl Sections {
         &self,
         p: Palette,
         cx: &Context<Studio>,
-        zoom: Option<f32>,
+        browser: &Browser,
         scroll_state: UniformListScrollHandle,
     ) -> Div {
         let l = p.language;
@@ -220,7 +220,7 @@ impl Sections {
                         },
                     )),
                 )
-                .child(image.display(p, cx, zoom));
+                .child(image.display(p, cx, browser));
         }
         body.child(
             scroll("rw4-dump").overflow_x_scroll().p_2().child(
