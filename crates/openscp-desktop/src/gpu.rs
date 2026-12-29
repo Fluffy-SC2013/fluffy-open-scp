@@ -21,6 +21,7 @@ impl Gpu {
     pub fn precompile_canvas(&self) {
         self.for_format(w::TextureFormat::Bgra8UnormSrgb, false);
     }
+    #[cfg(test)]
     pub fn precompile(&self) {
         let format = w::TextureFormat::Bgra8UnormSrgb;
         self.precompile_canvas();
@@ -280,15 +281,29 @@ impl Pipelines {
                 cache: None,
             })
         };
-        let grid = pipeline("grid", &[]);
-        let mesh = pipeline(
-            "mesh",
-            &[w::VertexBufferLayout {
-                array_stride: std::mem::size_of::<Vertex>() as u64,
-                step_mode: w::VertexStepMode::Vertex,
-                attributes: &w::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3],
-            }],
-        );
+        // Route overlays and untextured geometry share this pipeline. Compile
+        // it alongside the terrain grid, before either can block a drag.
+        let make_mesh = || {
+            pipeline(
+                "mesh",
+                &[w::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Vertex>() as u64,
+                    step_mode: w::VertexStepMode::Vertex,
+                    attributes: &w::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3],
+                }],
+            )
+        };
+        let (grid, mesh) = std::thread::scope(|scope| {
+            let worker = std::thread::Builder::new()
+                .name("openscp-grid".into())
+                .spawn_scoped(scope, || pipeline("grid", &[]));
+            let mesh = make_mesh();
+            let grid = match worker {
+                Ok(task) => task.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
+                Err(_) => pipeline("grid", &[]),
+            };
+            (grid, mesh)
+        });
 
         Self {
             layout,

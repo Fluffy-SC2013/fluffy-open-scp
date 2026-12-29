@@ -99,9 +99,10 @@ pub struct Studio {
 }
 async fn warm_graphics(models: bool) -> anyhow::Result<Gpu> {
     let gpu = Gpu::new().await?;
-    if models {
-        gpu.precompile()
-    } else {
+    // A scene can have zero, one or both material families. Let prepare()
+    // select them from the decoded document on this same worker pool.
+    // Brush and route canvases can start compiling during the image read.
+    if !models {
         gpu.precompile_canvas()
     }
     Ok(gpu)
