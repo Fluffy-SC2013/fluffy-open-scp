@@ -32,6 +32,8 @@ mod navigation;
 mod numeric_labels;
 #[path = "packages.rs"]
 mod packages;
+#[path = "resources.rs"]
+mod resources;
 #[path = "special.rs"]
 mod special;
 #[path = "studio_tools.rs"]

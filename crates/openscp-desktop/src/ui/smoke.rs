@@ -438,6 +438,41 @@ impl Studio {
                                 s.change_language(cx)
                             }
                             108=>s.change_language(cx),
+                            109=>{
+                                s.shell.target=field(w,cx,"Native EcoMaps");
+                                s.shell.project.kind=3;
+                                s.create_project(cx)
+                            }
+                            110=>s.go(Page::Workflow,w,cx),
+                            111=>{
+                                let terrain=PathBuf::from(std::env::var("OPENSCP_DESKTOP_GRAPHICS").unwrap()).with_file_name("SimCity_RegionTerrain0.package");
+                                s.source_fields(serde_json::json!({"packagePath":terrain,"group":"A0B60DDE"}),cx)
+                            }
+                            112=>{
+                                let d=s.shell.flow.fields.doc.as_ref().unwrap();
+                                let i=d.sites.iter().position(|site|site.uid=="1031").unwrap();
+                                s.choose_grid(i,0,resources::Mode::Paint,cx);
+                                s.field_stamp(Vec2::splat(0.42),true,cx);
+                                s.field_stamp(Vec2::splat(0.45),false,cx)
+                            }
+                            113=>{
+                                assert_eq!(s.shell.flow.fields.doc.as_ref().unwrap().count(),2);
+                                s.field_history(false,cx)
+                            }
+                            114=>{
+                                assert_eq!(s.shell.flow.fields.doc.as_ref().unwrap().count(),0);
+                                s.field_history(true,cx)
+                            }
+                            115=>s.save_flow(cx),
+                            116=>{
+                                assert!(!s.shell.flow.changed(cx));
+                                s.load_flow(cx)
+                            }
+                            117=>{
+                                assert_eq!(s.shell.flow.fields.doc.as_ref().unwrap().count(),2);
+                                s.change_language(cx)
+                            }
+                            118=>s.change_language(cx),
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
                                 w.remove_window();

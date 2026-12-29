@@ -10,6 +10,7 @@ mod board;
 #[derive(Default)]
 pub(super) struct Flow {
     pub special: Option<special::Desk>,
+    pub fields: resources::Fields,
     pub filters: Option<filters::Filters>,
     pub doc: Option<Snapshot>,
     pub form: Form,
@@ -59,9 +60,17 @@ fn explain(error: String, l: Locale) -> String {
     }
 }
 impl Flow {
+    pub fn clear(&mut self, cx: &mut Context<Studio>) {
+        self.fields.release(cx);
+        if let Some(f) = &mut self.filters {
+            f.release(cx)
+        }
+        *self = Self::default();
+    }
     pub fn changed(&self, cx: &App) -> bool {
         self.special.as_ref().is_some_and(|d| d.changed(cx))
             || self.filters.as_ref().is_some_and(|d| d.changed(cx))
+            || self.fields.modified
             || self.modified
             || self.form.changed(cx)
             || self.images.cropping()
@@ -182,6 +191,9 @@ impl Studio {
         else {
             return;
         };
+        if self.shell.project.kind_name == "map_resources" {
+            return self.load_fields(project, cx);
+        }
         if self.shell.project.kind_name == "picture_filter" {
             return self.load_filters(project, 1, cx);
         }
@@ -189,7 +201,7 @@ impl Studio {
             return self.load_special(project, kind, cx);
         }
         if self.shell.flow.project() != Some(project.as_str()) {
-            self.shell.flow = Flow::default()
+            self.shell.flow.clear(cx)
         }
         self.service(
             cx,
@@ -218,7 +230,7 @@ impl Studio {
         cx.spawn(async move |this, cx| {
             if let Ok(1) = answer.await {
                 let _ = this.update(cx, |s, cx| {
-                    s.shell.flow = Flow::default();
+                    s.shell.flow.clear(cx);
                     s.load_flow(cx)
                 });
             }
@@ -254,6 +266,9 @@ impl Studio {
     pub(super) fn save_flow(&mut self, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
+        }
+        if self.shell.project.kind_name == "map_resources" {
+            return self.save_fields(cx);
         }
         if self.shell.flow.filters.is_some() {
             return self.save_filters(cx);
@@ -398,6 +413,9 @@ impl Studio {
             .child(ctl("actions", "Actions", false, cx, |s, w, cx| {
                 s.go(Page::Actions, w, cx)
             }));
+        if self.shell.project.kind_name == "map_resources" {
+            return self.fields_view(p, cx, top);
+        }
         if flow.filters.is_some() {
             return self.filter_view(p, cx, top);
         }

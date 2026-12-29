@@ -40,7 +40,7 @@ impl Studio {
             if self.flow_guard(cx) {
                 return;
             }
-            self.shell.flow = Default::default();
+            self.shell.flow.clear(cx);
             let generation = self.shell.project.generation + 1;
             self.shell.project = Project {
                 selected: Some(p),

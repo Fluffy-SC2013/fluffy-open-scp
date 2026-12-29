@@ -103,7 +103,20 @@ fn localized(name: &Value, l: Locale) -> String {
         .unwrap_or_default()
         .to_owned()
 }
+fn replace_image(
+    slot: &mut Option<Arc<RenderImage>>,
+    image: Option<Arc<RenderImage>>,
+    cx: &mut Context<Studio>,
+) {
+    if let Some(old) = std::mem::replace(slot, image) {
+        cx.defer(move |cx| cx.drop_image(old, None))
+    }
+}
 impl Filters {
+    pub fn release(&mut self, cx: &mut Context<Studio>) {
+        replace_image(&mut self.graded, None, cx);
+        replace_image(&mut self.original, None, cx);
+    }
     pub fn changed(&self, cx: &App) -> bool {
         self.modified || self.form.changed(cx)
     }
@@ -212,6 +225,9 @@ impl Studio {
                     running: false,
                 };
                 filters.set_controls(cx);
+                if let Some(old) = &mut s.shell.flow.filters {
+                    old.release(cx)
+                }
                 s.shell.flow.filters = Some(filters);
                 s.failed = warning;
                 s.refresh_filter(cx)
@@ -232,7 +248,7 @@ impl Studio {
             .map(|i| i as usize)
             .unwrap_or(d.selected);
         if params.is_none() && base == 0 {
-            d.graded = d.original.clone();
+            replace_image(&mut d.graded, None, cx);
             cx.notify();
             return;
         }
@@ -260,7 +276,7 @@ impl Studio {
                     return s.refresh_filter(cx);
                 }
                 match result {
-                    Ok(output) => d.graded = Some(output),
+                    Ok(output) => replace_image(&mut d.graded, Some(output), cx),
                     Err(e) => s.failed = Some(error_text(error(e, s.language))),
                 }
                 cx.notify()
@@ -378,7 +394,7 @@ impl Studio {
                 Operation::Calibration => {
                     c.document["preview"] = Value::Null;
                     let img = filters::calibration();
-                    d.original = Some(render(img.clone()));
+                    replace_image(&mut d.original, Some(render(img.clone())), cx);
                     c.image = Arc::new(img);
                     d.modified = true
                 }
@@ -413,7 +429,7 @@ impl Studio {
                 if let Some(c) = &mut d.collection {
                     c.document["preview"] = json!(path);
                     c.image = image;
-                    d.original = Some(original);
+                    replace_image(&mut d.original, Some(original), cx);
                     d.modified = true;
                     s.refresh_filter(cx)
                 }
