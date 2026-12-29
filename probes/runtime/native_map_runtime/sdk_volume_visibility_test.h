@@ -21,7 +21,76 @@ static void __fastcall one(Byte*,void*,unsigned,unsigned,Byte**,void* stats){
 static void __fastcall groups(Byte*,void*,unsigned,unsigned,Byte**,void* stats){
     draw(4,1,2,0,8,3,0,36,4,0,2,stats);
 }
+
+// The scalar EA78 projection is the reference, including strict near/far
+// clipping, exact division, finite checks and the area boundary.
+struct ScalarProjection {
+    float clip[16];
+    unsigned width,height;
+    bool tiny(const float* box,const float* world)const{
+        // Project all eight corners, using EA 438420's column order.
+        // A near-plane crossing cannot be classified by a projected box.
+        if(!(box[3]>box[0] && box[4]>box[1] && box[5]>box[2]))return false;
+        float x0=FLT_MAX,x1=-FLT_MAX,y0=FLT_MAX,y1=-FLT_MAX;
+        for(unsigned b=0;b<8;b++){
+            float x=box[(b&1)?3:0],y=box[(b&2)?4:1],z=box[(b&4)?5:2];
+            auto coord=[&](unsigned j){
+                return ((world[6+j]*z+world[3+j]*y)+world[j]*x)+world[9+j];
+            };
+            float a=coord(0),c=coord(1),d=coord(2);
+            auto project=[&](unsigned j){
+                return ((clip[8+j]*d+clip[4+j]*c)+clip[j]*a)+clip[12+j];
+            };
+            float w=project(3),depth=project(2);
+            if(!(w>0 && depth>0 && depth<w && std::isfinite(w)))return false;
+            float u=project(0)/w,v=project(1)/w;
+            if(!std::isfinite(u) || !std::isfinite(v))return false;
+            x0=(std::min)(u,x0);x1=(std::max)(u,x1);
+            y0=(std::min)(v,y0);y1=(std::max)(v,y1);
+        }
+        // Use a pixel envelope, including partially covered edge pixels.
+        // Both portable profiles set RB_AO_MIN_AREA to 25 square pixels.
+        const float dx=(x1-x0)*float(width)*0.5f,dy=(y1-y0)*float(height)*0.5f;
+        return dx>0 && dy>0 && (dx+1)*(dy+1)<25;
+    }
+};
+
+
+static void compareProjection(){
+    Projection p={{1,0,0,0, 0,1,0,0, 0,0,0.5f,1, 0,0,0,0},2048,2048};
+    ScalarProjection ref{};
+    unsigned seed=20261229,accepted=0,rejected=0;
+    auto random=[&](){seed=seed*1664525u+1013904223u;return float(int(seed>>16)-32768)/32768.f;};
+    const float box[]={-1,-1,-1,1,1,1};
+    auto check=[&](const float* world){
+        memcpy(ref.clip,p.clip,sizeof(p.clip));
+        ref.width=p.width;ref.height=p.height;
+        bool result=ref.tiny(box,world);
+        assert(p.tiny(box,world)==result);
+        if(result)++accepted;else ++rejected;
+    };
+    for(unsigned i=0;i<65536;i++){
+        p.width=i&1?8192:2048;p.height=i&2?1080:p.width;
+        float world[]={random(),random(),random(),random(),random(),random(),random(),random(),random(),
+                       4096*random(),4096*random(),8192*random()};
+        p.clip[0]=random();p.clip[4]=random();
+        p.clip[7]=random()*.1f;p.clip[11]=1.f+random()*.5f;
+        if(!(i%509))world[i%12]=NAN;
+        if(!(i%503))world[i%12]=INFINITY;
+        check(world);
+    }
+    assert(accepted>1000 && rejected>1000);
+    p={{1,0,0,0,0,1,0,0,0,0,0.5f,0,0,0,0,1},2048,2048};
+    float world[]={1,0,0,0,1,0,0,0,.25f,0,0,1};
+    const float half=1.f/512.f;
+    for(float s:{std::nextafter(half,0.f),half,std::nextafter(half,1.f)}){
+        world[0]=world[4]=s;
+        check(world);
+    }
+    puts("PASS exact AO visibility over 65536 moving projections and 25px boundary");
+}
 static void check(){
+    compareProjection();
     Bytes manager(0x7600);
     Byte viewer[0x2c0]={},root[0x110]={},poses[112]={},rows[152]={};
     unsigned stamps[2]={2,4};

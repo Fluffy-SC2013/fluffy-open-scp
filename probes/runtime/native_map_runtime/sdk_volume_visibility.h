@@ -31,26 +31,48 @@ struct Projection {
         // Project all eight corners, using EA 438420's column order.
         // A near-plane crossing cannot be classified by a projected box.
         if(!(box[3]>box[0] && box[4]>box[1] && box[5]>box[2]))return false;
-        float x0=FLT_MAX,x1=-FLT_MAX,y0=FLT_MAX,y1=-FLT_MAX;
-        for(unsigned b=0;b<8;b++){
-            float x=box[(b&1)?3:0],y=box[(b&2)?4:1],z=box[(b&4)?5:2];
-            auto coord=[&](unsigned j){
-                return ((world[6+j]*z+world[3+j]*y)+world[j]*x)+world[9+j];
+        // Four corners per Z plane. Preserve the two matrix products and
+        // their FP32 addition order. Precombining them moves edge cases
+        // across the 25 pixel limit. Never read beyond the 3x4 transform.
+        const auto x=_mm_setr_ps(box[0],box[3],box[0],box[3]);
+        const auto y=_mm_setr_ps(box[1],box[1],box[4],box[4]);
+        const auto zero=_mm_setzero_ps();
+        const auto maxFloat=_mm_set1_ps(FLT_MAX);
+        __m128 u0=maxFloat,v0=maxFloat;
+        __m128 u1=_mm_set1_ps(-FLT_MAX),v1=u1;
+        for(unsigned i:{2u,5u}){
+            const auto z=_mm_set1_ps(box[i]);
+            auto transform=[](const float* m,unsigned stride,__m128 a,__m128 b,__m128 c){
+                auto t=_mm_mul_ps(c,_mm_set1_ps(m[2*stride]));
+                t=_mm_add_ps(t,_mm_mul_ps(b,_mm_set1_ps(m[stride])));
+                t=_mm_add_ps(t,_mm_mul_ps(a,_mm_set1_ps(m[0])));
+                return _mm_add_ps(t,_mm_set1_ps(m[3*stride]));
             };
-            float a=coord(0),c=coord(1),d=coord(2);
-            auto project=[&](unsigned j){
-                return ((clip[8+j]*d+clip[4+j]*c)+clip[j]*a)+clip[12+j];
-            };
-            float w=project(3),depth=project(2);
-            if(!(w>0 && depth>0 && depth<w && std::isfinite(w)))return false;
-            float u=project(0)/w,v=project(1)/w;
-            if(!std::isfinite(u) || !std::isfinite(v))return false;
-            x0=(std::min)(u,x0);x1=(std::max)(u,x1);
-            y0=(std::min)(v,y0);y1=(std::max)(v,y1);
+            const auto a=transform(world,3,x,y,z);
+            const auto b=transform(world+1,3,x,y,z);
+            const auto c=transform(world+2,3,x,y,z);
+            const auto w=transform(clip+3,4,a,b,c);
+            const auto depth=transform(clip+2,4,a,b,c);
+            auto valid=_mm_and_ps(_mm_cmpgt_ps(depth,zero),_mm_cmplt_ps(depth,w));
+            valid=_mm_and_ps(valid,_mm_cmple_ps(w,maxFloat));
+            if(_mm_movemask_ps(valid)!=15)return false;
+            const auto u=_mm_div_ps(transform(clip,4,a,b,c),w);
+            const auto v=_mm_div_ps(transform(clip+1,4,a,b,c),w);
+            const auto sign=_mm_set1_ps(-0.f);
+            valid=_mm_and_ps(_mm_cmple_ps(_mm_andnot_ps(sign,u),maxFloat),
+                             _mm_cmple_ps(_mm_andnot_ps(sign,v),maxFloat));
+            if(_mm_movemask_ps(valid)!=15)return false;
+            u0=_mm_min_ps(u0,u);u1=_mm_max_ps(u1,u);
+            v0=_mm_min_ps(v0,v);v1=_mm_max_ps(v1,v);
         }
-        // Use a pixel envelope, including partially covered edge pixels.
-        // Both portable profiles set RB_AO_MIN_AREA to 25 square pixels.
-        const float dx=(x1-x0)*float(width)*0.5f,dy=(y1-y0)*float(height)*0.5f;
+        auto extent=[](__m128 lo,__m128 hi){
+            lo=_mm_min_ps(lo,_mm_movehl_ps(lo,lo));
+            hi=_mm_max_ps(hi,_mm_movehl_ps(hi,hi));
+            lo=_mm_min_ss(lo,_mm_shuffle_ps(lo,lo,0x55));
+            hi=_mm_max_ss(hi,_mm_shuffle_ps(hi,hi,0x55));
+            return _mm_cvtss_f32(_mm_sub_ss(hi,lo));
+        };
+        const float dx=extent(u0,u1)*float(width)*0.5f,dy=extent(v0,v1)*float(height)*0.5f;
         return dx>0 && dy>0 && (dx+1)*(dy+1)<25;
     }
 };
