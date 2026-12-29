@@ -137,6 +137,7 @@ pub fn level_near_flat(h: &mut [u16], side: usize, side_meters: f64, sea: f64, r
         }
         for i in region {member[i]=false;}
     }
+    drop((seeds, member, visited, queue));
     // Pre-smooth transition bands via wide separable B-spline before fine Jacobi + slope projection
     // so large 16K/32K transition aprons relax smoothly without crease rings.
     let mut smooth_apron: Vec<f32> = h.iter().map(|&v| f32::from(v)).collect();
@@ -150,6 +151,7 @@ pub fn level_near_flat(h: &mut [u16], side: usize, side_meters: f64, sea: f64, r
             }
         })
         .collect();
+    drop(smooth_apron);
     let mut next=work.clone();
     for _ in 0..48 {
         for y in 1..side-1 {for x in 1..side-1 {
@@ -162,27 +164,83 @@ pub fn level_near_flat(h: &mut [u16], side: usize, side_meters: f64, sea: f64, r
     // Project gentle-land edges onto a road-safe slope bound (2% per
     // axis on movable gentle land). Fixed steep terrain keeps its original edge bound.
     let limit=0.02*cell*raw_per_meter;
-    for pass in 0..96 {
-        let mut largest=0f64;
-        for j in 0..h.len() {
-            let i=if pass%2==0 {j}else{h.len()-1-j};
-            for neighbor in [if i%side+1<side {Some(i+1)}else{None},if i+side<h.len() {Some(i+side)}else{None}].into_iter().flatten() {
-                let move_a=eligible[i]&&!core[i];let move_b=eligible[neighbor]&&!core[neighbor];
-                if !move_a && !move_b {continue;}
-                let bound=if eligible[i] && eligible[neighbor] {limit}
-                    else {limit.max((f64::from(original[i])-f64::from(original[neighbor])).abs())};
-                let delta=work[neighbor]-work[i];let excess=delta.abs()-bound;
-                if excess<=0. {continue;}
-                largest=largest.max(excess);
-                let step=excess*delta.signum();
-                if move_a && move_b {work[i]+=step*0.5;work[neighbor]-=step*0.5;}
-                else if move_a {work[i]+=step;}else{work[neighbor]-=step;}
-            }
-        }
-        if largest<0.1 {break;}
-    }
+    drop(next);
+    project_slopes(&mut work, &original, &eligible, &core, side, limit);
     for i in 0..h.len() {if eligible[i] {h[i]=work[i].round() as u16;}}
 }
+/// Eligibility and plateau cores are fixed before the first projection.
+/// Record the right and next-row edges that can move once, while keeping the
+/// original row order (alternating forward/backward) and right-before-down
+/// order within a cell. Each correction still sees all previous corrections.
+fn project_slopes(
+    work: &mut [f64],
+    original: &[u16],
+    eligible: &[bool],
+    core: &[bool],
+    side: usize,
+    limit: f64,
+) {
+    const RIGHT: u8 = 1;
+    const NEXT_ROW: u8 = 2;
+    let mobile = |i: usize| eligible[i] && !core[i];
+    let mut edges = vec![0u8; work.len()];
+    for (i, mask) in edges.iter_mut().enumerate() {
+        if i % side + 1 < side && (mobile(i) || mobile(i + 1)) {
+            *mask |= RIGHT;
+        }
+        if i + side < work.len() && (mobile(i) || mobile(i + side)) {
+            *mask |= NEXT_ROW;
+        }
+    }
+    for pass in 0..96 {
+        let mut largest = 0f64;
+        for j in 0..edges.len() {
+            let i = if pass % 2 == 0 {
+                j
+            } else {
+                edges.len() - 1 - j
+            };
+            let mask = edges[i];
+            if mask == 0 {
+                continue;
+            }
+            let move_a = mobile(i);
+            let mut project = |neighbor: usize| {
+                let move_b = mobile(neighbor);
+                let bound = if eligible[i] && eligible[neighbor] {
+                    limit
+                } else {
+                    limit.max((f64::from(original[i]) - f64::from(original[neighbor])).abs())
+                };
+                let delta = work[neighbor] - work[i];
+                let excess = delta.abs() - bound;
+                if excess <= 0. {
+                    return;
+                }
+                largest = largest.max(excess);
+                let step = excess * delta.signum();
+                if move_a && move_b {
+                    work[i] += step * 0.5;
+                    work[neighbor] -= step * 0.5;
+                } else if move_a {
+                    work[i] += step;
+                } else {
+                    work[neighbor] -= step;
+                }
+            };
+            if mask & RIGHT != 0 {
+                project(i + 1);
+            }
+            if mask & NEXT_ROW != 0 {
+                project(i + side);
+            }
+        }
+        if largest < 0.1 {
+            break;
+        }
+    }
+}
+
 fn neighbors(i:usize,n:usize)->[Option<usize>;4] {
     [if i%n>0 {Some(i-1)}else{None},if i%n+1<n {Some(i+1)}else{None},
      if i>=n {Some(i-n)}else{None},if i+n<n*n {Some(i+n)}else{None}]
@@ -194,6 +252,114 @@ fn neighbors(i:usize,n:usize)->[Option<usize>;4] {
 
 #[cfg(test)]
 mod tests {
+
+    // Previous all-cell traversal, retained as the oracle for the filtered scan.
+    fn project_all(
+        work: &mut [f64],
+        original: &[u16],
+        eligible: &[bool],
+        core: &[bool],
+        side: usize,
+        limit: f64,
+    ) {
+        for pass in 0..96 {
+            let mut largest = 0f64;
+            for j in 0..work.len() {
+                let i = if pass % 2 == 0 { j } else { work.len() - 1 - j };
+                for neighbor in [
+                    if i % side + 1 < side {
+                        Some(i + 1)
+                    } else {
+                        None
+                    },
+                    if i + side < work.len() {
+                        Some(i + side)
+                    } else {
+                        None
+                    },
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    let move_a = eligible[i] && !core[i];
+                    let move_b = eligible[neighbor] && !core[neighbor];
+                    if !move_a && !move_b {
+                        continue;
+                    }
+                    let bound = if eligible[i] && eligible[neighbor] {
+                        limit
+                    } else {
+                        limit.max((f64::from(original[i]) - f64::from(original[neighbor])).abs())
+                    };
+                    let delta = work[neighbor] - work[i];
+                    let excess = delta.abs() - bound;
+                    if excess <= 0. {
+                        continue;
+                    }
+                    largest = largest.max(excess);
+                    let step = excess * delta.signum();
+                    if move_a && move_b {
+                        work[i] += step * 0.5;
+                        work[neighbor] -= step * 0.5;
+                    } else if move_a {
+                        work[i] += step;
+                    } else {
+                        work[neighbor] -= step;
+                    }
+                }
+            }
+            if largest < 0.1 {
+                break;
+            }
+        }
+    }
+    #[test]
+    fn projection_matches_dense_reference_on_random_and_boundary_samples() {
+        let mut seed = 0x1f12_e0c3u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed >> 8
+        };
+        for side in [3, 4, 7, 8, 15, 16, 31, 32, 63, 64, 65, 128usize] {
+            let count = side * side;
+            let original: Vec<_> = (0..count).map(|_| (random() % 65536) as u16).collect();
+            for case in 0..8 {
+                let mut eligible = vec![true; count];
+                let mut core = vec![false; count];
+                let mut work = Vec::with_capacity(count);
+                for i in 0..count {
+                    let edge =
+                        i < side || i >= count - side || i % side == 0 || i % side == side - 1;
+                    match case {
+                        0 => eligible[i] = false,
+                        1 => core[i] = true,
+                        2 => eligible[i] = edge,
+                        3 => core[i] = edge,
+                        4 => eligible[i] = i == count - 1,
+                        5 => eligible[i] = i == 0,
+                        6 => {
+                            eligible[i] = random() % 4 != 0;
+                            core[i] = eligible[i] && random() % 3 == 0;
+                        }
+                        _ => {}
+                    }
+                    work.push((random() % 65536) as f64 + (i % 8) as f64 / 8.);
+                }
+                let mut reference = work.clone();
+                let limit = 0.02 * (8192. / side as f64) * (65535. / 2048.);
+                project_all(&mut reference, &original, &eligible, &core, side, limit);
+                super::project_slopes(&mut work, &original, &eligible, &core, side, limit);
+                for (i, (got, want)) in work.iter().zip(reference).enumerate() {
+                    assert_eq!(
+                        got.to_bits(),
+                        want.to_bits(),
+                        "side={side} case={case} cell={i}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn wave_platform_is_exact_and_cliffs_and_water_are_preserved() {
         let n=128;let raw=65535./2048.;
