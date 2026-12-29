@@ -28,8 +28,10 @@ static void zoom(){
         auto run=[&](float shift,unsigned expected,unsigned epoch=1,unsigned device=2){
             p.eye[0]=shift;
             Byte level;
-            assert(scene::classify(p,&sample,&level,1,1));
-            scene::settle(key,rows,epoch,device,p,&sample,&level,1);
+            auto& history=scene::lastView(key);
+            const auto prior=scene::moved(history,key,rows,epoch,device,p)?&history.policy:nullptr;
+            assert(scene::classify(p,&sample,&level,1,1,prior,1));
+            history={unsigned(key),unsigned(rows),epoch,device,p};
             assert(level==expected);
             swapped+=unsigned(last!=level);last=level;
         };
@@ -41,8 +43,53 @@ static void zoom(){
     }
     puts("PASS 2K/8K retained LOD 63 alternating crossings to 0 switches, retreat, near, cull, jump, city and device");
 }
+// Keep the scalar decision independent of the SIMD envelope. Compare
+// every result including skipped rows, shard tails and immediate slots.
+static void movingEye(){
+    constexpr unsigned n=65539;
+    std::vector<scene::Point> samples(n);
+    Bytes scalar(n),parallel(n);
+    unsigned seed=17,changes=0;
+    auto random=[&](){seed=seed*1664525u+1013904223u;return seed>>8;};
+    for(unsigned pass=0;pass<12;++pass){
+        const unsigned splits=1+pass%4,levels=(std::min)(4u,splits+1);
+        scene::Policy p={{4096,4096,0},4096*4096,1,{256,4096,65536,4194304},splits,levels};
+        scene::Policy prev=p;
+        prev.eye[0]+=0.25f;
+        if(pass%2)prev.lodSq=.999f;
+        for(unsigned i=0;i<n;i++){
+            float x=float(random()%8192);
+            if(i%3)x=4096.f+float(16u<<(2*(i%4)))+float(int(random()%33)-16)/64.f;
+            float scale=float(random()%512)/32.f;
+            if(i%101==0)scale=NAN;
+            if(i%173==0)x=INFINITY;
+            samples[i]={{x,4096,0,scale}};
+        }
+        const unsigned retained=n-(pass*4097);
+        assert(scene::classify(p,samples.data(),scalar.data(),n,1));
+        for(unsigned i=0;i<retained;i++){
+            const unsigned k=scalar[i];
+            if(!k || k>=levels || k>splits)continue;
+            const float s=samples[i].xyzs[3];
+            if(!(s>0 && std::isfinite(s)))continue;
+            const float cut=p.cuts[k-1],now=scene::distanceSq(p,samples[i])*p.lodSq;
+            const float extent=s*s*p.lodSq;
+            if(!(cut>extent && now>=cut && (now-cut)*(now-cut)<=4*cut*extent))continue;
+            const float before=scene::distanceSq(prev,samples[i]),prior=before*prev.lodSq;
+            if(before<prev.cullSq && prior<cut && (k==1 || prior>=p.cuts[k-2]) &&
+               (cut-prior)*(cut-prior)<=4*prior*(s*s*prev.lodSq)){--scalar[i];++changes;}
+        }
+        for(unsigned lanes:{1u,2u,4u}){
+            assert(scene::classify(p,samples.data(),parallel.data(),n,lanes,&prev,retained));
+            assert(parallel==scalar);
+        }
+    }
+    assert(changes);
+    puts("PASS moving eye 65539 x 12 layouts, exact serial/parallel split crossings, immediate tails");
+}
 static void check(){
     zoom();
+    movingEye();
     loadtest::mock(scene::publish,finish);
     loadtest::mock(scene::stock,fallback);
     threadId=GetCurrentThreadId();
@@ -116,9 +163,10 @@ static void check(){
     // commit any output or clear pending immediate instances.
     range(model+0x1c8,immediate,m*56);range(model+0x1d8,tints,m*16);
     scene::Snapshot snap;
-    auto stale=[](const scene::Policy& policy,const scene::Point* points,Byte* out,unsigned size,unsigned lanes){
+    auto stale=[](const scene::Policy& policy,const scene::Point* points,Byte* out,unsigned size,unsigned lanes,
+                  const scene::Policy* prev,unsigned live){
         assert(size>=131072 && lanes==scene::parallelism(size));
-        bool done=scene::classify(policy,points,out,size,lanes);
+        bool done=scene::classify(policy,points,out,size,lanes,prev,live);
         InterlockedIncrement(&meshEpoch);
         return done;
     };
@@ -126,8 +174,9 @@ static void check(){
     poses[0][0]=0xab;
     assert(!scene::update(model,eye,1,1,snap,stale));
     assert(!memcmp(model,saved.data(),sizeof(model)) && poses[0][0]==0xab && !snap.busy);
-    auto reset=[](const scene::Policy& policy,const scene::Point* points,Byte* out,unsigned size,unsigned lanes){
-        bool done=scene::classify(policy,points,out,size,lanes);
+    auto reset=[](const scene::Policy& policy,const scene::Point* points,Byte* out,unsigned size,unsigned lanes,
+                  const scene::Policy* prev,unsigned live){
+        bool done=scene::classify(policy,points,out,size,lanes,prev,live);
         sceneDevice::lost();
         sceneDevice::restored();
         return done;
