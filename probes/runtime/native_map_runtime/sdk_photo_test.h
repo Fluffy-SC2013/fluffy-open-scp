@@ -1,6 +1,12 @@
 #pragma once
+#ifdef OPENSCP_SCENE74
+#include "sdk_tree_relief_test.h"
+#endif
 // Standalone device, length-prefixed original programs from all four tiers.
 static void checkPhoto(IDirect3DDevice9* dev){
+#ifdef OPENSCP_SCENE74
+    checkTreeRelief(dev);
+#endif
     wchar_t path[MAX_PATH]={};
     if(!GetEnvironmentVariableW(L"OPENSCP_PHOTO_FIXTURE",path,MAX_PATH))return;
     FILE* f=nullptr;

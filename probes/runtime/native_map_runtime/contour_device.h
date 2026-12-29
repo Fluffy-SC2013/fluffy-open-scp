@@ -423,6 +423,7 @@ static unsigned tryMaterial(const DWORD* code,DWORD (&out)[2048],bool compact=co
 #endif
 #if defined(OPENSCP_SCENE74) && defined(OPENSCP_SDK_PRELOAD)
 #include "sdk_atlas_gradient.h"
+#include "sdk_tree_relief.h"
 // Exact retail simpleQuad (0x708020c8) PS body identical across all 4 quality
 // tiers (T0..T3): dcl_texcoord_pp v0.xy; dcl_2d s0; texld_pp oC0, v0, s0; end.
 static bool isSimpleQuadCode(const DWORD* code){
@@ -460,6 +461,9 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
     if(result && sdkMaterialsEnabled()){
         headroom=availableMB();
         count=tryMaterial(code,material,compactWater(),headroom,alt);
+#ifdef OPENSCP_SCENE74
+        count=treeRelief::protect(code,material,count);
+#endif
     }
     if(count && count<=2048){
         if(auto warm=resident::lookup(device,material,count,headroom)){
