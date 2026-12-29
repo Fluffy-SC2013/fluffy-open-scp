@@ -67,6 +67,10 @@ impl CameraDesk {
         form.strength
             .update(cx, |v, cx| v.set_value("0.375", w, cx));
     }
+    #[cfg(all(feature = "shell-smoke", debug_assertions))]
+    pub(super) fn awaiting_form(&self) -> bool {
+        self.pending.is_some()
+    }
     pub fn changed(&self, cx: &App) -> bool {
         self.form.as_ref().is_some_and(|f| {
             val(&f.strength, cx) != f.saved_strength

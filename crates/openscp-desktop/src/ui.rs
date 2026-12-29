@@ -167,15 +167,22 @@ impl Studio {
         .detach()
     }
     pub fn load(&mut self, path: PathBuf, mode: Open, cx: &mut Context<Self>) {
+        let scene = path
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("asset.lot.json"));
+        if scene && self.shell.services.is_none() && !self.smoke {
+            return self.start_services(
+                Some(path),
+                || openscp_app::Application::system().map(std::sync::Arc::new),
+                cx,
+            );
+        }
         let services = self.shell.services.clone();
         let sheets = self.lot_sheets.clone();
         self.request(
             false,
             move || {
-                if path
-                    .file_name()
-                    .is_some_and(|n| n.eq_ignore_ascii_case("asset.lot.json"))
-                {
+                if scene {
                     let directory = services
                         .as_ref()
                         .and_then(|a| {
@@ -211,11 +218,15 @@ impl Studio {
     // A plain dashboard launch doesn't need a second graphics device.
     // Once the user opens a content browser, overlap DX12 initialization
     // with package indexing or decoding. Always join on a background worker.
-    fn prepare_graphics(&mut self, cx: &mut Context<Self>) {
+    fn prepare_graphics(&mut self, models: bool, cx: &mut Context<Self>) {
         if self.gpu.is_none() && self.graphics_task.is_none() {
-            self.graphics_task = Some(cx.background_executor().spawn(async {
+            self.graphics_task = Some(cx.background_executor().spawn(async move {
                 let gpu = Gpu::new().await?;
-                gpu.precompile();
+                if models {
+                    gpu.precompile()
+                } else {
+                    gpu.precompile_canvas()
+                }
                 Ok(gpu)
             }));
         }
@@ -232,7 +243,7 @@ impl Studio {
         cx.notify();
         #[cfg(debug_assertions)]
         let started = std::time::Instant::now();
-        self.prepare_graphics(cx);
+        self.prepare_graphics(true, cx);
         let mut initializing = self.graphics_task.take();
         let mut gpu = self.gpu.clone();
         let task = cx.background_executor().spawn(async move {

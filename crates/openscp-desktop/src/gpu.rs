@@ -18,9 +18,12 @@ pub struct Gpu {
     pipelines: Arc<Mutex<HashMap<(w::TextureFormat, u32), Arc<Pipelines>>>>,
 }
 impl Gpu {
+    pub fn precompile_canvas(&self) {
+        self.for_format(w::TextureFormat::Bgra8UnormSrgb, false);
+    }
     pub fn precompile(&self) {
         let format = w::TextureFormat::Bgra8UnormSrgb;
-        self.for_format(format, false);
+        self.precompile_canvas();
         let common = self.for_format(format, true);
         common
             .diffuse

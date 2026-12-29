@@ -105,6 +105,37 @@ impl Palette {
         }
     }
 }
+fn needs_model_pipelines(path: &std::path::Path) -> bool {
+    path.file_name()
+        .is_some_and(|s| s.eq_ignore_ascii_case("asset.lot.json"))
+        || path.extension().is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("rw4") || ext.eq_ignore_ascii_case("package")
+        })
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::needs_model_pipelines;
+    #[test]
+    fn direct_launch_compiles_only_relevant_pipelines() {
+        use std::path::Path;
+        for path in [
+            "package.json",
+            "height.PNG",
+            "D:/maps/whole region",
+            "raster.dds",
+        ] {
+            assert!(!needs_model_pipelines(Path::new(path)));
+        }
+        for path in [
+            "D:/maps/Asset.Lot.JSON",
+            "model.RW4",
+            "SimCity_Graphics.package",
+        ] {
+            assert!(needs_model_pipelines(Path::new(path)));
+        }
+    }
+}
 fn preferences() -> Option<PathBuf> {
     Some(service::Paths::system().ok()?.local.join("native-ui.json"))
 }
@@ -369,18 +400,27 @@ impl Studio {
         cx.notify()
     }
     pub(crate) fn open_initial(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        // A direct terrain/image launch only needs the single-sample canvas.
+        // Do not block its first present on building and facade shader creation.
+        self.prepare_graphics(needs_model_pipelines(&path), cx);
         self.navigate(Page::Editor, cx);
         self.load(path, Open::Auto, cx);
     }
     pub(crate) fn start(&mut self, cx: &mut Context<Self>) {
+        self.start_services(None, || Services::system().map(Arc::new), cx);
+    }
+    pub(super) fn start_services(
+        &mut self,
+        scene: Option<PathBuf>,
+        connect: impl FnOnce() -> Result<Arc<Services>, String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if self.shell.working {
             return;
         }
         self.shell.working = true;
         self.failed = None;
-        let task = cx
-            .background_executor()
-            .spawn(async move { Services::system().map(Arc::new) });
+        let task = cx.background_executor().spawn(async move { connect() });
         cx.spawn(async move |this, cx| {
             let r = task.await;
             let _ = this.update(cx, |s, cx| {
@@ -388,7 +428,11 @@ impl Studio {
                 match r {
                     Ok(app) => {
                         s.shell.services = Some(app);
-                        s.refresh(cx)
+                        if let Some(path) = scene {
+                            s.load(path, Open::Auto, cx);
+                        } else {
+                            s.refresh(cx)
+                        }
                     }
                     Err(e) => s.failed = Some(e),
                 }
@@ -435,7 +479,7 @@ impl Studio {
             page,
             Page::Packages | Page::Maps | Page::Raster | Page::Editor
         ) {
-            self.prepare_graphics(cx);
+            self.prepare_graphics(matches!(page, Page::Editor | Page::Packages), cx);
         }
         if page != Page::Editor {
             if self.drag.take().is_some()

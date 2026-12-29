@@ -50,9 +50,15 @@ impl Studio {
                         if s.busy || s.shell.working || s.shell.desk.pending.is_some() {
                             return false;
                         }
+                        // A completed camera read or save schedules the new form
+                        // for mount in Render. Never inspect the previous controls.
+                        if s.shell.camera.awaiting_form() {
+                            cx.notify();
+                            return false;
+                        }
                         // The asynchronous request can finish in the same tick,
                         // before GPUI has painted the newly installed document.
-                        if matches!(step, 127 | 128 | 133 | 137 | 148 | 154 | 156 | 158 | 167 | 170 | 174 | 183) && s.failed.is_none() && s.viewport.is_none() {
+                        if matches!(step, 127 | 128 | 133 | 137 | 148 | 154 | 156 | 158 | 167 | 170 | 174 | 183 | 190) && s.failed.is_none() && s.viewport.is_none() {
                             cx.notify();
                             return false;
                         }
@@ -777,6 +783,17 @@ impl Studio {
                                 s.action(Action::Undo,w,cx);
                                 assert!(!s.editor.as_ref().unwrap().changed());
                                 s.change_language(cx)
+                            }
+                            189=>{
+                                let file=PathBuf::from(s.shell.project.selected.as_ref().unwrap().folder_path.as_ref().unwrap()).join("asset.lot.json");
+                                let app=s.shell.services.take().unwrap();
+                                s.start_services(Some(file),move||Ok(app),cx)
+                            }
+                            190=>{
+                                let ed=s.editor.as_ref().unwrap();
+                                let Content::Scene{building:Some(_),props:Some(props),floor:Some(_),..}=&ed.doc.content else{panic!("missing direct scene sources")};
+                                assert_eq!(props.count(),17);
+                                assert!(!ed.changed());
                             }
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
