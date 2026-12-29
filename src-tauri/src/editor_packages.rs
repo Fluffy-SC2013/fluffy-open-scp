@@ -206,3 +206,65 @@ pub fn lot_surface(state: &AppState, directory: &str) -> Option<Vec<u8>> {
     }
     manager.all_packages_with_ids().ok()?.iter().find_map(|(_, p)| read(p))
 }
+
+/// Read the authored LotMask weights for a native scene. Directory is the
+/// host's game setting. The scene supplies only a property TGI. Keep the
+/// editor handles local, even on missing, malformed or compressed inputs.
+#[cfg(not(tauri_host))]
+pub fn scene_ground(
+    state: &AppState,
+    directory: &str,
+    tgi: dbpf::ResourceId,
+) -> Option<(u32, u32, Vec<u8>)> {
+    use crate::package_service::{RESOURCE_DATA_MAX, find_raster_entry, resolve_lot_properties};
+
+    if tgi.type_id != sc_properties::PROPERTY_RESOURCE_TYPE || directory.trim().is_empty() {
+        return None;
+    }
+    let dir = crate::game_paths::simcity_data(std::path::Path::new(directory)).ok()?;
+    // A preview scope borrows existing open mappings, but its temporary editor
+    // identities never enter the Explorer or a concurrent scene's package pool.
+    let manager = state.packages.preview_scope(Vec::new()).ok()?;
+    let acquired = acquire(&manager, dir.to_str()?, EditorPackageKind::Assets);
+    let result = (|| {
+        let packages: Vec<_> = acquired
+            .packages
+            .iter()
+            .filter_map(|p| manager.get(p.package_id).ok())
+            .collect();
+        let current = packages.iter().find(|p| p.entry(tgi).is_some())?;
+        let read = |package: &dbpf::Package, id| {
+            let entry = package.entry(id)?;
+            if u64::from(entry.decompressed_size) > RESOURCE_DATA_MAX {
+                return None;
+            }
+            package.read(entry).ok()
+        };
+        let root = sc_properties::PropertyFile::parse(&read(current, tgi)?).ok()?;
+        let properties = resolve_lot_properties(root, current, &manager, &state.store);
+        let key = sc_properties::LotEditorDocument::from_property_file(properties).lot_mask?;
+        let (package, id) = std::iter::once(current)
+            .chain(packages.iter())
+            .find_map(|p| find_raster_entry(p, key).map(|id| (p, id)))?;
+        let raster = rw4::RasterImage::parse(&read(package, id)?).ok()?;
+        if !raster.is_raw_rgba() || !(1..=8192).contains(&raster.width)
+            || !(1..=8192).contains(&raster.height)
+        {
+            return None;
+        }
+        // Same raw channel order and Y flip as decode_lot_mask_entry. In
+        // particular, preserve RGB under zero alpha and partial brush weights.
+        let mut rgba = raster.decode_top_mip_rgba().ok()?;
+        let stride = raster.width as usize * 4;
+        let rows = raster.height as usize;
+        for y in 0..rows / 2 {
+            let (above, below) = rgba.split_at_mut((rows - 1 - y) * stride);
+            above[y * stride..(y + 1) * stride].swap_with_slice(&mut below[..stride]);
+        }
+        Some((raster.width, raster.height, rgba))
+    })();
+    for package in acquired.packages {
+        let _ = manager.release_editor_package(package.package_id);
+    }
+    result
+}

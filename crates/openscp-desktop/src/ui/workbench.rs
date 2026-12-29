@@ -151,14 +151,16 @@ impl Studio {
                 false,
                 move || {
                     let mut doc = document::Document::painted_lot(&root, [32., 32.])?;
-                    doc.lot_atlas = services.and_then(|a| {
+                    if let Some(a) = services {
                         let path = a
                             .block_on(settings_get(&a.state))
-                            .ok()?
-                            .game_data_path
+                            .ok()
+                            .and_then(|s| s.game_data_path)
                             .unwrap_or_default();
-                        sheets.decode(service::editor_packages::lot_surface(&a.state, &path)?)
-                    });
+                        crate::scene_floor::seed(&mut doc, &a, &path)?;
+                        doc.lot_atlas = service::editor_packages::lot_surface(&a.state, &path)
+                            .and_then(|b| sheets.decode(b));
+                    }
                     Ok(Loaded::Doc(doc))
                 },
                 cx,

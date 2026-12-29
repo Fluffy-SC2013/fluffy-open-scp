@@ -44,6 +44,7 @@ enum Action {
     CycleUnit(i32),
     ChooseUnit(usize),
     ShowUnits(bool),
+    ShowGround(bool),
     ShowBuilding(bool),
     FocusUnit,
     ScaleUnit(f32),
@@ -156,6 +157,7 @@ impl Studio {
     }
     pub fn load(&mut self, path: PathBuf, mode: Open, cx: &mut Context<Self>) {
         let services = self.shell.services.clone();
+        let sheets = self.lot_sheets.clone();
         self.request(
             false,
             move || {
@@ -164,13 +166,30 @@ impl Studio {
                     .is_some_and(|n| n.eq_ignore_ascii_case("asset.lot.json"))
                 {
                     let directory = services
+                        .as_ref()
                         .and_then(|a| {
                             a.block_on(openscp_app::settings::settings_get(&a.state))
                                 .ok()?
                                 .game_data_path
                         })
                         .map(PathBuf::from);
-                    document::open_with_game_data(&path, mode, directory.as_deref())
+                    let mut loaded =
+                        document::open_with_game_data(&path, mode, directory.as_deref())?;
+                    if let Loaded::Doc(doc) = &mut loaded
+                        && let Some(root) = path.parent()
+                    {
+                        crate::scene_floor::attach(
+                            doc,
+                            root,
+                            services.as_deref(),
+                            directory
+                                .as_ref()
+                                .and_then(|p| p.to_str())
+                                .unwrap_or_default(),
+                            &sheets,
+                        );
+                    }
+                    Ok(loaded)
                 } else {
                     document::open(&path, mode)
                 }
@@ -454,6 +473,7 @@ impl Studio {
                     }
                     Action::ChooseUnit(index) => ed.choose_unit(index),
                     Action::ShowBuilding(on) => ed.show_building = on,
+                    Action::ShowGround(on) => ed.show_ground = on,
                     Action::ShowUnits(on) => {
                         ed.show_units = on;
                         if !on && ed.tool == Tool::Move {

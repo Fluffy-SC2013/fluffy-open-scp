@@ -48,6 +48,7 @@ impl Gpu {
                     .flat_map(|unit| marker(unit, doc.extent, false))
                     .collect::<Vec<_>>();
                 painter.set_geometry(self, doc, &vertices)?;
+                painter.upload(self, doc, Rect::full(doc.size));
             }
             _ => painter.upload(self, doc, Rect::full(doc.size)),
         }
@@ -222,7 +223,7 @@ impl Pipelines {
         }
     }
 }
-const FLOATS: usize = 100;
+const FLOATS: usize = 116;
 // The authored building is immutable across marker edits. Its own camera
 // binding lets white mode and night lighting affect only the model; the
 // scene grid and selected marker colors retain their editing contrast.
@@ -263,7 +264,10 @@ impl Painter {
                 mapped_at_creation: false,
             })
         };
-        let fmt = if matches!(doc.content, Content::Texture(_)) {
+        let fmt = if matches!(
+            doc.content,
+            Content::Texture(_) | Content::Scene { floor: Some(_), .. }
+        ) {
             w::TextureFormat::Rgba8Uint
         } else {
             w::TextureFormat::R16Uint
@@ -381,6 +385,9 @@ impl Painter {
         let (bytes, bpp): (&[u8], u32) = match &doc.content {
             Content::Height { data, .. } => (bytemuck::cast_slice(data), 2),
             Content::Texture(data) => (data, 4),
+            Content::Scene {
+                floor: Some(floor), ..
+            } => (&floor.mask, 4),
             _ => return,
         };
         let width = doc.size[0];
@@ -529,6 +536,7 @@ impl Painter {
             if let Some(building) = &self.building {
                 if ed.show_building {
                     let mut model = params;
+                    model[20] = 2.;
                     if ed.white_model {
                         model[20] = 4.;
                     }
@@ -608,6 +616,7 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
     let mode = match ed.doc.content {
         Content::Height { .. } => 0.,
         Content::Texture(_) if palette.is_some() => 3.,
+        Content::Scene { floor: Some(_), .. } if ed.show_ground => 5.,
         Content::Texture(_) => 1.,
         Content::Mesh(_) if ed.white_model => 4.,
         _ => 2.,
@@ -641,12 +650,16 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
             crate::lot_preview::material_params(&lot.meta, ed.doc.size, &mut params[44..80]);
         }
     }
-    // Lot texture controls are unused in a scene. Include its layer flags in
-    // the redraw key without invalidating either geometry buffer.
-    if matches!(ed.doc.content, Content::Scene { .. }) {
-        params[44] = u8::from(ed.show_building) as f32;
-        params[45] = u8::from(ed.show_units) as f32;
-        params[46] = u8::from(ed.white_model) as f32;
+    if let Content::Scene { floor, .. } = &ed.doc.content {
+        if let Some(floor) = floor {
+            params[28..44].copy_from_slice(floor.palette.as_flattened());
+            params[44..80].copy_from_slice(&floor.material);
+            params[100..112].copy_from_slice(floor.axes.as_flattened());
+        }
+        // Visibility changes should request a frame without a mesh upload.
+        params[112] = u8::from(ed.show_building) as f32;
+        params[113] = u8::from(ed.show_units) as f32;
+        params[114] = u8::from(ed.white_model) as f32;
     }
     let detailed = matches!(ed.doc.content, Content::Mesh(_))
         || (ed.show_building
@@ -659,7 +672,7 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
             ));
     if !ed.white_model && detailed {
         let sky = lighting::uniform(ed.time_of_day, ed.powered, ed.relief);
-        params[80..].copy_from_slice(sky.as_flattened());
+        params[80..100].copy_from_slice(sky.as_flattened());
     }
     params
 }

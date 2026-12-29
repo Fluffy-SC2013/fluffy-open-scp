@@ -3,6 +3,7 @@ mod document;
 mod edit;
 mod gpu;
 mod lot_preview;
+mod scene_floor;
 #[cfg(test)]
 mod tests;
 mod ui;

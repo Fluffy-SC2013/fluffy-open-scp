@@ -64,6 +64,14 @@ pub(super) fn controls(
             )
         }
     }
+    if matches!(ed.doc.content, Content::Scene { floor: Some(_), .. }) {
+        side = side.child(toggle(
+            "scene-ground",
+            l.t("Lot 地面", "Lot ground"),
+            ed.show_ground,
+            Action::ShowGround,
+        ));
+    }
     side = side.child(toggle(
         "scene-markers",
         l.t("场景标记", "Markers"),

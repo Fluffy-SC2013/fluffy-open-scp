@@ -72,3 +72,39 @@ fn external_edit_blocks_entire_commit_and_invalid_masks_are_not_replaced() {
     assert!(Ground::open(&root, [1., 1.]).is_err());
     assert_eq!(fs::read(base.join("mask.rgba")).unwrap(), b"invalid");
 }
+
+#[test]
+fn stock_variant_can_seed_and_apply_a_drawing_without_a_prior_workbench() {
+    let root = project("stock");
+    fs::write(
+        root.join("package.json"),
+        r#"{"mod_type":"vanilla_variant"}"#,
+    )
+    .unwrap();
+    let scene = json!({"$schema":"openscp.lot-asset/1","meta":{"source":{"tgi":{"instance":"0x94C243EB"}}},"units":[],"lot":{"size":[4.,2.],"mask":{"kind":"source"}},"editor":{"groups":[1]}});
+    let file = root.join("asset.lot.json");
+    fs::write(&file, scene.to_string()).unwrap();
+    let (mut ground, dims, _) = Ground::open(&root, [32., 32.]).unwrap();
+    assert_eq!(dims, [64, 32]);
+    assert_eq!(ground.source_scene().unwrap(), scene);
+    assert!(ground.import_source(&json!({}), [0, 1], &[]).is_err());
+    let mask = ground
+        .import_source(
+            &json!({"slots":[true,false,false,true]}),
+            [2, 1],
+            &[255, 0, 0, 0, 0, 0, 0, 128],
+        )
+        .unwrap();
+    assert_eq!(&mask[0..4], &[255, 0, 0, 0]);
+    assert_eq!(&mask[128..132], &[0, 0, 0, 128]);
+    ground.applied = true;
+    ground.save(&mask).unwrap();
+    let value: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(value["editor"]["groups"], scene["editor"]["groups"]);
+    assert_eq!(value["meta"], scene["meta"]);
+    assert_eq!(value["editor"]["workbench"]["lotStyle"]["authored"], true);
+    let (mut loaded, _, actual) = Ground::open(&root, [32., 32.]).unwrap();
+    assert!(loaded.applied && !loaded.fresh);
+    assert_eq!(actual, mask);
+    assert!(loaded.import_source(&json!({}), [1, 1], &[0; 4]).is_err());
+}

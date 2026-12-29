@@ -129,7 +129,8 @@ impl Ground {
         let scene = scene.as_ref().filter(|s| {
             s["$schema"] == "openscp.lot-asset/1"
                 && s["lot"].is_object()
-                && s["editor"]["workbench"].is_object()
+                && (s["editor"].is_null() || s["editor"].is_object())
+                && (s["editor"]["workbench"].is_null() || s["editor"]["workbench"].is_object())
         });
         let can_apply = scene.is_some();
         let applied =
@@ -191,6 +192,53 @@ impl Ground {
             next,
             data,
         ))
+    }
+    /// A stock variant has a Lot but no workbench metadata until the first edit.
+    /// Expose only the snapshot that will be revision-checked at save time.
+    pub fn source_scene(&self) -> Option<Value> {
+        if !self.fresh || !self.can_apply {
+            return None;
+        }
+        serde_json::from_slice(self.original[3].as_ref()?).ok()
+    }
+    /// Seed only a new drawing. Existing authored masks retain their exact
+    /// channel weights and are never replaced by the original game texture.
+    pub fn import_source(
+        &mut self,
+        meta: &Value,
+        [w, h]: [u32; 2],
+        data: &[u8],
+    ) -> Result<Vec<u8>> {
+        if !self.fresh
+            || !self.can_apply
+            || w == 0
+            || h == 0
+            || w > 8192
+            || h > 8192
+            || w as usize * h as usize > MAX_PIXELS
+            || data.len() != w as usize * h as usize * 4
+        {
+            return Err("lot.mask".into());
+        }
+        let mut next = self.meta.clone();
+        for key in [
+            "colors",
+            "slots",
+            "baseTile",
+            "tilePeriod",
+            "borderColors",
+            "borderWidths",
+            "borderPatternIndices",
+            "colorHeights",
+            "borderHeights",
+        ] {
+            if !meta[key].is_null() {
+                next[key] = meta[key].clone();
+            }
+        }
+        let dims = validate(&next)?;
+        self.meta = next;
+        Ok(resample(data, [w, h], dims))
     }
     pub fn palette(&self) -> [[f32; 4]; 4] {
         std::array::from_fn(|i| {
@@ -280,6 +328,9 @@ impl Ground {
 
 fn bind(scene: &mut Value, meta: &Value) -> Result<()> {
     let wb = &mut scene["editor"]["workbench"];
+    if wb.is_null() {
+        *wb = json!({});
+    }
     if !wb.is_object() || (!wb["lotStyle"].is_null() && !wb["lotStyle"].is_object()) {
         return Err("lot.scene".into());
     }

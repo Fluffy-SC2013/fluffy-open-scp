@@ -14,6 +14,8 @@ struct Camera {
     zenith: vec4f,
     horizon: vec4f,
     ground: vec4f,
+    lot_frame: array<vec4f,3>,
+    visibility:vec4f,
 };
 @group(0) @binding(0) var<uniform> c: Camera;
 @group(0) @binding(1) var data: texture_2d<u32>;
@@ -35,6 +37,10 @@ fn altitude(p:vec2<i32>)->f32{
     let n=u32(c.settings.y);
     let cell=vec2u(idx/2u,row+1u-(idx%2u));
     let uv=vec2f(cell)/f32(n);
+    if c.settings.x==5. {
+        let world=c.lot_frame[2].xyz+c.lot_frame[0].xyz*(uv.x-0.5)+c.lot_frame[1].xyz*(uv.y-0.5);
+        return Vary(c.vp*vec4f(world/c.dims.w,1.),uv,vec3f(0.));
+    }
     let p=(uv-0.5)*c.dims.xy/max(c.dims.x,c.dims.y);
     var z=0.;
     if c.settings.x==0. && n>1 {
@@ -140,7 +146,7 @@ fn lot_color(p:vec2i)->vec3f{
         }
         let water=mix(vec3f(0.011,0.055,0.12),vec3f(0.055,0.42,0.49),smoothstep(-75.,1.,h));
         color=select(water*(0.66+light*0.4),land*light,h>=0.);
-    }else if c.settings.x==3.{
+    }else if c.settings.x==3. || c.settings.x==5.{
         let albedo=lot_color(i);
         color=select(pow((albedo+0.055)/1.055,vec3f(2.4)),albedo/12.92,albedo<=vec3f(0.04045));
     }else if c.settings.x==1.{

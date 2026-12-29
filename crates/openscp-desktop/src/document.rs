@@ -47,6 +47,7 @@ pub enum Content {
     Scene {
         source: Option<SceneFile>,
         building: Option<Box<Model>>,
+        floor: Option<Box<crate::scene_floor::Floor>>,
         json: Value,
         units: Vec<Unit>,
     },
@@ -523,6 +524,7 @@ impl Document {
             content: Content::Scene {
                 source: None,
                 building: None,
+                floor: None,
                 json,
                 units,
             },

@@ -52,7 +52,7 @@ impl Studio {
                         }
                         // The asynchronous request can finish in the same tick,
                         // before GPUI has painted the newly installed document.
-                        if matches!(step, 121 | 122 | 127 | 131 | 142 | 148 | 150 | 152 | 161) && s.failed.is_none() && s.viewport.is_none() {
+                        if matches!(step, 121 | 122 | 127 | 131 | 142 | 148 | 150 | 152 | 161 | 164 | 168) && s.failed.is_none() && s.viewport.is_none() {
                             cx.notify();
                             return false;
                         }
@@ -620,6 +620,7 @@ impl Studio {
                                 let Content::Scene{units,building,..}=&ed.doc.content else{unreachable!()};
                                 assert!(building.is_some());
                                 assert_eq!(units.len(),148);
+                                assert!(matches!(ed.doc.content,Content::Scene{floor:Some(_),..}));
                                 let i=units.iter().position(|u|u.family.starts_with("props:")).unwrap();
                                 s.action(Action::ChooseUnit(i),w,cx);
                                 s.action(Action::FocusUnit,w,cx)
@@ -655,6 +656,34 @@ impl Studio {
                                 s.change_language(cx)
                             }
                             162=>s.change_language(cx),
+                            163=>s.open_lot(w,cx),
+                            164=>{
+                                let ed=s.editor.as_mut().unwrap();
+                                let lot=ed.doc.lot.as_ref().unwrap();
+                                assert!(lot.can_apply&&lot.fresh&&!lot.applied);
+                                let Content::Texture(mask)=&ed.doc.content else{unreachable!()};
+                                assert!(mask.iter().any(|&v|v!=0));
+                                assert_eq!(ed.doc.size,[1680,1680]);
+                                s.action(Action::Lot(crate::edit::LotAction::Use(2)),w,cx);
+                                s.action(Action::Lot(crate::edit::LotAction::Apply),w,cx)
+                            }
+                            165=>{
+                                let ed=s.editor.as_mut().unwrap();
+                                ed.line(Vec2::splat(96.),Vec2::splat(320.));
+                                ed.finish();
+                                s.action(Action::Save(false),w,cx)
+                            }
+                            166=>assert!(!s.editor.as_ref().unwrap().changed()),
+                            167=>s.open_project_view("asset.lot.json",w,cx),
+                            168=>{
+                                let ed=s.editor.as_ref().unwrap();
+                                let Content::Scene{floor:Some(floor),building:Some(_),json,..}=&ed.doc.content else{unreachable!()};
+                                assert_eq!(json["editor"]["workbench"]["writes"],serde_json::json!(["paths"]));
+                                let index=(128*1680+128)*4;
+                                assert_eq!(&floor.mask[index..index+4],&[0,0,255,0]);
+                                s.action(Action::ShowGround(false),w,cx)
+                            }
+                            169=>s.action(Action::ShowGround(true),w,cx),
                             _ => {
                                 eprintln!("GPUI shell smoke passed");
                                 w.remove_window();
