@@ -82,6 +82,9 @@ struct City {
     save_file: Option<PathBuf>,
 }
 
+#[cfg(not(tauri_host))]
+#[path = "../../crates/openscp-app/src/resources.rs"]
+pub mod native;
 mod egb;
 mod save_copy;
 mod selection_ratings;

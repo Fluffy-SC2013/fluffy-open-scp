@@ -4,6 +4,7 @@ include!("app_modules.rs");
 mod native_host;
 pub use mod_flow::native as workflow;
 pub use picture_filter::native as filters;
+pub use map_resources::native as resources;
 
 use activity::AppState;
 pub use native_host::{AppHandle, Event, Paths};

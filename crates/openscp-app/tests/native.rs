@@ -419,3 +419,78 @@ mod filters {
         );
     }
 }
+
+#[test]
+#[ignore = "requires RegionTerrain0"]
+fn native_resources_gesture_replay_and_external_conflict() {
+    use openscp_app::resources::*;
+    let (app, _, _) = fixture();
+    let path = std::env::var("OPENSCP_TERRAIN_PACKAGE").unwrap();
+    let project = app
+        .block_on(mod_project_create(
+            &app.state,
+            ModProjectCreateRequest {
+                name: "Resource grid".into(),
+                author: Some("Test".into()),
+                description: Some("Map".into()),
+                mod_type: Some("map_resources".into()),
+                group_id: None,
+            },
+        ))
+        .unwrap()
+        .rel_path;
+    assert!(open(&app, &project).unwrap().is_none());
+    let mut doc = Document::new(
+        serde_json::json!({"packagePath":path,"group":"A0B60DDE"}),
+        None,
+    )
+    .unwrap();
+    let i = doc.sites.iter().position(|s| s.uid == "1031").unwrap();
+    let grid = doc.sites[i]
+        .grids
+        .iter()
+        .position(|v| v.id == 0xd779c976)
+        .unwrap();
+    let original = doc.sites[i].grids[grid].values.clone();
+    let [x, y, ..] = doc.sites[i].bounds;
+    for value in [32768, 2000] {
+        doc.stamp(
+            Brush {
+                site: i,
+                layer: 0xd779c976,
+                center: [x + 8., y + 8.],
+                radius: 64.,
+                value,
+            },
+            0,
+        )
+        .unwrap();
+    }
+    let painted = doc.sites[i].grids[grid].values.clone();
+    assert_ne!(original, painted);
+    doc.undo();
+    assert_eq!(doc.count(), 0);
+    assert_eq!(doc.sites[i].grids[grid].values, original);
+    doc.redo().unwrap();
+    assert_eq!(doc.sites[i].grids[grid].values, painted);
+    doc.stamp(
+        Brush {
+            site: i,
+            layer: WIND,
+            center: [x + 8., y + 8.],
+            radius: 0.,
+            value: 217,
+        },
+        2,
+    )
+    .unwrap();
+    let r = commit(&app, &project, doc.snapshot(), None).unwrap();
+    assert!(commit(&app, &project, doc.snapshot(), None).is_err());
+    let mut loaded = open(&app, &project).unwrap().unwrap();
+    assert_eq!(loaded.revision.as_ref(), Some(&r));
+    assert_eq!(loaded.sites[i].wind, Some(217));
+    assert_eq!(loaded.sites[i].grids[grid].values, painted);
+    loaded.undo();
+    loaded.undo();
+    assert_eq!(loaded.sites[i].grids[grid].values, original);
+}
