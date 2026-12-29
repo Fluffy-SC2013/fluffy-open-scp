@@ -175,3 +175,79 @@ fn facade_quality_against_high_resolution_reference() {
     );
     assert_eq!(fine.uploaded, bytes);
 }
+
+// A single pane covers many half-metre cells. Give every room in slot 5 a
+// distinct solid color: neither zooming nor crossing a triangle or world cell
+// may select a different room. The camera still drives the box projection.
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn window_uses_one_room_per_uv_cell() {
+    use crate::document::{Document, Model, Part, Vertex};
+    use image::{Rgba, RgbaImage};
+    use openscp_app::package_service::native_render::{Facade, Maps};
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    let mut doc = Document::height("pane".into(), 2, vec![0; 4]);
+    doc.extent = 96.;
+    doc.size = [1, 1];
+    let uv = [[0., 0.], [1., 0.], [1., 1.], [0., 0.], [1., 1.], [0., 1.]];
+    let maps = Maps {
+        columns: 1,
+        params: vec![
+            [0., 0., 1. / 16., 0.],
+            [1., 1., 0., 0.],
+            [0.; 4],
+            [0., 0., 1., 1.],
+        ],
+        tint: RgbaImage::from_pixel(4, 4, Rgba([0, 0, 128, 255])).into(),
+        normal: None,
+        shader: Some(RgbaImage::from_pixel(4, 4, Rgba([0; 4])).into()),
+        palette: RgbaImage::from_pixel(2, 2, Rgba([0; 4])).into(),
+        interior: Some(
+            RgbaImage::from_fn(512, 32, |x, _| Rgba([32 + (x / 32) as u8 * 12, 120, 80, 0])).into(),
+        ),
+    };
+    let facade = Facade {
+        vertices: uv
+            .map(|[x, y]| [x, y, 0., 0., 0.5, 37. / 255., 1., 0., 0.])
+            .into(),
+        maps: maps.into(),
+    };
+    doc.content = Content::Mesh(Model {
+        vertices: uv
+            .map(|[x, y]| Vertex {
+                pos: [x - 0.5, y - 0.5, 0.],
+                normal: [0., 0., 1.],
+                color: [1.; 3],
+            })
+            .into(),
+        radius: 0.71,
+        colored: 1,
+        parts: vec![Part {
+            range: 0..6,
+            texture: None,
+            facade: Some(facade),
+        }],
+    });
+    let mut ed = Editor::new(doc);
+    ed.dirty = None;
+    ed.geometry_dirty = false;
+    let mut painter = gpu.prepare(&ed.doc).unwrap();
+    let mut reds = std::collections::BTreeSet::new();
+    for (pitch, zoom) in [(0., 1.), (0.48, 2.5), (0.77, 1.7)] {
+        ed.camera.pitch = pitch;
+        ed.camera.zoom = zoom;
+        let pixels = render(&gpu, &mut painter, &mut ed, 256);
+        for y in 94..162 {
+            for x in 94..162 {
+                let i = (256 * y + x) * 4;
+                assert!(pixels[i + 1] > 40, "expected slot 5 behind glass");
+                reds.insert(pixels[i + 2]);
+            }
+        }
+    }
+    assert!(
+        reds.last().unwrap() - reds.first().unwrap() <= 2,
+        "one window selected {} colors",
+        reds.len()
+    );
+}

@@ -31,6 +31,7 @@ struct Surface {
     @location(2) @interpolate(perspective, sample) model: vec3f,
     @location(3) @interpolate(perspective, sample) normal: vec3f,
     @location(4) @interpolate(perspective, sample) tangent: vec3f,
+    @location(5) @interpolate(flat) object_origin:vec3f,
 }
 
 @vertex fn facade_vertex(@location(0) pos:vec3f, @location(1) normal:vec3f,
@@ -38,13 +39,19 @@ struct Surface {
                          @location(4) tangent:vec3f,
                          @builtin(instance_index) instance:u32) -> Surface {
     let p=place(instance,pos,normal);
+    // refinedRender.ts vModelPos is modelMatrix * (0,0,0,1), never the
+    // interpolated surface position. Re-centering a standalone RW4 is a
+    // framing operation, not a different placement for every window.
+    var origin=vec3f(0.);
     var t=tangent;
     if instance!=0u {
         let m=placements[instance];
+        let world=m[3].xyz*camera.dims.w;
+        origin=vec3f(world.x,world.z,-world.y);
         let local=mat3x3f(m[0].xyz,m[1].xyz,m[2].xyz)*tangent;
         t=select(tangent,normalize(local),dot(local,local)>1e-20);
     }
-    return Surface(camera.vp*vec4f(p.pos,1.), uv, material, p.pos*camera.dims.w, p.normal,t);
+    return Surface(camera.vp*vec4f(p.pos,1.), uv, material, p.pos*camera.dims.w, p.normal,t,origin);
 }
 
 // Guard against adjacent atlas tiles, including negative-scale mirrored windows.
@@ -266,7 +273,10 @@ fn sky_radiance(dir:vec3f)->vec3f {
         let uv=v.uv.xy*base.xy*padding.zw;
         let scale=padding.zw*origin.z;
         let room_grad=mat2x2f(base_grad[0]*scale,base_grad[1]*scale);
-        let room=interior((eye*frame)*padding.zwz,uv,v.model,v.material.y,origin.zw,room_grad);
+        // D3DCOLOR.b is a UNORM8 seed. Remove perspective interpolation
+        // round-off before nested FastNoise amplifies it into salt-and-pepper.
+        let seed=round(v.material.y*255.)/255.;
+        let room=interior((eye*frame)*padding.zwz,uv,v.object_origin,seed,origin.zw,room_grad);
         diffuse=mix(room.rgb,exterior,shader.a);
         // Interior light is additive after ambient dimming. A blackout keeps
         // room geometry and glass intact and removes only powered emission.
