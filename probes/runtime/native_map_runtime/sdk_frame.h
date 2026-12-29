@@ -152,6 +152,25 @@ static unsigned loadMillis(){
 }
 static unsigned (*loadTime)()=loadMillis;
 static unsigned char (__thiscall *jobPump)(void*,unsigned);
+// Consecutive idle checks can exhaust 512 rounds in a fraction of the
+// window. Ramp up to one window / 512 per check, resetting on progress.
+// Yield to other runnable threads at the periodic job pass, not after
+// every lock visit. A context switch can outlast a short decode.
+static load42::Tick decodeDelay(unsigned stalled,load42::Tick quantum){
+    return quantum*(std::min)(stalled,16u)/16;
+}
+static void yieldDecode(bool rolling,unsigned stalled,load42::Tick start){
+    if(!rolling){SwitchToThread();return;}
+    if(stalled%16==0 && SwitchToThread())return;
+    static const auto quantum=[](){
+        LARGE_INTEGER hz={};QueryPerformanceFrequency(&hz);
+        return load42::Tick(hz.QuadPart)*burstMs/(1000u*512);
+    }();
+    const auto delay=decodeDelay(stalled,quantum);
+    while(load42::now()-start<delay){
+        for(unsigned i=0;i<16;++i)_mm_pause();
+    }
+}
 static void publishFrame(void* self,unsigned phase,unsigned budget){
     load42::Burst audit;
     const unsigned start=loadTime();
@@ -287,7 +306,7 @@ static void publishFrame(void* self,unsigned phase,unsigned budget){
             if(stalled>=160){
                 if(elapsed()>=burstLimit){++audit[load42::Deadline];break;}
                 stop=inputWait(1);
-            }else SwitchToThread();
+            }else yieldDecode(rolling,stalled,waitStart);
             ++audit[load42::WaitCount];
             if(audit.id)audit[load42::WaitTicks]+=load42::now()-waitStart;
             if(stop){++audit[load42::InputExit];break;}

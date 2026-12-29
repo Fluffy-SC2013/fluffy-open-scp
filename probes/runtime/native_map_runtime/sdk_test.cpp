@@ -456,7 +456,20 @@ static void dispatchTests(){
     assert(frame(6)==512 && drained==512 && !locked && *slot);
     *slot=1;drained=0;readyBatches=24;interruptAt=1;
     assert(frame(6)==1 && drained==1 && readyBatches==23 && !locked);
+    // Automatic load window with an outstanding decode. Never hold the
+    // manager while yielding or consume the next pump after input arrives.
+    retail::burstOverride=UINT_MAX;
+    retail::configuredBurst=false;
+    assert(!retail::decodeDelay(0,312) && retail::decodeDelay(1,312)==19 &&
+           retail::decodeDelay(16,312)==312 && retail::decodeDelay(159,312)==312);
+    readyBatches=0;drained=0;unblockAt=5;interruptAt=19;
+    assert(frame(0,125)==2 && drained==19 && !locked && *slot);
     interruptAt=UINT_MAX;
+    drained=0;unblockAt=3;
+    assert(frame(0,125)==3 && drained==33 && !locked && !*slot);
+    retail::configuredBurst=configured;
+    retail::burstOverride=16;
+    puts("PASS paced decode, interrupted after 19 checks and resumed at native completion");
     *slot=0;drained=0;
     auto normal=&drainMock;
     memcpy(&retail::drainTextures,&normal,sizeof(normal));
