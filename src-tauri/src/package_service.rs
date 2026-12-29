@@ -1,3 +1,7 @@
+#[cfg(not(tauri_host))]
+#[path = "../../crates/openscp-app/src/native_render.rs"]
+pub mod native_render;
+
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};

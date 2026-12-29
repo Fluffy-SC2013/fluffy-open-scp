@@ -57,7 +57,7 @@ pub(super) struct Palette {
     pub(super) active: u32,
     pub(super) ink: u32,
     pub(super) muted: u32,
-    line: u32,
+    pub(super) line: u32,
     pub(super) brand: u32,
     pub(super) primary: u32,
     pub(super) danger: u32,

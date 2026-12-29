@@ -1,5 +1,6 @@
 use super::*;
-use crate::document::{Diffuse, Model};
+use crate::document::{Diffuse, Model, Part};
+use openscp_app::package_service::native_render::Maps;
 
 pub(super) struct Pipeline {
     pipeline: w::RenderPipeline,
@@ -7,33 +8,43 @@ pub(super) struct Pipeline {
     sampler: w::Sampler,
 }
 impl Pipeline {
-    fn new(
-        device: &w::Device,
-        global: &w::BindGroupLayout,
-        shader: &w::ShaderModule,
-        format: w::TextureFormat,
-    ) -> Self {
-        let layout = device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
-            label: Some("RW4 material"),
-            entries: &[
-                w::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: w::ShaderStages::FRAGMENT,
-                    ty: w::BindingType::Texture {
-                        sample_type: w::TextureSampleType::Float { filterable: true },
+    fn new(device: &w::Device, shared: &Pipelines, facade: bool) -> Self {
+        let format = shared.format;
+        let global = &shared.layout;
+        let shader = if facade {
+            device.create_shader_module(w::include_wgsl!("facade.wgsl"))
+        } else {
+            shared.shader.clone()
+        };
+        let label = if facade {
+            "RW4 building4"
+        } else {
+            "RW4 diffuse"
+        };
+        let inputs = (0..if facade { 7 } else { 2 })
+            .map(|binding| w::BindGroupLayoutEntry {
+                binding,
+                visibility: w::ShaderStages::FRAGMENT,
+                ty: if binding == 1 {
+                    w::BindingType::Sampler(w::SamplerBindingType::Filtering)
+                } else {
+                    w::BindingType::Texture {
+                        sample_type: w::TextureSampleType::Float {
+                            filterable: binding != 2,
+                        },
                         view_dimension: w::TextureViewDimension::D2,
                         multisampled: false,
-                    },
-                    count: None,
+                    }
                 },
-                w::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: w::ShaderStages::FRAGMENT,
-                    ty: w::BindingType::Sampler(w::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
+                count: None,
+            })
+            .collect::<Vec<_>>();
+        let layout = device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
+            label: Some(label),
+            entries: &inputs,
         });
+        let diffuse_attrs = w::vertex_attr_array![2=>Float32x2];
+        let facade_attrs = w::vertex_attr_array![2=>Float32x4,3=>Float32x2];
         let sampler = device.create_sampler(&w::SamplerDescriptor {
             address_mode_u: w::AddressMode::Repeat,
             address_mode_v: w::AddressMode::Repeat,
@@ -42,16 +53,20 @@ impl Pipeline {
             ..Default::default()
         });
         let pipeline_layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
-            label: Some("RW4 diffuse"),
+            label: Some(label),
             bind_group_layouts: &[Some(global), Some(&layout)],
             immediate_size: 0,
         });
         let pipeline = device.create_render_pipeline(&w::RenderPipelineDescriptor {
-            label: Some("RW4 diffuse"),
+            label: Some(label),
             layout: Some(&pipeline_layout),
             vertex: w::VertexState {
-                module: shader,
-                entry_point: Some("diffuse_vertex"),
+                module: &shader,
+                entry_point: Some(if facade {
+                    "facade_vertex"
+                } else {
+                    "diffuse_vertex"
+                }),
                 compilation_options: Default::default(),
                 buffers: &[
                     w::VertexBufferLayout {
@@ -60,15 +75,23 @@ impl Pipeline {
                         attributes: &w::vertex_attr_array![0=>Float32x3,1=>Float32x3],
                     },
                     w::VertexBufferLayout {
-                        array_stride: 8,
+                        array_stride: if facade { 24 } else { 8 },
                         step_mode: w::VertexStepMode::Vertex,
-                        attributes: &w::vertex_attr_array![2=>Float32x2],
+                        attributes: if facade {
+                            &facade_attrs
+                        } else {
+                            &diffuse_attrs
+                        },
                     },
                 ],
             },
             fragment: Some(w::FragmentState {
-                module: shader,
-                entry_point: Some("diffuse_pixel"),
+                module: &shader,
+                entry_point: Some(if facade {
+                    "facade_pixel"
+                } else {
+                    "diffuse_pixel"
+                }),
                 compilation_options: Default::default(),
                 targets: &[Some(format.into())],
             }),
@@ -95,23 +118,10 @@ impl Pipeline {
         let layout = &self.layout;
         let sampler = &self.sampler;
         let image = &diffuse.image;
-        let texture = device.create_texture_with_data(
-            &gpu.queue,
-            &w::TextureDescriptor {
-                label: Some("RW4 diffuse"),
-                size: w::Extent3d {
-                    width: image.width(),
-                    height: image.height(),
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: w::TextureDimension::D2,
-                format: w::TextureFormat::Rgba8UnormSrgb,
-                usage: w::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            },
-            w::util::TextureDataOrder::LayerMajor,
+        let texture = map_view(
+            gpu,
+            image.dimensions(),
+            w::TextureFormat::Rgba8UnormSrgb,
             image.as_raw(),
         );
         device.create_bind_group(&w::BindGroupDescriptor {
@@ -120,9 +130,7 @@ impl Pipeline {
             entries: &[
                 w::BindGroupEntry {
                     binding: 0,
-                    resource: w::BindingResource::TextureView(
-                        &texture.create_view(&Default::default()),
-                    ),
+                    resource: w::BindingResource::TextureView(&texture),
                 },
                 w::BindGroupEntry {
                     binding: 1,
@@ -130,6 +138,95 @@ impl Pipeline {
                 },
             ],
         })
+    }
+    fn bind_facade(
+        &self,
+        gpu: &Gpu,
+        maps: &Maps,
+        cache: &mut ViewCache,
+        uploaded: &mut u64,
+    ) -> w::BindGroup {
+        let bytes = bytemuck::cast_slice(&maps.params);
+        *uploaded += bytes.len() as u64;
+        let params = map_view(gpu, (maps.columns, 4), w::TextureFormat::Rgba32Float, bytes);
+        // Separate sRGB colors from linear control maps. Palette alpha and
+        // interior alpha are numeric data even when the RGB channels are sRGB.
+        let mut view = |image: Option<&Arc<image::RgbaImage>>, srgb: bool, fallback: [u8; 4]| {
+            let key = (image.map(Arc::as_ptr), srgb, fallback);
+            cache
+                .entry(key)
+                .or_insert_with(|| {
+                    let (dims, data) = image
+                        .map(|i| (i.dimensions(), i.as_raw().as_slice()))
+                        .unwrap_or(((1, 1), &fallback));
+                    *uploaded += data.len() as u64;
+                    let format = if srgb {
+                        w::TextureFormat::Rgba8UnormSrgb
+                    } else {
+                        w::TextureFormat::Rgba8Unorm
+                    };
+                    map_view(gpu, dims, format, data)
+                })
+                .clone()
+        };
+        let tint = view(Some(&maps.tint), false, [0; 4]);
+        let normal = view(maps.normal.as_ref(), false, [128, 128, 255, 255]);
+        let shader = view(maps.shader.as_ref(), false, [0, 0, 0, 255]);
+        let palette = view(Some(&maps.palette), true, [0; 4]);
+        let interior = view(maps.interior.as_ref(), true, [0; 4]);
+        let entries = [&tint, &params, &normal, &shader, &palette, &interior]
+            .into_iter()
+            .zip([0, 2, 3, 4, 5, 6])
+            .map(|(view, binding)| w::BindGroupEntry {
+                binding,
+                resource: w::BindingResource::TextureView(view),
+            })
+            .chain(std::iter::once(w::BindGroupEntry {
+                binding: 1,
+                resource: w::BindingResource::Sampler(&self.sampler),
+            }))
+            .collect::<Vec<_>>();
+        gpu.device.create_bind_group(&w::BindGroupDescriptor {
+            label: Some("RW4 facade"),
+            layout: &self.layout,
+            entries: &entries,
+        })
+    }
+}
+
+type ViewCache = HashMap<(Option<*const image::RgbaImage>, bool, [u8; 4]), w::TextureView>;
+
+fn map_view(gpu: &Gpu, size: (u32, u32), format: w::TextureFormat, data: &[u8]) -> w::TextureView {
+    gpu.device
+        .create_texture_with_data(
+            &gpu.queue,
+            &w::TextureDescriptor {
+                label: Some("RW4 texture"),
+                size: w::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: w::TextureDimension::D2,
+                format,
+                usage: w::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            w::util::TextureDataOrder::LayerMajor,
+            data,
+        )
+        .create_view(&Default::default())
+}
+
+fn coordinates(part: &Part) -> &[u8] {
+    if let Some(layer) = &part.facade {
+        bytemuck::cast_slice(&layer.vertices)
+    } else if let Some(layer) = &part.texture {
+        bytemuck::cast_slice(&layer.uv)
+    } else {
+        &[]
     }
 }
 
@@ -144,24 +241,15 @@ pub(super) fn record(
     bindings: &w::BindGroup,
     uploaded: &mut u64,
 ) -> Option<w::RenderBundle> {
-    if !model.parts.iter().any(|v| v.texture.is_some()) {
-        return None;
-    }
-    let material = pipelines.diffuse.get_or_init(|| {
-        Pipeline::new(
-            &gpu.device,
-            &pipelines.layout,
-            &pipelines.shader,
-            pipelines.format,
-        )
-    });
     // One flat upload keeps all UV slices alive until the encoder finishes.
     let size = model
         .parts
         .iter()
-        .filter_map(|p| p.texture.as_ref())
-        .map(|t| t.uv.len() as u64 * 8)
+        .map(|p| coordinates(p).len() as u64)
         .sum::<u64>();
+    if size == 0 {
+        return None;
+    }
     let uv = gpu.device.create_buffer(&w::BufferDescriptor {
         label: Some("RW4 UV"),
         size,
@@ -171,8 +259,12 @@ pub(super) fn record(
     {
         let mut bytes = uv.slice(..).get_mapped_range_mut();
         let mut offset = 0;
-        for layer in model.parts.iter().filter_map(|p| p.texture.as_ref()) {
-            let data = bytemuck::cast_slice(&layer.uv);
+        for data in model
+            .parts
+            .iter()
+            .map(coordinates)
+            .filter(|d| !d.is_empty())
+        {
             bytes
                 .slice(offset..offset + data.len())
                 .copy_from_slice(data);
@@ -198,12 +290,28 @@ pub(super) fn record(
     // Avoid hashing large images. Repeated resources in adjacent parts
     // are byte-checked, with bounded history per dimension.
     let mut images: HashMap<(u32, u32), Vec<(&[u8], w::BindGroup)>> = HashMap::new();
+    let mut facades = HashMap::new();
+    let mut maps = ViewCache::new();
     encoder.set_bind_group(0, bindings, &[]);
     for part in &model.parts {
         let range = part.range.clone();
         let start = u64::from(range.start) * std::mem::size_of::<Vertex>() as u64;
         encoder.set_vertex_buffer(0, vertices.slice(start..));
-        if let Some(layer) = &part.texture {
+        if let Some(layer) = &part.facade {
+            let material = pipelines
+                .facade
+                .get_or_init(|| Pipeline::new(&gpu.device, pipelines, true));
+            let binding = facades
+                .entry(Arc::as_ptr(&layer.maps))
+                .or_insert_with(|| material.bind_facade(gpu, &layer.maps, &mut maps, uploaded));
+            encoder.set_pipeline(&material.pipeline);
+            encoder.set_bind_group(1, &*binding, &[]);
+            encoder.set_vertex_buffer(1, uv.slice(offset..));
+            offset += coordinates(part).len() as u64;
+        } else if let Some(layer) = &part.texture {
+            let material = pipelines
+                .diffuse
+                .get_or_init(|| Pipeline::new(&gpu.device, pipelines, false));
             let same_size = images.entry(layer.image.dimensions()).or_default();
             let bytes = layer.image.as_raw().as_slice();
             let binding = if let Some((_, binding)) = same_size

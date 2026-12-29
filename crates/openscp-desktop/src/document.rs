@@ -64,9 +64,10 @@ pub struct Model {
 pub struct Part {
     pub range: std::ops::Range<u32>,
     pub texture: Option<Diffuse>,
+    pub facade: Option<openscp_app::package_service::native_render::Facade>,
 }
 pub struct Diffuse {
-    pub image: image::RgbaImage,
+    pub image: std::sync::Arc<image::RgbaImage>,
     pub uv: Vec<[f32; 2]>,
 }
 impl std::ops::Deref for Model {
@@ -88,6 +89,7 @@ pub struct Document {
     pub sea: f32,
     pub limit: u16,
     pub scale: f32,
+    pub lot_atlas: Option<Arc<crate::lot_preview::Atlas>>,
     pub lot: Option<Box<openscp_project::lot::Ground>>,
     pub raster_id: Option<dbpf::ResourceId>,
 }
@@ -129,6 +131,7 @@ pub fn open(path: &Path, mode: Open) -> Result<Loaded> {
             extent: project.meters() as f32,
             sea: project.water() as f32,
             limit: project.maximum(),
+            lot_atlas: None,
             lot: None,
             raster_id: None,
             scale: project.raw_per_meter() as f32,
@@ -220,7 +223,9 @@ impl Document {
             return Self::texture(name, w, h, im.into_rgba8().into_raw());
         }
         if let Ok(file) = rw4::Rw4File::parse(bytes) {
+            use openscp_app::package_service::native_render::{Paint, Resolver};
             use openscp_app::package_service::{MeshPaint, mesh_paint};
+            let mut materials = Resolver::default();
             let mut vertices = Vec::new();
             let mut parts = Vec::new();
             let mut colored = 0;
@@ -237,11 +242,16 @@ impl Document {
                 );
                 let start = vertices.len() as u32;
                 let binding = bindings.iter().find(|b| b.mesh_section == s.number);
-                let paint = source.and_then(|(pkg, state)| {
-                    mesh_paint(state, pkg, &file, bytes, binding?.material_section, &mesh)
+                let native = source.and_then(|(pkg, state)| {
+                    materials.resolve(state, pkg, &file, bytes, binding?.material_section, &mesh)
                 });
+                let paint = source
+                    .filter(|_| native.is_none())
+                    .and_then(|(pkg, state)| {
+                        mesh_paint(state, pkg, &file, bytes, binding?.material_section, &mesh)
+                    });
                 let mut colors = None;
-                let image = match paint {
+                let fallback = match paint {
                     Some(MeshPaint::Palette(values)) => {
                         colors = Some(values);
                         colored += 1;
@@ -263,11 +273,24 @@ impl Document {
                         }),
                     None => None,
                 };
+                if let Some(img) = &fallback {
+                    texture_bytes += img.len();
+                }
+                ensure!(
+                    texture_bytes + materials.texture_bytes() <= 512 * 1024 * 1024,
+                    "input.size"
+                );
+                let (image, facade) = match native {
+                    Some(Paint::Facade(facade)) => {
+                        colored += 1;
+                        (None, Some(facade))
+                    }
+                    Some(Paint::Diffuse(image)) => (Some(image), None),
+                    None => (fallback.map(std::sync::Arc::new), None),
+                };
                 let mut uv = Vec::new();
                 if let Some(img) = &image {
                     bounds(img.width(), img.height())?;
-                    texture_bytes += img.len();
-                    ensure!(texture_bytes <= 512 * 1024 * 1024, "input.size");
                 }
                 for tri in mesh.triangles {
                     for i in tri {
@@ -301,6 +324,7 @@ impl Document {
                     parts.push(Part {
                         range: start..end,
                         texture,
+                        facade,
                     })
                 }
             }
@@ -325,6 +349,7 @@ impl Document {
                     extent,
                     sea: 0.,
                     limit: 0,
+                    lot_atlas: None,
                     lot: None,
                     raster_id: None,
                     scale: 1.,
@@ -359,6 +384,7 @@ impl Document {
             extent: 8192.,
             sea: -870.,
             limit: 65535,
+            lot_atlas: None,
             lot: None,
             raster_id: None,
             scale: sc_map::native_height::RAW_PER_METER as f32,
@@ -398,6 +424,7 @@ impl Document {
             extent: w.max(h) as f32,
             sea: 0.,
             limit: 0,
+            lot_atlas: None,
             lot: None,
             raster_id: None,
             scale: 1.,
@@ -460,6 +487,7 @@ impl Document {
             extent,
             sea: 0.,
             limit: 0,
+            lot_atlas: None,
             lot: None,
             raster_id: None,
             scale: 1.,

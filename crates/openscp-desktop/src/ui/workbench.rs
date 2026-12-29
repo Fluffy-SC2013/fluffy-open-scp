@@ -145,9 +145,22 @@ impl Studio {
             return;
         };
         self.confirm_view(w, cx, move |s, cx| {
+            let services = s.shell.services.clone();
+            let sheets = s.lot_sheets.clone();
             s.request(
                 false,
-                move || document::Document::painted_lot(&root, [32., 32.]).map(Loaded::Doc),
+                move || {
+                    let mut doc = document::Document::painted_lot(&root, [32., 32.])?;
+                    doc.lot_atlas = services.and_then(|a| {
+                        let path = a
+                            .block_on(settings_get(&a.state))
+                            .ok()?
+                            .game_data_path
+                            .unwrap_or_default();
+                        sheets.decode(service::editor_packages::lot_surface(&a.state, &path)?)
+                    });
+                    Ok(Loaded::Doc(doc))
+                },
                 cx,
             )
         })

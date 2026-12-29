@@ -50,6 +50,7 @@ pub struct Studio {
     focus: FocusHandle,
     gpu: Option<Gpu>,
     prepared: Option<crate::gpu::Painter>,
+    lot_sheets: crate::lot_preview::SheetCache,
     viewport: Option<Viewport>,
     editor: Option<Editor>,
     package: Option<Package>,
@@ -77,6 +78,7 @@ impl Studio {
             focus,
             gpu: None,
             prepared: None,
+            lot_sheets: Default::default(),
             viewport: None,
             editor: None,
             package: None,
@@ -520,10 +522,31 @@ fn button(
         .h(px(28.))
         .rounded(px(4.))
         .cursor_pointer()
-        .text_size(px(13.))
-        .text_color(rgb(if active { 0xffffff } else { p.ink }))
-        .bg(rgb(if active { p.primary } else { p.hover }))
-        .hover(move |s| s.bg(rgb(if active { p.brand } else { p.active })))
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .border_1()
+        .border_color(rgb(if active { p.brand } else { p.line }))
+        .text_color(rgb(if active && matches!(action, Action::Save(_)) {
+            0xffffff
+        } else {
+            p.ink
+        }))
+        .bg(rgb(if active && matches!(action, Action::Save(_)) {
+            p.primary
+        } else if active {
+            p.active
+        } else {
+            p.surface
+        }))
+        .hover(move |s| {
+            s.bg(rgb(if active && matches!(action, Action::Save(_)) {
+                p.brand
+            } else if active {
+                p.active
+            } else {
+                p.hover
+            }))
+        })
         .on_click(cx.listener(move |s, _, w, cx| s.action(action, w, cx)))
         .child(label)
 }
@@ -540,7 +563,9 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Stateful<Div> {
         .flex_col()
         .gap_3()
         .p_4()
-        .w(px(220.))
+        .border_l_1()
+        .border_color(rgb(p.line))
+        .w(px(224.))
         .flex_none()
         .bg(rgb(p.surface));
     let b = |t: Tool, label: &'static str| button(label, ed.tool == t, Action::Select(t), cx);
@@ -729,7 +754,10 @@ fn tools(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Stateful<Div> {
                 )))
                 .child(caption(format!(
                     "{} {} · {} {}",
-                    v.parts.iter().filter(|p| p.texture.is_some()).count(),
+                    v.parts
+                        .iter()
+                        .filter(|p| p.texture.is_some() || p.facade.is_some())
+                        .count(),
                     l.t("贴图网格", "textured meshes"),
                     v.colored,
                     l.t("调色网格", "tinted meshes")
@@ -778,8 +806,10 @@ impl Studio {
         let l = self.language;
         let mut bar = row()
             .h(px(40.))
+            .border_b_1()
+            .border_color(rgb(p.line))
             .flex_none()
-            .px_4()
+            .px_3()
             .bg(rgb(p.surface))
             .child(button(
                 l.t("打开", "Open"),
@@ -788,9 +818,45 @@ impl Studio {
                 cx,
             ));
         if let Some(ed) = &self.editor {
+            use gpui_component::{Icon, IconName, tooltip::Tooltip};
+            let mut history = row().gap_0();
+            for (id, name, icon, enabled, action) in [
+                (
+                    "undo-view",
+                    l.t("撤销  ·  Ctrl Z", "Undo  ·  Ctrl Z"),
+                    IconName::Undo2,
+                    ed.can_undo(),
+                    Action::Undo,
+                ),
+                (
+                    "redo-view",
+                    l.t("重做  ·  Ctrl Y", "Redo  ·  Ctrl Y"),
+                    IconName::Redo2,
+                    ed.can_redo(),
+                    Action::Redo,
+                ),
+            ] {
+                history = history.child(
+                    div()
+                        .id(id)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.))
+                        .size(px(28.))
+                        .child(Icon::new(icon).size(px(15.)))
+                        .tooltip(move |w, cx| Tooltip::new(name).build(w, cx))
+                        .when(!enabled, |d| d.opacity(0.35))
+                        .when(enabled, |d| {
+                            d.cursor_pointer()
+                                .hover(move |a| a.bg(rgb(p.hover)))
+                                .on_click(cx.listener(move |s, _, w, cx| s.action(action, w, cx)))
+                        }),
+                )
+            }
             bar = bar
-                .child(button(l.t("撤销", "Undo"), ed.can_undo(), Action::Undo, cx))
-                .child(button(l.t("重做", "Redo"), ed.can_redo(), Action::Redo, cx));
+                .child(history)
+                .child(div().w(px(1.)).h(px(16.)).bg(rgb(p.line)));
             if ed.doc.project() {
                 bar = bar.child(button(
                     l.t("保存项目", "Save project"),
@@ -859,11 +925,20 @@ impl Studio {
             .to_owned();
         if let Some(ed) = &self.editor {
             status = format!(
-                "{}{}    {} × {}    {:.0}%     {}",
+                "{}{}    {}    {:.0}%     {}",
                 if ed.changed() { "● " } else { "" },
                 ed.doc.name,
-                ed.doc.size[0],
-                ed.doc.size[1],
+                match &ed.doc.content {
+                    Content::Mesh(_) => if ed.white_model {
+                        l.t("白模", "White model")
+                    } else {
+                        l.t("精细", "Detailed")
+                    }
+                    .to_owned(),
+                    Content::Scene { units, .. } =>
+                        format!("{} {}", units.len(), l.t("场景对象", "objects")),
+                    _ => format!("{} × {}", ed.doc.size[0], ed.doc.size[1]),
+                },
                 ed.camera.zoom * 100.,
                 if matches!(ed.doc.content, Content::Mesh(_) | Content::Scene { .. }) {
                     l.t(

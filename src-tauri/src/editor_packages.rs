@@ -30,6 +30,14 @@ pub struct EditorPackagesResult {
     missing: Vec<String>,
 }
 
+const ASSET_PACKAGES: &[&str] = &[
+    "SimCity_App.package",
+    "SimCity_Game.package",
+    "SimCityDataEP1.package",
+    "SimCity_Graphics.package",
+    "SimCity_DLC0.package",
+];
+
 fn acquire(
     manager: &PackageManager,
     directory: &str,
@@ -38,13 +46,7 @@ fn acquire(
     let resolved = crate::game_paths::simcity_data(std::path::Path::new(directory)).ok();
     let directory = resolved.as_deref().unwrap_or(std::path::Path::new(directory));
     let names: &[&str] = match kind {
-        EditorPackageKind::Assets => &[
-            "SimCity_App.package",
-            "SimCity_Game.package",
-            "SimCityDataEP1.package",
-            "SimCity_Graphics.package",
-            "SimCity_DLC0.package",
-        ],
+        EditorPackageKind::Assets => ASSET_PACKAGES,
         EditorPackageKind::Terrain => &[
             "SimCity_RegionTerrain0.package",
             "SimCity_RegionTerrain1.package",
@@ -176,4 +178,31 @@ pub async fn acquire_editor_file(
     .await
     .map_err(|e| CommandError::internal(e.to_string()))?
     .map_err(CommandError::from)
+}
+
+// Native editors keep the encoded texture and decoded pixels locally. Use the
+// same package scope and atlas as raster_catalog::read_lot_preview_atlases,
+// without the command's intermediate PNG, base64 and normal-map readback.
+#[cfg(not(tauri_host))]
+pub fn lot_surface(state: &AppState, directory: &str) -> Option<Vec<u8>> {
+    let manager = &state.packages;
+    let read = |p: &dbpf::Package| {
+        let entry = p.entries().iter().find(|e| {
+            e.id.instance == 0xA0DA9E6C && e.id.type_id == 0x2F4E681B
+        })?;
+        p.read(entry).ok()
+    };
+    if !directory.is_empty() {
+        let dir = crate::game_paths::simcity_data(std::path::Path::new(directory)).ok()?;
+        for name in ASSET_PACKAGES {
+            let Ok((id, p)) = manager.acquire_editor_package(&dir.join(name)) else { continue };
+            let bytes = read(&p);
+            let _ = manager.release_editor_package(id);
+            if bytes.is_some() {
+                return bytes;
+            }
+        }
+        return None;
+    }
+    manager.all_packages_with_ids().ok()?.iter().find_map(|(_, p)| read(p))
 }

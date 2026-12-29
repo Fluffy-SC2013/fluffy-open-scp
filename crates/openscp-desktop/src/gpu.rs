@@ -95,6 +95,7 @@ struct Pipelines {
     format: w::TextureFormat,
     shader: w::ShaderModule,
     diffuse: OnceLock<materials::Pipeline>,
+    facade: OnceLock<materials::Pipeline>,
     grid: w::RenderPipeline,
     mesh: w::RenderPipeline,
 }
@@ -194,10 +195,11 @@ impl Pipelines {
             grid,
             mesh,
             diffuse: OnceLock::new(),
+            facade: OnceLock::new(),
         }
     }
 }
-const FLOATS: usize = 44;
+const FLOATS: usize = 80;
 pub struct Painter {
     pipelines: Arc<Pipelines>,
     materials: Option<w::RenderBundle>,
@@ -242,27 +244,34 @@ impl Painter {
             fmt,
             w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
         );
-        let ecology = match &doc.content {
+        // Height and Lot documents never coexist in a single pass. Reuse
+        // the secondary sampled texture for the shared Lot sheet.
+        let (dims, bytes) = match &doc.content {
             Content::Height {
                 ground: Some(data), ..
-            } => Some(data),
-            _ => None,
+            } => ([2048, 2048], Some(data)),
+            _ => match &doc.lot_atlas {
+                Some(atlas) => ([atlas.width(), atlas.height()], Some(atlas.as_raw())),
+                None => ([1, 1], None),
+            },
         };
-        let side = if ecology.is_some() { 2048 } else { 1 };
         let ground = texture(
             d,
-            [side, side],
+            dims,
             w::TextureFormat::Rgba8Uint,
             w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
         );
-        if let Some(data) = ecology {
-            ensure!(data.len() == (side * side * 4) as usize, "region.ecology");
+        if let Some(bytes) = bytes {
+            ensure!(
+                bytes.len() == dims[0] as usize * dims[1] as usize * 4,
+                "region.ecology"
+            );
             gpu.queue.write_texture(
                 ground.as_image_copy(),
-                data,
+                bytes,
                 w::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(side * 4),
+                    bytes_per_row: Some(dims[0] * 4),
                     rows_per_image: None,
                 },
                 ground.size(),
@@ -290,7 +299,7 @@ impl Painter {
                 },
             ],
         });
-        let uploaded = ecology.map_or(0, |v| v.len() as u64);
+        let uploaded = bytes.map_or(0, |v| v.len() as u64);
         Ok(Self {
             pipelines,
             materials: None,
@@ -540,7 +549,10 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
     }
 
     if let Some(palette) = palette {
-        params[28..].copy_from_slice(palette.as_flattened());
+        params[28..44].copy_from_slice(palette.as_flattened());
+        if let Some(lot) = &ed.doc.lot {
+            crate::lot_preview::material_params(&lot.meta, ed.doc.size, &mut params[44..80]);
+        }
     }
     params
 }

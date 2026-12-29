@@ -5,6 +5,8 @@ use super::{
 };
 use glam::{Vec2, Vec3};
 use serde_json::json;
+#[path = "lot_preview_tests.rs"]
+mod lot_preview_tests;
 fn project_dir(name: &str) -> std::path::PathBuf {
     let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp");
     let dir = base.join(format!("native-editor-{}-{}", std::process::id(), name));
@@ -516,6 +518,149 @@ fn real_rw4_texture_changes_rendered_pixels() {
     panic!("No visible textured RW4 mesh in the graphics package");
 }
 
+#[test]
+#[ignore = "requires OPENSCP_DESKTOP_GRAPHICS, sibling SimCity_Game.package and a DX12 adapter"]
+fn real_rw4_detailed_models() {
+    use wgpu as w;
+    let path = std::path::PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap());
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    let size = w::Extent3d {
+        width: 512,
+        height: 512,
+        depth_or_array_layers: 1,
+    };
+    let texture = gpu.device.create_texture(&w::TextureDescriptor {
+        label: None,
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: w::TextureDimension::D2,
+        format: w::TextureFormat::Bgra8UnormSrgb,
+        usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let target = texture.create_view(&Default::default());
+    for (path, id) in [
+        (path.clone(), 0xabad48b2),
+        (path.with_file_name("SimCity_Game.package"), 0x4de9912b),
+    ] {
+        let pkg = dbpf::Package::open(path).unwrap();
+        let index = pkg
+            .entries()
+            .iter()
+            .position(|e| e.id.type_id == 0x2f4e681b && e.id.instance == id)
+            .unwrap();
+        let start = std::time::Instant::now();
+        let doc = super::document::entry(&pkg, index).unwrap();
+        let Content::Mesh(model) = &doc.content else {
+            panic!()
+        };
+        if id == 0x4de9912b {
+            let facade = model.parts[0].facade.as_ref().unwrap();
+            let maps = &facade.maps;
+            assert_eq!(facade.vertices.len(), model.vertices.len());
+            assert_eq!(maps.columns, 40);
+            assert_eq!(maps.params.len(), 160);
+            assert_eq!(maps.tint.dimensions(), (256, 256));
+            assert_eq!(maps.palette.dimensions(), (512, 16));
+            assert!(maps.normal.is_some() && maps.shader.is_some() && maps.interior.is_some());
+        } else {
+            assert_eq!(
+                model.parts[0].texture.as_ref().unwrap().image.dimensions(),
+                (256, 512)
+            );
+        }
+        let decoded = start.elapsed();
+        let mut ed = Editor::new(doc);
+        let mut painter = gpu.prepare(&ed.doc).unwrap();
+        ed.dirty = None;
+        ed.geometry_dirty = false;
+        let dims = [size.width, size.height];
+        painter.draw(&gpu, &mut ed, dims, &target).unwrap();
+        let before = read_frame(&gpu, &texture, size);
+        let first = start.elapsed();
+        let uploaded = painter.uploaded;
+        ed.white_model = true;
+        painter.draw(&gpu, &mut ed, dims, &target).unwrap();
+        let white = read_frame(&gpu, &texture, size);
+        let visible = before
+            .chunks_exact(4)
+            .zip(white.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .collect::<Vec<_>>();
+        let avg = visible
+            .iter()
+            .map(|(a, _)| (a[0] as f32 + a[1] as f32 + a[2] as f32) / 3.)
+            .sum::<f32>()
+            / visible.len() as f32;
+        eprintln!(
+            "{id:X}: decode {decoded:?}, through first readback {first:?}, {} changed, {avg} mean color, {uploaded} bytes",
+            visible.len()
+        );
+        ed.white_model = false;
+        painter.draw(&gpu, &mut ed, dims, &target).unwrap();
+        assert!(read_frame(&gpu, &texture, size) == before);
+        assert_eq!(painter.uploaded, uploaded);
+        if id == 0xabad48b2 {
+            // The old diffuse lighting left the subject at ~29/255,
+            // barely distinguishable from the dark viewport.
+            assert!(visible.len() > 10000 && avg > 50.0);
+            continue;
+        }
+        let yaw = ed.camera.yaw;
+        let mut times = vec![];
+        for frame in 0..60 {
+            let timer = std::time::Instant::now();
+            ed.white_model = frame % 2 == 0;
+            ed.camera.yaw = yaw + frame as f32 * 0.025;
+            painter.draw(&gpu, &mut ed, dims, &target).unwrap();
+            gpu.device.poll(w::PollType::wait_indefinitely()).unwrap();
+            times.push(timer.elapsed().as_secs_f64() * 1000.);
+            assert_eq!(painter.uploaded, uploaded);
+        }
+        times.sort_by(f64::total_cmp);
+        eprintln!(
+            "Six-slot 512x512, alternating white/detailed with camera, 60 frames GPU complete: p50 {:.3} ms p95 {:.3} ms; no mesh or texture upload",
+            times[29], times[56]
+        );
+        ed.camera.yaw = yaw;
+        // Perturb one input at a time and read back real pixels. Mere presence
+        // of a texture in a bind group is insufficient to verify a shader.
+        let Content::Mesh(model) = &ed.doc.content else {
+            unreachable!()
+        };
+        let original = model.parts[0].facade.as_ref().unwrap().maps.clone();
+        for slot in 0..6 {
+            let mut maps = (*original).clone();
+            match slot {
+                0 => {
+                    maps.params[2 * maps.columns as usize..3 * maps.columns as usize].fill([0.; 4])
+                }
+                1 => maps.tint = std::sync::Arc::new(image::RgbaImage::new(1, 1)),
+                2 => maps.normal = None,
+                3 => maps.shader = None,
+                4 => maps.palette = std::sync::Arc::new(image::RgbaImage::new(1, 1)),
+                5 => maps.interior = None,
+                _ => unreachable!(),
+            }
+            let Content::Mesh(model) = &mut ed.doc.content else {
+                unreachable!()
+            };
+            model.parts[0].facade.as_mut().unwrap().maps = std::sync::Arc::new(maps);
+            let mut altered = gpu.prepare(&ed.doc).unwrap();
+            altered.draw(&gpu, &mut ed, dims, &target).unwrap();
+            let after = read_frame(&gpu, &texture, size);
+            let changed = before
+                .chunks_exact(4)
+                .zip(after.chunks_exact(4))
+                .filter(|(a, b)| a != b)
+                .count();
+            eprintln!("slot {slot}: {changed} pixels changed");
+            assert!(changed > 32, "slot {slot} must contribute");
+        }
+    }
+}
+
 #[path = "../../openscp-project/tests/support/mod.rs"]
 mod project_support;
 
@@ -620,12 +765,13 @@ fn dense_model_camera_and_white_mode_keep_resources_resident() {
             }
         }
         let texture = (band % 4 != 0).then(|| Diffuse {
-            image: image::RgbaImage::from_pixel(256, 256, image::Rgba([30, 60, 90, 255])),
+            image: image::RgbaImage::from_pixel(256, 256, image::Rgba([30, 60, 90, 255])).into(),
             uv,
         });
         parts.push(Part {
             range: start..vertices.len() as u32,
             texture,
+            facade: None,
         });
     }
     let expected = vertices.len() as u64 * 36 + (vertices.len() as u64 * 3 / 4) * 8 + 256 * 256 * 4;

@@ -1,6 +1,6 @@
 use super::*;
 use crate::edit::LotAction;
-use gpui_component::switch::Switch;
+use gpui_component::{switch::Switch, tooltip::Tooltip};
 
 const COLORS: [[u8; 3]; 12] = [
     [218, 215, 204],
@@ -131,6 +131,47 @@ pub(super) fn controls(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
         (0usize, l.t("材质图案", "Pattern"), &mat[3], false),
         (1, l.t("底图", "Base tile"), &lot.meta["baseTile"], true),
     ] {
+        if let Some(atlas) = &ed.doc.lot_atlas {
+            let selected = value.as_i64().unwrap_or_default();
+            let mut palette = div().id(("atlas", id)).flex().flex_col().gap_1();
+            for r in 0..2 {
+                let mut tiles = row().gap_0().justify_between();
+                for j in r * 8..r * 8 + 8 {
+                    let selected_tile = j as i64 == selected;
+                    let delta = j as i64 - selected;
+                    tiles = tiles.child(
+                        div()
+                            .id(("pattern", id * 16 + j))
+                            .cursor_pointer()
+                            .size(px(21.))
+                            .flex_none()
+                            .rounded(px(3.))
+                            .border_2()
+                            .border_color(rgb(if selected_tile { p.brand } else { p.surface }))
+                            .hover(move |s| s.border_color(rgb(p.brand)))
+                            .when_some(atlas.tiles[j].clone(), |tile, texture| {
+                                tile.child(img(texture).size_full())
+                            })
+                            .tooltip(move |w, cx| {
+                                Tooltip::new(format!("{label} · {j}")).build(w, cx)
+                            })
+                            .on_click(cx.listener(move |s, _, w, cx| {
+                                s.action(Action::Lot(LotAction::Pattern(delta, base)), w, cx)
+                            })),
+                    );
+                }
+                palette = palette.child(tiles);
+            }
+            controls = controls
+                .child(
+                    row()
+                        .justify_between()
+                        .child(caption(label))
+                        .child(caption(format!("{selected:02}"))),
+                )
+                .child(palette);
+            continue;
+        }
         controls = controls.child(
             row()
                 .id(("lot-tile", id))
@@ -159,7 +200,7 @@ pub(super) fn controls(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
     controls = controls.child(
         row()
             .justify_between()
-            .child(caption(l.t("构建立体描边", "Build raised edges")))
+            .child(caption(l.t("立体描边", "Raised edges")))
             .child(
                 Switch::new("lot-edges")
                     .checked(raised)
@@ -178,8 +219,9 @@ pub(super) fn controls(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
             cx,
         ))
     }
-    controls.child(caption(l.t(
-        "图集与描边在构建时应用",
-        "Tiles and edges apply at build time",
-    )))
+    controls.child(caption(if ed.doc.lot_atlas.is_some() {
+        l.t("共享图集 · 实时预览", "Shared atlas · Live preview")
+    } else {
+        l.t("无图集，显示材质色", "Atlas unavailable · Solid colors")
+    }))
 }

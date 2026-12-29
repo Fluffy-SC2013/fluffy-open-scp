@@ -6,6 +6,9 @@ struct Camera {
     settings: vec4<f32>,
     brush: vec4<f32>,
     lot: array<vec4<f32>, 4>,
+    period: vec4f,
+    borders: array<vec4f, 4>,
+    style: array<vec4f, 4>,
 };
 @group(0) @binding(0) var<uniform> c: Camera;
 @group(0) @binding(1) var data: texture_2d<u32>;
@@ -39,6 +42,70 @@ fn altitude(p:vec2<i32>)->f32{
     let albedo=select(color, vec3f(0.76,0.78,0.8), c.settings.x==4.);
     return Vary(c.vp*vec4f(pos,1.),vec2f(-1.),albedo*light);
 }
+// Reproduce edgeMask and lotRegion on the visible pixels. Restrict the
+// shoulder to the original mask and preserve single-pixel stripes.
+fn lot_id(p:vec2i)->i32{
+    let raw=sample_raw(p);
+    let size=vec2i(c.dims.xy);
+    for(var i=3;i>=0;i-=1){
+        if c.lot[i].a==0. {continue;}
+        let width=c.borders[i].a;
+        var w=f32(raw[i]);
+        if w==255. && c.style[i].y>0. && width>0. {
+            let limit=min(8,i32(ceil(width*32.)));
+            for(var d=1;d<=limit;d+=1){
+                let x=vec2i(d,0);
+                let y=vec2i(0,d);
+                let l=p.x>=d && sample_raw(p-x)[i]==0u;
+                let r=p.x+d<size.x && sample_raw(p+x)[i]==0u;
+                let a=p.y>=d && sample_raw(p-y)[i]==0u;
+                let b=p.y+d<size.y && sample_raw(p+y)[i]==0u;
+                if l||r||a||b {
+                    if !((l&&r)||(a&&b)){w=f32(128+8*(d-1));}
+                    break;
+                }
+            }
+        }
+        if w/255.>0.5-width {return i*2+select(0,1,w/255.<=0.5+width);}
+    }
+    return -1;
+}
+fn relief(p:vec2i)->f32{
+    let region=lot_id(p);
+    if region<0{return 0.;}
+    return c.style[region/2][2+region%2];
+}
+fn lot_color(p:vec2i)->vec3f{
+    let region=lot_id(p);
+    let slot=max(region/2,0);
+    var color=vec3f(91.,125.,66.)/255.;
+    var index=i32(c.period.z);
+    if region>=0{
+        color=c.lot[slot].rgb;
+        index=i32(c.style[slot].x);
+    }
+    let cell=vec2i(textureDimensions(ecology))/4;
+    if region>=0 && region%2==1 {
+        color=c.borders[slot].rgb;
+    }else if cell.x>0 {
+        let at=vec2f(f32(p.x)+0.5,c.dims.y-f32(p.y)-0.5);
+        let tile=vec2i(index%4,index/4)*cell;
+        let q=vec2i(fract(at*c.period.xy)*vec2f(cell));
+        let texel=vec3f(textureLoad(ecology,tile+q,0).rgb);
+        if region<0 {color=texel/255.;}
+        else {color=min(color*texel/128.,vec3f(1.));}
+    }
+    if c.period.w>0. && all(p>vec2i(0)) && all(p<vec2i(c.dims.xy)-1) {
+        let x=vec2i(1,0);
+        let y=vec2i(0,1);
+        // Raster rows are top-down in the web editor and bottom-up here.
+        let slope=relief(p+x)-relief(p-x)+relief(p+y)-relief(p-y);
+        let level=i32(floor(clamp(slope*3.,-2.,2.)+0.5));
+        let alpha=array<f32,5>(85.,43.,0.,51.,102.);
+        color=mix(color,vec3f(select(0.,1.,level>0)),alpha[level+2]/255.);
+    }
+    return color;
+}
 @fragment fn shade(v:Vary)->@location(0) vec4f{
     if v.uv.x<0. {return vec4f(v.color,1.);}
     let pt=v.uv*c.dims.xy;
@@ -68,14 +135,7 @@ fn altitude(p:vec2<i32>)->f32{
         let water=mix(vec3f(0.011,0.055,0.12),vec3f(0.055,0.42,0.49),smoothstep(-75.,1.,h));
         color=select(water*(0.66+light*0.4),land*light,h>=0.);
     }else if c.settings.x==3.{
-        // Lot masks are authored bottom-up. Use the last enabled mask at 128 or higher
-        // before converting the result once for the sRGB render target.
-        let weights=sample_raw(i);
-        var albedo=vec3f(91.,125.,66.)/255.;
-        for(var slot=0u;slot<4u;slot+=1u){
-            let layer=c.lot[slot];
-            if layer.a>0. && weights[slot]>=128u {albedo=layer.rgb;}
-        }
+        let albedo=lot_color(i);
         color=select(pow((albedo+0.055)/1.055,vec3f(2.4)),albedo/12.92,albedo<=vec3f(0.04045));
     }else if c.settings.x==1.{
         let rgba=vec4f(sample_raw(i))/255.;
@@ -95,10 +155,20 @@ fn altitude(p:vec2<i32>)->f32{
 @group(1) @binding(0) var diffuse_map: texture_2d<f32>;
 @group(1) @binding(1) var diffuse_sampler: sampler;
 @vertex fn diffuse_vertex(@location(0) pos:vec3f, @location(1) normal:vec3f, @location(2) uv:vec2f)->Vary {
-    let light=0.36+0.64*max(0.,dot(normalize(normal),normalize(vec3f(-0.48,0.32,0.82))));
-    return Vary(c.vp*vec4f(pos,1.),uv,vec3f(light));
+    return Vary(c.vp*vec4f(pos,1.),uv,normal);
 }
 @fragment fn diffuse_pixel(v:Vary)->@location(0) vec4f {
     let albedo=textureSample(diffuse_map,diffuse_sampler,v.uv);
-    return vec4f(albedo.rgb*v.color,1.);
+    // Studio key, sky and rim in linear light. The diffuse input and frame
+    // are both sRGB. Do not alpha-test vehicle glass or embedded prop maps.
+    let eye=-normalize(vec3f(c.vp[0].z,c.vp[1].z,c.vp[2].z));
+    let n=normalize(v.color+1e-7*eye);
+    let key=max(0.,dot(n,normalize(vec3f(-0.48,0.32,0.82)+eye)));
+    let rim=pow(1.-min(1.,abs(dot(n,eye))),3.);
+    let linear=albedo.rgb*(1.6+2.2*key+rim+0.3*n.z);
+    // Hejl filmic curve gives headroom for the key and lifts dark props.
+    // The curve returns a display value, so undo its built-in gamma here.
+    let x=max(linear-0.004,vec3f(0.));
+    let display=x*(6.2*x+0.5)/(x*(6.2*x+1.7)+0.06);
+    return vec4f(pow(display,vec3f(2.2)),1.);
 }

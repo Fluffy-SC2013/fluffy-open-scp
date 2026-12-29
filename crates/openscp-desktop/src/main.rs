@@ -2,6 +2,7 @@
 mod document;
 mod edit;
 mod gpu;
+mod lot_preview;
 #[cfg(test)]
 mod tests;
 mod ui;
