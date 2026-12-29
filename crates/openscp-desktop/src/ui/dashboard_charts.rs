@@ -75,17 +75,24 @@ fn axis(max: u64) -> (u64, u64) {
     (step, max.max(1).div_ceil(step))
 }
 
-pub(super) fn bars(p: Palette, counts: &Ranked, total: u64) -> Div {
+pub(super) fn count_label(n: u64, total: u64) -> String {
+    format!(
+        "{} · {}%",
+        number(n),
+        trim(format!("{:.1}", (percent(n, total) * 10.).round() / 10.))
+    )
+}
+pub(super) fn bars(p: Palette, counts: &Ranked, total: u64, hover: &Entity<Hover>) -> Div {
     let (step, splits) = axis(counts.first().map_or(0, |e| e.1));
     let max = step as f64 * splits as f64;
     let label_width = 62.;
-    let right = 108.;
+    let right = 104.;
+    let height = (36. + 24. * counts.len() as f32).max(144.);
     let mut rows = stack()
         .relative()
-        .mt_1()
-        .mb_3()
-        .min_h(px(120.))
-        .justify_between()
+        .mt(px(6.))
+        .h(px(height - 42.))
+        .justify_around()
         .child(
             div()
                 .absolute()
@@ -118,28 +125,20 @@ pub(super) fn bars(p: Palette, counts: &Ranked, total: u64) -> Div {
         );
     for (i, (label, n)) in counts.iter().enumerate() {
         let ratio = (*n as f64 / max) as f32;
-        let reading = format!(
-            "{} · {}%",
-            number(*n),
-            trim(format!("{:.1}", percent(*n, total)))
-        );
-        let hint = format!(
-            "{} · {}  {}",
-            label,
-            p.language.t("文件数", "Files"),
-            reading
-        );
+        let reading = count_label(*n, total);
         let tone = color(label, p);
         rows = rows.child(
             row()
                 .h(px(23.))
+                .gap(px(8.))
                 .id(("overview-count", i))
-                .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
                 .child(
                     div()
                         .w(px(label_width))
                         .text_right()
-                        .truncate()
+                        .text_size(px(12.))
+                        .whitespace_nowrap()
+                        .overflow_hidden()
                         .child(label.clone()),
                 )
                 .child(
@@ -150,14 +149,19 @@ pub(super) fn bars(p: Palette, counts: &Ranked, total: u64) -> Div {
                         .h(px(14.))
                         .rounded(px(3.))
                         .bg(Hsla::from(rgb(p.line)).opacity(0.35))
-                        .child(
+                        .child(Hover::bind(
+                            hover,
+                            Series::Count,
+                            i,
                             div()
+                                .id(("count-bar", i))
+                                .debug_selector(move || format!("count-bar-{i}"))
                                 .w(relative(ratio))
                                 .h_full()
                                 .bg(rgb(tone))
-                                .rounded(px(3.))
+                                .rounded_r(px(3.))
                                 .hover(move |d| d.bg(Hsla::from(rgb(tone)).opacity(0.8))),
-                        )
+                        ))
                         .child(
                             muted(p, reading)
                                 .absolute()
@@ -187,53 +191,78 @@ pub(super) fn bars(p: Palette, counts: &Ranked, total: u64) -> Div {
                 .text_size(px(11.)),
         );
     }
-    stack().gap_0().child(rows).child(ticks)
+    stack()
+        .debug_selector(|| "overview-histogram".into())
+        .h(px(height))
+        .flex_none()
+        .gap(px(6.))
+        .child(rows)
+        .child(ticks)
 }
 
-pub(super) fn spark(p: Palette, series: &Ranked, capacity: bool) -> Div {
+pub(super) fn spark(p: Palette, series: &Ranked, capacity: bool, hover: &Entity<Hover>) -> Div {
     let max = series.last().map_or(1, |p| p.1).max(1) as f32;
     let data = series.iter().map(|v| v.1 as f32 / max).collect::<Vec<_>>();
-    let mut host = div().relative().h(px(32.)).w_full().mt_1().child(
-        canvas(
-            |_, _, _| (),
-            move |b, _, w, _| {
-                let pos = |x: f32, y: f32| {
-                    point(
-                        b.origin.x + b.size.width * x,
-                        b.origin.y + b.size.height * (y / 36.),
-                    )
-                };
-                let mut path = PathBuilder::stroke(px(1.5));
-                if data.is_empty() {
-                    path.move_to(pos(0., 22.));
-                    path.cubic_bezier_to(pos(0.32, 18.), pos(0.12, 8.), pos(0.20, 30.));
-                    path.cubic_bezier_to(pos(0.64, 20.), pos(0.44, 6.), pos(0.52, 6.));
-                    path.cubic_bezier_to(pos(1., 16.), pos(0.76, 34.), pos(0.84, 32.));
-                } else {
-                    for (i, n) in data.iter().enumerate() {
-                        let x = if data.len() == 1 {
-                            0.5
-                        } else {
-                            i as f32 / (data.len() - 1) as f32
-                        };
-                        let pt = pos(x, 34. - 30. * n);
-                        if i == 0 {
-                            path.move_to(pt);
-                        } else {
-                            path.line_to(pt);
-                        }
-                        if data.len() == 1 {
-                            path.line_to(pt + point(px(2.), px(0.)));
+    let mut host = div()
+        .debug_selector(move || {
+            if capacity {
+                "spark-bytes".into()
+            } else {
+                "spark-count".into()
+            }
+        })
+        .relative()
+        .h(px(32.))
+        .w_full()
+        .mt_auto()
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |b, _, w, _| {
+                    let pos = |x: f32, y: f32| {
+                        point(
+                            b.origin.x + b.size.width * x,
+                            b.origin.y + b.size.height * (y / 36.),
+                        )
+                    };
+                    let mut path = PathBuilder::stroke(px(if data.is_empty() { 1.4 } else { 1.8 }));
+                    if data.is_empty() {
+                        path.move_to(pos(0., 22.));
+                        path.cubic_bezier_to(pos(0.32, 18.), pos(0.12, 8.), pos(0.20, 30.));
+                        path.cubic_bezier_to(pos(0.64, 20.), pos(0.44, 6.), pos(0.52, 6.));
+                        path.cubic_bezier_to(pos(1., 16.), pos(0.76, 34.), pos(0.84, 32.));
+                    } else {
+                        for (i, n) in data.iter().enumerate() {
+                            let x = if data.len() == 1 {
+                                0.5
+                            } else {
+                                i as f32 / (data.len() - 1) as f32
+                            };
+                            let pt = pos(x, 34. - 30. * n);
+                            if i == 0 {
+                                path.move_to(pt);
+                            } else {
+                                path.line_to(pt);
+                            }
+                            if data.len() == 1 {
+                                path.line_to(pt + point(px(2.), px(0.)));
+                            }
                         }
                     }
-                }
-                if let Ok(path) = path.build() {
-                    w.paint_path(path, rgb(if data.is_empty() { p.line } else { 0x1280fe }));
-                }
-            },
-        )
-        .size_full(),
-    );
+                    if let Ok(path) = path.build() {
+                        w.paint_path(
+                            path,
+                            if data.is_empty() {
+                                Hsla::from(rgb(p.muted)).opacity(0.28)
+                            } else {
+                                rgb(info(p)).into()
+                            },
+                        );
+                    }
+                },
+            )
+            .size_full(),
+        );
     if series.is_empty() {
         host = host.child(
             muted(p, p.language.t("无数据", "No data"))
@@ -244,24 +273,18 @@ pub(super) fn spark(p: Palette, series: &Ranked, capacity: bool) -> Div {
         );
     } else {
         let mut hits = row().absolute().inset_0().gap_0();
-        for (i, (name, n)) in series.iter().enumerate() {
-            let value = if capacity { bytes(*n) } else { number(*n) };
-            let tip = format!("{name} · {value}");
-            hits = hits.child(
-                div()
-                    .id((
-                        if capacity {
-                            "capacity-spark"
-                        } else {
-                            "entry-spark"
-                        },
-                        i,
-                    ))
-                    .flex_1()
-                    .h_full()
-                    .hover(move |d| d.bg(Hsla::from(rgb(p.brand)).opacity(0.09)))
-                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
-            );
+        let (source, id) = if capacity {
+            (Series::Capacity, "capacity-spark")
+        } else {
+            (Series::Entries, "entry-spark")
+        };
+        for i in 0..series.len() {
+            let cell = div()
+                .id((id, i))
+                .debug_selector(move || format!("{id}-{i}"))
+                .flex_1()
+                .h_full();
+            hits = hits.child(Hover::bind(hover, source, i, cell));
         }
         host = host.child(hits)
     }
@@ -271,22 +294,36 @@ pub(super) fn spark(p: Palette, series: &Ranked, capacity: bool) -> Div {
 pub(super) fn ranking(p: Palette, items: &Ranked, total: u64) -> Div {
     stack().gap_1().children(items.iter().map(|(name, value)| {
         row()
-            .h(px(17.))
-            .gap_1()
-            .child(div().size(px(8.)).rounded(px(2.)).bg(rgb(color(name, p))))
+            .h(px(18.))
+            .gap(px(6.))
+            .text_size(px(12.))
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(8.))
+                    .rounded(px(2.))
+                    .bg(rgb(color(name, p))),
+            )
             .child(
                 div()
                     .flex_1()
-                    .truncate()
+                    .whitespace_nowrap()
+                    .overflow_hidden()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(name.clone()),
             )
-            .child(muted(p, format!("{:.1}%", percent(*value, total))))
+            .child(
+                muted(p, format!("{:.1}%", percent(*value, total)))
+                    .w(px(40.))
+                    .flex_none()
+                    .text_right(),
+            )
     }))
 }
 pub(super) fn breakdown(
     p: Palette,
     stats: &PackageStatisticsResponse,
+    charts: &Charts,
     expanded: bool,
     cx: &Context<Studio>,
 ) -> Div {
@@ -299,78 +336,69 @@ pub(super) fn breakdown(
             l.t("展开 package 明细", "Show package breakdown"),
         )
     };
-    let root = stack().gap_2().child(
-        row()
-            .id("package-breakdown-toggle")
-            .h(px(34.))
-            .justify_center()
-            .border_1()
-            .border_color(rgb(p.line))
-            .rounded(px(4.))
-            .cursor_pointer()
-            .text_color(rgb(p.muted))
-            .hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.ink)))
-            .child(symbol(icon, 16.))
-            .child(label)
-            .on_click(cx.listener(move |s, _, _, cx| {
-                s.shell.dashboard.expanded = !expanded;
-                cx.notify();
-            })),
+    let root = stack().flex_none().gap(px(12.)).child(
+        div().flex().child(
+            row()
+                .id("package-breakdown-toggle")
+                .debug_selector(|| "breakdown".into())
+                .gap(px(7.))
+                .px(px(13.))
+                .bg(rgb(p.surface))
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .h(px(34.))
+                .justify_center()
+                .border_1()
+                .border_color(rgb(p.line))
+                .rounded(px(4.))
+                .cursor_pointer()
+                .text_color(rgb(p.muted))
+                .hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.ink)))
+                .child(symbol(icon, 16.))
+                .child(label)
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.shell.dashboard.expanded = !s.shell.dashboard.expanded;
+                    cx.notify();
+                })),
+        ),
     );
-    if !expanded || stats.packages.is_empty() {
+    if !expanded {
         return root;
     }
-    let owner = cx.weak_entity();
-    root.child(heading(l.t("按 package 明细", "Package breakdown")))
-        .child(
-            uniform_list(
-                "dashboard-per-package",
-                stats.packages.len(),
-                move |range, _, cx| {
-                    let Some(entity) = owner.upgrade() else {
-                        return vec![];
-                    };
-                    let d = &entity.read(cx).shell.dashboard;
-                    range
-                        .filter_map(|i| {
-                            let pkg = d.stats.as_ref()?.packages.get(i)?;
-                            let sizes = d.charts.packages.get(i)?;
-                            let total = pkg.known_decompressed + pkg.unknown_decompressed;
-                            let tip = pkg.path.clone();
-                            Some(
-                                div().h(px(166.)).pb_2().child(
-                                    card(p)
-                                        .w_full()
-                                        .h_full()
-                                        .gap_1()
-                                        .child(
-                                            row()
-                                                .id(("overview-package-detail", i))
-                                                .tooltip(move |w, cx| {
-                                                    Tooltip::new(tip.clone()).build(w, cx)
-                                                })
-                                                .child(
-                                                    heading(pkg.name.clone()).flex_1().truncate(),
-                                                )
-                                                .child(muted(
-                                                    p,
-                                                    format!(
-                                                        "{} · {}",
-                                                        number(pkg.entry_count),
-                                                        bytes(total)
-                                                    ),
-                                                )),
-                                        )
-                                        .child(ranking(p, sizes, total)),
-                                ),
-                            )
-                        })
-                        .collect()
-                },
-            )
-            .w_full()
-            .h(px(166. * stats.packages.len().min(3) as f32)),
-        )
+    // Like the Vue section, detail cards extend the outer scroll area. Each
+    // package has its own intrinsic height (0 to 5 extension rows).
+    let mut list = stack().gap(px(8.)).flex_none().child(
+        heading(l.t("按 package 明细", "Per-package breakdown"))
+            .debug_selector(|| "breakdown-title".into()),
+    );
+    for (i, (pkg, sizes)) in stats.packages.iter().zip(&charts.packages).enumerate() {
+        let total = pkg.known_decompressed + pkg.unknown_decompressed;
+        let tip = pkg.path.clone();
+        list = list.child(
+            card(p)
+                .debug_selector(move || format!("package-detail-{i}"))
+                .child(
+                    row()
+                        .gap(px(8.))
+                        .child(
+                            heading(pkg.name.clone())
+                                .id(("overview-package-detail", i))
+                                .text_size(px(13.))
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+                        )
+                        .child(
+                            muted(p, format!("{} · {}", number(pkg.entry_count), bytes(total)))
+                                .flex_none(),
+                        ),
+                )
+                .child(ranking(p, sizes, total)),
+        );
+    }
+    root.child(list)
 }
 
 #[cfg(test)]

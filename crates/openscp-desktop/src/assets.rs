@@ -240,6 +240,10 @@ const ICONS: &[(&str, &[u8])] = &[
         "lucide/Check.svg",
         include_bytes!("../assets/lucide/Check.svg"),
     ),
+    (
+        "lucide/ChartPie.svg",
+        include_bytes!("../assets/lucide/ChartPie.svg"),
+    ),
 ];
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {

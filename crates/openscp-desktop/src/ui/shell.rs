@@ -654,7 +654,8 @@ impl Studio {
             .when(
                 !matches!(
                     page,
-                    Page::Docs
+                    Page::Overview
+                        | Page::Docs
                         | Page::Notes
                         | Page::Packages
                         | Page::Maps
@@ -676,46 +677,10 @@ impl Studio {
                                     .text_size(px(18.))
                                     .child(page.title(l)),
                             )
-                            .when(page == Page::Overview, |d| {
-                                d.child(
-                                    row()
-                                        .child(
-                                            ctl(
-                                                "open-docs",
-                                                l.t("打开文档", "Open documents"),
-                                                false,
-                                                cx,
-                                                |s, w, cx| s.go(Page::Docs, w, cx),
-                                            )
-                                            .child(
-                                                Icon::default()
-                                                    .path("lucide/BookOpen.svg")
-                                                    .size(px(16.)),
-                                            )
-                                            .flex_row_reverse(),
-                                        )
-                                        .child(
-                                            ctl(
-                                                "open-dbpf",
-                                                l.t("打开 package", "Open package"),
-                                                true,
-                                                cx,
-                                                |s, w, cx| s.go(Page::Packages, w, cx),
-                                            )
-                                            .child(
-                                                Icon::default()
-                                                    .path("lucide/Package.svg")
-                                                    .size(px(16.)),
-                                            )
-                                            .flex_row_reverse(),
-                                        ),
-                                )
-                            })
                             .when(
                                 !matches!(
                                     page,
-                                    Page::Overview
-                                        | Page::Camera
+                                    Page::Camera
                                         | Page::Workflow
                                         | Page::Knowledge
                                         | Page::Rendering
@@ -738,7 +703,7 @@ impl Studio {
                 },
             )
             .child(body)
-            .when(self.failed.is_some(), |d| {
+            .when(page != Page::Overview && self.failed.is_some(), |d| {
                 d.child(
                     div()
                         .id("error")
@@ -772,16 +737,19 @@ impl Render for Studio {
             .border_b_1()
             .border_color(rgb(p.line))
             .child(tabs)
-            .when(self.shell.working || self.busy, |d| {
-                d.child(muted(
-                    p,
-                    if self.closing {
-                        l.t("写入完成后关闭…", "Closing after write…")
-                    } else {
-                        l.t("正在处理…", "Working…")
-                    },
-                ))
-            })
+            .when(
+                (self.shell.working && self.shell.page != Page::Overview) || self.busy,
+                |d| {
+                    d.child(muted(
+                        p,
+                        if self.closing {
+                            l.t("写入完成后关闭…", "Closing after write…")
+                        } else {
+                            l.t("正在处理…", "Working…")
+                        },
+                    ))
+                },
+            )
             .child(self.tab_actions(p, cx));
         stack()
             .size_full()

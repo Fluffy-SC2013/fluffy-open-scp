@@ -1,6 +1,6 @@
 # OpenSCP 原生版逐页核对记录
 
-本轮在 Windows 上打开了侧栏 14 个页面，对照旧版源码、原图和原生窗口检查。右栏记录仍需补齐或复验的内容。进入页面、通过流程测试和整页一致是三种不同的验收结果。目前没有把任何一页标为完全一致。
+此前在 Windows 上打开了侧栏 14 个页面，对照旧版源码、原图和原生窗口检查。右栏记录仍需补齐或复验的内容。进入页面、通过流程测试和整页一致是三种不同的验收结果。目前没有把任何一页标为完全一致。
 
 ## 所有页面共用的组件
 
@@ -15,7 +15,7 @@
 
 | 页面 | 旧版参照（src/pages 下） | 原生组件与已核对内容 | 差异或尚未覆盖 |
 | --- | --- | --- | --- |
-| 概览 | overview/index.vue | dashboard、dashboard_charts、dashboard_recent。四张统计卡、游戏运行日志、类型分布、覆盖率、容量、趋势、最近打开 | 资产数使用实际查询值，旧版常量和计数动画有差异。待逐个核对图表提示和窄屏换行 |
+| 概览 | overview/index.vue、overview/components、usePackageStats、useRenderTelemetry | dashboard、dashboard_summary、dashboard_charts、dashboard_hover、dashboard_timings、dashboard_recent。原生组件的离线核对见下文 | 待实机对照。日志入口可查已保存事件与离线日志，未提供进程捕获 |
 | 文档工作区 | workspace/index.vue | documents、markdown。文档树、多标签独立草稿、撤销、保存后重新打开 | Markdown 工具栏处理多行选区、切页后恢复选区仍需对齐 |
 | 笔记工作区 | workspace/notes.vue | notes、packages/notes。资源与效果分类、筛选、TGI 批注与跨页访问 | 长文本、批量记录与失效引用的全部空态未逐项确认 |
 | 源文件解析 | packages/index.vue | packages 下的 explorer、workspace、rows、inspect、notes 和 mesh。目录、多包标签、可调三栏、虚拟列表、五列资源、筛选、右键、批注、十六进制及属性查看、网格导出 | 仍需按资源类型逐项核对预览、专用属性编辑器与全部快捷键 |
@@ -31,6 +31,20 @@
 | 反馈与建议 | feedback | support。表单、多行输入、本地校验、Markdown 和 GitHub 入口 | 未登录或实际提交反馈 |
 
 侧栏之外的项目文件、工作流、相机、分发、活动记录、构建和 GPU 编辑器在各自流程中单独检查。尚无全部子页逐项等价的证据。旧版源码留作对照，原生发行包的依赖树和文件清单由 `scripts/package_native_desktop.py` 检查。
+
+## 概览的单页回归
+
+仅用 GPUI TestPlatform 在内存中布局与派发事件。测试使用模拟字体尺寸，不启动 Windows 客户端。按项目约定把 TMP 和 TEMP 设到项目临时目录后运行。
+
+~~~powershell
+cargo test --locked -p openscp-desktop --features shell-smoke,overview-tests -- ui::shell::dashboard --test-threads=1
+~~~
+
+- 页头随页面滚动。分别点击文档、package、日志和查看全部，验证目标路由。四项指标按原版展示，资产沿用 data-source.ts 的预留值 0。
+- 验证载入、空数据、失败和刷新保留快照。按 600、620、720、850、1100 像素的断点检查不同组件。打开侧栏时另测 960、1101、1280、1920 像素的中文深色与英文浅色界面。
+- 在多包样本上核对数量图、两张趋势图的悬停位置、明细展开和收起、语言切换与各卡片边界。690 像素单列布局必须容纳 228 像素的八行图表。
+- 在独立数据库中打开合成 DBPF 的历史记录，核对索引、未变化时不重扫、近七天渲染耗时的排序、取消清空及确认清空后的数据库回读。
+- 尚待实机核对字体、图标、指针命中、滚动流畅度与过渡动画。数值采用位移和透明度动画，未复现 CSS 三维翻转。日志文案按当前原生监控台实际能力显示。未验收后续菜单。
 
 ## 渲染与交互
 
