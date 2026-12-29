@@ -256,3 +256,76 @@ fn package_real_property_card_opens_asset_and_returns() {
         assert!(s.shell.browser.props.is_some());
     });
 }
+
+/// Compare a volume, an explicitly flat guide and a line emitter to the
+/// *same* unlit surface, away from the bulb. No package, display or file I/O.
+#[test]
+#[ignore = "requires DX12"]
+fn asset_spot_and_line_emitters_follow_authored_dimensions() {
+    use crate::document::{Content, Document, Unit};
+    use glam::{Mat3, Vec3};
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    let coverage = |kind: &str, volume: bool, white: bool, strength: f32| {
+        let doc = Document {
+            name: "emitter".into(),
+            size: [1, 1],
+            extent: 20.,
+            scale: 1.,
+            sea: 0.,
+            limit: 0,
+            lot: None,
+            lot_atlas: None,
+            raster_id: None,
+            content: Content::Scene {
+                source: None,
+                floor: None,
+                building: None,
+                props: None,
+                paths: vec![],
+                decals: vec![],
+                json: serde_json::json!({"packagePreview":true, "units":[{
+                    "kind":"light","lightType":kind,"outerRadius":2.,"length":6.,
+                    "isVolumetric":volume,"volumetricStrength":strength,
+                    "color":[1.,0.25,0.1]
+                }]}),
+                units: vec![Unit {
+                    family: "lights".into(),
+                    index: 0,
+                    position: Vec3::new(0., -3., 1.),
+                    basis: Mat3::IDENTITY.to_cols_array(),
+                }],
+            },
+        };
+        let mut scene = Scene::new(gpu.clone(), doc, None).unwrap();
+        let e = &mut scene.editor;
+        e.asset_preview = true;
+        e.white_model = white;
+        e.camera.pitch = 0.;
+        e.camera.yaw = 0.;
+        e.camera.zoom = 1.;
+        e.camera.perspective = false;
+        e.camera.pivot = Vec3::ZERO;
+        e.show_lights = false;
+        let off = scene.paint([256, 256]).unwrap();
+        scene.editor.show_lights = true;
+        let on = scene.paint([256, 256]).unwrap();
+        let red = |frame: &gpui::RenderImage, x: usize, y: usize| {
+            frame.as_bytes(0).unwrap()[(y * 256 + x) * 4 + 2]
+        };
+        let delta = |x, y| red(&on, x, y).saturating_sub(red(&off, x, y));
+        let width = |y| (0..256).filter(|&x| delta(x, y) > 1).count();
+        (width(104), width(150), delta(128, 128))
+    };
+    let beam = coverage("Spot", true, false, 1.);
+    let weak = coverage("Spot", true, false, 0.2);
+    let shell = coverage("Spot", false, true, 1.);
+    let hidden = coverage("Spot", false, false, 1.);
+    let line = coverage("Line", false, true, 1.);
+    eprintln!(
+        "Volume {beam:?}, dimmed {weak:?}, guide {shell:?}, hidden {hidden:?}, line {line:?}"
+    );
+    assert!(beam.0 > beam.1 && beam.1 > 0 && beam.2 > weak.2 && weak.2 > 0);
+    assert!(shell.0 > shell.1 && shell.1 > 0);
+    assert_eq!(hidden, (0, 0, 0));
+    assert!(line.0 >= 12 && line.0 == line.1);
+}

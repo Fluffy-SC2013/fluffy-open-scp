@@ -51,6 +51,7 @@ pub(super) struct OverlayPipelines {
     lines: w::RenderPipeline,
     symbols: w::RenderPipeline,
     planes: w::RenderPipeline,
+    beams: w::RenderPipeline,
 }
 impl OverlayPipelines {
     fn new(gpu: &Gpu, p: &Pipelines) -> Self {
@@ -63,6 +64,7 @@ impl OverlayPipelines {
         });
         let make = |name: &str, topology, buffer| {
             let decal = name == "decal";
+            let beam = name == "beam";
             d.create_render_pipeline(&w::RenderPipelineDescriptor {
                 label: Some(name),
                 layout: Some(&layout),
@@ -82,18 +84,30 @@ impl OverlayPipelines {
                 },
                 depth_stencil: Some(w::DepthStencilState {
                     format: w::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(!decal),
+                    depth_write_enabled: Some(!decal && !beam),
                     depth_compare: Some(w::CompareFunction::LessEqual),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
                 fragment: Some(w::FragmentState {
                     module: &shader,
-                    entry_point: Some(if decal { "decal" } else { "paint" }),
+                    entry_point: Some(if decal {
+                        "decal"
+                    } else if beam {
+                        "volume"
+                    } else {
+                        "paint"
+                    }),
                     compilation_options: Default::default(),
                     targets: &[Some(w::ColorTargetState {
                         format: p.format,
-                        blend: decal.then_some(w::BlendState::ALPHA_BLENDING),
+                        blend: if beam {
+                            // Volumes output emissive RGB and zero alpha, so this
+                            // same pass also accepts premultiplied guide shells.
+                            Some(w::BlendState::PREMULTIPLIED_ALPHA_BLENDING)
+                        } else {
+                            decal.then_some(w::BlendState::ALPHA_BLENDING)
+                        },
                         write_mask: w::ColorWrites::ALL,
                     })],
                 }),
@@ -132,10 +146,23 @@ impl OverlayPipelines {
                 attributes: &LINE_ATTRS,
             },
         );
+        const BEAM_ATTRS: [w::VertexAttribute; 5] = w::vertex_attr_array![
+            0=>Float32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x4
+        ];
+        let beams = make(
+            "beam",
+            w::PrimitiveTopology::TriangleList,
+            w::VertexBufferLayout {
+                array_stride: std::mem::size_of::<Beam>() as u64,
+                step_mode: w::VertexStepMode::Instance,
+                attributes: &BEAM_ATTRS,
+            },
+        );
         Self {
             lines,
             symbols,
             planes,
+            beams,
         }
     }
 }
@@ -148,6 +175,7 @@ enum Kind {
     Effect,
     PathPoint,
     Light,
+    Line,
 }
 impl Kind {
     fn visible(self, ed: &Editor) -> bool {
@@ -157,14 +185,20 @@ impl Kind {
             Self::Spawner => ed.show_spawners,
             Self::Effect => ed.show_effects,
             Self::PathPoint => ed.show_paths,
-            Self::Light => ed.show_lights,
+            Self::Light | Self::Line => ed.show_lights,
         }
     }
-    fn sphere(self) -> bool {
-        matches!(self, Self::PathPoint | Self::Light)
+    fn marker(self) -> (f32, u32) {
+        match self {
+            Self::PathPoint => (1., 20 * 14 * 6),
+            Self::Light => (2., 16 * 12 * 6),
+            Self::Line => (3., 36),
+            _ => (0., 24 * 6),
+        }
     }
 }
 type Instance = [[f32; 4]; 4];
+type Beam = [[f32; 4]; 5];
 type LineVertex = [[f32; 3]; 2];
 
 #[derive(Default)]
@@ -172,7 +206,8 @@ struct Plan {
     lines: Vec<LineVertex>,
     grid_end: u32,
     paths_end: u32,
-    lights_end: u32,
+    volumes: Vec<Beam>,
+    shells: Vec<Beam>,
     instances: Vec<Instance>,
     batches: Vec<(Kind, Range<u32>)>,
 }
@@ -217,7 +252,7 @@ impl Plan {
             }
         }
         plan.paths_end = plan.lines.len() as u32;
-        let mut buckets: [Vec<Instance>; 6] = Default::default();
+        let mut buckets: [Vec<Instance>; 7] = Default::default();
         for (i, u) in units.iter().enumerate() {
             let p = u.position * inv;
             let mut basis = Mat3::from_cols_array(&u.basis) * inv;
@@ -230,18 +265,42 @@ impl Plan {
                 }
                 "lights" => {
                     let row = &json["units"][u.index];
-                    let radius = row["outerRadius"].as_f64().unwrap_or(4.) as f32;
+                    // overlays.ts lightLength/lightRadius and buildLight.
+                    let outer = row["outerRadius"].as_f64();
+                    let length = row["length"].as_f64().or(outer).unwrap_or(4.).max(0.5) as f32;
+                    let radius = outer.map_or(length * 0.5, |r| r as f32).max(0.1);
                     let rgb = std::array::from_fn(|k: usize| {
                         row["color"][k].as_f64().unwrap_or(1.) as f32
                     });
-                    let r = (radius * 0.07).max(0.22);
-                    if row["lightType"] == "Line" || row["lightType"] == "Spot" {
-                        let length =
-                            row["length"].as_f64().unwrap_or(radius as f64).max(0.5) as f32;
-                        plan.segment(p, p + basis.y_axis * length, rgb);
+                    if row["lightType"] == "Line" {
+                        basis.y_axis *= length;
+                        (Kind::Line, rgb)
+                    } else {
+                        if row["lightType"] == "Spot" {
+                            let volume = row["isVolumetric"] != false;
+                            let d = row["diffuse"].as_f64().unwrap_or(1.).max(0.05);
+                            let s = row["volumetricStrength"].as_f64().unwrap_or(1.).max(0.05);
+                            let intensity = if volume {
+                                (0.12 * d * s).clamp(0.01, 0.6) as f32
+                            } else {
+                                0.
+                            };
+                            let list = if volume {
+                                &mut plan.volumes
+                            } else {
+                                &mut plan.shells
+                            };
+                            list.push([
+                                p.extend(length).to_array(),
+                                basis.x_axis.extend(rgb[0]).to_array(),
+                                basis.y_axis.extend(rgb[1]).to_array(),
+                                basis.z_axis.extend(rgb[2]).to_array(),
+                                [radius, intensity, 0., 0.],
+                            ]);
+                        }
+                        basis *= (radius * 0.07).max(0.22);
+                        (Kind::Light, rgb)
                     }
-                    basis *= r;
-                    (Kind::Light, rgb)
                 }
                 f if f.starts_with("props:") => {
                     let resolved = props
@@ -259,13 +318,12 @@ impl Plan {
                 _ => continue,
             };
             buckets[kind as usize].push([
-                p.extend(if kind.sphere() { 1. } else { 0. }).to_array(),
+                p.extend(kind.marker().0).to_array(),
                 basis.x_axis.extend(color[0]).to_array(),
                 basis.y_axis.extend(color[1]).to_array(),
                 basis.z_axis.extend(color[2]).to_array(),
             ]);
         }
-        plan.lights_end = plan.lines.len() as u32;
         // overlays.ts buildDecal. The untextured mode shows the authored
         // placement plane, independent of whether an atlas could be resolved.
         for u in units.iter().filter(|unit| unit.family == "decals") {
@@ -291,6 +349,7 @@ impl Plan {
             Kind::Effect,
             Kind::PathPoint,
             Kind::Light,
+            Kind::Line,
         ] {
             let bucket = &mut buckets[kind as usize];
             if !bucket.is_empty() {
@@ -309,7 +368,7 @@ pub(super) struct Layers {
     lines: w::Buffer,
     grid_end: u32,
     paths_end: u32,
-    lights_end: u32,
+    beams: Option<(w::Buffer, u32, u32)>,
     end: u32,
     symbols: Option<w::Buffer>,
     batches: Vec<(Kind, Range<u32>)>,
@@ -322,7 +381,7 @@ impl Layers {
         bounds: Option<[Vec3; 2]>,
         uploaded: &mut u64,
     ) -> Result<Self> {
-        let plan = Plan::build(doc, bounds);
+        let mut plan = Plan::build(doc, bounds);
         p.overlays.get_or_init(|| OverlayPipelines::new(gpu, p));
         let mut upload = |data: &[u8]| -> Result<w::Buffer> {
             ensure!(
@@ -343,7 +402,19 @@ impl Layers {
             lines: upload(bytemuck::cast_slice(&plan.lines))?,
             grid_end: plan.grid_end,
             paths_end: plan.paths_end,
-            lights_end: plan.lights_end,
+            beams: {
+                let count = plan.volumes.len() as u32;
+                plan.volumes.append(&mut plan.shells);
+                if plan.volumes.is_empty() {
+                    None
+                } else {
+                    Some((
+                        upload(bytemuck::cast_slice(&plan.volumes))?,
+                        count,
+                        plan.volumes.len() as u32,
+                    ))
+                }
+            },
             end: plan.lines.len() as u32,
             symbols: (!plan.instances.is_empty())
                 .then(|| upload(bytemuck::cast_slice(&plan.instances)))
@@ -364,12 +435,9 @@ impl Layers {
             if ed.show_paths {
                 pass.draw(self.grid_end..self.paths_end, 0..1);
             }
-            if ed.show_lights {
-                pass.draw(self.paths_end..self.lights_end, 0..1);
-            }
-            if ed.show_decals && ed.white_model && self.end > self.lights_end {
+            if ed.show_decals && ed.white_model && self.end > self.paths_end {
                 pass.set_pipeline(&pipes.planes);
-                pass.draw(self.lights_end..self.end, 0..1);
+                pass.draw(self.paths_end..self.end, 0..1);
             }
         }
         if let Some(buffer) = &self.symbols {
@@ -377,11 +445,20 @@ impl Layers {
             pass.set_vertex_buffer(0, buffer.slice(..));
             for (kind, range) in &self.batches {
                 if kind.visible(ed) {
-                    pass.draw(
-                        0..if kind.sphere() { 20 * 14 * 6 } else { 24 * 6 },
-                        range.clone(),
-                    );
+                    pass.draw(0..kind.marker().1, range.clone());
                 }
+            }
+        }
+        if ed.show_lights
+            && let Some((buffer, volumes, total)) = &self.beams
+        {
+            pass.set_pipeline(&pipes.beams);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            if *volumes != 0 {
+                pass.draw(0..32 * 3, 0..*volumes);
+            }
+            if ed.white_model && total > volumes {
+                pass.draw(0..24 * 3, *volumes..*total);
             }
         }
     }
