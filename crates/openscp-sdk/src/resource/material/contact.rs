@@ -12,7 +12,7 @@ const STRENGTH: f32 = 0.24;
 pub(super) fn depth_pairs(p: &mut Patch<'_>) -> Option<()> {
     p.def(218, [2., 0., 4., -4.])?;
     p.def(219, [1e-6, GAIN, BIAS, REJECT])?;
-    p.def(223, [STRENGTH / 4., 1., 0., 0.])?;
+    p.def(223, [STRENGTH / 4., 1., 3., -2.])?;
     p.at(32)?;
     p.asm("mov r26.xy r0")?;
     p.at(40)?;
@@ -46,10 +46,20 @@ pub(super) fn depth_pairs(p: &mut Patch<'_>) -> Option<()> {
              mad_sat r31.x r31.x c219.y -c219.z
              abs r30.xy r30
              max r31.y r30.x r30.y
-             mul_sat r31.y r31.y c219.w
-             mad r31.x -r31.x r31.y r31.x
-             add r31.w r31.w r31.x"
+             mul_sat r31.y r31.y c219.w"
         ))?;
+        // Smoothstep the rejection, not the depth. Near contacts keep
+        // their weight while distant silhouettes fade with zero slope.
+        #[cfg(feature = "skyline-photo")]
+        p.asm(
+            "mad r31.z r31.y c223.w c223.z
+             mul r31.y r31.y r31.y
+             mul r31.y r31.y r31.z",
+        )?;
+        p.asm(
+            "mad r31.x -r31.x r31.y r31.x
+             add r31.w r31.w r31.x",
+        )?;
     }
     // r26.w survives the original projective comparisons and PCF loop.
     p.asm("mul r26.w r26.w r31.w")
@@ -68,10 +78,16 @@ pub(super) fn sky_fill(p: &mut Patch<'_>, light: &str) -> Option<()> {
     // Shadowed walls facing open sky retain their actual diffuse SH fill.
     // Preserve the old floor in sheltered corners. The direct, lamp,
     // emissive, reflection and interior terms have not been composed yet.
+    p.asm(&format!("mov_sat r31.xy {light}"))?;
+    #[cfg(not(feature = "skyline-photo"))]
+    p.asm("mul r31.y r31.y r31.y")?;
+    // One diffuse bounce approximation from the existing sky term v.
+    // Interpolating v toward 1 by v yields v + v*(1-v). It preserves
+    // both endpoints and only modulates the existing 21% sky correction.
+    #[cfg(feature = "skyline-photo")]
+    p.asm("lrp r31.y r31.y c220.x r31.y")?;
     p.asm(&format!(
-        "mov_sat r31.xy {light}
-         mul r31.y r31.y r31.y
-         mad r31.y r31.y c221.w c221.z
+        "mad r31.y r31.y c221.w c221.z
          lrp r29.x r31.x c220.x r31.y
          mul {light}.y {light}.y r29.x"
     ))
@@ -80,7 +96,13 @@ pub(super) fn sky_fill(p: &mut Patch<'_>, light: &str) -> Option<()> {
 #[test]
 fn receiver_rejects_planes_and_disconnected_silhouettes() {
     let pair = |a: f32, b: f32| {
-        ((a + b) * GAIN - BIAS).clamp(0., 1.) * (1. - (a.abs().max(b.abs()) * REJECT).min(1.))
+        let t = (a.abs().max(b.abs()) * REJECT).min(1.);
+        let falloff = if cfg!(feature = "skyline-photo") {
+            t * t * (3. - 2. * t)
+        } else {
+            t
+        };
+        ((a + b) * GAIN - BIAS).clamp(0., 1.) * (1. - falloff)
     };
     for slope in [0., 0.001, 0.01, 0.1] {
         assert_eq!(pair(slope, -slope), 0.);
@@ -90,4 +112,11 @@ fn receiver_rejects_planes_and_disconnected_silhouettes() {
     assert!(pair(0., 0.02) > 0.7);
     assert_eq!(pair(0.02, 0.), pair(0., 0.02));
     assert!(pair(0., 0.005) < pair(0., 0.01));
+    #[cfg(feature = "skyline-photo")]
+    {
+        assert!(pair(0.02, 0.) > 0.89 && pair(0.09, 0.) < 0.03);
+        let fill = |v: f32| v + v * (1. - v);
+        assert_eq!((fill(0.), fill(1.)), (0., 1.));
+        assert!((1..=100).all(|i| fill((i - 1) as f32 / 100.) < fill(i as f32 / 100.)));
+    }
 }

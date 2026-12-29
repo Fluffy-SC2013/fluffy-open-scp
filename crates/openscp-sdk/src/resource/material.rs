@@ -398,10 +398,21 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
             // depth, height, weather and the native sky/terrain split.
             #[cfg(feature = "skyline-photo")]
             p.def(220, [0.84, 0.919, 0.992, 0.63])?;
+            #[cfg(feature = "skyline-photo")]
+            p.def(221, [0.20, 0.63, 0., 0.])?;
             #[cfg(not(feature = "skyline-photo"))]
             p.def(220, [0.926, 0.944, 0.964, 0.74])?;
             p.at(154)?;
+            #[cfg(not(feature = "skyline-photo"))]
             p.asm("mul r0.x r0.x c220.w")?;
+            // Keep the near-field slope. Increase optical depth smoothly
+            // through the middle distance, before the stock extinction.
+            #[cfg(feature = "skyline-photo")]
+            p.asm(
+                "mov_sat r30.x r0.x
+                 mad r30.x r30.x c221.x c221.y
+                 mul r0.x r0.x r30.x",
+            )?;
             p.at(318)?;
             p.asm("mul r1.xyz r1 c220")?;
         }

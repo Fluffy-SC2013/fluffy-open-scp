@@ -82,9 +82,9 @@ pub(super) fn apply(p: &mut Patch, surface: Surface) -> Option<()> {
     // frequency comes from the same mip-filtered noise field, without a
     // screen-space pattern or modifying the eco, road or water masks.
     p.def(220, [0.42, 0.26, 0.66, 3.73])?;
-    // Expand differences from luminance on the ground only. The seasonal
-    // crown shading, roads, data views and its world-space noise stay intact.
-    let mix = if cfg!(feature = "skyline-photo") { -0.18 } else { 0.12 };
+    // Keep the authored soil and grass close to their original chroma.
+    // Negative mixing pushed already saturated shadows below zero.
+    let mix = if cfg!(feature = "skyline-photo") { 0.04 } else { 0.12 };
     p.def(221, [0.84, 0.16, mix, 0.0])?;
     let (patch, sample, uv, albedo, rgb, shadow) = match surface {
         Region(light, noise, base, shadow) => {
@@ -118,6 +118,15 @@ pub(super) fn apply(p: &mut Patch, surface: Surface) -> Option<()> {
          mad r31.x r30.x c220.y r31.x"
     ))?;
     p.at(albedo)?;
+    // Compress the two noise extremes symmetrically around unity. This
+    // keeps the small world-space variations without bleaching dry soil.
+    #[cfg(feature = "skyline-photo")]
+    p.asm(
+        "add r29.x r31.x -c219.w
+         abs r29.y r29.x
+         mul r29.x r29.x r29.y
+         mad r31.x -r29.x c221.x r31.x",
+    )?;
     p.asm(&format!(
         "dp3_sat r30.x {rgb} c218
          add r29.xyz r30.x -{rgb}
