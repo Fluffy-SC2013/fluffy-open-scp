@@ -644,6 +644,11 @@ pub struct LotEditorSession {
     /// `LotColor.A`、边框带格号 = `LotBorderColor.A`，按 0x0CCB7FD0 周期平铺，
     /// 是图案质感（方格/砂砾起伏）的来源。
     pub lot_normal_atlas_png: Option<String>,
+    /// The native package viewer caches by source RW4 bytes. Never serialize
+    /// these in the editor contract or replace the source material slots.
+    #[cfg(not(tauri_host))]
+    #[serde(skip)]
+    pub viewer_atlases: Option<ViewerAtlases>,
     /// 精细渲染贴花纹理（decal 单元按 ID 解析 atlas 条目并四色解码），
     /// 与 units 中 category+index 对应。
     pub decal_textures: Vec<DecalUnitTextureDto>,
@@ -2516,6 +2521,13 @@ pub async fn read_lot_editor_session(
     .await
 }
 
+#[cfg(not(tauri_host))]
+#[derive(Debug, Clone)]
+pub struct ViewerAtlases {
+    pub surface: Option<Vec<u8>>,
+    pub normals: Option<Vec<u8>>,
+}
+
 /// The package viewer consumes declared audio bindings, but never the
 /// cross-package sound dependency report. Keep discovery on the full editor
 /// and export paths so opening a model need not rescan the audio catalog.
@@ -2557,7 +2569,7 @@ fn assemble_lot_editor_session(
     store: &sc_store::Store,
     request: LotEditorSessionRequest,
     bundled_registry: Option<&Path>,
-    discover_audio_sources: bool,
+    full_editor: bool,
 ) -> Result<LotEditorSession, PackageError> {
     let backend_started = std::time::Instant::now();
     // decal 的 Lot Textures 查找只扫已打开包；先注册 EcoGame，否则第一次
@@ -2628,45 +2640,68 @@ fn assemble_lot_editor_session(
     diagnostics.push(format!(
         "lot base tile = {lot_base_tile} (source: {lot_base_tile_src})"
     ));
-    // 地表共享纹理（"Lot Textures" 0x0CCB7FD4 → 纯纹理 RW4，DXT5）。
-    // 像素保留在内存供默认反照率合成取底图格，PNG 供前端精细渲染。
-    let lot_surface =
-        document
-            .lot_textures
-            .map(|key| match decode_lot_surface_png(package, manager, key) {
-                Ok(decoded) => Some(decoded),
-                Err(message) => {
-                    diagnostics.push(message);
-                    None
-                }
-            });
-    let lot_surface_png = lot_surface
-        .as_ref()
-        .and_then(|surface| surface.as_ref().map(|s| s.0.clone()));
-    // 全局共享法线图集（s15 `lotNormalSampler`；键 0x0D0082F1 的目标实例
-    // 0x60E7805D）——逐 lot 相同，标准切线空间。主区格号 = `LotColor.A`、
-    // 边框带格号 = `LotBorderColor.A`，按 0x0CCB7FD0 周期平铺作为地面
-    // normalMap：引擎的图案质感（方格勾缝/砂砾颗粒）全部来自这一层，
-    // 覆盖区反照率是平色、不采样漫反射（博客 §3）。
-    let lot_normal_atlas_png = decode_lot_surface_png(
-        package,
-        manager,
-        sc_properties::Key {
-            instance: 0x60E7_805D,
-            type_id: 0,
-            group: 0,
-        },
-    )
-    .ok()
-    .and_then(|(_, mut pixels)| {
-        // Normal atlas alpha encodes coverage, not image opacity. Canvas decoding
-        // premultiplies alpha and destroys low-alpha RGB; this RGB-only preview
-        // must be opaque. The original package and base coverage remain untouched.
-        for pixel in pixels.rgba.chunks_exact_mut(4) {
-            pixel[3] = 255;
-        }
-        encode_rgba_png(pixels.width, pixels.height, pixels.rgba).ok()
+    // The editor/export contract still needs encoded PNGs. The native viewer
+    // resolves exactly the same package entries but decodes them only on a
+    // SheetCache miss, without PNG encoding, Base64 or WebView transport.
+    #[cfg(not(tauri_host))]
+    let viewer_atlases = (!full_editor).then(|| {
+        let read = |instance| {
+            find_resource_across_packages_named(package, manager, instance, &[RW4_MODEL_TYPE])
+                .map(|(bytes, _, _)| bytes)
+        };
+        let surface = document.lot_textures.and_then(|key| {
+            let bytes = read(key.instance);
+            if bytes.is_none() {
+                diagnostics.push(format!("Lot Textures 0x{:08X} not found in open packages", key.instance));
+            }
+            bytes
+        });
+        ViewerAtlases { surface, normals: read(0x60E7_805D) }
     });
+    let (lot_surface_png, lot_normal_atlas_png) = if full_editor {
+        // 地表共享纹理（"Lot Textures" 0x0CCB7FD4 → 纯纹理 RW4，DXT5）。
+        // 像素保留在内存供默认反照率合成取底图格，PNG 供前端精细渲染。
+        let lot_surface =
+            document
+                .lot_textures
+                .map(|key| match decode_lot_surface_png(package, manager, key) {
+                    Ok(decoded) => Some(decoded),
+                    Err(message) => {
+                        diagnostics.push(message);
+                        None
+                    }
+                });
+        let lot_surface_png = lot_surface
+            .as_ref()
+            .and_then(|surface| surface.as_ref().map(|s| s.0.clone()));
+        // 全局共享法线图集（s15 `lotNormalSampler`；键 0x0D0082F1 的目标实例
+        // 0x60E7805D）——逐 lot 相同，标准切线空间。主区格号 = `LotColor.A`、
+        // 边框带格号 = `LotBorderColor.A`，按 0x0CCB7FD0 周期平铺作为地面
+        // normalMap：引擎的图案质感（方格勾缝/砂砾颗粒）全部来自这一层，
+        // 覆盖区反照率是平色、不采样漫反射（博客 §3）。
+        let lot_normal_atlas_png = decode_lot_surface_png(
+            package,
+            manager,
+            sc_properties::Key {
+                instance: 0x60E7_805D,
+                type_id: 0,
+                group: 0,
+            },
+        )
+        .ok()
+        .and_then(|(_, mut pixels)| {
+            // Normal atlas alpha encodes coverage, not image opacity. Canvas decoding
+            // premultiplies alpha and destroys low-alpha RGB; this RGB-only preview
+            // must be opaque. The original package and base coverage remain untouched.
+            for pixel in pixels.rgba.chunks_exact_mut(4) {
+                pixel[3] = 255;
+            }
+            encode_rgba_png(pixels.width, pixels.height, pixels.rgba).ok()
+        });
+        (lot_surface_png, lot_normal_atlas_png)
+    } else {
+        (None, None)
+    };
     let mut mask_dims: Option<(u32, u32)> = None;
     let lot_mask_images = document.lot_mask.and_then(|key| {
         match decode_lot_mask_png(package, manager, key, colors) {
@@ -2750,7 +2785,7 @@ fn assemble_lot_editor_session(
     let audio_bindings = sc_audio::references::bindings(&document.properties);
     let inspect_audio = !audio_bindings.is_empty()
         || matches!(tgi.group, 0x40E0C000 | 0x40E1C000 | 0x42E1C000 | 0x40E0C700 | 0x40E1C700 | 0x40E0C600 | 0x40E1C600);
-    let audio_sources = if !discover_audio_sources || !inspect_audio { None } else {
+    let audio_sources = if !full_editor || !inspect_audio { None } else {
         match crate::audio_native::discovery::for_source(manager, package, tgi.clone()) {
             Ok(report) => Some(report),
             Err(error) => {
@@ -2777,6 +2812,8 @@ fn assemble_lot_editor_session(
         lot_mask_raw_rgba,
         lot_albedo_png,
         lot_normal_atlas_png,
+        #[cfg(not(tauri_host))]
+        viewer_atlases,
         lot_surface_png,
         lot_colors: colors,
         lot_colors_authored,

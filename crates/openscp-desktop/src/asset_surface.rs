@@ -73,10 +73,15 @@ fn ground(session: &LotEditorSession, doc: &mut Document) -> Option<()> {
         .lot_colors
         .map(|[r, g, b, _]| [r as f32 / 255., g as f32 / 255., b as f32 / 255., 2.]);
     static SHEETS: OnceLock<SheetCache> = OnceLock::new();
-    doc.lot_atlas = SHEETS.get_or_init(SheetCache::default).scene(
-        decode(&session.lot_surface_png),
-        decode(&session.lot_normal_atlas_png),
-    );
+    let sheets = SHEETS.get_or_init(SheetCache::default);
+    doc.lot_atlas = if let Some(raw) = &session.viewer_atlases {
+        sheets.scene(raw.surface.clone(), raw.normals.clone())
+    } else {
+        sheets.scene(
+            decode(&session.lot_surface_png),
+            decode(&session.lot_normal_atlas_png),
+        )
+    };
     let mut surface = Floor {
         mask,
         palette,
