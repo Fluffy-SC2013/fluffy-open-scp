@@ -268,19 +268,17 @@ impl Resolve {
                 khr::external_semaphore_win32::NAME.as_ptr(),
             ];
             let core = api.min(gpu_api) >= vk::API_VERSION_1_3;
-            let optional = if core {
-                Vec::new()
-            } else {
-                inst.enumerate_device_extension_properties(gpu)
-                    .unwrap_or_default()
-            };
+            let optional = inst
+                .enumerate_device_extension_properties(gpu)
+                .unwrap_or_default();
             let advertised = |name| {
                 optional
                     .iter()
                     .any(|ext| ext.extension_name_as_c_str() == Ok(name))
             };
-            let khr_sync = advertised(khr::synchronization2::NAME);
-            let ext_feedback = advertised(ash::ext::pipeline_creation_feedback::NAME);
+            let khr_sync = !core && advertised(khr::synchronization2::NAME);
+            let ext_feedback = !core && advertised(ash::ext::pipeline_creation_feedback::NAME);
+            let push = advertised(khr::push_descriptor::NAME);
             let mut sync = vk::PhysicalDeviceSynchronization2Features::default();
             if core || khr_sync {
                 inst.get_physical_device_features2(
@@ -294,6 +292,9 @@ impl Resolve {
             }
             if ext_feedback {
                 extended.push(ash::ext::pipeline_creation_feedback::NAME.as_ptr());
+            }
+            if push {
+                extended.push(khr::push_descriptor::NAME.as_ptr());
             }
             let create = |family, modern| {
                 let queues = [vk::DeviceQueueCreateInfo::default()
@@ -339,11 +340,19 @@ impl Resolve {
                 }
             }
             let feedback = core || (ext_feedback && self.device.is_some());
+            let enable_push = push && self.device.is_some();
             if self.device.is_none() {
                 family = fallback;
                 self.device = Some(create(family, false).map_err(|_| 8)?);
             }
             let d = self.device.as_ref().unwrap();
+            // All variants read the same immutable buffer binding. Bake it into
+            // the command lists once. The legacy path owns a normal pool.
+            let mut push_api = (enable_push
+                && inst
+                    .get_device_proc_addr(d.handle(), c"vkCmdPushDescriptorSetKHR".as_ptr())
+                    .is_some())
+            .then(|| khr::push_descriptor::Device::new(inst, d));
             self.queue = d.get_device_queue(family, 0);
 
             let mut external = vk::ExternalMemoryBufferCreateInfo::default().handle_types(HEAP);
@@ -401,43 +410,53 @@ impl Resolve {
                 .descriptor_type(kind)
                 .descriptor_count(1)
                 .stage_flags(stage)];
-            self.descriptor_layout = d
-                .create_descriptor_set_layout(
-                    &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
+            let layout = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
+            if push_api.is_some() {
+                match d.create_descriptor_set_layout(
+                    &layout.flags(vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR),
                     None,
-                )
-                .map_err(|_| 17)?;
-            let sizes = [vk::DescriptorPoolSize {
-                ty: kind,
-                descriptor_count: 1,
-            }];
-            self.descriptors = d
-                .create_descriptor_pool(
-                    &vk::DescriptorPoolCreateInfo::default()
-                        .max_sets(1)
-                        .pool_sizes(&sizes),
-                    None,
-                )
-                .map_err(|_| 18)?;
+                ) {
+                    Ok(handle) => self.descriptor_layout = handle,
+                    Err(_) => push_api = None,
+                }
+            }
+            if push_api.is_none() {
+                self.descriptor_layout = d
+                    .create_descriptor_set_layout(&layout, None)
+                    .map_err(|_| 17)?;
+            }
             let layouts = [self.descriptor_layout];
-            let sets = d
-                .allocate_descriptor_sets(
-                    &vk::DescriptorSetAllocateInfo::default()
-                        .descriptor_pool(self.descriptors)
-                        .set_layouts(&layouts),
-                )
-                .map_err(|_| 19)?;
             let buffers = [vk::DescriptorBufferInfo::default()
                 .buffer(self.buffer)
                 .range(size)];
-            d.update_descriptor_sets(
-                &[vk::WriteDescriptorSet::default()
-                    .dst_set(sets[0])
-                    .dst_binding(0)
-                    .descriptor_type(kind)
-                    .buffer_info(&buffers)],
-                &[],
-            );
+            let write = vk::WriteDescriptorSet::default()
+                .dst_binding(0)
+                .descriptor_type(kind)
+                .buffer_info(&buffers);
+            let mut set = vk::DescriptorSet::null();
+            if push_api.is_none() {
+                let sizes = [vk::DescriptorPoolSize {
+                    ty: kind,
+                    descriptor_count: 1,
+                }];
+                self.descriptors = d
+                    .create_descriptor_pool(
+                        &vk::DescriptorPoolCreateInfo::default()
+                            .max_sets(1)
+                            .pool_sizes(&sizes),
+                        None,
+                    )
+                    .map_err(|_| 18)?;
+                let sets = d
+                    .allocate_descriptor_sets(
+                        &vk::DescriptorSetAllocateInfo::default()
+                            .descriptor_pool(self.descriptors)
+                            .set_layouts(&layouts),
+                    )
+                    .map_err(|_| 19)?;
+                set = sets[0];
+                d.update_descriptor_sets(&[write.dst_set(set)], &[]);
+            }
             let ranges = [vk::PushConstantRange::default()
                 .size(push_bytes)
                 .stage_flags(stage)];
@@ -517,14 +536,24 @@ impl Resolve {
                 .map_err(|_| 26)?;
                 self.transfer(d, cmd, family, true);
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipeline);
-                d.cmd_bind_descriptor_sets(
-                    cmd,
-                    vk::PipelineBindPoint::COMPUTE,
-                    self.layout,
-                    0,
-                    &sets,
-                    &[],
-                );
+                if let Some(api) = &push_api {
+                    api.cmd_push_descriptor_set(
+                        cmd,
+                        vk::PipelineBindPoint::COMPUTE,
+                        self.layout,
+                        0,
+                        &[write],
+                    );
+                } else {
+                    d.cmd_bind_descriptor_sets(
+                        cmd,
+                        vk::PipelineBindPoint::COMPUTE,
+                        self.layout,
+                        0,
+                        &[set],
+                        &[],
+                    );
+                }
                 let pc = match output {
                     Output::Sdr | Output::Scene => [width, height, pitch, variant as u32, 0],
                     #[cfg(feature = "skyline-hdr10")]

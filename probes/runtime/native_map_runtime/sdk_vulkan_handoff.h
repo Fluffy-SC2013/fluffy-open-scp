@@ -80,7 +80,10 @@ struct Handoff {
             publish(true);
             return true;
         }
-        if(!notice.value)notice.value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+        // A manual event can wake both the pool and the blocking consumer.
+        // The previous wait has been joined before either handle is reused.
+        if(!notice.value)notice.value=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+        else if(!ResetEvent(notice.value))return false;
         if(!notice.value || FAILED(timeline->SetEventOnCompletion(output,notice.value)))return false;
         pending=true;
         FILETIME deadline{};
@@ -100,7 +103,21 @@ struct Handoff {
         auto done=returned->GetCompletedValue();
         if(done<target){
             if(!block || !drain.value || FAILED(returned->SetEventOnCompletion(target,drain.value)))return false;
-            if(WaitForSingleObject(drain.value,33)!=WAIT_OBJECT_0){
+            // A busy pool must not strand a completed Vulkan result behind
+            // the gate while the render thread sleeps on the return fence.
+            // Only assist a real completion. Preserve the original deadline.
+            const ULONGLONG start=GetTickCount64();
+            DWORD result;
+            if(notice.value && !ReadAcquire(&claimed)){
+                const HANDLE events[]={drain.value,notice.value};
+                result=WaitForMultipleObjects(2,events,FALSE,33);
+                if(result==WAIT_OBJECT_0+1){
+                    assist();
+                    const auto elapsed=GetTickCount64()-start;
+                    result=WaitForSingleObject(drain.value,elapsed<33?DWORD(33-elapsed):0);
+                }
+            }else result=WaitForSingleObject(drain.value,33);
+            if(result!=WAIT_OBJECT_0){
                 CloseHandle(drain.value);
                 drain.value=nullptr;
                 return false;
@@ -112,7 +129,9 @@ struct Handoff {
         // The callback still owns the predicate until the gate is open.
         if(done!=UINT64_MAX && gate->GetCompletedValue()<target)return false;
         SetThreadpoolWait(wait,nullptr,nullptr);
-        WaitForThreadpoolWaitCallbacks(wait,done==UINT64_MAX);
+        // A queued loser cannot change an already published predicate.
+        // Still join any callback that has actually begun executing.
+        WaitForThreadpoolWaitCallbacks(wait,assisted || done==UINT64_MAX);
         pending=false;
         late=!valid || done==UINT64_MAX;
         if(late || assisted){
