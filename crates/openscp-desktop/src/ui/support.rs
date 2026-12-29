@@ -200,6 +200,7 @@ impl Support {
 impl Shell {
     pub(crate) fn other_changed(&self, cx: &App) -> bool {
         self.flow.changed(cx)
+            || self.tools.raster_dirty()
             || self.browser.property_changed(cx)
             || self.camera.changed(cx)
             || self.support.library.changed(cx)

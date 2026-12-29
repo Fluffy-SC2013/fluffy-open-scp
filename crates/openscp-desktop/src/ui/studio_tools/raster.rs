@@ -8,9 +8,15 @@ use serde_json::json;
 const PROFILES: [&str; 3] = ["lot-mask", "decal-sign", "decal-graffiti"];
 const SIGN: [[u32; 2]; 3] = [[256, 128], [128, 256], [128, 128]];
 const GRAFFITI: [[u32; 2]; 3] = [[128, 64], [64, 128], [64, 64]];
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Source {
+    package_id: u64,
+    owner_package_id: u64,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    owner_path: String,
     tgi: package::TgiDto,
     owner: package::TgiDto,
     entry_index: Option<usize>,
@@ -21,6 +27,7 @@ fn tgi(v: &package::TgiDto) -> String {
     format!("{:08x}:{:08x}:{:08x}", v.type_id, v.group, v.instance)
 }
 pub(super) struct Panel {
+    desk: Desk,
     pub sources: Sources,
     profile: Option<usize>,
     catalogue: Vec<Source>,
@@ -47,6 +54,7 @@ impl Panel {
         )
         .detach();
         Self {
+            desk: Desk::new(w, cx),
             sources: Default::default(),
             profile: None,
             catalogue: vec![],
@@ -73,6 +81,13 @@ impl Panel {
     }
     pub fn clear(&mut self, _cx: &mut Context<Studio>) {
         self.catalogue.clear();
+        if self.desk.sheet.take().is_some()
+            && let Some(art) = &mut self.desk.art
+            && art.profile == 0
+        {
+            art.invalidate();
+            self.desk.refresh()
+        }
         self.generation += 1;
         self.loading = false;
         self.visible.clear();
@@ -85,7 +100,7 @@ fn catalogue(
     dir: String,
     path: String,
     profile: usize,
-) -> Result<Vec<Source>, CommandError> {
+) -> Result<(Vec<Source>, Option<ground::Sheet>), CommandError> {
     scope::acquire(a, dir, false, |scope| {
         let file = scope
             .packages
@@ -101,10 +116,25 @@ fn catalogue(
             serde_json::from_value(serde_json::to_value(list).map_err(support::invalid)?)
                 .map_err(support::invalid)?;
         for e in &mut entries {
+            let path = |id| {
+                scope
+                    .packages
+                    .iter()
+                    .find(|v| v.package_id == id)
+                    .map(|v| v.path.clone())
+                    .ok_or_else(|| support::invalid("package.notFound"))
+            };
+            e.path = path(e.package_id)?;
+            e.owner_path = path(e.owner_package_id)?;
             let suffix = e.entry_index.map(|i| format!(" #{i}")).unwrap_or_default();
             e.key = format!("{} · {}{suffix}", tgi(&e.tgi), tgi(&e.owner));
         }
-        Ok(entries)
+        let sheet = if profile == 0 {
+            ground::Sheet::load(a)
+        } else {
+            None
+        };
+        Ok((entries, sheet))
     })
 }
 fn snapshot(
@@ -127,44 +157,6 @@ fn snapshot(
     })
 }
 impl Studio {
-    fn raster_json(&self, cx: &mut Context<Self>) {
-        let Some(profile) = self.shell.tools.raster.profile else {
-            return;
-        };
-        let Some(ed) = &self.editor else {
-            return;
-        };
-        let Content::Texture(pixels) = &ed.doc.content else {
-            return;
-        };
-        let (name, size, bytes, mips) = (
-            ed.doc.name.clone(),
-            ed.doc.size,
-            pixels.clone(),
-            self.shell.tools.mips,
-        );
-        let q = cx.prompt_for_new_path(
-            &std::env::current_dir().unwrap_or_default(),
-            Some("texture.raster.json"),
-        );
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(path))) = q.await else {
-                return;
-            };
-            let _ = this.update(cx, |s, cx| {
-                s.service(
-                    cx,
-                    move |_| {
-                        let data = snapshot(profile, name, size, &bytes, mips);
-                        std::fs::write(path, serde_json::to_vec(&data).map_err(support::invalid)?)
-                            .map_err(support::invalid)
-                    },
-                    |s, _, _| s.saved = true,
-                )
-            });
-        })
-        .detach()
-    }
     pub(super) fn raster_list(&mut self, cx: &mut Context<Self>) {
         let Some(app) = self.shell.services.clone() else {
             return;
@@ -193,7 +185,15 @@ impl Studio {
                 }
                 r.loading = false;
                 match result {
-                    Ok(items) => {
+                    Ok((items, sheet)) => {
+                        r.desk.sheet = sheet;
+                        if let Some(art) = &mut r.desk.art
+                            && art.profile == 0
+                        {
+                            art.invalidate();
+                            r.desk.refresh()
+                        }
+
                         r.catalogue = items;
                         r.listed = true;
                         r.filter(cx);
@@ -207,238 +207,22 @@ impl Studio {
         .detach();
         cx.notify()
     }
-    fn raster_entry(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+    fn raster_catalogue(&self, p: Palette, cx: &Context<Self>) -> Div {
         let r = &self.shell.tools.raster;
-        let Some(path) = r.sources.current() else {
-            return;
-        };
-        let Some(source) = r.catalogue.get(index) else {
-            return;
-        };
-        let id: dbpf::ResourceId = source.tgi.clone().into();
-        self.confirm_view(w, cx, move |s, cx| {
-            s.request(
-                false,
-                move || {
-                    let pkg = dbpf::Package::open(PathBuf::from(path))?;
-                    let idx = pkg
-                        .entries()
-                        .iter()
-                        .position(|x| x.id == id)
-                        .ok_or_else(|| anyhow::anyhow!("resource.notFound"))?;
-                    document::entry(&pkg, idx).map(Loaded::Doc)
-                },
-                cx,
-            )
-        })
-    }
-    fn raster_blank(&mut self, [width, height]: [u32; 2], w: &mut Window, cx: &mut Context<Self>) {
-        self.confirm_view(w, cx, move |s, cx| {
-            s.request(
-                false,
-                move || {
-                    document::Document::texture(
-                        "texture.png".into(),
-                        width,
-                        height,
-                        vec![0; (width * height * 4) as usize],
-                    )
-                    .map(Loaded::Doc)
-                },
-                cx,
-            )
-        })
-    }
-    pub(super) fn raster_source(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = self.language;
-        let r = &self.shell.tools.raster;
-        let profile = r.profile;
-        let enabled = profile.is_some()
-            && self
-                .editor
-                .as_ref()
-                .is_some_and(|e| matches!(e.doc.content, Content::Texture(_)));
-        let prompt = l.t("选择 Raster 类型以开始", "Choose a Raster type to begin");
-        let profiles = menu(
-            "raster-purpose",
-            vec![
-                l.t("地面绘制", "Ground painting").into(),
-                l.t("贴花绘制", "Decal painting").into(),
-                l.t("涂鸦", "Graffiti").into(),
-            ],
-            profile,
-            prompt,
-            cx,
-            |s, i, w, cx| {
-                let r = &mut s.shell.tools.raster;
-                r.profile = Some(i);
-                r.query.update(cx, |input, cx| input.set_value("", w, cx));
-                r.clear(cx);
-                s.raster_list(cx);
-                cx.notify()
-            },
-        );
-        let top = stack().flex_1().child(
-            row()
-                .px_4()
-                .py_2()
-                .min_h(px(54.))
-                .flex_wrap()
-                .bg(rgb(p.surface))
-                .border_b_1()
-                .border_color(rgb(p.line))
-                .child(muted(p, l.t("Raster 用途", "Raster purpose")))
-                .child(profiles)
-                .child(div().flex_1())
-                .child(
-                    ctl(
-                        "raster-png",
-                        l.t("无损 PNG", "Lossless PNG"),
-                        false,
-                        cx,
-                        move |s, w, cx| {
-                            if enabled {
-                                s.action(Action::Save(true), w, cx)
-                            }
-                        },
-                    )
-                    .when(!enabled, |d| d.opacity(0.48).cursor_default()),
-                )
-                .child(
-                    ctl(
-                        "raster-json",
-                        l.t("导出 JSON", "Export JSON"),
-                        false,
-                        cx,
-                        move |s, _, cx| {
-                            if enabled {
-                                s.raster_json(cx)
-                            }
-                        },
-                    )
-                    .when(!enabled, |d| d.opacity(0.48).cursor_default()),
-                )
-                .child(
-                    ctl(
-                        "raster-package",
-                        l.t("保存副本 .package", "Save copy .package"),
-                        true,
-                        cx,
-                        move |s, _, cx| {
-                            if enabled {
-                                s.prompt_raster_export(cx)
-                            }
-                        },
-                    )
-                    .when(!enabled, |d| d.opacity(0.48).cursor_default()),
-                )
-                .child(self.source_actions(false, p, cx)),
-        );
-        let main = stack()
-            .flex_1()
-            .h_full()
-            .gap_3()
-            .items_center()
-            .justify_center();
-        let Some(profile) = profile else {
-            return top.child(main.child(heading(prompt)));
-        };
-        let top = top.when(enabled, |d| {
-            let tools = &self.shell.tools;
-            let mut bar = row()
-                .px_4()
-                .py_1()
-                .flex_wrap()
-                .flex_none()
-                .border_b_1()
-                .border_color(rgb(p.line));
-            if let Some(id) = self.editor.as_ref().and_then(|e| e.doc.raster_id) {
-                bar = bar.child(muted(p, id.to_string()));
-            } else {
-                bar = bar
-                    .child(muted(p, l.t("组 ID", "Group ID")))
-                    .child(div().w(px(102.)).child(Input::new(&tools.group)))
-                    .child(muted(p, l.t("实例 ID", "Instance ID")))
-                    .child(div().w(px(102.)).child(Input::new(&tools.instance)));
-            }
-            d.child(
-                bar.child(
-                    Switch::new("copy-mips")
-                        .checked(tools.mips)
-                        .label(l.t("生成 mip 层级", "Generate mipmaps"))
-                        .on_click(cx.listener(|s, v: &bool, _, cx| {
-                            s.shell.tools.mips = *v;
-                            cx.notify()
-                        })),
-                ),
-            )
-        });
-        let sizes = match profile {
-            1 => SIGN,
-            2 => GRAFFITI,
-            _ => [[64, 64], [128, 128], [256, 256]],
-        };
-        let names = [
-            l.t("绘制 Lot 地面遮罩", "Paint a Lot ground mask"),
-            l.t("绘制发光招牌", "Paint a lighted sign"),
-            l.t("绘制墙面涂鸦", "Paint wall graffiti"),
-        ];
-        let main = main
-            .child(
-                Icon::new(IconName::Palette)
-                    .size(px(24.))
-                    .text_color(rgb(p.brand)),
-            )
-            .child(heading(names[profile]))
-            .child(muted(
-                p,
-                l.t(
-                    "选择原始资源或创建空白画布。",
-                    "Choose a source or create a blank canvas.",
-                ),
-            ))
-            .child(
-                row()
-                    .flex_wrap()
-                    .justify_center()
-                    .children(sizes.into_iter().enumerate().map(|(i, dims)| {
-                        ctl(
-                            ("raster-size", i),
-                            format!("{} × {}", dims[0], dims[1]),
-                            i == 0,
-                            cx,
-                            move |s, w, cx| s.raster_blank(dims, w, cx),
-                        )
-                    })),
-            )
-            .child(ctl(
-                "raster-image",
-                l.t("导入图片", "Import image"),
-                false,
-                cx,
-                |s, w, cx| s.action(Action::Open(Open::Texture), w, cx),
-            ))
-            .when(enabled, |d| {
-                d.child(ctl(
-                    "resume-paint",
-                    l.t("继续绘制", "Resume painting"),
-                    true,
-                    cx,
-                    |s, w, cx| s.go(Page::Editor, w, cx),
-                ))
-            });
+        let profile = r.profile.unwrap_or(0);
         let owner = cx.weak_entity();
         let sources = stack()
             .flex_none()
-            .w(px(292.))
-            .h_full()
-            .p_3()
+            .w_full()
+            .h(px(470.))
+            .py_2()
             .gap_2()
             .bg(rgb(p.surface))
-            .border_r_1()
+            .border_t_1()
             .border_color(rgb(p.line))
             .child(heading(l.t("创建 / 载入副本", "Create / load copy")))
-            .when(profile == 0, |d| {
+            .when(profile < 3, |d| {
                 d.child(
                     row()
                         .child(muted(p, l.t("宽 px", "W px")))
@@ -563,10 +347,9 @@ impl Studio {
                 .min_h_0()
                 .w_full(),
             );
-        top.child(row().gap_0().flex_1().min_h_0().child(sources).child(main))
+        sources
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::{GRAFFITI, PROFILES, SIGN, snapshot};
@@ -589,3 +372,643 @@ mod tests {
         }
     }
 }
+
+#[path = "raster/board.rs"]
+mod board;
+#[path = "raster/controls.rs"]
+mod controls;
+#[path = "raster/files.rs"]
+mod files;
+#[path = "raster/ground.rs"]
+mod ground;
+#[path = "raster/lettering.rs"]
+mod lettering;
+#[path = "raster/paint.rs"]
+mod paint;
+#[path = "raster/sign.rs"]
+mod sign;
+use files::Format;
+use paint::{Art, Brush, Pen, Pt};
+use sign::Recipe;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+type Bitmap = Arc<RenderImage>;
+
+struct Desk {
+    draft: paint::Style,
+    art: Option<Art>,
+    brush: Brush,
+    radius: i32,
+    small_screen: ScrollHandle,
+    sheet: Option<ground::Sheet>,
+    pattern_base: bool,
+    mode: usize,
+    palette: usize,
+    free: bool,
+    fold: [bool; 6],
+    caption: Entity<InputState>,
+    seed: Entity<InputState>,
+    name: Entity<InputState>,
+    colors: [Entity<InputState>; 4],
+    entry: Entity<InputState>,
+    replace: Entity<InputState>,
+    layout: Rc<Cell<(Vec2, f32)>>,
+    zoom: f32,
+    pan: Vec2,
+    panning: Option<Vec2>,
+    cursor: Option<Pt>,
+    drag: Vec<Pt>,
+    drawing: bool,
+    tiles: Rc<RefCell<board::Tiles>>,
+    variants: RefCell<Option<(Recipe, Vec<Bitmap>)>>,
+    counter: u64,
+    night: bool,
+    playing: bool,
+}
+fn set(
+    input: &Entity<InputState>,
+    value: impl Into<SharedString>,
+    w: &mut Window,
+    cx: &mut Context<Studio>,
+) {
+    let value = value.into();
+    if input.read(cx).value() != value {
+        input.update(cx, |i, cx| i.set_value(value, w, cx))
+    }
+}
+impl Desk {
+    fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
+        let caption = cx.new(|cx| {
+            InputState::new(w, cx)
+                .multi_line(true)
+                .rows(2)
+                .default_value("ORBIT\nHOTEL")
+        });
+        let seed = field(w, cx, "2076");
+        let name = field(w, cx, "Raster");
+        let colors =
+            std::array::from_fn(|i| field(w, cx, format!("#{:06x}", sign::SIGN_COLORS[i])));
+        let entry = field(w, cx, "");
+        let replace = field(w, cx, "");
+        for (i, input) in [&caption, &seed, &name, &entry, &replace]
+            .into_iter()
+            .chain(colors.iter())
+            .enumerate()
+        {
+            cx.subscribe(
+                input,
+                move |s, f, event: &gpui_component::input::InputEvent, cx| {
+                    if !matches!(event, gpui_component::input::InputEvent::Change) {
+                        return;
+                    }
+                    let value = val(&f, cx);
+                    let d = &mut s.shell.tools.raster.desk;
+                    match i {
+                        2 if d.style().name != value => d.change_style(|v| v.name = value),
+                        3 | 4 => {
+                            let k = if i == 3 { "entryId" } else { "replaceInstance" };
+                            if d.style().meta["decal"][k].as_str().unwrap_or("") != value {
+                                d.change_style(|v| v.meta["decal"][k] = json!(value))
+                            }
+                        }
+                        5..=8 => {
+                            let raw = value.trim_start_matches('#');
+                            if raw.len() == 6
+                                && let Some(color) = hex(raw)
+                                && d.style().colors[i - 5] != color
+                            {
+                                d.change_style(|v| v.colors[i - 5] = color)
+                            }
+                        }
+                        _ => {}
+                    }
+                    cx.notify()
+                },
+            )
+            .detach()
+        }
+        Self {
+            draft: paint::Style::new(1),
+            art: None,
+            brush: Brush::default(),
+            radius: 16,
+            small_screen: ScrollHandle::new(),
+            sheet: None,
+            pattern_base: false,
+            mode: 0,
+            palette: 0,
+            free: false,
+            fold: [true, true, false, true, false, false],
+            caption,
+            seed,
+            name,
+            colors,
+            entry,
+            replace,
+            layout: Default::default(),
+            zoom: 1.,
+            pan: Vec2::ZERO,
+            panning: None,
+            cursor: None,
+            drag: vec![],
+            drawing: false,
+            tiles: Default::default(),
+            variants: Default::default(),
+            counter: 0,
+            night: false,
+            playing: true,
+        }
+    }
+    fn recipe(&self, cx: &App) -> Option<Recipe> {
+        Recipe::parse(
+            self.mode,
+            &val(&self.caption, cx),
+            val(&self.seed, cx).trim().parse().ok()?,
+            self.palette,
+        )
+    }
+    fn install(
+        &mut self,
+        profile: usize,
+        art: Option<Art>,
+        w: &mut Window,
+        cx: &mut Context<Studio>,
+    ) {
+        self.counter += 1;
+        self.small_screen.set_offset(point(px(0.), px(0.)));
+        self.art = None;
+        self.draft = paint::Style::new(profile);
+        self.brush = Brush::default();
+        self.fold = [true, true, false, art.is_none(), false, false];
+        self.pan = Vec2::ZERO;
+        self.zoom = 1.;
+        self.panning = None;
+        self.cursor = None;
+        self.drag.clear();
+        self.drawing = false;
+        self.mode = 0;
+        self.palette = 0;
+        self.free = profile == 2;
+        self.tiles.borrow_mut().reset();
+        self.variants.take();
+        let style = art
+            .as_ref()
+            .map(|art| art.style.clone())
+            .unwrap_or_else(|| paint::Style::new(profile));
+        if let Some(recipe) = &style.recipe {
+            self.mode = recipe.mode;
+            self.palette = recipe.palette;
+            self.fold[1] = false;
+            self.free = false
+        } else if art
+            .as_ref()
+            .is_some_and(|a| a.pixels.iter().any(|&c| c != 0))
+        {
+            self.free = true;
+            self.fold[1] = false
+        }
+        set(
+            &self.caption,
+            style
+                .recipe
+                .as_ref()
+                .map(|r| r.title().replace(' ', "\n"))
+                .unwrap_or_else(|| {
+                    if self.free {
+                        String::new()
+                    } else {
+                        "ORBIT\nHOTEL".into()
+                    }
+                }),
+            w,
+            cx,
+        );
+        set(
+            &self.seed,
+            style
+                .recipe
+                .as_ref()
+                .map(|r| r.seed)
+                .unwrap_or(2076)
+                .to_string(),
+            w,
+            cx,
+        );
+        set(&self.name, style.name, w, cx);
+        set(
+            &self.entry,
+            style.meta["decal"]["entryId"]
+                .as_str()
+                .unwrap_or("")
+                .to_string(),
+            w,
+            cx,
+        );
+        set(
+            &self.replace,
+            style.meta["decal"]["replaceInstance"]
+                .as_str()
+                .unwrap_or("")
+                .to_string(),
+            w,
+            cx,
+        );
+        for (input, c) in self.colors.iter().zip(style.colors) {
+            set(input, format!("#{c:06x}"), w, cx)
+        }
+        self.art = art;
+        self.refresh();
+        cx.notify()
+    }
+    fn refresh(&mut self) {
+        if let Some(art) = &mut self.art {
+            self.tiles.borrow_mut().update(art, self.sheet.as_ref())
+        }
+    }
+    fn end_path(&mut self, commit: bool) {
+        if let Some(art) = &mut self.art {
+            if commit {
+                art.finish()
+            } else {
+                art.reset_preview()
+            }
+        }
+        self.drawing = false;
+        self.drag.clear();
+        self.panning = None;
+        self.refresh()
+    }
+    fn history(&mut self, redo: bool) {
+        self.end_path(false);
+        if let Some(art) = &mut self.art {
+            art.undo(redo)
+        }
+        self.refresh()
+    }
+    fn select(&mut self, pen: Pen) {
+        self.end_path(false);
+        self.brush.pen = pen
+    }
+}
+impl Tools {
+    pub(crate) fn raster_dirty(&self) -> bool {
+        self.raster.desk.art.as_ref().is_some_and(Art::dirty)
+    }
+}
+impl Studio {
+    pub(crate) fn raster_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let k = &e.keystroke;
+        let command = k.modifiers.control || k.modifiers.platform;
+        let d = &mut self.shell.tools.raster.desk;
+        if d.art.is_none() {
+            return false;
+        }
+        match k.key.as_str() {
+            "z" if command => d.history(k.modifiers.shift),
+            "y" if command => d.history(true),
+            "s" if command => self.raster_save(Format::Json, cx),
+            "escape" if !d.drag.is_empty() => d.end_path(false),
+            "enter" if !d.drag.is_empty() => d.end_path(true),
+            "b" if !command => d.select(Pen::Brush),
+            "e" if !command => d.select(Pen::Eraser),
+            "i" if !command => d.select(Pen::Picker),
+            "f" if !command => d.select(Pen::Fill),
+            "0" if !command => {
+                d.zoom = 1.;
+                d.pan = Vec2::ZERO
+            }
+            "[" => d.brush.width = (d.brush.width - 1).max(1),
+            "]" => d.brush.width = (d.brush.width + 1).min(256),
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+    fn raster_replace(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+        run: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if self.shell.working {
+            return;
+        }
+        if !self.shell.tools.raster_dirty() {
+            run(self, w, cx);
+            return;
+        }
+        let l = self.language;
+        let ask = w.prompt(
+            PromptLevel::Warning,
+            l.t(
+                "放弃当前 Raster 中未保存的修改？",
+                "Discard unsaved changes to this raster?",
+            ),
+            None,
+            &[l.t("取消", "Cancel"), l.t("放弃修改", "Discard")],
+            cx,
+        );
+        cx.spawn_in(w, async move |this, cx| {
+            if let Ok(1) = ask.await {
+                let _ = this.update_in(cx, run);
+            }
+        })
+        .detach()
+    }
+    fn raster_install(
+        &mut self,
+        profile: usize,
+        art: Option<Art>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let change = self.shell.tools.raster.profile != Some(profile);
+        let mut art = art;
+        let desk = &self.shell.tools.raster.desk;
+        if !change
+            && desk.art.is_none()
+            && let Some(art) = &mut art
+            && art.style.meta.is_null()
+        {
+            let draft = &desk.draft;
+            art.style.layers = draft.layers;
+            art.style.vertical = draft.vertical;
+            art.style.speed = draft.speed;
+            art.style.marquee = draft.marquee;
+            if art.style.recipe.is_none() {
+                art.style.colors = draft.colors
+            }
+            art.style.meta = draft.meta.clone();
+            if draft.name != "Raster" && art.style.recipe.is_none() {
+                art.style.name = draft.name.clone()
+            }
+        }
+
+        if let Some(art) = &art {
+            self.shell.tools.mips = art.style.meta["sampling"]["generateMips"]
+                .as_bool()
+                .unwrap_or(true)
+        }
+        let r = &mut self.shell.tools.raster;
+        r.profile = Some(profile);
+        if change {
+            r.clear(cx);
+            set(&r.query, "", w, cx)
+        }
+        if let Some(art) = &art {
+            set(&r.width, art.size[0].to_string(), w, cx);
+            set(&r.height, art.size[1].to_string(), w, cx)
+        }
+        let brush = r.desk.brush;
+        r.desk.install(profile, art, w, cx);
+        if !change {
+            r.desk.brush = brush
+        }
+
+        self.failed = None;
+        self.saved = false;
+        if change {
+            self.raster_list(cx)
+        }
+        cx.notify()
+    }
+    fn raster_profile(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if self.shell.tools.raster.profile == Some(i) {
+            return;
+        }
+        self.raster_replace(w, cx, move |s, w, cx| s.raster_install(i, None, w, cx))
+    }
+    fn raster_blank(&mut self, size: [u32; 2], w: &mut Window, cx: &mut Context<Self>) {
+        let Some(profile) = self.shell.tools.raster.profile else {
+            return;
+        };
+        self.raster_replace(w, cx, move |s, w, cx| {
+            s.raster_install(
+                profile,
+                Some(Art::new(
+                    profile,
+                    size,
+                    vec![0; (size[0] * size[1] * 4) as usize],
+                )),
+                w,
+                cx,
+            )
+        })
+    }
+    fn raster_open_task(
+        &mut self,
+        op: impl FnOnce() -> Result<Art, CommandError> + Send + 'static,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let d = &self.shell.tools.raster.desk;
+        let ticket = (d.counter, d.art.as_ref().map(|a| a.revision));
+        let task = cx.background_executor().spawn(async move { op() });
+        cx.spawn_in(w, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |s, w, cx| {
+                let d = &s.shell.tools.raster.desk;
+                if ticket != (d.counter, d.art.as_ref().map(|a| a.revision)) || !d.drag.is_empty() {
+                    return;
+                }
+                match result {
+                    Ok(art) => s.raster_install(art.profile, Some(art), w, cx),
+                    Err(e) => {
+                        s.failed = Some(error_text(e));
+                        cx.notify()
+                    }
+                }
+            });
+        })
+        .detach()
+    }
+    fn raster_entry(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let r = &self.shell.tools.raster;
+        let (Some(source), Some(profile), Some(app)) = (
+            r.catalogue.get(index).cloned(),
+            r.profile,
+            self.shell.services.clone(),
+        ) else {
+            return;
+        };
+        let dir = r.sources.directory.clone();
+        let l = self.language;
+        self.raster_replace(w, cx, move |s, w, cx| {
+            s.raster_open_task(move || files::entry(&app, dir, source, profile, l), w, cx)
+        })
+    }
+    fn raster_import(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(profile) = self.shell.tools.raster.profile else {
+            return;
+        };
+        let l = self.language;
+        let q = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(
+                l.t("导入图片或 Raster JSON", "Import image or raster JSON")
+                    .into(),
+            ),
+        });
+        cx.spawn_in(w, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = q.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update_in(cx, |s, w, cx| {
+                    s.raster_replace(w, cx, move |s, w, cx| {
+                        s.raster_open_task(move || files::import(&path, profile, l), w, cx)
+                    })
+                });
+            }
+        })
+        .detach()
+    }
+    fn raster_save(&mut self, kind: Format, cx: &mut Context<Self>) {
+        let r = &self.shell.tools.raster;
+        let d = &r.desk;
+        let Some(art) = &d.art else { return };
+        if !d.drag.is_empty() || self.shell.working {
+            return;
+        }
+        let l = self.language;
+        if matches!(kind, Format::Atlas | Format::Package) && art.style.marquee {
+            return;
+        }
+        let name = art
+            .style
+            .name
+            .trim()
+            .replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "-");
+        if name.is_empty() {
+            self.failed = Some(l.t("请输入文档名。", "Enter a document name.").into());
+            cx.notify();
+            return;
+        }
+        let suffix = match kind {
+            Format::Png => "png",
+            Format::Json => "raster.json",
+            _ => "package",
+        };
+        let q = cx.prompt_for_new_path(
+            &std::env::current_dir().unwrap_or_default(),
+            Some(&format!("{name}.{suffix}")),
+        );
+        let ticket = (d.counter, art.revision);
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = q.await {
+                let _ = this.update(cx, |s, cx| {
+                    let r = &s.shell.tools.raster;
+                    let Some(art) = &r.desk.art else { return };
+                    if (r.desk.counter, art.revision) != ticket {
+                        return;
+                    }
+                    let data = files::schema(art, s.shell.tools.mips);
+                    let dir = r.sources.directory.clone();
+                    let owner = art.owner_path.clone();
+                    s.service(
+                        cx,
+                        move |app| files::save(app, path, kind, data, owner, dir, l),
+                        move |s, _, _| {
+                            let d = &mut s.shell.tools.raster.desk;
+                            if let Some(art) = &mut d.art
+                                && (d.counter, art.revision) == ticket
+                            {
+                                if kind == Format::Json {
+                                    art.saved = art.revision
+                                }
+                                s.saved = true
+                            }
+                        },
+                    )
+                });
+            }
+        })
+        .detach()
+    }
+    fn raster_generate(&mut self, choice: Option<usize>, w: &mut Window, cx: &mut Context<Self>) {
+        let r = &mut self.shell.tools.raster;
+        let profile = r.profile.unwrap_or(1);
+        let d = &mut r.desk;
+        if !d.free && d.style().layers.iter().any(|l| l.locked) {
+            return;
+        }
+        if d.free && choice.is_none() {
+            if let Some(art) = &mut d.art {
+                let text = val(&d.caption, cx);
+                let Some(mask) = lettering::mask(art.size, &text) else {
+                    self.failed = Some(
+                        self.language
+                            .t(
+                                "使用不超过 240 个字符，需有对应的系统字体。",
+                                "Use up to 240 characters supported by an installed font.",
+                            )
+                            .into(),
+                    );
+                    cx.notify();
+                    return;
+                };
+                for (i, slot) in mask.into_iter().enumerate() {
+                    if slot > 0 {
+                        let x = i % art.size[0] as usize;
+                        let y = i / art.size[0] as usize;
+                        art.paint(
+                            [x as i32, y as i32],
+                            Brush {
+                                pen: Pen::Brush,
+                                ..d.brush
+                            },
+                        )
+                    }
+                }
+                art.finish();
+                d.refresh();
+                cx.notify()
+            }
+            return;
+        }
+        let Some(mut recipe) = d.recipe(cx) else {
+            return;
+        };
+        if let Some(index) = choice {
+            recipe.seed = recipe.seed.wrapping_add(index as u32)
+        } else if let Some(art) = &mut d.art
+            && let Some(old) = art.style.recipe.as_ref()
+        {
+            recipe.mode = old.mode;
+            recipe.seed = old.seed;
+            recipe.palette = old.palette;
+            art.revise(recipe);
+            set(&d.name, art.style.name.clone(), w, cx);
+            d.refresh();
+            cx.notify();
+            return;
+        }
+        self.raster_replace(w, cx, move |s, w, cx| {
+            s.raster_install(profile, Some(Art::sign(recipe, profile)), w, cx)
+        })
+    }
+    fn raster_mural(&mut self, kind: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let seed = val(&self.shell.tools.raster.desk.seed, cx)
+            .parse()
+            .unwrap_or(2076);
+        self.raster_replace(w, cx, move |s, w, cx| {
+            let (size, bytes) = sign::mural(kind, seed);
+            let mut art = Art::new(2, size, bytes);
+            art.style.name = format!("{} #{seed}", ["Bot", "Skyline", "Bloom"][kind]);
+            s.raster_install(2, Some(art), w, cx);
+            set(&s.shell.tools.raster.desk.seed, seed.to_string(), w, cx);
+        })
+    }
+}
+
+#[cfg(all(
+    test,
+    feature = "overview-tests",
+    feature = "shell-smoke",
+    debug_assertions
+))]
+#[path = "raster/headless.rs"]
+mod headless;

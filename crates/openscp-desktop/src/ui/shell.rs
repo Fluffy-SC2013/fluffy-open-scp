@@ -625,7 +625,7 @@ impl Studio {
             Page::Distribution => self.distribution_view(p, cx),
             Page::Knowledge | Page::Rendering | Page::Engine => self.knowledge_view(p, w, cx),
             Page::Runtime => self.logs_view(p, cx),
-            Page::Maps | Page::Raster => self.source_view(p, cx),
+            Page::Maps | Page::Raster => self.source_view(p, w, cx),
             Page::Camera => self.camera_view(p, cx),
             Page::Overview => self.overview(p, w, cx),
             Page::Settings => self.settings_view(p, cx),
@@ -776,6 +776,14 @@ impl Render for Studio {
                     return;
                 }
                 if e.keystroke.key == "escape" && s.close_map_fullscreen(cx) {
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    return;
+                }
+                if s.shell.page == Page::Raster
+                    && !gpui_component::WindowExt::has_focused_input(w, cx)
+                    && s.raster_key(e, cx)
+                {
                     cx.stop_propagation();
                     w.prevent_default();
                     return;

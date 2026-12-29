@@ -188,7 +188,12 @@ impl Studio {
         })
         .detach();
     }
-    pub(in crate::ui::shell) fn source_view(&self, p: Palette, cx: &Context<Self>) -> Div {
+    pub(in crate::ui::shell) fn source_view(
+        &self,
+        p: Palette,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let map = self.shell.page == Page::Maps;
         let l = self.language;
         let t = &self.shell.tools;
@@ -285,56 +290,7 @@ impl Studio {
             .child(if map {
                 self.map_source(p, cx)
             } else {
-                self.raster_source(p, cx)
+                self.raster_source(p, w, cx)
             })
-    }
-}
-
-impl Studio {
-    pub(super) fn source_actions(&self, map: bool, _p: Palette, cx: &Context<Self>) -> AnyElement {
-        let l = self.language;
-        let owner = cx.weak_entity();
-        let can_resume = self.editor.is_some();
-        let labels = [
-            l.t("打开 package", "Open package"),
-            if map {
-                l.t("导入高度图", "Import heightmap")
-            } else {
-                l.t("导入贴图", "Import texture")
-            },
-            if map {
-                l.t("新建地形", "New terrain")
-            } else {
-                l.t("新建贴图", "New texture")
-            },
-            l.t("地图项目", "Map projects"),
-            l.t("返回编辑器", "Resume editing"),
-        ];
-        Button::new("studio-files")
-            .small()
-            .icon(IconName::Ellipsis)
-            .dropdown_menu(move |mut menu, _, _| {
-                for (i, name) in labels.iter().copied().enumerate() {
-                    if i == 3 && !map || i == 4 && !can_resume {
-                        continue;
-                    }
-                    let owner = owner.clone();
-                    menu = menu.item(PopupMenuItem::new(name).on_click(move |_, w, cx| {
-                        let _ = owner.update(cx, |s, cx| match i {
-                            0 => s.pick_package(cx),
-                            1 => s.action(
-                                Action::Open(if map { Open::Height } else { Open::Texture }),
-                                w,
-                                cx,
-                            ),
-                            2 => s.action(Action::New(map), w, cx),
-                            3 => s.go(Page::Projects, w, cx),
-                            _ => s.go(Page::Editor, w, cx),
-                        });
-                    }));
-                }
-                menu
-            })
-            .into_any_element()
     }
 }
