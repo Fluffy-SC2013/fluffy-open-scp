@@ -162,6 +162,14 @@ impl Studio {
                 assert_eq!(s.shell.page, Page::Settings)
             })
             .unwrap();
+            this.update_in(cx, |s, w, cx| s.verify_palette(w, cx))
+                .unwrap();
+            let review = std::env::var("OPENSCP_REVIEW_SEARCH_MS")
+                .ok()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+            eprintln!("Palette labels and clipping OK");
+            wait!(review);
             key!("down");
             key!("enter");
             wait!(280);
@@ -179,6 +187,51 @@ impl Studio {
                 assert!(!s.shell.navigation.searching)
             })
             .unwrap();
+            press!(-308., 18.);
+            wait!(180);
+            key!("ctrl-k");
+            wait!(240);
+            this.update_in(cx, |s, w, cx| s.verify_palette(w, cx))
+                .unwrap();
+            eprintln!("Palette second locale OK");
+            wait!(review);
+            this.update_in(cx, |s, w, cx| {
+                s.shell
+                    .navigation
+                    .query
+                    .update(cx, |v, cx| v.set_value("unknown-missing-123", w, cx))
+            })
+            .unwrap();
+            wait!(180);
+            key!("enter");
+            wait!(180);
+            this.update_in(cx, |s, w, cx| {
+                assert!(s.shell.navigation.searching);
+                s.shell
+                    .navigation
+                    .query
+                    .update(cx, |v, cx| v.set_value("/packages", w, cx));
+            })
+            .unwrap();
+            wait!(180);
+            let (x, y) = cx
+                .update(|w, _| {
+                    let sz = w.viewport_size();
+                    (
+                        f32::from(sz.width) / 2.,
+                        (f32::from(sz.height) * 0.14).min(120.) + 78.,
+                    )
+                })
+                .unwrap();
+            press!(x, y);
+            wait!(400);
+            this.update(cx, |s, _| {
+                assert_eq!(s.shell.page, Page::Packages);
+                assert!(!s.shell.navigation.searching);
+            })
+            .unwrap();
+            press!(-308., 18.);
+            wait!(200);
             eprintln!("Window notification and command palette OK");
             let pause = std::env::var("OPENSCP_REVIEW_PAGE_MS")
                 .ok()

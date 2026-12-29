@@ -12,6 +12,7 @@ enum Target {
 pub(in crate::ui) struct Navigation {
     pub(in crate::ui) searching: bool,
     selected: usize,
+    pointer: Option<Point<Pixels>>,
     results: ScrollHandle,
     pub back: Page,
     pub query: Entity<InputState>,
@@ -35,6 +36,7 @@ impl Navigation {
             back: Page::Overview,
             searching: false,
             selected: 0,
+            pointer: None,
             results: ScrollHandle::new(),
             query,
             logo: Arc::new(gpui::Image::from_bytes(
@@ -88,19 +90,6 @@ const SECTIONS: &[Section] = &[
         ],
     ),
     ("支持", "Support", &[(Page::Feedback, IconName::GitHub)]),
-    (
-        "更多工具",
-        "More tools",
-        &[
-            (Page::Editor, IconName::Frame),
-            (Page::Camera, IconName::Eye),
-            (Page::Distribution, IconName::FolderOpen),
-            (Page::Activity, IconName::ChartPie),
-            (Page::Files, IconName::Folder),
-            (Page::Workflow, IconName::Frame),
-            (Page::Actions, IconName::SquareTerminal),
-        ],
-    ),
 ];
 fn symbol(
     id: &'static str,
@@ -550,7 +539,7 @@ impl Studio {
             (0xe3effe, 0xedf3f7, 0x0757bb)
         };
         let mut list = scroll("navigation").gap_0().pt(px(15.));
-        for (i, &(zh, en, pages)) in SECTIONS.iter().enumerate().take(SECTIONS.len() - 1) {
+        for (i, &(zh, en, pages)) in SECTIONS.iter().enumerate() {
             if i > 0 {
                 list = list.child(
                     div()
@@ -633,15 +622,14 @@ impl Studio {
         nav.back = self.shell.page;
         self.shell.notices.open = false;
         nav.searching = true;
+        nav.pointer = Some(w.mouse_position());
         nav.selected = 0;
         nav.results.set_offset(point(px(0.), px(0.)));
         nav.query.update(cx, |v, cx| {
             v.set_value("", w, cx);
             v.set_placeholder(
-                self.language.t(
-                    "搜索页面、项目和最近打开的 package",
-                    "Search pages, projects, and recent packages",
-                ),
+                self.language
+                    .t("搜索页面和快捷操作…", "Search pages and quick actions…"),
                 w,
                 cx,
             );
@@ -670,8 +658,7 @@ impl Studio {
                     Page::Rendering => "/knowledge/rendering",
                     Page::Engine => "/knowledge/engine",
                     Page::Feedback => "/feedback",
-                    Page::Camera => "/studio/camera",
-                    _ => page.title(self.language),
+                    _ => continue,
                 };
                 if matches(route)
                     || matches(page.title(Locale(true)))
@@ -767,13 +754,20 @@ impl Studio {
         let l = self.language;
         let nav = &self.shell.navigation;
         let results = self.results(cx);
+        let width = px(640.).min(w.viewport_size().width - px(32.));
+        let text_width = width - px(34.); // panel border, list and row padding
+        let subtle = rgb(if p.dark { 0x78899f } else { 0x52667d });
         let mut list = scroll("search-results")
+            .w_full()
             .track_scroll(&nav.results)
             .p(px(8.))
             .gap_0();
         if results.is_empty() {
             list = list.child(
-                muted(p, l.t("无匹配结果", "No results"))
+                div()
+                    .w_full()
+                    .text_color(rgb(p.muted))
+                    .child(l.t("没有匹配的页面", "No matching pages"))
                     .py(px(26.))
                     .text_center(),
             )
@@ -782,22 +776,21 @@ impl Studio {
             list = list.child(
                 stack()
                     .id(("command", i))
+                    .w_full()
                     .flex_none()
                     .p(px(8.))
                     .gap(px(3.))
                     .rounded(px(3.))
                     .cursor_pointer()
                     .when(nav.selected == i, |d| d.bg(rgb(p.hover)))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(name),
-                    )
-                    .child(muted(p, path).truncate())
-                    .on_hover(cx.listener(move |s, over: &bool, _, cx| {
-                        if *over && s.shell.navigation.selected != i {
-                            s.shell.navigation.selected = i;
+                    .child(command_line(name, text_width, true, cx))
+                    .child(command_line(path, text_width, false, cx).text_color(subtle))
+                    // Opening or scrolling the palette under a stationary mouse
+                    // must not steal the first match or the keyboard selection.
+                    .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
+                        let nav = &mut s.shell.navigation;
+                        if nav.pointer.replace(e.position) != Some(e.position) && nav.selected != i {
+                            nav.selected = i;
                             cx.notify()
                         }
                     }))
@@ -818,7 +811,8 @@ impl Studio {
             )
             .child(
                 panel(p)
-                    .w(px(640.).min(w.viewport_size().width - px(32.)))
+                    .w(width)
+                    .rounded(px(4.))
                     .h(px(480.).min(w.viewport_size().height - px(80.)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .shadow_lg()
@@ -832,23 +826,90 @@ impl Studio {
                             .border_b_1()
                             .border_color(rgb(p.line))
                             .child(Icon::new(IconName::Search).size(px(18.)))
-                            .child(Input::new(&nav.query).appearance(false)),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&nav.query).appearance(false).h(px(18.))),
+                            ),
                     )
                     .child(list)
                     .child(
                         muted(
                             p,
                             l.t(
-                                "↑ ↓ 选择    Enter 打开    Esc 关闭",
-                                "↑ ↓ Select    Enter Open    Esc Close",
+                                "使用上下方向键选择，按 Enter 跳转",
+                                "Use arrow keys to select and Enter to navigate",
                             ),
                         )
                         .border_t_1()
                         .border_color(rgb(p.line))
+                        .text_color(subtle)
+                        .flex_none()
                         .py(px(8.))
                         .px(px(15.)),
                     ),
             )
+    }
+}
+
+// GPUI 0.2.2 can cache an ellipsis from the initial zero-width flex
+// measurement. Give both lines the final inner width before shaping.
+fn command_label(text: String, width: Pixels, title: bool, cx: &App) -> SharedString {
+    let mut face = font("Segoe UI");
+    if title {
+        face.weight = FontWeight::SEMIBOLD;
+    }
+    cx.text_system()
+        .line_wrapper(face, px(if title { 13. } else { 12. }))
+        .truncate_line(text.into(), width, "…", &mut Vec::new())
+}
+fn command_line(text: String, width: Pixels, title: bool, cx: &App) -> Div {
+    div()
+        .w(width)
+        .h(px(18.))
+        .flex_none()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_size(px(if title { 13. } else { 12. }))
+        .when(title, |d| d.font_weight(FontWeight::SEMIBOLD))
+        .child(command_label(text, width, title, cx))
+}
+
+#[cfg(all(feature = "shell-smoke", debug_assertions, windows))]
+impl Studio {
+    pub(super) fn verify_palette(&self, w: &Window, cx: &App) {
+        let rows = self.results(cx);
+        assert!(rows.len() >= 14);
+        let width = px(640.).min(w.viewport_size().width - px(32.)) - px(34.);
+        for (i, (_, title, path)) in rows.into_iter().take(14).enumerate() {
+            assert_eq!(
+                &**command_label(title.clone(), width, true, cx),
+                title.as_str()
+            );
+            assert_eq!(
+                &**command_label(path.clone(), width, false, cx),
+                path.as_str()
+            );
+            assert!(
+                self.shell
+                    .navigation
+                    .results
+                    .bounds_for_item(i)
+                    .unwrap()
+                    .size
+                    .width
+                    >= width
+            );
+        }
+        let clipped = command_label("D:/工程/SimCityData/".repeat(30), width, false, cx);
+        assert!(clipped.starts_with("D:/工程/SimCityData/") && clipped.ends_with('…'));
+        assert!(
+            !SECTIONS
+                .iter()
+                .flat_map(|s| s.2)
+                .any(|(page, _)| *page == Page::Editor)
+        );
     }
 }
 
