@@ -1,8 +1,8 @@
 #pragma once
 // Included inside contour::draw on the system D3D9On12 path. A 2048-square
 // managed RGBA chain occupies 21.34 MiB of *address space* even when evicted.
-// Keep the CPU bytes in an unnamed pagefile section. Only locked levels have
-// a view in x86. This trades system commit for VA, without discarding mips.
+// Keep CPU bytes in an unnamed pagefile section. The last unlock releases
+// the CPU views of a batch. No mip needs permanent x86 address space.
 //
 // SimCity-dev-ida.c:299141-299253 Raster::Lock/Unlock uses texture-level
 // locks. cAtlas::CopyPixels (1070734) also reads these after initial upload.
@@ -49,6 +49,7 @@ struct RewriteBudget {
     }
 };
 static thread_local RewriteBudget rewrites;
+#include "sdk_raster_staging.h"
 
 // A full 2048-square interactive atlas can reuse a 2 MiB system surface
 // instead of committing 16 MiB for every edit. Keep ordinary uploads whole.
@@ -103,9 +104,10 @@ struct Level {
     }
     HRESULT transferRows(Device* d,HANDLE file,Texture* staging,IDirect3DSurface9* src,
                          IDirect3DSurface9* dst){
-        // All atlas views have been released. Fault this mip only once,
-        // then reuse the same scratch rows until its last texel is sent.
-        if(!map(file))return E_OUTOFMEMORY;
+        // A sequential Fill still owns its view, as does the final unlock
+        // of a full batch. Only remap after a prior failure or eviction.
+        const bool borrowed=view!=nullptr;
+        if(!borrowed && !map(file))return E_OUTOFMEMORY;
         HRESULT hr=D3D_OK;
         for(UINT y=0;y<height;y+=stripRows){
             const UINT n=(std::min)(stripRows,height-y);
@@ -117,7 +119,7 @@ struct Level {
             hr=d->UpdateSurface(src,&rows,dst,&at);
             if(FAILED(hr))break;
         }
-        unmap();
+        if(!borrowed)unmap();
         return hr;
     }
 };
@@ -137,6 +139,9 @@ struct Page final : Texture {
     Level levels[13]{};
     HANDLE file=nullptr;
     UINT dirty=0;
+    UINT locks=0;
+    bool grouped=false;
+    bool untouched=true;
     DWORD priority=0;
     bool managed=false;
     bool bound=false;
@@ -200,9 +205,11 @@ struct Page final : Texture {
               levels[i].width,levels[i].height};
         return D3D_OK;
     }
-    bool locked(UINT except=UINT_MAX)const{
-        for(UINT i=0;i<count;++i)if(i!=except && levels[i].view)return true;
-        return false;
+    bool locked()const{return locks!=0;}
+    void releaseGroup(){
+        if(!grouped)return;
+        for(UINT i=0;i<count;++i)if(!(locks&(1u<<i)))levels[i].unmap();
+        grouped=false;
     }
     HRESULT replaceBindings(Texture* replacement){
         if(!bound || !native)return D3D_OK;
@@ -388,10 +395,20 @@ struct Page final : Texture {
         Guard guard(lock);
         if(managed)return native->LockRect(i,out,rect,flags);
         auto& mip=levels[i];
-        if(mip.view || (flags&~(D3DLOCK_READONLY|D3DLOCK_NOSYSLOCK|D3DLOCK_NO_DIRTY_UPDATE)))
+        if((locks&(1u<<i)) || (flags&~(D3DLOCK_READONLY|D3DLOCK_NOSYSLOCK|D3DLOCK_NO_DIRTY_UPDATE)))
             return D3DERR_INVALIDCALL;
-        BYTE* data=mip.map(file);
+        // An interleaved relock ends the burst. Never accumulate extra VA
+        // as callers cycle levels with an unrelated lock held open.
+        releaseGroup();
+        // Only replace a pristine, anonymous backing section. An earlier
+        // lock of any level (including a read) permanently ends eligibility.
+        if(untouched && i==0 && count==NextRaster::levels && mip.width==NextRaster::edge &&
+           !rect && !(flags&(D3DLOCK_READONLY|D3DLOCK_NO_DIRTY_UPDATE)))
+            mip.view=nextRaster.prepare(&file);
+        untouched=false;
+        BYTE* data=mip.view?static_cast<BYTE*>(mip.view):mip.map(file);
         if(!data)return E_OUTOFMEMORY;
+        locks|=1u<<i;
         mip.flags=flags;
         mip.box=rect?*rect:RECT{};
         out->Pitch=INT(mip.pitch());
@@ -400,13 +417,16 @@ struct Page final : Texture {
     }
     HRESULT WINAPI UnlockRect(UINT i) override{
         if(i>=count)return D3DERR_INVALIDCALL;
-        bool rewrite=false;
+        bool rewrite=false,whole=false;
         UINT uploaded=0;
         {
             Guard guard(lock);
             if(managed)return native->UnlockRect(i);
             auto& mip=levels[i];
-            if(!mip.view)return D3DERR_INVALIDCALL;
+            if(!(locks&(1u<<i)))return D3DERR_INVALIDCALL;
+            if(count>1 && locks==(1u<<count)-1 && levels[0].width==2048 &&
+               native && !sdk_va::streaming.tight())grouped=true;
+            locks&=~(1u<<i);
             const bool single=!dirty;
             if(!(mip.flags&D3DLOCK_READONLY)){
                 if(mip.flags&D3DLOCK_NO_DIRTY_UPDATE)mip.synced=false;
@@ -415,12 +435,14 @@ struct Page final : Texture {
             // cAtlas::LockAddAllUnlock locks every mip, then releases
             // them in ascending order (1070873-1070920). The last unlock
             // can be a read lock, or a 1x1 mip, while level zero is dirty.
-            if(!dirty || !native || locked(i)){
-                mip.unmap();
+            if(!dirty || !native || locked()){
+                if(!grouped || !native || !(dirty&(1u<<i)))mip.unmap();
+                if(!locked() || !native)releaseGroup();
                 return D3D_OK;
             }
             if(dirty&1u){
                 rewrite=initialized;
+                whole=!single || !mip.box.right || !mip.synced;
                 // Charge the complete pyramid even on a single-level write.
                 uploaded=levels[count-1].offset+levels[count-1].size();
             }
@@ -428,18 +450,27 @@ struct Page final : Texture {
             // dirty bits and retry on the next PreLoad or SetTexture.
             // A pending write (including Reset or AddDirtyRect) requires
             // the full level. Only an isolated write may use its lock box.
-            if(!single)mip.unmap();
-            const HRESULT hr=submitAtlas(!single && interactiveAtlas(),[&](bool strips){
+            // Retail raster loading fills and unlocks one level at a time.
+            // Bound the scratch for the large levels on that path as well.
+            // A rectangular write needs its original coordinates and pitch.
+            const bool sequential=single && !mip.box.right && levels[0].width==2048 &&
+                                  mip.height>stripRows && !sdk_va::streaming.tight();
+            const HRESULT hr=submitAtlas(sequential || (!single && interactiveAtlas()),[&](bool strips){
                 return upload(single?i:UINT_MAX,strips);
             });
-            if(single)mip.unmap();
+            mip.unmap();
+            releaseGroup();
             if(FAILED(hr))return D3D_OK;
             if(uploaded)initialized=true;
         }
         // Pace the largest level itself, irrespective of mip write order.
-        if(uploaded && rewrites.drain(uploaded,rewrite && sdkCityActive() &&
-                                      sdkCityFrameReady() && !sdk_va::streaming.tight()))
-            paceUpload(device.Get());
+        if(uploaded){
+            const bool wait=rewrites.drain(uploaded,rewrite && sdkCityActive() &&
+                                           sdkCityFrameReady() && !sdk_va::streaming.tight());
+            // Overlap earlier uploads with the next CPU fill. Preserve the
+            // same hard drain at the byte limit, on load, or under pressure.
+            if(wait || (whole && levels[0].width==2048))paceUpload(device.Get(),wait);
+        }
         return D3D_OK;
     }
     HRESULT WINAPI AddDirtyRect(const RECT* r) override{
@@ -456,10 +487,12 @@ static Page* asPage(Base* value){
         static_cast<Page*>(value):nullptr;
 }
 static void dropGpu(Device* d){
+    nextRaster.drop();
     Guard guard(listLock);
     for(Page* p=head;p;p=p->next)if(p->device.Get()==d){
         Guard hold(p->lock);
         if(!p->managed){
+            p->releaseGroup();
             p->identity.store(nullptr,std::memory_order_release);
             p->native.Reset();
             p->initialized=false;

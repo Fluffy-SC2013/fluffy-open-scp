@@ -56,7 +56,7 @@ using UnlockTex=HRESULT(WINAPI*)(IDirect3DTexture9*,UINT);
 static SlotTable<MakeTexture> makeTexture;
 static SlotTable<UnlockTex> unlockTexture;
 static volatile LONG pacedFlushes;
-static void paceUpload(Device*);
+static void paceUpload(Device*,bool wait=true);
 #include "sdk_managed_pages.h"
 #endif
 #endif
@@ -189,6 +189,10 @@ static HRESULT WINAPI end(Device* d){
     current=nullptr;
     invalidate();
     HRESULT hr=stop.get(d)(d);
+#if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
+    if(hr==D3DERR_DEVICELOST)managed::nextRaster.drop();
+    else managed::nextRaster.expire();
+#endif
 #if defined(OPENSCP_SKYLINE_MEMORY) && !defined(OPENSCP_SKYLINE_UNIFIED)
     // After cityGc::menu() releases city textures, flush managed GPU copies
     // on the next menu EndScene even when Vulkan was inactive or stock D3D9 ran.
@@ -211,7 +215,10 @@ static HRESULT WINAPI end(Device* d){
         // Drop only our compiled variants on the first menu EndScene.
         // The immutable bytecode remains available for the next city.
         static thread_local bool hadCity=false;
-        if(!city && hadCity)trimCompiled(d,0);
+        if(!city && hadCity){
+            managed::nextRaster.drop();
+            trimCompiled(d,0);
+        }
         hadCity=city;
 #endif
         // The loader also presents frames after publishing the terrain.
@@ -219,7 +226,17 @@ static HRESULT WINAPI end(Device* d){
         if(!city || sdkCityFrameReady())
             city_vk::finish(d,city,city && cityChord(VK_F8));
 #ifdef OPENSCP_SKYLINE_UNIFIED
-        else city_vk::loading();
+        else{
+#ifdef OPENSCP_SKYLINE_MEMORY
+            static thread_local LONG primedEpoch=0;
+            const LONG epoch=sdkCityRenderEpoch();
+            if(primedEpoch!=epoch && authoredMapActive()){
+                primedEpoch=epoch;
+                managed::nextRaster.prepare();
+            }
+#endif
+            city_vk::loading();
+        }
 #endif
     }else if(hr==D3DERR_DEVICELOST){
         city_vk::reset();
@@ -618,10 +635,16 @@ static HRESULT WINAPI unlockManaged(IDirect3DTexture9* tex,UINT level){
     if(SUCCEEDED(tex->GetDevice(&dev)) && SUCCEEDED(dev.As(&provider)))paceUpload(dev.Get());
     return hr;
 }
-static void paceUpload(Device* dev){
+static void paceUpload(Device* dev,bool wait){
     Microsoft::WRL::ComPtr<IDirect3DQuery9> query;
     if(SUCCEEDED(dev->CreateQuery(D3DQUERYTYPE_EVENT,&query)) &&
        SUCCEEDED(query->Issue(D3DISSUE_END))){
+        // Give a resident whole-level rewrite a head start on the GPU.
+        // Never keep the query alive or count submission as completion.
+        if(!wait){
+            query->GetData(nullptr,0,D3DGETDATA_FLUSH);
+            return;
+        }
         const ULONGLONG flushStart=GetTickCount64();
         while(query->GetData(nullptr,0,D3DGETDATA_FLUSH)==S_FALSE){
             if(GetTickCount64()-flushStart>=250ull)break;

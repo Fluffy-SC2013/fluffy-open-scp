@@ -69,6 +69,54 @@ static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         return t;
     };
     assert(!pages::head);
+    {
+        auto& spare=pages::nextRaster;
+        static_assert(pages::NextRaster::total==22369620);
+        const auto priorBudget=sdk_va::streaming;
+        auto idle=[&](){
+            const auto limit=GetTickCount64()+5000;
+            for(;;){
+                {pages::Guard guard(spare.guard);if(!spare.running)return;}
+                assert(GetTickCount64()<limit);
+                Sleep(1);
+            }
+        };
+        spare.drop();
+        idle();
+        sdk_va::streaming={true,UINT64_MAX};
+        spare.prepare();
+        assert(!spare.running && !spare.ready.file);
+        sdk_va::streaming=priorBudget;
+        if(pages::NextRaster::room()){
+            spare.prepare();
+            idle();
+            auto prepared=spare.ready.file;
+            assert(prepared && spare.ready.top);
+            ComPtr<T> fresh;
+            assert(dev->CreateTexture(2048,2048,12,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&fresh,nullptr)==D3D_OK);
+            auto p=pages::asPage(fresh.Get());
+            D3DLOCKED_RECT data{};
+            assert(p && fresh->LockRect(0,&data,nullptr,0)==D3D_OK);
+            assert(p->file==prepared && !p->untouched && data.Pitch==8192);
+            auto words=static_cast<DWORD*>(data.pBits);
+            assert(!words[0] && !words[2048*2048-1]);
+            words[2048*2048-1]=0xabcdf123;
+            assert(fresh->UnlockRect(0)==D3D_OK && !p->levels[0].view);
+            spare.drop();
+            idle();
+            assert(!spare.ready.file && !spare.deadline.load());
+            assert(fresh->LockRect(0,&data,nullptr,D3DLOCK_READONLY)==D3D_OK);
+            assert(static_cast<DWORD*>(data.pBits)[2048*2048-1]==0xabcdf123);
+            assert(fresh->UnlockRect(0)==D3D_OK);
+            spare.prepare();
+            idle();
+            spare.deadline.store(GetTickCount()|1u);
+            Sleep(20);
+            spare.expire();
+            assert(!spare.ready.file && !spare.deadline.load());
+            puts("PASS 2048 CPU staging, spare handoff, readback, pressure refusal, cancellation and expiry");
+        }
+    }
     for(UINT n:{1u,12u}){
         ComPtr<T> t;
         assert(dev->CreateTexture(2048,2048,n,0,D3DFMT_X8R8G8B8,D3DPOOL_MANAGED,&t,nullptr)==D3D_OK);
@@ -150,6 +198,21 @@ static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
         assert(tex->UnlockRect(11)==D3D_OK && !page->dirty);
     }
     puts("PASS 9On12 atlas: bind while locked, all 12 old colors then 12 new, one flush, readonly tail");
+    {
+        D3DLOCKED_RECT data{};
+        for(UINT i=0;i<12;++i)assert(tex->LockRect(i,&data,nullptr,0)==D3D_OK);
+        assert(tex->UnlockRect(0)==D3D_OK);
+        assert(tex->UnlockRect(0)==D3DERR_INVALIDCALL && page->locked());
+        assert(tex->UnlockRect(1)==D3D_OK);
+        assert(tex->LockRect(0,&data,nullptr,0)==D3D_OK);
+        assert(!page->grouped && !page->levels[1].view);
+        assert(tex->UnlockRect(0)==D3D_OK);
+        for(UINT i=2;i<12;++i)assert(tex->UnlockRect(i)==D3D_OK);
+        assert(!page->locked() && !page->dirty && !page->grouped);
+        for(auto& level:page->levels)assert(!level.view);
+        checkPagedPixels(dev,tex.Get());
+        puts("PASS full-batch relock retains dirty bytes and releases idle mip views");
+    }
     {
         const bool priorCity=city,priorReady=frameReady;
         const auto priorBudget=sdk_va::streaming;
@@ -279,6 +342,7 @@ static void checkPagedTextures(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
     assert(!pages::head);
     puts("PASS 9On12 managed 2048 RGBA: 12 GPU + CPU mips, partial lock, surface, state block and Reset");
     puts("PASS 9On12 XRGB 1/12 levels, reversed writes, menu eviction, DXT/RT/small bypass, bound promotion");
+    pages::nextRaster.drop();
     if(!pressure && !sdk_va::envFlag("OPENSCP_TEST_PAGES_STRESS"))return;
     // Reserve VA without charging system commit. Keep the same fragmented
     // layout for two city cycles and the native managed control. The exact
