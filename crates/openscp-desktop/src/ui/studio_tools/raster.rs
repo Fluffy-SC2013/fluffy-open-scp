@@ -189,6 +189,7 @@ impl Studio {
                 r.loading = false;
                 match result {
                     Ok((items, sheet)) => {
+                        r.desk.lot.bind(sheet.as_ref());
                         r.desk.sheet = sheet;
                         if let Some(art) = &mut r.desk.art
                             && art.profile == 0
@@ -387,6 +388,8 @@ mod dictionary;
 mod files;
 #[path = "raster/ground.rs"]
 mod ground;
+#[path = "raster/lot_preview.rs"]
+pub(in crate::ui::shell) mod lot_preview;
 #[path = "raster/lettering.rs"]
 pub(in crate::ui) mod lettering;
 #[path = "raster/paint.rs"]
@@ -417,6 +420,7 @@ struct Desk {
     radius: i32,
     small_screen: ScrollHandle,
     sheet: Option<ground::Sheet>,
+    lot: lot_preview::Panel,
     pattern_base: bool,
     mode: usize,
     palette: usize,
@@ -540,6 +544,7 @@ impl Desk {
             radius: 16,
             small_screen: ScrollHandle::new(),
             sheet: None,
+            lot: Default::default(),
             pattern_base: false,
             mode: 0,
             palette: 0,
@@ -665,6 +670,7 @@ impl Desk {
             set(&self.colors[i], format!("#{c:06x}"), w, cx);
             self.pickers[i].update(cx, |picker, cx| picker.set_value(rgb(c), w, cx));
         }
+        self.lot = Default::default();
         self.art = art;
         self.refresh();
         cx.notify()
@@ -709,6 +715,14 @@ impl Studio {
         let k = &e.keystroke;
         let command = k.modifiers.control || k.modifiers.platform;
         let d = &mut self.shell.tools.raster.desk;
+        if d.lot.expanded.is_some() {
+            if k.key=="escape" {
+                d.lot.expanded=None;
+                d.lot.moving=None;
+                cx.notify();
+            }
+            return true
+        }
         if d.planner.enabled {
             if k.key == "escape" {
                 d.planner.cancel();

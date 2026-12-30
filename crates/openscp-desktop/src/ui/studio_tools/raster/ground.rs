@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 pub struct Sheet {
+    pub(super) atlas: Option<Arc<crate::lot_preview::Atlas>>,
     pixels: RgbaImage,
     cell: [u32; 2],
     preview: [Bitmap; 16],
@@ -34,6 +35,7 @@ impl Sheet {
             Arc::new(RenderImage::new(vec![Frame::new(icon)]))
         });
         Some(Self {
+            atlas: None,
             pixels,
             cell,
             preview,
@@ -49,11 +51,19 @@ impl Sheet {
         let png = base64::engine::general_purpose::STANDARD
             .decode(json["lotSurfacePng"].as_str()?)
             .ok()?;
-        Self::decode(
+        let mut sheet = Self::decode(
             image::load_from_memory_with_format(&png, image::ImageFormat::Png)
                 .ok()?
                 .into_rgba8(),
-        )
+        )?;
+        let normal = json["lotNormalAtlasPng"]
+            .as_str()
+            .and_then(|v| base64::engine::general_purpose::STANDARD.decode(v).ok())
+            .and_then(|v| image::load_from_memory_with_format(&v, image::ImageFormat::Png).ok())
+            .map(|v| v.into_rgba8());
+        sheet.atlas =
+            crate::lot_preview::Atlas::scene(Some(sheet.pixels.clone()), normal).map(Arc::new);
+        Some(sheet)
     }
     fn sample(&self, tile: u8, x: usize, y: usize, period: [f64; 2], tint: [u8; 3]) -> [u8; 3] {
         let axis = |i: usize, coord: usize| {

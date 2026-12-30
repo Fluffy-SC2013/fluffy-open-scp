@@ -115,14 +115,23 @@ impl Studio {
             );
             if let Some(app) = self.shell.services.clone() {
                 let generation = self.shell.tools.raster.generation;
-                let task = cx
-                    .background_executor()
-                    .spawn(async move { ground::Sheet::load(&app) });
+                let directory = self.editor_directory();
+                let task = cx.background_executor().spawn(async move {
+                    if let Some(path) = directory {
+                        return scope::acquire(&app, path, false, |_| {
+                            Ok(ground::Sheet::load(&app))
+                        })
+                        .ok()
+                        .flatten();
+                    }
+                    ground::Sheet::load(&app)
+                });
                 cx.spawn(async move |this, cx| {
                     let sheet = task.await;
                     let _ = this.update(cx, |s, cx| {
                         if s.project_drawing_open() && s.shell.tools.raster.generation == generation
                         {
+                            s.shell.tools.raster.desk.lot.bind(sheet.as_ref());
                             s.shell.tools.raster.desk.sheet = sheet;
                             s.shell.tools.raster.desk.refresh();
                             cx.notify();

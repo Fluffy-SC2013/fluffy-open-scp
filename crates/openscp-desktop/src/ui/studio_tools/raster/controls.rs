@@ -970,6 +970,9 @@ impl Studio {
             )
         }
         let header=if self.project_drawing_open() {self.drawing_header(p,cx)} else {header};
+        if let Some(id)=d.lot.expanded{
+            return self.expanded_lot(id,p,cx)
+        }
         let top = stack().flex_1().overflow_hidden().child(header);
         if r.profile.is_none() {
             return top.child(
@@ -1045,6 +1048,9 @@ impl Studio {
                     Studio::raster_import,
                 ))
                 .child(self.raster_catalogue(p, cx));
+            if d.art.is_some() {
+                left=left.child(self.lot_cards(p,cx))
+            }
             content = if stacked {
                 content.child(left.w_full())
             } else {

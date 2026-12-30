@@ -31,6 +31,7 @@ pub enum Source {
     Building(PathBuf, Arc<Vec<u8>>, Value, bool),
     Property(PathBuf, [u32; 3], bool),
     Road(String, Value),
+    Lot(Arc<studio_tools::raster::lot_preview::Snapshot>),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct View {
@@ -83,6 +84,17 @@ struct State {
 #[derive(Default)]
 pub struct Stage(Arc<Mutex<State>>);
 impl Stage {
+    #[cfg(all(
+        test,
+        feature = "overview-tests",
+        feature = "shell-smoke",
+        debug_assertions
+    ))]
+    pub(in crate::ui::shell) fn lot_test_pixels(&self) -> Vec<u8> {
+        let state = self.0.lock().unwrap();
+        assert!(state.error.is_none(), "{:?}", state.error);
+        state.frame.as_ref().unwrap().as_bytes(0).unwrap().to_vec()
+    }
     /// Actual target dimensions and completion state for the building inspector.
     pub fn model_span(&self) -> Option<[f64; 2]> {
         self.0.lock().ok()?.span
@@ -448,7 +460,10 @@ impl Renderer {
         source: Source,
         native: &mut Option<draft::Native>,
     ) -> Result<Self> {
-        let building = matches!(&source, Source::Building(..) | Source::Property(..));
+        let ground_only = matches!(&source, Source::Lot(_));
+        let ground_white = matches!(&source,Source::Lot(snapshot) if !snapshot.refined);
+        let building =
+            ground_only || matches!(&source, Source::Building(..) | Source::Property(..));
         let night = matches!(
             &source,
             Source::Building(_, _, _, true) | Source::Property(_, _, true)
@@ -463,6 +478,7 @@ impl Renderer {
         let mut package_dir = None;
         let mut native_schema = None;
         let doc = match source {
+            Source::Lot(snapshot) => snapshot.document()?,
             Source::Building(root, revision, data, _) => {
                 let path = data["gameDirectory"]
                     .as_str()
@@ -620,6 +636,10 @@ impl Renderer {
         let mut scene = Scene::new(gpu, doc, bounds)?;
         // Reuse the package viewer's ground grid for building workbenches.
         scene.editor.asset_preview = building;
+        if ground_only {
+            scene.editor.white_model = ground_white;
+            scene.editor.show_ground = true;
+        }
         if hidden.0 {
             scene.editor.show_building = false;
         }
@@ -628,7 +648,7 @@ impl Renderer {
         }
         scene.editor.show_units = building;
         scene.editor.time_of_day = if night { 22. } else { 12. };
-        scene.editor.relief = true;
+        scene.editor.relief = !ground_white;
         Ok(Self {
             scene,
             building_bounds,
