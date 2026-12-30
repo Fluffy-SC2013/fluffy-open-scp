@@ -153,14 +153,13 @@ impl Sound {
     }
 }
 pub(super) struct Panel {
-    package_id: u64,
-    original: Option<write::Original>,
     rows: Vec<Sound>,
     notes: Vec<String>,
     index: Option<usize>,
     page: usize,
     query: Option<Entity<InputState>>,
     bank: bool,
+    video_bytes: u64,
     filtered: Vec<usize>,
     pending: Option<Arc<()>>,
     decode_error: Option<String>,
@@ -180,11 +179,9 @@ impl Panel {
         let mut rows = vec![];
         let mut notes = vec![];
         let mut player = None;
-        let mut original = None;
+        let mut video_bytes = 0;
         let bank = tgi.type_id == BANK_TYPE;
         if bank {
-            let pkg = a.package(id)?;
-            original = write::Original::read(pkg.path()).ok();
             let report = a.block_on(package::read_wwise_bank(
                 &a.state,
                 package::ReadResourceDataRequest {
@@ -233,6 +230,7 @@ impl Panel {
                 media_id: None,
             };
             if target.tgi.type_id == VIDEO {
+                video_bytes = bytes;
                 player = Some(player::video(a, &target)?);
             } else {
                 rows.push(Sound {
@@ -256,9 +254,8 @@ impl Panel {
         }
         let index = rows.iter().position(|r| r.target.is_some());
         Ok(Self {
-            package_id: id,
-            original,
             bank,
+            video_bytes,
             filtered: (0..rows.len()).collect(),
             rows,
             index,
@@ -306,6 +303,15 @@ impl Panel {
                 .rounded(px(3.))
                 .border_1()
                 .border_color(rgb(p.line))
+                .child(
+                    Icon::default()
+                        .path(if video {
+                            "lucide/Film.svg"
+                        } else {
+                            "lucide/Volume2.svg"
+                        })
+                        .size(px(15.)),
+                )
                 .child(div().text_size(px(12.)).flex_1().child(if video {
                     l.t("视频预览", "Video preview")
                 } else {
@@ -462,7 +468,20 @@ impl Panel {
             }
         }
         if let Some(v) = &self.player {
-            body = body.child(v.display(p, cx))
+            body = body.child(v.display(p, cx));
+            if let Some(meta) = v.video_meta(l) {
+                body = body.child(
+                    muted(
+                        p,
+                        format!(
+                            "{meta}  ·  {} B",
+                            workspace::number(self.video_bytes as usize)
+                        ),
+                    )
+                    .flex_none()
+                    .truncate(),
+                )
+            }
         }
         if self.pending.is_some() {
             body = body.child(muted(p, l.t("正在加载音源…", "Loading audio…")))
@@ -502,27 +521,6 @@ impl Panel {
                     cx,
                     |s, _, cx| s.raw_wem(cx),
                 ));
-                if target.media_id.is_some()
-                    && current.candidates <= 1
-                    && self.original.is_some()
-                    && self.package_id == target.package_id
-                {
-                    actions = actions.child(ctl(
-                        "audio-replace",
-                        l.t("替换并另存包…", "Replace in a copy…"),
-                        false,
-                        cx,
-                        |s, _, cx| s.replace_sound(cx),
-                    ))
-                } else if target.media_id.is_some() {
-                    actions = actions.child(muted(
-                        p,
-                        l.t(
-                            "仅支持在单一来源包内替换（上限 256 MiB）。",
-                            "Replacement requires a unique source in this package, up to 256 MiB.",
-                        ),
-                    ))
-                }
             } else {
                 actions = actions.child(muted(p, current.status(l)))
             }
@@ -603,6 +601,14 @@ impl Studio {
                 b.deck.busy = false;
                 match result {
                     Ok(mut panel) => {
+                        if let Some(player) = &mut panel.player {
+                            if let Err(e) = player.open() {
+                                b.deck.error = Some(error_text(e));
+                                cx.notify();
+                                return;
+                            }
+                            player.attach(cx);
+                        }
                         panel.query = Some(query);
                         let load = b.workspace.codecs.audio && panel.index.is_some();
                         b.media = Some(panel);
@@ -676,7 +682,8 @@ impl Studio {
                     prepared.open()?;
                     Ok(prepared)
                 }) {
-                    Ok(prepared) => {
+                    Ok(mut prepared) => {
+                        prepared.attach(cx);
                         m.stop(cx);
                         m.player = Some(prepared)
                     }
@@ -706,13 +713,7 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         // No recursive deletion. Only remove files created by our media operations.
-        for name in [
-            "source.wem",
-            "source.vp6",
-            "preview.wav",
-            "replacement.wem",
-            "preview.bgra",
-        ] {
+        for name in ["source.wem", "source.vp6", "preview.wav"] {
             let _ = fs::remove_file(self.0.join(name));
         }
         let _ = fs::remove_dir(&self.0);

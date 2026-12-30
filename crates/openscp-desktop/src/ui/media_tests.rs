@@ -79,11 +79,9 @@ fn resource_menu_exposes_only_relevant_media_formats() {
     assert!(show_format(0, Format::Glb))
 }
 #[test]
-fn selected_source_export_and_copy_writeback_preserve_other_media_and_original() {
+fn selected_source_export_preserves_bank_and_all_other_media() {
     let folder = scratch();
     let input = folder.0.join("synthetic.package");
-    let output = folder.0.join("copy.package");
-    let replacement = folder.0.join("replacement.wem");
     let id = ResourceId {
         type_id: BANK_TYPE,
         group: BANK_GROUP,
@@ -100,7 +98,6 @@ fn selected_source_export_and_copy_writeback_preserve_other_media_and_original()
     ])
     .unwrap();
     fs::write(&input, &original).unwrap();
-    fs::write(&replacement, pulse(3300)).unwrap();
     // Pre-create the isolated store so the Windows legacy fallback is never selected.
     drop(sc_store::Store::open(folder.0.join("openscp.db")).unwrap());
     let app = Services::open(service::Paths {
@@ -156,36 +153,10 @@ fn selected_source_export_and_copy_writeback_preserve_other_media_and_original()
         assert!(decoded.starts_with(b"RIFF"));
         assert!(decoded.windows(4).any(|w| w == [200, 0, 56, 255]));
     }
-    let src = panel.original.take().unwrap();
-    assert!(
-        app.block_on(write::replace(
-            src.clone(),
-            target.clone(),
-            &replacement,
-            &input,
-            &folder
-        ))
-        .is_err()
-    );
-    let report = app
-        .block_on(write::replace(
-            src.clone(),
-            target.clone(),
-            &replacement,
-            &output,
-            &folder,
-        ))
-        .unwrap();
-    assert_eq!(report.changed_resources, 1);
-    assert_eq!(report.total_resources, 2);
-    assert!(
-        app.block_on(write::replace(src, target, &replacement, &output, &folder))
-            .is_err()
-    );
-    let copy = Package::open(&output).unwrap();
+    let copy = Package::open(&input).unwrap();
     let bank = Bank::parse(&copy.read(copy.entry(id).unwrap()).unwrap()).unwrap();
     assert_eq!(bank.media_bytes(10).unwrap(), pulse(100));
-    assert_eq!(bank.media_bytes(11).unwrap(), pulse(3300));
+    assert_eq!(bank.media_bytes(11).unwrap(), pulse(200));
     assert_eq!(copy.read(copy.entry(other).unwrap()).unwrap(), b"untouched");
     assert_eq!(fs::read(&input).unwrap(), original);
     assert!(
@@ -229,11 +200,7 @@ fn local_decoders_read_a_transient_and_bounded_silent_video() {
     .collect();
     args.push(folder.0.join("source.vp6").into());
     service::media_tools::run("ffmpeg", std::path::Path::new(&ffmpeg), &args).unwrap();
-    let first = player::decode_video(&folder, 0).unwrap();
-    assert_eq!(first.len(), 40);
-    assert!(first.front().unwrap().get_pixel(240, 135)[0] > 235);
-    let last = player::decode_video(&folder, 40).unwrap();
-    assert_eq!(last.len(), 4)
+    player::test_clip(folder);
 }
 
 #[test]

@@ -334,6 +334,22 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../assets/lucide/Camera.svg"),
     ),
     ("lucide/Box.svg", include_bytes!("../assets/lucide/Box.svg")),
+    (
+        "lucide/Pause.svg",
+        include_bytes!("../assets/lucide/Pause.svg"),
+    ),
+    (
+        "lucide/Film.svg",
+        include_bytes!("../assets/lucide/Film.svg"),
+    ),
+    (
+        "lucide/Volume2.svg",
+        include_bytes!("../assets/lucide/Volume2.svg"),
+    ),
+    (
+        "lucide/VolumeX.svg",
+        include_bytes!("../assets/lucide/VolumeX.svg"),
+    ),
 ];
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
