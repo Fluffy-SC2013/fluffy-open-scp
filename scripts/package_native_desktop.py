@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+from shutil import which
 import subprocess
 import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
@@ -78,6 +79,45 @@ def package(exe, files, target):
     print(f"{sha256(target.read_bytes()).hexdigest()}  {target}")
 
 
+def publish(exe, files, scratch):
+    """Install one verified desktop build, then retire superseded deliveries."""
+    target = ROOT / "target"
+    target.mkdir(exist_ok=True)
+    if target.resolve() != target:
+        raise ValueError("Desktop delivery directory must be inside the repository")
+    with tempfile.TemporaryDirectory(dir=scratch) as staging:
+        bundle = Path(staging) / "OpenSCP.zip"
+        package(exe, files, bundle)
+        with ZipFile(bundle) as archive:
+            manifest = archive.read("SHA256SUMS.txt")
+            directory = target / f"OpenSCP-GPUI-{sha256(manifest).hexdigest()[:8]}"
+            if directory.exists():
+                if directory.resolve() != directory or (directory / "SHA256SUMS.txt").read_bytes() != manifest:
+                    raise ValueError(f"Unexpected existing directory {directory}")
+            else:
+                directory.mkdir()
+                # Create files on the destination volume. Moving the scratch
+                # directory would also move its low mandatory integrity label.
+                for line in manifest.decode("utf-8").splitlines():
+                    digest, name = line.split("  ", 1)
+                    path = directory / name
+                    if not path.resolve().is_relative_to(directory):
+                        raise ValueError(f"Invalid desktop resource path {name}")
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with path.open("xb") as stream:
+                        stream.write(archive.read(name))
+                    if sha256(path.read_bytes()).hexdigest() != digest:
+                        raise ValueError(f"Bad desktop delivery {name}")
+                with (directory / "SHA256SUMS.txt").open("xb") as stream:
+                    stream.write(manifest)
+    # This verifies the installed files again, even when reusing a delivery.
+    command = [which("pwsh") or "powershell.exe", "-NoProfile", "-NonInteractive", "-File",
+               str(ROOT / "scripts" / "Retire-DesktopBuilds.ps1"), "-Keep", directory.name, "-DeferBusy"]
+    subprocess.run(command, cwd=ROOT, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    print(directory / "OpenSCP.exe")
+    return directory
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("dev", "release"), default="release")
@@ -88,14 +128,16 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     for key in ("TEMP", "TMP", "TMPDIR"):
         os.environ[key] = str(out)
-    os.environ.setdefault("CARGO_TARGET_DIR", str(out / "target"))
+    # Reuse the existing optimized GPUI cache across dates instead of
+    # rebuilding all dependencies under a new target directory each day.
+    cache = ROOT / "tmp" / "rust-refactor-20261229" / "optimized"
+    os.environ.setdefault("CARGO_TARGET_DIR", str(cache))
     files = list(resources())
     for item in files:
         if (not item.is_file() or not item.stat().st_size
                 or not item.resolve().is_relative_to(RESOURCES.resolve())):
             raise ValueError(f"Missing or invalid desktop resource {item}")
-    version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
-    package(build(profile), files, out / f"OpenSCP-{version}-windows-gpui-{profile}.zip")
+    publish(build(profile), files, out)
 
 
 if __name__ == "__main__":

@@ -54,6 +54,11 @@ Use `ctx import` to preview existing agent memories, and `ctx import --apply` to
 - 自测通过即提交（2026-12-04）：做完且与改动直接相关的检查通过后，直接 `git commit`，不要
   等用户通知，也不要只汇报“未提交”。按逻辑拆分提交；只提交不推送，推送仍需用户明确要求。
 
+## OpenSCP 桌面构建只留最新版（用户约定，2026-12-31）
+
+- GPUI 验证版只留最新一次已核验的交付。复用 Cargo 缓存，禁止按迭代复制测试 EXE、发布 EXE 或 ZIP。验证后清理临时产物，保留开发中仍在使用的依赖缓存。
+- 使用 `scripts/package_native_desktop.py` 的 `publish` 安装和回读，自动运行 `scripts/Retire-DesktopBuilds.ps1`。旧版正在运行时等待它自行退出，再校验清单并清理。禁止关闭用户程序、删除用户文档或改动 SDK 与游戏的保留规则。
+
 ## SQLite startup stability (user directive, 2026-11-22)
 Database location, startup migration and permissions are a frozen boundary;
 see `scripts/SQLITE-FROZEN.md` before changing them. Rendering and asset work
