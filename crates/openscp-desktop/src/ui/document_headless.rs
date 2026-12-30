@@ -69,6 +69,56 @@ fn click(cx: &mut VisualTestContext, key: &'static str) {
     cx.run_until_parked();
 }
 
+fn check_reader(cx: &mut VisualTestContext) {
+    let area = cx.debug_bounds("doc-preview").unwrap();
+    let column = cx.debug_bounds("markdown-column").unwrap();
+    let body = cx.debug_bounds("markdown-body").unwrap();
+    assert!(area.size.height > px(100.), "{area:?}");
+    assert_eq!(column.size.width, area.size.width.min(px(880.)));
+    assert!((column.center().x - area.center().x).abs() <= px(1.));
+    assert_eq!(body.left(), column.left() + px(16.));
+    assert_eq!(body.right(), column.right() - px(16.));
+    assert!(body.size.height > px(22.), "{body:?}");
+}
+
+#[test]
+fn knowledge_uses_document_reader_in_both_locales_and_keeps_id_copy() {
+    let mut app = TestAppContext::single();
+    let (_, view, cx) = workspace(&mut app);
+    for (english, width) in [(false, 1500.), (true, 760.)] {
+        cx.simulate_resize(gpui::size(px(width), px(940.)));
+        cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                s.language = Locale(english);
+                apply_controls(Palette::new(s.language, !english), cx);
+                cx.notify();
+            })
+        });
+        for page in [Page::Knowledge, Page::Rendering, Page::Engine] {
+            cx.update(|w, cx| view.update(cx, |s, cx| s.go(page, w, cx)));
+            cx.run_until_parked();
+            check_reader(cx);
+            if page == Page::Knowledge {
+                let table = cx.debug_bounds("type-table").unwrap();
+                assert_eq!(
+                    table.size.width,
+                    cx.debug_bounds("markdown-body").unwrap().size.width
+                );
+                cx.update(|_, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()))
+                });
+                click(cx, "type-id-2");
+                cx.update(|_, cx| {
+                    assert_eq!(
+                        cx.read_from_clipboard().unwrap().text().as_deref(),
+                        Some("0x00B1B104")
+                    );
+                });
+            }
+        }
+    }
+}
+
 #[test]
 fn preview_copy_collapse_and_language_change() {
     let mut app = TestAppContext::single();
@@ -78,6 +128,7 @@ fn preview_copy_collapse_and_language_change() {
     assert_eq!(row.size.width, px(259.));
     click(cx, "doc-entry-notes/first.md");
     click(cx, "preview-tab");
+    check_reader(cx);
     let area = cx.debug_bounds("doc-preview").expect("document preview");
     let code = cx.debug_bounds("doc-code-1").unwrap();
     assert!(code.left() >= area.left() && code.right() <= area.right());

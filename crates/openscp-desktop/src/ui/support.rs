@@ -1,5 +1,5 @@
+use super::library::preview;
 use super::*;
-use gpui_component::text::TextView;
 use gpui_component::{Disableable, input::InputEvent, switch::Switch};
 use serde_json::{Value, json};
 use service::{distribution as dist, github_feedback as feedback};
@@ -234,14 +234,13 @@ impl Studio {
                 )
             };
         }
-        // The navigation already owns one tab per article. Let the article
-        // heading and wide Markdown tables occupy the whole reading surface.
         let topics = [
             article!("file-types"),
             article!("rendering"),
             article!("engine"),
         ];
         let current = self.shell.support.topic;
+        let key = format!("knowledge-{current}-{}", l.0);
         if current == 0
             && let Some((before, table, after)) = type_table(topics[0])
         {
@@ -290,6 +289,7 @@ impl Studio {
                         let id = text.clone();
                         line.child(
                             cell.id(("type-id", i))
+                                .debug_selector(move || format!("type-id-{i}"))
                                 .cursor_pointer()
                                 .child(text)
                                 .tooltip(move |w, cx| {
@@ -308,38 +308,37 @@ impl Studio {
                 }
                 grid = grid.child(line);
             }
-            let intro = TextView::markdown(("types-intro", usize::from(l.0)), before, w, cx)
-                .selectable(true);
-            let details = TextView::markdown(("types-detail", usize::from(l.0)), after, w, cx)
-                .selectable(true);
-            return stack().flex_1().child(
-                scroll("file-types")
-                    .p(px(16.))
-                    .gap(px(12.))
-                    .child(div().flex_none().child(intro))
-                    .child(
-                        div()
-                            .id("table-x")
-                            .overflow_x_scroll()
-                            .flex_none()
-                            .w_full()
-                            .child(grid),
-                    )
-                    .child(div().flex_none().child(details)),
-            );
-        }
-        stack().flex_1().p_4().pb_5().child(
-            div().flex_1().min_h_0().child(
-                TextView::markdown(
-                    ("knowledge", current * 2 + usize::from(l.0)),
-                    topics[current],
+            let content = preview::column()
+                .child(preview::body(
+                    p,
+                    ("types-intro", usize::from(l.0)),
+                    before.into(),
                     w,
                     cx,
+                ))
+                .child(
+                    div()
+                        .id("table-x")
+                        .debug_selector(|| "type-table".into())
+                        .overflow_x_scroll()
+                        .flex_none()
+                        .w_full()
+                        .child(grid),
                 )
-                .selectable(true)
-                .scrollable(true),
-            ),
-        )
+                .child(preview::body(
+                    p,
+                    ("types-detail", usize::from(l.0)),
+                    after.into(),
+                    w,
+                    cx,
+                ));
+            return stack()
+                .flex_1()
+                .child(preview::reader(SharedString::from(key), content));
+        }
+        stack()
+            .flex_1()
+            .child(preview::render(p, &key, topics[current].into(), w, cx))
     }
     pub(super) fn cancel_feedback_login(&mut self) {
         if let Some((id, _)) = self.shell.support.login.take()
@@ -848,13 +847,13 @@ impl Studio {
             );
         preview = if show_body {
             let height = (body.lines().count() as f32 * 22. + 140.).clamp(220., 550.);
-            preview.child(
-                div().h(px(height)).child(
-                    TextView::markdown("feedback-body", body, w, cx)
-                        .selectable(true)
-                        .scrollable(true),
-                ),
-            )
+            preview.child(stack().h(px(height)).child(preview::render(
+                p,
+                "feedback-body",
+                body.into(),
+                w,
+                cx,
+            )))
         } else {
             preview.child(muted(
                 p,

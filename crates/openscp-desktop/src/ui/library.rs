@@ -6,7 +6,7 @@ mod markdown;
 #[path = "notes.rs"]
 mod notes;
 #[path = "preview.rs"]
-mod preview;
+pub(super) mod preview;
 #[path = "project_code.rs"]
 mod project_code;
 pub(super) use preview::syntax_theme;
@@ -907,15 +907,12 @@ impl Studio {
                 ))
             }
             let content = if preview {
-                gpui_component::text::TextView::markdown(
-                    "document-preview",
-                    b.input.read(cx).value(),
-                    w,
-                    cx,
-                )
-                .selectable(true)
-                .scrollable(true)
-                .into_any_element()
+                let key = match &b.original.file {
+                    File::Note(n) => format!("note-{}", n.id),
+                    File::Code(project) => format!("project-{project}/{}", b.original.path),
+                    File::Markdown => b.original.path.clone(),
+                };
+                preview::render(p, &key, b.input.read(cx).value(), w, cx).into_any_element()
             } else {
                 Input::new(&b.input)
                     .disabled(self.shell.working)
@@ -932,7 +929,7 @@ impl Studio {
                         .debug_selector(|| "save-project-text".into()),
                     ),
                 )
-                .child(div().flex_1().min_h_0().child(content))
+                .child(stack().flex_1().child(content))
                 .on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| {
                     if e.keystroke.key == "s"
                         && (e.keystroke.modifiers.control || e.keystroke.modifiers.platform)

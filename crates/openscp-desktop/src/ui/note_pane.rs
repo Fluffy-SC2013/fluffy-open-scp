@@ -449,9 +449,13 @@ fn record(
                         .rounded(px(4.))
                         .bg(rgb(if p.dark { 0x182542 } else { 0xfbfcfe }))
                         .p(px(8.))
-                        .text_size(px(12.))
-                        .line_height(px(19.8))
-                        .child(body.to_owned()),
+                        .child(preview::body(
+                            p,
+                            SharedString::from(format!("note-body-{effect}-{id}")),
+                            body.to_owned().into(),
+                            w,
+                            cx,
+                        )),
                 )
                 .child(muted(p, updated).text_size(px(11.))),
         );

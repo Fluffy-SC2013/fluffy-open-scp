@@ -1,4 +1,4 @@
-//! Document preview. Keep paragraphs selectable, and use the same FCode header,
+//! Shared Markdown preview. Keep paragraphs selectable, and use the same FCode header,
 //! language and copy payload as FMarkdown.vue and FCode.vue.
 use super::*;
 use ::markdown::{ParseOptions, mdast::Node, to_mdast};
@@ -22,7 +22,6 @@ struct Part {
     fence: Option<Fence>,
 }
 struct Preview {
-    path: String,
     source: SharedString,
     parts: Vec<Part>,
     generation: u64,
@@ -199,32 +198,74 @@ fn header(p: Palette, i: usize, f: &Fence, state: &Entity<Preview>) -> Div {
         )
 }
 
-pub(super) fn render(
-    p: Palette,
-    path: &str,
-    text: SharedString,
-    w: &mut Window,
-    cx: &mut Context<Studio>,
-) -> impl IntoElement {
-    let state = w.use_keyed_state("workspace-md", cx, |_, _| Preview {
-        path: path.to_owned(),
-        source: text.clone(),
-        parts: split(&text),
-        generation: 0,
-    });
-    if state.read(cx).path != path || state.read(cx).source != text {
-        state.update(cx, |s, _| {
-            s.path = path.to_owned();
-            s.parts = split(&text);
-            s.source = text;
-        });
-    }
-    let mut content = stack()
+/// The reader owns vertical scrolling. Embedded notes use just the body
+/// because the note list already scrolls and measures variable-height rows.
+pub(in crate::ui::shell) fn reader(id: impl Into<ElementId>, content: Div) -> Stateful<Div> {
+    stack()
+        .id(id)
+        .debug_selector(|| "doc-preview".into())
+        .w_full()
+        .flex_1()
+        .items_center()
+        .overflow_y_scroll()
+        .child(content)
+}
+
+pub(in crate::ui::shell) fn column() -> Div {
+    stack()
+        .debug_selector(|| "markdown-column".into())
         .w_full()
         .max_w(px(880.))
         .flex_none()
         .p(px(16.))
         .pb(px(24.))
+        .gap(px(14.))
+        .text_size(px(14.))
+        .line_height(px(22.4))
+}
+
+pub(in crate::ui::shell) fn render(
+    p: Palette,
+    path: &str,
+    text: SharedString,
+    w: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let key = SharedString::from(format!("markdown-{path}"));
+    reader(key.clone(), column().child(body(p, key, text, w, cx)))
+}
+
+pub(in crate::ui::shell) fn body(
+    p: Palette,
+    id: impl Into<ElementId>,
+    text: SharedString,
+    w: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    // Several notes, or the sections around the file-type table, can be
+    // mounted at once. Scope both the parser state and each TextView by body.
+    let id = id.into();
+    w.with_id(id.clone(), |w| {
+        let state = w.use_keyed_state("markdown-parts", cx, |_, _| Preview {
+            source: text.clone(),
+            parts: split(&text),
+            generation: 0,
+        });
+        if state.read(cx).source != text {
+            state.update(cx, |s, _| {
+                s.parts = split(&text);
+                s.source = text;
+            });
+        }
+        parts(p, &state, w, cx).id(id)
+    })
+}
+
+fn parts(p: Palette, state: &Entity<Preview>, w: &mut Window, cx: &mut App) -> Div {
+    let mut content = stack()
+        .debug_selector(|| "markdown-body".into())
+        .w_full()
+        .flex_none()
         .gap(px(14.))
         .text_size(px(14.))
         .line_height(px(22.4));
@@ -262,7 +303,7 @@ pub(super) fn render(
                 .border_1()
                 .border_color(rgb(p.line))
                 .bg(elevated)
-                .child(header(p, i, &f, &state));
+                .child(header(p, i, &f, state));
             if !f.collapsed {
                 block = block.child(
                     div()
@@ -290,14 +331,7 @@ pub(super) fn render(
             );
         }
     }
-    stack()
-        .id("workspace-preview")
-        .debug_selector(|| "doc-preview".into())
-        .w_full()
-        .flex_1()
-        .items_center()
-        .overflow_y_scroll()
-        .child(content)
+    content
 }
 
 #[cfg(test)]

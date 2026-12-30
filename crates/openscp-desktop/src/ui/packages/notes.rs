@@ -1,16 +1,14 @@
 //! Read-only annotations for the inspected resource. Authoring belongs to the notes workspace.
 use super::*;
-use gpui_component::text::TextView;
+use crate::ui::shell::library::preview;
 use service::effect_annotations::*;
 
 #[derive(IntoElement)]
-struct Markdown(ElementId, SharedString, bool);
+struct Markdown(ElementId, SharedString, Palette);
 
 impl RenderOnce for Markdown {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        TextView::markdown(self.0, self.1, w, cx)
-            .selectable(true)
-            .scrollable(self.2)
+        preview::body(self.2, self.0, self.1, w, cx)
     }
 }
 
@@ -133,7 +131,7 @@ impl Studio {
                     .child(Markdown(
                         ("pkg-note-body", id as usize).into(),
                         n.content.clone().into(),
-                        false,
+                        p,
                     )),
             );
         }
@@ -150,7 +148,11 @@ impl Studio {
                         p,
                         format!("{:08X}:{:08X}:{:08X}", n.type_id, n.group_id, n.instance),
                     ))
-                    .child(muted(p, n.note.clone())),
+                    .child(Markdown(
+                        ("pkg-effect-body", n.id as usize).into(),
+                        n.note.clone().into(),
+                        p,
+                    )),
             );
         }
         overlay.child(panel.child(list))
