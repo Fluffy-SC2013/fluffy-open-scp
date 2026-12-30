@@ -1,0 +1,204 @@
+//! Component placement in Lot coordinates and on the active scene mesh.
+use super::*;
+use glam::Vec3;
+
+#[derive(Default)]
+pub(super) struct Placement {
+    surface: bool,
+    axis: usize,
+    spacing: u32,
+    extra: u32,
+}
+fn snap(unit: &mut Value, [point, inward]: [Vec3; 2], z: f32) -> [f32; 3] {
+    if unit["kind"] != "decal" {
+        return (point - inward * z).to_array();
+    }
+    // decalSurface.ts surfaceOrigin and useWorkbenchAsset.placeDecal.
+    let up = if inward.z.abs() > 0.9999 {
+        Vec3::Y
+    } else {
+        Vec3::Z
+    };
+    let x = up.cross(inward).normalize();
+    let y = inward.cross(x).normalize();
+    unit["transform"]["matrix"] =
+        json!([x.x, x.y, x.z, y.x, y.y, y.z, inward.x, inward.y, inward.z]);
+    unit["decalSource"]["surfaceAligned"] = json!(true);
+    let depth = unit["depth"].as_f64().filter(|d| *d > 0.).unwrap_or(0.5);
+    unit["depth"] = json!(depth);
+    let half = (unit["scale"].as_f64().unwrap_or(1.) * depth * 0.5) as f32;
+    let offset = half
+        + if unit["_neon"] == true {
+            0.01f32.min(half * 0.5)
+        } else {
+            0.
+        };
+    (point - inward * offset).to_array()
+}
+pub(in super::super) fn surface_click(b: &mut Behaviors, pointer: Vec2) {
+    let lib = &b.assets.parts;
+    if b.assets.section != Section::Parts || !lib.mode.surface {
+        return;
+    }
+    let Some(mut source) = lib.selected.clone() else {
+        return;
+    };
+    let Some(hit) = b.assets.stage.building_hit(pointer) else {
+        b.assets.parts.missed = true;
+        return;
+    };
+    let at = snap(&mut source, hit, lib.z as f32);
+    b.assets.parts.missed = false;
+    b.mutate(|d| place(&mut d.data, source, at));
+}
+impl Placement {
+    fn positions(&self, origin: Vec2, size: Vec2) -> Vec<Vec2> {
+        let (nx, ny) = match self.axis {
+            1 => (self.extra + 1, 1),
+            2 => (1, self.extra + 1),
+            3 => (self.extra + 1, self.extra + 1),
+            _ => (1, 1),
+        };
+        let center = Vec2::new((nx - 1) as f32, (ny - 1) as f32) * 0.5;
+        let mut result = Vec::new();
+        for i in 0..nx {
+            for j in 0..ny {
+                let at =
+                    origin + (Vec2::new(i as f32, j as f32) - center) * (self.spacing + 1) as f32;
+                if (at.abs() - size * 0.5).max_element() <= 0. {
+                    result.push(at);
+                }
+            }
+        }
+        result
+    }
+}
+pub(super) fn batch(lib: &Library, pt: Vec2, size: Vec2) -> Vec<Vec2> {
+    lib.mode.positions(pt, size)
+}
+pub(super) fn tools(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
+    let l = p.language;
+    let mode = &b.assets.parts.mode;
+    let mut bar = row().flex_wrap();
+    for (i, label) in [
+        l.t("单个", "Single"),
+        l.t("横排", "Row"),
+        l.t("纵排", "Column"),
+        l.t("网格", "Grid"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        bar = bar.child(
+            ctl(
+                ("parts-mode", i),
+                label,
+                i == mode.axis,
+                cx,
+                move |s, _, cx| {
+                    s.edit_behavior(cx, |b, _| {
+                        let mode = &mut b.assets.parts.mode;
+                        mode.axis = i;
+                        if i != 0 {
+                            mode.extra = mode.extra.max(2);
+                        }
+                    })
+                },
+            )
+            .debug_selector(move || format!("parts-mode-{i}")),
+        );
+    }
+    let mut card = div().flex().flex_col().gap_1();
+    if b.draft.data["assetPath"].is_string() || b.draft.data["nativeLotm"].is_string() {
+        card = card.child(
+            Switch::new("parts-surface")
+                .checked(mode.surface)
+                .label(l.t("贴附模型表面", "Snap to model surface"))
+                .on_click(cx.listener(|s, on: &bool, _, cx| {
+                    s.edit_behavior(cx, |b, _| {
+                        b.assets.parts.mode.surface = *on;
+                        b.assets.parts.missed = false;
+                    })
+                })),
+        );
+        if mode.surface {
+            card = card.child(muted(
+                p,
+                l.t(
+                    "单击左侧三维模型放置，拖动旋转。",
+                    "Click the 3D model to place a component. Drag to rotate.",
+                ),
+            ));
+            if b.assets.parts.missed {
+                card = card.child(
+                    muted(
+                        p,
+                        l.t("未命中模型表面。", "No model surface at this point."),
+                    )
+                    .text_color(rgb(p.danger)),
+                );
+            }
+        }
+    }
+    if mode.axis != 0 {
+        bar = bar
+            .child(muted(
+                p,
+                format!("{} {}", l.t("每轴数量", "Count per axis"), mode.extra + 1),
+            ))
+            .child(ctl("parts-count-down", "−", false, cx, |s, _, cx| {
+                s.edit_behavior(cx, |b, _| {
+                    let m = &mut b.assets.parts.mode;
+                    m.extra = m.extra.saturating_sub(1).max(1)
+                })
+            }))
+            .child(ctl("parts-count-up", "+", false, cx, |s, _, cx| {
+                s.edit_behavior(cx, |b, _| {
+                    let m = &mut b.assets.parts.mode;
+                    m.extra = (m.extra + 1).min(31)
+                })
+            }))
+            .child(muted(
+                p,
+                format!("{} {} m", l.t("间距", "Spacing"), mode.spacing + 1),
+            ))
+            .child(ctl("parts-gap-down", "−", false, cx, |s, _, cx| {
+                s.edit_behavior(cx, |b, _| {
+                    let m = &mut b.assets.parts.mode;
+                    m.spacing = m.spacing.saturating_sub(1)
+                })
+            }))
+            .child(ctl("parts-gap-up", "+", false, cx, |s, _, cx| {
+                s.edit_behavior(cx, |b, _| {
+                    let m = &mut b.assets.parts.mode;
+                    m.spacing = (m.spacing + 1).min(511)
+                })
+            }));
+    }
+    card.child(bar)
+}
+#[cfg(test)]
+mod tests {
+    use super::{Placement, Vec2, Vec3, json, place, snap};
+    #[test]
+    fn studio_layout_snap_decal_neon_and_clip_grid() {
+        let mode = Placement {
+            axis: 3,
+            extra: 2,
+            spacing: 1,
+            surface: false,
+        };
+        assert_eq!(mode.positions(Vec2::ZERO, Vec2::splat(4.)).len(), 9);
+        assert_eq!(mode.positions(Vec2::splat(2.), Vec2::splat(4.)).len(), 4);
+        let mut unit = json!({"kind":"decal","_neon":true,"depth":0,"scale":2,"decalSource":{}});
+        let pos = snap(&mut unit, [Vec3::ZERO, Vec3::Y], 0.);
+        assert_eq!(pos, [0., -0.51, 0.]);
+        assert_eq!(unit["decalSource"]["surfaceAligned"], true);
+        let mut data = json!({});
+        place(&mut data, unit, pos);
+        let row = &data["pendingScene"]["units"][0];
+        assert!(row.get("_neon").is_none());
+        assert_eq!(row["transform"]["matrix"][5], 1.);
+        assert_eq!(row["transform"]["matrix"][7], 1.);
+    }
+}

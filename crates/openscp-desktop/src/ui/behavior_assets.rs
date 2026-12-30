@@ -18,6 +18,8 @@ pub(super) mod panels;
 mod parts;
 #[path = "behavior_paths.rs"]
 mod paths;
+#[path = "behavior_trial.rs"]
+mod trial;
 use imports::Binding;
 use packages::studio_scene::{Source as StageSource, Stage, View};
 use std::collections::HashMap;
@@ -49,7 +51,9 @@ pub(super) struct Panel {
     night: bool,
     lod: usize,
     drag: Option<Point<Pixels>>,
+    tap: Option<Point<Pixels>>,
     parts: parts::Library,
+    planner: trial::Planner,
     pub(super) panel: Option<panels::Config>,
     panel_error: Option<String>,
 }
@@ -623,6 +627,19 @@ fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             cx.notify();
         }
     };
+    let dims = std::rc::Rc::new(std::cell::Cell::new((Vec2::ZERO, Vec2::ZERO)));
+    let read = dims.clone();
+    let measure = canvas(
+        |_, _, _| (),
+        move |area, _, _, _| {
+            dims.set((
+                Vec2::new(area.origin.x.into(), area.origin.y.into()),
+                Vec2::new(area.size.width.into(), area.size.height.into()),
+            ));
+        },
+    )
+    .absolute()
+    .size_full();
     let canvas = div()
         .id("asset-3d-preview")
         .debug_selector(|| "asset-3d-preview".into())
@@ -631,11 +648,13 @@ fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         .relative()
         .overflow_hidden()
         .child(stage)
+        .child(measure)
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|s, e: &MouseDownEvent, _, cx| {
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
                     b.assets.drag = Some(e.position);
+                    b.assets.tap = Some(e.position);
                     cx.notify();
                 }
             }),
@@ -659,9 +678,22 @@ fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         }))
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(|s, _, _, _| {
+            cx.listener(move |s, e: &MouseUpEvent, _, cx| {
+                let (origin, wh) = read.get();
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
                     b.assets.drag = None;
+                    if let Some(start) = b.assets.tap.take()
+                        && f32::from(e.position.x - start.x).abs() < 3.
+                        && f32::from(e.position.y - start.y).abs() < 3.
+                        && wh.min_element() > 0.
+                        && b.assets.section == Section::Parts
+                    {
+                        let at =
+                            (Vec2::new(e.position.x.into(), e.position.y.into()) - origin) / wh;
+                        s.edit_behavior(cx, |b, _| {
+                            parts::surface_click(b, Vec2::new(at.x * 2. - 1., 1. - at.y * 2.))
+                        });
+                    }
                 }
             }),
         )

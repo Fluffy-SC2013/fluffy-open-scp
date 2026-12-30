@@ -3,6 +3,9 @@
 //! paths and the complete placement data, never the package handle itself.
 use super::*;
 use service::{decal_library, package_service};
+#[path = "behavior_layout.rs"]
+pub(super) mod layout;
+pub(super) use layout::surface_click;
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Default)]
@@ -14,6 +17,8 @@ pub(super) struct Library {
     selected: Option<Value>,
     page: usize,
     z: i32,
+    mode: layout::Placement,
+    missed: bool,
 }
 fn catalog(a: &Services) -> Result<(Vec<Value>, Vec<Value>), CommandError> {
     let dir = a
@@ -79,7 +84,7 @@ fn decal(a: &Services, row: Value, l: Locale) -> Result<Value, CommandError> {
             )));
         }
         Ok(
-            json!({"kind":"decal","decalId":row["id"],"decalSource":result["source"],"category":place["category"],"scale":place["scale"],"depth":place["depth"],"materialData":place["materialData"],"transform":{"matrix":place["basis"]},"fields":[]}),
+            json!({"kind":"decal","_neon":result["texture"]["materialInstance"]==0x73684efcu32, "decalId":row["id"],"decalSource":result["source"],"category":place["category"],"scale":place["scale"],"depth":place["depth"],"materialData":place["materialData"],"transform":{"matrix":place["basis"]},"fields":[]}),
         )
     })
 }
@@ -100,6 +105,9 @@ fn prop(row: &Value) -> Value {
     json!({"kind":"prop","resourceId":row["resourceId"],"modelTgi":row["model"],"modelPackageId":row["modelPackageId"],"modelPackagePath":row["modelPackagePath"],"bin":bin,"slot":null,"scale":null,"fields":[]})
 }
 fn place(data: &mut Value, mut template: Value, at: [f32; 3]) {
+    if let Some(object) = template.as_object_mut() {
+        object.remove("_neon");
+    }
     let mut matrix = array(&template["transform"]["matrix"]).to_vec();
     if matrix.len() != 9 {
         matrix = vec![
@@ -187,7 +195,12 @@ fn draw(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> impl IntoElement {
             s.edit_behavior(cx, |b, _| {
                 if let Some(template) = b.assets.parts.selected.clone() {
                     let z = b.assets.parts.z as f32;
-                    b.mutate(|d| place(&mut d.data, template, [pt.x, -pt.y, z]));
+                    let points = layout::batch(&b.assets.parts, pt, size);
+                    b.mutate(|d| {
+                        for pos in points {
+                            place(&mut d.data, template.clone(), [pos.x, -pos.y, z]);
+                        }
+                    });
                 }
             });
         }))
@@ -341,6 +354,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 s.edit_behavior(cx, |b, _| b.assets.parts.z += 1)
             })),
     )
+    .child(layout::tools(b, p, cx))
     .child(draw(b, p, cx))
 }
 

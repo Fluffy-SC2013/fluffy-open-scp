@@ -102,7 +102,13 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     }
     click(cx, "asset-parts");
     click(cx, "parts-light-1");
+    click(cx, "parts-mode-3");
     click(cx, "parts-lot");
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        let data = &s.shell.flow.behavior.as_ref().unwrap().draft.data;
+        assert_eq!(data["pendingScene"]["units"].as_array().unwrap().len(), 9);
+    });
     click(cx, "asset-panels");
     assert!(cx.debug_bounds("panel-custom").is_some());
     super::panels::exercise_canvas(&view, cx);
@@ -148,6 +154,15 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
         .iter()
         .find(|u| u["kind"] == "light")
         .unwrap();
+    assert_eq!(
+        scene["units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|u| u["kind"] == "light")
+            .count(),
+        9
+    );
     assert_eq!(light["lightType"], "Spot");
     assert_eq!(light["volumetricStrength"], 1);
     assert_eq!(light["length"], 12);

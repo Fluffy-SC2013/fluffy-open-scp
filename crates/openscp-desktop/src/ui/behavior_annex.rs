@@ -135,7 +135,14 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             ),
         ));
     }
-    if rows.len() < 16 {
+    let arranging = b.assets.planner.open && !rows.is_empty();
+    if !rows.is_empty() {
+        card = card.child(trial::toggle(b, p, cx))
+    }
+    if arranging {
+        card = card.child(trial::draw(b, p, cx));
+    }
+    if !arranging && rows.len() < 16 {
         card = card.child(
             ctl(
                 "annex-add",
@@ -148,6 +155,9 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         );
     }
     for (i, row) in rows.iter().enumerate() {
+        if arranging && i != b.assets.planner.selected.min(rows.len() - 1) {
+            continue;
+        }
         let slot = row["slot"].as_u64().unwrap_or(16) as usize;
         let mode = row["mode"].as_str().unwrap_or("nearby");
         let mut line = panel(p).flex_none().child(muted(

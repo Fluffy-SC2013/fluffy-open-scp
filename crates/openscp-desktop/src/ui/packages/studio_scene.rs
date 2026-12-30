@@ -8,6 +8,8 @@ use std::sync::Mutex;
 mod draft;
 #[path = "studio_lens.rs"]
 mod effects;
+#[path = "studio_hit.rs"]
+mod hit;
 #[cfg(all(
     test,
     feature = "shell-smoke",
@@ -431,6 +433,14 @@ mod building_test {
             let source = Source::Building(root.clone(), Arc::new(vec![]), data, night);
             let mut stage = Renderer::load(app.clone(), gpu.clone(), source, &mut None).unwrap();
             let image = stage.paint(View::default(), [720, 660]).unwrap();
+            let hit = (-4..=4).find_map(|i| {
+                stage.building_hit(
+                    glam::Vec2::new(0., i as f32 * 0.1),
+                    glam::Vec2::new(720., 660.),
+                )
+            });
+            let [pos, normal] = hit.expect("the framed model must be pickable");
+            assert!(pos.is_finite() && normal.is_normalized());
             let bytes = image.as_bytes(0).unwrap();
             let coverage = bytes.chunks_exact(4).filter(|p| *p != &bytes[..4]).count();
             assert!(coverage > 2500, "{coverage}");
