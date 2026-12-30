@@ -265,9 +265,7 @@ impl Studio {
                     cx,
                     move |s, _, cx| s.select_sources(map, cx),
                 )
-                .when(map, |d| {
-                    d.tab_index(0).focus(|d| d.border_color(rgb(p.brand)))
-                }),
+                .when(map, |d| d.tab_index(0)),
             )
             .child(
                 ctl(
@@ -280,10 +278,7 @@ impl Studio {
                     },
                 )
                 .border_0()
-                .when(map, |d| {
-                    d.tab_index(1)
-                        .focus(|d| d.border_1().border_color(rgb(p.brand)))
-                })
+                .when(map, |d| d.tab_index(1))
                 .bg(rgb(p.bg)),
             );
         stack()

@@ -217,8 +217,9 @@ impl Gallery {
             .cursor_pointer()
             .text_color(rgb(p.muted))
             .tab_index(0)
-            .focus(move |d| d.border_color(rgb(p.brand)))
-            .hover(move |d| d.bg(rgb(p.hover)).border_color(rgb(p.muted)))
+            .focus(|d| p.focused_control(d))
+            .active(|d| d.border_color(rgb(p.ring)))
+            .hover(move |d| d.bg(rgb(p.hover)))
             .child(thumb)
             .child(
                 div()

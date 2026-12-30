@@ -227,7 +227,7 @@ impl RenderOnce for Slider {
                         .right(px(-5.))
                         .border_2()
                         .rounded(px(RADIUS + 5.))
-                        .border_color(rgb(p.brand)),
+                        .border_color(rgb(p.ring)),
                 )
             });
         let measure = state.clone();

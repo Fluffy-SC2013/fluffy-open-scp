@@ -439,6 +439,7 @@ pub(super) fn controls(ed: &Editor, map: &MapProject, l: Locale, cx: &Context<St
                 .id(("map-tab", i))
                 .debug_selector(move || format!("map-tab-{i}"))
                 .focusable()
+                .focus(|d| d.border_color(rgb(p.ring)))
                 .on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| {
                     if s.busy {
                         return;

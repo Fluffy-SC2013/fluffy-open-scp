@@ -115,7 +115,7 @@ pub(super) fn strip_row(
                 .items_center()
                 .justify_center()
                 .border_2()
-                .border_color(rgb(if i == selected { 0x7ac8ff } else { p.side }))
+                .border_color(rgb(if i == selected { p.ring } else { p.side }))
                 .cursor_pointer()
                 .child(
                     div()

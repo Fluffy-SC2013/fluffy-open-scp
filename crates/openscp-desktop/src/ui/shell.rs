@@ -81,6 +81,8 @@ pub(super) struct Palette {
     pub(super) line: u32,
     pub(super) brand: u32,
     pub(super) primary: u32,
+    pub(super) primary_hover: u32,
+    pub(super) ring: u32,
     pub(super) danger: u32,
 }
 impl Global for Palette {}
@@ -101,6 +103,8 @@ impl Palette {
                 line: 0x223349,
                 brand: 0x6cabff,
                 primary: 0x0878fe,
+                primary_hover: 0x2b8bfe,
+                ring: 0x4d9efe, // --ring: 72% --brand, 28% white in sRGB
                 danger: 0xff968d,
             }
         } else {
@@ -117,9 +121,22 @@ impl Palette {
                 line: 0xcbd5df,
                 brand: 0x0878fe,
                 primary: 0x065ed7,
+                primary_hover: 0x054fb5,
+                ring: 0x065ed7, // --ring: var(--primary)
                 danger: 0xb42318,
             }
         }
+    }
+
+    // A solid outer edge keeps focus visible on primary and borderless buttons
+    // without changing their size or taking focus away from editors.
+    pub(super) fn focused_control(self, style: StyleRefinement) -> StyleRefinement {
+        style.border_color(rgb(self.ring)).shadow(vec![BoxShadow {
+            color: rgb(self.ring).into(),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(1.),
+        }])
     }
 }
 pub(super) fn needs_model_pipelines(path: &std::path::Path) -> bool {
@@ -164,7 +181,10 @@ fn apply_controls(p: Palette, cx: &mut App) {
     theme.font_size = px(13.);
     theme.mono_font_family = "Consolas".into();
     theme.highlight_theme = library::syntax_theme(p.dark);
-    let t = &mut theme.colors;
+    apply_control_colors(p, &mut theme.colors);
+    cx.set_global(p);
+}
+fn apply_control_colors(p: Palette, t: &mut gpui_component::ThemeColor) {
     t.background = rgb(if p.dark { p.bg } else { p.surface }).into();
     t.foreground = rgb(p.ink).into();
     t.border = rgb(p.line).into();
@@ -175,9 +195,10 @@ fn apply_controls(p: Palette, cx: &mut App) {
     t.accent_foreground = t.foreground;
     t.primary = rgb(p.primary).into();
     t.primary_foreground = rgb(0xffffff).into();
-    t.primary_hover = rgb(if p.dark { 0x086ce3 } else { 0x044fba }).into();
+    t.primary_hover = rgb(p.primary_hover).into();
     t.primary_active = t.primary_hover;
-    t.ring = t.primary;
+    // gpui-component uses ring for focused inputs, open selects and buttons.
+    t.ring = rgb(p.ring).into();
     t.secondary = rgb(p.surface).into();
     t.secondary_hover = t.muted;
     t.secondary_active = t.accent;
@@ -189,10 +210,34 @@ fn apply_controls(p: Palette, cx: &mut App) {
     t.list_even = t.background;
     t.list_hover = t.muted;
     t.list_active = t.accent;
-    t.list_active_border = t.primary;
+    t.list_active_border = t.ring;
+    t.table_active_border = t.ring;
+    t.drag_border = t.ring;
     t.selection = rgba(0x0878fe55).into();
-    cx.set_global(p);
 }
+
+#[::core::prelude::v1::test]
+fn control_focus_and_active_borders_follow_tokens_across_themes() {
+    let mut colors = gpui_component::ThemeColor::default();
+    for (dark, ring) in [(true, 0x4d9efe), (false, 0x065ed7), (true, 0x4d9efe)] {
+        let p = Palette::new(Locale(false), dark);
+        apply_control_colors(p, &mut colors);
+        let expected = Hsla::from(rgb(ring));
+        assert_eq!(colors.ring, expected);
+        assert_eq!(colors.list_active_border, expected);
+        assert_eq!(colors.table_active_border, expected);
+        assert_eq!(colors.input, Hsla::from(rgb(p.line)));
+        assert_ne!(colors.ring, colors.foreground);
+        assert_ne!(colors.ring, colors.primary_foreground);
+
+        let mut style = Style::default();
+        style.refine(&p.focused_control(StyleRefinement::default()));
+        assert_eq!(style.border_color, Some(expected));
+        assert_eq!(style.box_shadow[0].color, expected);
+        assert!(style.box_shadow[0].spread_radius > px(0.));
+    }
+}
+
 pub fn init(cx: &mut App) {
     // Never allow GPUI's platform-specific native prompt fallback.
     cx.set_prompt_builder(toast::confirm);
@@ -396,7 +441,9 @@ pub(super) fn ctl(
         .bg(rgb(if primary { p.primary } else { p.surface }))
         .border_1()
         .border_color(rgb(if primary { p.primary } else { p.line }))
-        .hover(move |d| d.bg(rgb(if primary { p.brand } else { p.hover })))
+        .focus(|d| p.focused_control(d))
+        .active(|d| d.border_color(rgb(p.ring)))
+        .hover(move |d| d.bg(rgb(if primary { p.primary_hover } else { p.hover })))
         .child(label.into())
         .on_click(cx.listener(move |s, _, w, cx| act(s, w, cx)))
 }

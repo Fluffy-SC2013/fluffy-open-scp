@@ -203,10 +203,7 @@ impl Panel {
                     cx.notify();
                 }
             })
-            .when(enabled, |d| {
-                d.tab_index(10 + i as isize)
-                    .focus(|d| d.border_color(rgb(p.brand)))
-            })
+            .when(enabled, |d| d.tab_index(10 + i as isize))
             .debug_selector(move || format!("region-resource-{i}"))
             .h(px(24.))
             .px_2()
@@ -266,7 +263,6 @@ impl Panel {
                     cx.notify();
                 })
                 .tab_index(20)
-                .focus(|d| d.border_color(rgb(p.brand)))
                 .debug_selector(|| "region-full".into())
                 .gap_0()
                 .size(px(28.))

@@ -851,7 +851,9 @@ fn button(
         .text_size(px(12.))
         .font_weight(FontWeight::MEDIUM)
         .border_1()
-        .border_color(rgb(if active { p.brand } else { p.line }))
+        .border_color(rgb(if active { p.ring } else { p.line }))
+        .focus(|d| p.focused_control(d))
+        .active(|d| d.border_color(rgb(p.ring)))
         .text_color(rgb(if active && matches!(action, Action::Save(_)) {
             0xffffff
         } else {
@@ -866,7 +868,7 @@ fn button(
         }))
         .hover(move |s| {
             s.bg(rgb(if active && matches!(action, Action::Save(_)) {
-                p.brand
+                p.primary_hover
             } else if active {
                 p.active
             } else {

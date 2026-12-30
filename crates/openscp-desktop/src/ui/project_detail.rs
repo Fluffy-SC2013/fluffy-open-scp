@@ -307,6 +307,7 @@ impl Studio {
             .id("repo-tabs")
             .focusable()
             .tab_index(0)
+            .focus(|d| d.border_color(rgb(p.ring)))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 if s.repo_key(&e.keystroke.key, w, cx) {
                     w.prevent_default();

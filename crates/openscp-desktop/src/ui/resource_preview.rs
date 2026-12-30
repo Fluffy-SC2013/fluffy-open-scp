@@ -344,7 +344,7 @@ fn image_button(button: Stateful<Div>, p: Palette) -> Stateful<Div> {
         .border_color(gpui::transparent_black())
         .bg(gpui::transparent_black())
         .text_color(rgb(p.ink))
-        .focus(move |d| d.bg(rgb(p.active)).border_color(rgb(p.line)))
+        .focus(|d| p.focused_control(d.bg(rgb(p.active))))
 }
 
 fn zoom_step(current: f32, step: f32) -> f32 {
@@ -614,9 +614,7 @@ impl Preview {
                                 d.font_weight(FontWeight::SEMIBOLD)
                                     .bg(rgb(p.hover))
                                     .text_color(rgb(p.ink))
-                                    .border_color(rgb(
-                                        ((p.line & 0xfefefe) + (p.ink & 0xfefefe)) >> 1
-                                    ))
+                                    .border_color(rgb(p.ring))
                             })
                             .debug_selector(move || format!("raster-channel-{i}")),
                         );
@@ -821,7 +819,7 @@ impl Preview {
                     .border_1()
                     .rounded(px(3.))
                     .border_color(rgb(p.line))
-                    .focus(move |d| d.border_color(rgb(p.brand)))
+                    .focus(|d| p.focused_control(d))
                     .flex_1()
                     .min_h_0()
                     .min_w_0()

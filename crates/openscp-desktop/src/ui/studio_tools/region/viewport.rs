@@ -560,7 +560,6 @@ impl Panel {
                     }
                 })
                 .tab_index(21)
-                .focus(|d| d.border_color(rgb(p.brand)))
                 .debug_selector(|| "region-reset".into())
                 .absolute()
                 .top_2()

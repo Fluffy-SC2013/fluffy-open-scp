@@ -618,6 +618,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 .id(("panel-component", index))
                 .debug_selector(move || format!("panel-component-{index}"))
                 .focusable()
+                .focus(|d| p.focused_control(d))
                 .cursor_pointer()
                 .flex_none()
                 .min_h(px(36. * c.zoom))

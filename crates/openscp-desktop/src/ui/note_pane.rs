@@ -128,7 +128,7 @@ fn header(s: &Studio, p: Palette, w: &Window, cx: &Context<Studio>) -> Div {
                 .rounded(px(4.))
                 .bg(rgb(p.surface))
                 .border_1()
-                .border_color(rgb(if focused { p.primary } else { p.line }))
+                .border_color(rgb(if focused { p.ring } else { p.line }))
                 .child(lucide("Search").size(px(13.)).text_color(rgb(p.muted)))
                 .child(
                     div()

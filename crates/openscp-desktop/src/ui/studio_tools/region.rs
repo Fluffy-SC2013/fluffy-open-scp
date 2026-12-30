@@ -453,9 +453,7 @@ impl Studio {
                         .flex_row_reverse()
                         .px_3()
                         .child(Icon::default().path("lucide/Play.svg").size(px(14.)))
-                        .when(ready, |d| {
-                            d.tab_index(3).focus(|d| d.border_color(rgb(p.ink)))
-                        })
+                        .when(ready, |d| d.tab_index(3))
                         .when(!ready, |d| d.opacity(0.48).cursor_default()),
                     ),
                 ),
@@ -487,7 +485,6 @@ impl Studio {
                             },
                         )
                         .tab_index(4)
-                        .focus(|d| d.border_color(rgb(p.brand)))
                         .debug_selector(|| "map-retry".into()),
                     ),
             )

@@ -284,7 +284,6 @@ impl Studio {
                         )
                         .debug_selector(|| "property-viewer".into())
                         .tab_index(0)
-                        .focus(|d| d.border_color(rgb(p.brand)))
                         .flex_row_reverse()
                         .child(Icon::default().path("lucide/Box.svg").size(px(13.))),
                     )
