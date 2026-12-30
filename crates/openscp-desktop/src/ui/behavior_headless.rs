@@ -251,8 +251,38 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     super::panels::exercise_canvas(&view, cx);
     click(cx, "asset-parts");
     super::trial::check_coordinates(&view, cx);
+    click(cx, "asset-model");
+    // The four diagram edges change the street binding without rotating
+    // the authored paths, props or lights. Check the value after each click.
+    let authored = cx.update(|_, cx| {
+        let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+        assert!(b.assets.section == super::Section::Model);
+        b.draft.data["pendingScene"].clone()
+    });
+    for (edge, degrees) in [
+        ("asset-facing-1", 90),
+        ("asset-facing-2", 180),
+        ("asset-facing-3", 270),
+        ("asset-facing-0", 0),
+    ] {
+        click(cx, edge);
+        cx.update(|_, cx| {
+            let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+            assert_eq!(b.draft.data["streetFacingDegrees"], degrees);
+            assert_eq!(b.draft.data["pendingScene"], authored);
+        });
+    }
     click(cx, "asset-material");
+    cx.update(|_, cx| {
+        let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+        assert!(b.assets.section == super::Section::Material);
+    });
     click(cx, "asset-package");
+    click(cx, "asset-properties");
+    cx.update(|_, cx| {
+        let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+        assert!(b.assets.section == super::Section::Properties);
+    });
     click(cx, "asset-logic");
     cx.update(|_, cx| {
         view.update(cx, |s, cx| {
