@@ -1,4 +1,5 @@
 use crate::activity::CommandError;
+use crate::host::State;
 use serde_json::Value;
 use std::{
     fs,
@@ -8,7 +9,8 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use tauri::{Manager, State};
+#[cfg(tauri_host)]
+use tauri::Manager;
 #[derive(Default)]
 pub struct CaptureState(Mutex<Option<Child>>);
 impl Drop for CaptureState {
@@ -24,7 +26,7 @@ impl Drop for CaptureState {
 fn error(e: impl std::fmt::Display) -> CommandError {
     CommandError::new("devtool_capture", e.to_string())
 }
-pub fn root(app: &tauri::AppHandle) -> Result<PathBuf, CommandError> {
+pub fn root(app: &crate::host::AppHandle) -> Result<PathBuf, CommandError> {
     Ok(app
         .path()
         .app_local_data_dir()
@@ -67,7 +69,7 @@ fn python() -> PathBuf {
     }
     PathBuf::from("python")
 }
-pub fn start(app: &tauri::AppHandle, state: &CaptureState) -> Result<(), CommandError> {
+pub fn start(app: &crate::host::AppHandle, state: &CaptureState) -> Result<(), CommandError> {
     let mut guard = state.0.lock().map_err(error)?;
     if let Some(c) = guard.as_mut() {
         if c.try_wait().map_err(error)?.is_none() {
@@ -131,9 +133,9 @@ pub fn stop(state: &CaptureState) -> Result<(), CommandError> {
     Ok(())
 }
 /// Import an explicit profile directory, never secrets embedded in the binary.
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub fn devtool_import_capture(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     state: State<CaptureState>,
     source: String,
 ) -> Result<(), CommandError> {

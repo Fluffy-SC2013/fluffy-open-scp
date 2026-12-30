@@ -11,13 +11,17 @@ use std::{path::Path, sync::Arc};
 
 type Answer<T> = anyhow::Result<Option<T>>;
 enum Request {
-    Open(PathPromptOptions, Sender<Answer<Vec<PathBuf>>>),
+    Open(
+        PathPromptOptions,
+        Sender<Answer<Vec<PathBuf>>>,
+        &'static [&'static str],
+    ),
     Save(String, Sender<Answer<PathBuf>>),
 }
 impl Request {
     fn complete(self, paths: Option<Vec<PathBuf>>) {
         match self {
-            Self::Open(_, tx) => {
+            Self::Open(_, tx, _) => {
                 let _ = tx.send(Ok(paths));
             }
             Self::Save(_, tx) => {
@@ -30,15 +34,15 @@ impl Request {
     }
     fn files(&self) -> bool {
         match self {
-            Self::Open(opts, _) => opts.files,
+            Self::Open(opts, ..) => opts.files,
             _ => true,
         }
     }
     fn folders(&self) -> bool {
-        matches!(self,Self::Open(opts,_) if opts.directories)
+        matches!(self,Self::Open(opts,..) if opts.directories)
     }
     fn multiple(&self) -> bool {
-        matches!(self,Self::Open(opts,_) if opts.multiple)
+        matches!(self,Self::Open(opts,..) if opts.multiple)
     }
 }
 struct Pending(Request, PathBuf);
@@ -61,13 +65,22 @@ pub(super) fn pick(
     cx: &mut Context<Studio>,
     opts: PathPromptOptions,
 ) -> Receiver<Answer<Vec<PathBuf>>> {
+    pick_with_extensions(cx, opts, &[])
+}
+/// Match file-input accept hints. Folders are always visible for navigation.
+/// A manually entered filename is still checked by the importing service.
+pub(super) fn pick_with_extensions(
+    cx: &mut Context<Studio>,
+    opts: PathPromptOptions,
+    extensions: &'static [&'static str],
+) -> Receiver<Answer<Vec<PathBuf>>> {
     let (tx, rx) = oneshot::channel();
     let dir = cx
         .default_global::<LastFolder>()
         .0
         .clone()
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-    start(cx, Request::Open(opts, tx), dir);
+    start(cx, Request::Open(opts, tx, extensions), dir);
     rx
 }
 pub(super) fn save(
@@ -89,13 +102,23 @@ struct Entry {
     label: String,
     dir: bool,
 }
-fn scan(folder: &Path, files: bool) -> std::io::Result<Vec<Entry>> {
+fn scan(folder: &Path, files: bool, extensions: &[&str]) -> std::io::Result<Vec<Entry>> {
     let mut rows = Vec::new();
     for entry in std::fs::read_dir(folder)? {
         let entry = entry?;
         let kind = entry.file_type()?;
         let dir = kind.is_dir() || (kind.is_symlink() && entry.path().is_dir());
-        if !dir && !files {
+        if !dir
+            && (!files
+                || (!extensions.is_empty()
+                    && !entry
+                        .path()
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|ext| {
+                            extensions.iter().any(|want| ext.eq_ignore_ascii_case(want))
+                        })))
+        {
             continue;
         }
         rows.push(Entry {
@@ -190,9 +213,13 @@ impl Picker {
         replace(&self.address, dir.display().to_string(), w, cx);
         replace(&self.search, String::new(), w, cx);
         let files = self.req.files();
+        let extensions = match &self.req {
+            Request::Open(_, _, extensions) => *extensions,
+            Request::Save(..) => &[][..],
+        };
         let drives = self.drives.is_empty();
         let task = cx.background_executor().spawn(async move {
-            let rows = scan(&dir, files);
+            let rows = scan(&dir, files, extensions);
             let roots = if drives && cfg!(windows) {
                 ('A'..='Z')
                     .map(|letter| PathBuf::from(format!("{letter}:\\")))
@@ -479,7 +506,7 @@ pub(super) fn show(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>) -> 
         );
     }
     let title: SharedString = match &dlg.req {
-        Request::Open(opt, _) => opt.prompt.clone().unwrap_or_else(|| {
+        Request::Open(opt, ..) => opt.prompt.clone().unwrap_or_else(|| {
             if opt.directories {
                 l.t("选择目录", "Select folder")
             } else {
@@ -831,4 +858,49 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(esc.try_recv().unwrap().unwrap().unwrap(), None);
     }
+}
+
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn devtool_file_picker_filters_extensions_without_hiding_folders() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tmp/studio-recheck-20261231/devtool")
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(root.join("folder")).unwrap();
+    for name in [
+        "trace.JSONL",
+        "delta.MFS",
+        "second.ndjson",
+        "status.json",
+        "other.txt",
+        "noext",
+    ] {
+        std::fs::write(root.join(name), b"").unwrap();
+    }
+    let names = |ext: &[&str]| {
+        scan(&root, true, ext)
+            .unwrap()
+            .into_iter()
+            .map(|row| row.label)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(&["jsonl", "ndjson", "mfs"]),
+        ["folder", "delta.MFS", "second.ndjson", "trace.JSONL"]
+    );
+    assert_eq!(names(&["json"]), ["folder", "status.json"]);
+    assert_eq!(
+        names(&["json", "jsonl", "ndjson"]),
+        ["folder", "second.ndjson", "status.json", "trace.JSONL"]
+    );
+    assert_eq!(names(&[]).len(), 7);
+}
+
+/// Fill the application-owned chooser in a GPUI test window; callers still
+/// click Confirm and exercise file validation and all asynchronous handlers.
+#[cfg(all(test, feature = "overview-tests"))]
+pub(super) fn test_address(path: &Path, w: &mut Window, cx: &mut Context<Studio>) {
+    let address = cx.global::<Picker>().address.clone();
+    replace(&address, path.display().to_string(), w, cx);
+    cx.notify();
 }

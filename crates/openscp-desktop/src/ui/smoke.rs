@@ -36,6 +36,10 @@ impl Studio {
             self.smoke_map_preview(path, w, cx);
             return;
         }
+        if std::env::var_os("OPENSCP_SMOKE_DEVTOOL").is_some() {
+            self.smoke_devtool(w,cx);
+            return;
+        }
         if let Ok(page) = std::env::var("OPENSCP_STUDIO_PARITY") {
             self.studio_parity(page, w, cx);
             return;
@@ -249,7 +253,7 @@ impl Studio {
                             }
                             36=>s.go(Page::Rendering,w,cx),
                             37=>{assert_eq!(s.shell.support.topic,1);s.go(Page::Engine,w,cx)}
-                            38=>{assert_eq!(s.shell.support.topic,2);s.go(Page::Runtime,w,cx)}
+                            38=>{assert_eq!(s.shell.support.topic,2);s.go(Page::Activity,w,cx)}
                             39=>{
                                 let file=root.join("test.jsonl");
                                 std::fs::write(&file,"{\"event\":\"raw\"}\nplain error\n").unwrap();

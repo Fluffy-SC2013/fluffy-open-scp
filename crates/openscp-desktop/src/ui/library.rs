@@ -313,7 +313,7 @@ impl Studio {
     pub(super) fn settings_view(&self, p: Palette, cx: &Context<Self>) -> Div {
         self.settings_page(p, cx)
     }
-    pub(super) fn activity_view(&self, p: Palette, _: &Context<Self>) -> Div {
+    pub(super) fn activity_view(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = self.language;
         let mut rows = scroll("events");
         for event in &self.shell.desk.events {
@@ -331,10 +331,18 @@ impl Studio {
         if self.shell.desk.events.is_empty() {
             rows = rows.child(muted(p, l.t("暂无活动记录", "No activity yet")))
         }
-        panel(p)
+        div()
+            .flex()
+            .flex_row()
             .flex_1()
-            .child(heading(l.t("近期活动", "Recent activity")))
-            .child(rows)
+            .gap_2()
+            .child(
+                panel(p)
+                    .w(relative(0.38))
+                    .child(heading(l.t("近期活动", "Recent activity")))
+                    .child(rows),
+            )
+            .child(self.logs_view(p, cx))
     }
     pub(super) fn guard(
         &mut self,

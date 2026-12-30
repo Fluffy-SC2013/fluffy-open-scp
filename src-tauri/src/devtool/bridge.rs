@@ -1,12 +1,14 @@
 use crate::activity::CommandError;
-use serde_json::{json, Value};
+use crate::host::State;
+use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::Mutex,
 };
-use tauri::{Emitter, Manager, State};
+#[cfg(tauri_host)]
+use tauri::{Emitter, Manager};
 pub struct Bridge {
     child: Child,
     pid: u32,
@@ -24,9 +26,10 @@ pub struct DevtoolState(Mutex<Option<Bridge>>);
 fn error(e: impl std::fmt::Display) -> CommandError {
     CommandError::new("devtool_bridge", e.to_string())
 }
+#[cfg(tauri_host)]
 #[tauri::command]
 pub async fn devtool_connect(
-    app: tauri::AppHandle,
+    app: crate::host::AppHandle,
     pid: u32,
     session: String,
 ) -> Result<(), CommandError> {
@@ -38,17 +41,23 @@ pub async fn devtool_connect(
     .await
     .map_err(error)?
 }
-fn connect_impl(
-    app: tauri::AppHandle,
-    state: State<DevtoolState>,
-    capture: State<super::runtime::CaptureState>,
+#[cfg(not(tauri_host))]
+pub use connect_impl as devtool_connect;
+pub fn connect_impl(
+    app: crate::host::AppHandle,
+    state: State<'_, DevtoolState>,
+    capture: State<'_, super::runtime::CaptureState>,
     pid: u32,
     session: String,
 ) -> Result<(), CommandError> {
     let mut guard = state.0.lock().map_err(error)?;
     *guard = None;
     super::runtime::start(&app, &capture)?;
-    let directory = std::env::temp_dir().join(format!(
+    #[cfg(tauri_host)]
+    let parent = std::env::temp_dir();
+    #[cfg(not(tauri_host))]
+    let parent = super::runtime::root(&app)?.join("overlay");
+    let directory = parent.join(format!(
         "openscp-devtool-{}-{}-{}",
         std::process::id(),
         pid,
@@ -112,7 +121,7 @@ fn connect_impl(
     });
     Ok(())
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub fn devtool_control(
     state: State<DevtoolState>,
     pid: u32,
@@ -144,7 +153,7 @@ pub fn devtool_control(
     std::fs::rename(temp, path).map_err(error)?;
     Ok(())
 }
-#[tauri::command]
+#[cfg_attr(tauri_host, tauri::command)]
 pub fn devtool_disconnect(
     state: State<DevtoolState>,
     capture: State<super::runtime::CaptureState>,

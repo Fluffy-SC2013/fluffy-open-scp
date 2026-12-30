@@ -16,16 +16,9 @@ fn registered_services_are_accessible_to_an_external_rust_host() {
         .filter(|v| !v.is_empty())
         .map(|v| v.rsplit("::").next().unwrap())
         .collect();
-    // Legacy window lifecycle and developer process tooling have no native binding.
-    for name in [
-        "greet",
-        "reveal_startup",
-        "devtool_elements",
-        "devtool_import_capture",
-        "devtool_connect",
-        "devtool_control",
-        "devtool_disconnect",
-    ] {
+    // The legacy shell owns window startup. Override detection was removed
+    // from the desktop and remains registered only by that shell.
+    for name in ["greet", "reveal_startup", "override_scan"] {
         assert!(pending.remove(name));
     }
     macro_rules! check {
@@ -34,6 +27,14 @@ fn registered_services_are_accessible_to_an_external_rust_host() {
            assert!(pending.remove(stringify!($method)));
        })*}
     }
+    check!(openscp_app::devtool, devtool_elements);
+    check!(openscp_app::devtool::runtime, devtool_import_capture);
+    check!(
+        openscp_app::devtool::bridge,
+        devtool_connect,
+        devtool_control,
+        devtool_disconnect
+    );
     let _ = openscp_app::detect_media_tools;
     assert!(pending.remove("detect_media_tools"));
     check!(
@@ -120,7 +121,6 @@ fn registered_services_are_accessible_to_an_external_rust_host() {
         effect_annotation_tag_stats
     );
     check!(openscp_app::stats, package_statistics);
-    check!(openscp_app::overrides, override_scan);
     check!(
         openscp_app::locale_service,
         locale_tables,

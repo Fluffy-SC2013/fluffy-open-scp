@@ -21,6 +21,8 @@ use std::{sync::Arc, time::Duration};
 mod analysis;
 #[path = "camera.rs"]
 mod camera;
+#[path = "devtool.rs"]
+mod devtool;
 #[path = "dashboard.rs"]
 mod dashboard;
 #[path = "filters.rs"]
@@ -323,6 +325,7 @@ pub(super) struct Shell {
     pub(super) notices: notices::Notices,
     pub(super) navigation: navigation::Navigation,
     analysis: analysis::Analysis,
+    devtool: devtool::DevTool,
     tools: studio_tools::Tools,
     tabs: Vec<Page>,
     tab_scroll: ScrollHandle,
@@ -367,6 +370,7 @@ impl Shell {
             notices: Default::default(),
             navigation: navigation::Navigation::new(w, cx),
             analysis: analysis::Analysis::new(w, cx),
+            devtool: devtool::DevTool::new(w,cx),
             tools: studio_tools::Tools::new(w, cx),
             tab_scroll: ScrollHandle::new(),
             document_strip: ScrollHandle::new(),
@@ -619,6 +623,9 @@ impl Studio {
             && self.shell.flow.cities.is_some()
     }
     pub(super) fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.shell.page == Page::Runtime && page != Page::Runtime {
+            self.release_devtool();
+        }
         if page != Page::Feedback {
             self.cancel_feedback_login();
         }
@@ -699,6 +706,7 @@ impl Studio {
             return self.start(cx);
         }
         match self.shell.page {
+            Page::Runtime => self.activate_devtool(cx),
             Page::Feedback => self.feedback_status(cx),
             Page::Distribution => self.inventory(cx),
             Page::Overview => self.load_dashboard(cx),
@@ -723,7 +731,7 @@ impl Studio {
             Page::Feedback => self.feedback_view(p, w, cx),
             Page::Distribution => self.distribution_view(p, cx),
             Page::Knowledge | Page::Rendering | Page::Engine => self.knowledge_view(p, w, cx),
-            Page::Runtime => self.logs_view(p, cx),
+            Page::Runtime => self.devtool_view(p,w,cx),
             Page::Maps | Page::Raster => self.source_view(p, w, cx),
             Page::Camera => self.camera_view(p, cx),
             Page::Overview => self.overview(p, w, cx),
@@ -773,6 +781,7 @@ impl Studio {
                             | Page::Maps
                             | Page::Raster
                             | Page::Settings
+                            | Page::Runtime
                             | Page::Feedback
                             | Page::Knowledge
                             | Page::Rendering
@@ -832,6 +841,7 @@ impl Render for Studio {
         if self.project_dialog_open() {
             self.project_placeholders(w, cx);
         }
+        self.mount_devtool(w, cx);
         self.mount_camera(w, cx);
         self.mount_editor_packages(cx);
         self.mount_filters(w, cx);
@@ -911,6 +921,9 @@ impl Render for Studio {
                 }
                 if s.shell.navigation.searching {
                     s.command_key(&e.keystroke.key, w, cx);
+                    return;
+                }
+                if s.devtool_key(e, w, cx) {
                     return;
                 }
                 if e.keystroke.key == "escape" && s.shell.analysis.picker.take().is_some() {

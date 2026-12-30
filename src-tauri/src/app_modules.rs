@@ -64,8 +64,7 @@ mod supported_prop_ids;
 pub mod raster_edit;
 pub mod render_telemetry;
 pub mod runtime_observer;
-#[cfg(tauri_host)]
-mod devtool;
+pub mod devtool;
 pub mod settings;
 pub mod stats;
 #[cfg(test)]

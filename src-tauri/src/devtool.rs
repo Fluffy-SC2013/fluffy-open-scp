@@ -4,12 +4,16 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 pub mod runtime;
-fn live(app: &tauri::AppHandle) -> Result<PathBuf, CommandError> {
+fn live(app: &crate::host::AppHandle) -> Result<PathBuf, CommandError> {
     Ok(runtime::root(app)?.join("live"))
 }
 
+#[cfg(tauri_host)]
 #[tauri::command]
-pub async fn devtool_elements(app: tauri::AppHandle, pid: u32) -> Result<Option<Value>, CommandError> {
+pub async fn devtool_elements(
+    app: crate::host::AppHandle,
+    pid: u32,
+) -> Result<Option<Value>, CommandError> {
     let capture_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
@@ -18,7 +22,23 @@ pub async fn devtool_elements(app: tauri::AppHandle, pid: u32) -> Result<Option<
     })
     .await
     .map_err(|e| CommandError::new("devtool_capture", e.to_string()))??;
-    let path = live(&app)?.join(format!("overlay-{pid}.json"));
+    read_snapshot(&app, pid)
+}
+#[cfg(not(tauri_host))]
+pub fn devtool_elements(
+    app: &crate::host::AppHandle,
+    capture: &runtime::CaptureState,
+    pid: u32,
+) -> Result<Option<Value>, CommandError> {
+    runtime::start(app, capture)?;
+    read_snapshot(app, pid)
+}
+/// No file before the first snapshot is a normal state.
+pub fn read_snapshot(
+    app: &crate::host::AppHandle,
+    pid: u32,
+) -> Result<Option<Value>, CommandError> {
+    let path = live(app)?.join(format!("overlay-{pid}.json"));
     if !path.exists() {
         return Ok(None);
     }
