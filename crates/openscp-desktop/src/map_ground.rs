@@ -60,6 +60,10 @@ pub(super) struct Ground {
     faces: w::BindGroup,
     canopy: w::RenderPipeline,
     tree_cells: u32,
+    lake: w::RenderPipeline,
+    start: std::time::Instant,
+    last_wave: std::time::Duration,
+    pub(super) water_time: f32,
 }
 impl Ground {
     pub(super) fn new(gpu: &Gpu, base: &Pipelines, doc: &Document) -> Option<Self> {
@@ -107,12 +111,23 @@ impl Ground {
             let [_, r, g, b] = palette.faces[slot].to_be_bytes();
             gpu.color_mips((1, 1), &[r, g, b, 255])
         });
+        let foam = app
+            .as_ref()
+            .and_then(openscp_app::map_panel::water_foam_png)
+            .and_then(|bytes| image::load_from_memory(&bytes).ok())
+            .map(|image| {
+                let image = image.to_rgba8();
+                gpu.color_mips(image.dimensions(), image.as_raw())
+            })
+            .unwrap_or_else(|| gpu.color_mips((1, 1), &[0; 4]));
         let shader = model_shader(
             d,
             concat!(
                 include_str!("view.wgsl"),
                 "\n",
                 include_str!("terrain_material.wgsl"),
+                "\n",
+                include_str!("map_water.wgsl"),
                 "\n",
                 include_str!("map_ground.wgsl")
             ),
@@ -134,6 +149,7 @@ impl Ground {
                 tex(3),
                 tex(4),
                 tex(5),
+                tex(8),
                 w::BindGroupLayoutEntry {
                     binding: 6,
                     visibility: w::ShaderStages::FRAGMENT,
@@ -180,6 +196,10 @@ impl Ground {
                 slot(2),
                 slot(3),
                 w::BindGroupEntry {
+                    binding: 8,
+                    resource: w::BindingResource::TextureView(&foam),
+                },
+                w::BindGroupEntry {
                     binding: 6,
                     resource: w::BindingResource::Sampler(&wrap),
                 },
@@ -214,7 +234,7 @@ impl Ground {
                 },
                 depth_stencil: Some(w::DepthStencilState {
                     format: w::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
+                    depth_write_enabled: Some(vertex != "live_lake"),
                     depth_compare: Some(w::CompareFunction::LessEqual),
                     stencil: Default::default(),
                     bias: Default::default(),
@@ -225,7 +245,7 @@ impl Ground {
                     compilation_options: Default::default(),
                     targets: &[Some(w::ColorTargetState {
                         format: base.format,
-                        blend: None,
+                        blend: (vertex == "live_lake").then_some(w::BlendState::ALPHA_BLENDING),
                         write_mask: w::ColorWrites::ALL,
                     })],
                 }),
@@ -245,13 +265,36 @@ impl Ground {
             "live_leaves",
             w::PrimitiveTopology::TriangleList,
         );
+        let lake = make_pipeline(
+            "Authored water",
+            "live_lake",
+            "live_waves",
+            w::PrimitiveTopology::TriangleStrip,
+        );
         let tree_cells = ((map.meters() / 32.) as u32).pow(2);
         Some(Self {
             pipeline,
             faces,
             canopy,
             tree_cells,
+            lake,
+            start: std::time::Instant::now(),
+            last_wave: Default::default(),
+            water_time: 0.,
         })
+    }
+    pub(super) fn tick(&mut self) -> bool {
+        let now = self.start.elapsed();
+        if now.saturating_sub(self.last_wave) < std::time::Duration::from_secs_f32(1. / 30.) {
+            return false;
+        }
+        self.water_time = now.as_secs_f32() * 5.;
+        self.last_wave = now;
+        true
+    }
+    pub(super) fn draw_lake(&self, pass: &mut w::RenderPass<'_>, show_water: bool) {
+        pass.set_pipeline(&self.lake);
+        pass.draw(0..4, 0..1 + u32::from(show_water));
     }
     pub(super) fn draw_canopy(&self, pass: &mut w::RenderPass<'_>) {
         pass.set_pipeline(&self.canopy);

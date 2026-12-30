@@ -31,6 +31,9 @@ mod loading;
 mod orbit;
 #[path = "region/gpu.rs"]
 mod render_gpu;
+#[cfg(all(feature = "shell-smoke", debug_assertions))]
+#[path = "region/review.rs"]
+mod review;
 #[path = "region/viewport.rs"]
 mod viewport;
 use orbit::Orbit;
@@ -496,6 +499,13 @@ impl Studio {
             |d| d.flex_1().h_full(),
         );
         let Some(data) = &m.preview else {
+            if busy && m.group.is_some() {
+                return top.child(card.child(startup_loading(
+                    "region-loading",
+                    p,
+                    l.t("正在生成地图预览…", "Rendering map preview…"),
+                )));
+            }
             let hint = if busy {
                 l.t("正在加载区域数据…", "Loading region data…")
             } else if m.sources.paths.is_empty() {
@@ -564,7 +574,14 @@ impl Studio {
             .child(m.toolbar(data, title, p, cx))
             .child(m.plot(p, cx, data))
             .child(m.switches(p, cx).when(m.fullscreen, |bar| {
-                bar.absolute().bottom_3().left_3().rounded_md().border_1()
+                bar.absolute()
+                    .top(px(110.))
+                    .right(px(24.))
+                    .flex_col()
+                    .items_start()
+                    .rounded_md()
+                    .border_1()
+                    .occlude()
             }));
         if m.fullscreen {
             return viewer;

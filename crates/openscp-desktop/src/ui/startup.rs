@@ -123,6 +123,53 @@ pub(super) fn startup_loading(
     label: impl Into<SharedString>,
 ) -> impl IntoElement {
     let label = label.into();
+    // Preview cards, split panes and the full workspace share the same loader.
+    // Resolve the children's layout against this card in the same frame: the
+    // window can be large while a road thumbnail is only 120 px tall.
+    div()
+        .size_full()
+        .min_w_0()
+        .min_h_0()
+        .debug_selector(move || id.into())
+        .overflow_hidden()
+        .rounded(px(4.))
+        .bg(rgb(p.bg))
+        .child(
+            canvas(
+                move |bounds, window, cx| {
+                    let mut content = loading_content(id, p, label, bounds.size).into_any_element();
+                    content.prepaint_as_root(
+                        bounds.origin,
+                        size(
+                            AvailableSpace::Definite(bounds.size.width),
+                            AvailableSpace::Definite(bounds.size.height),
+                        ),
+                        window,
+                        cx,
+                    );
+                    content
+                },
+                |_, mut content, window, cx| content.paint(window, cx),
+            )
+            .size_full(),
+        )
+}
+
+fn loading_content(id: &'static str, p: Palette, label: SharedString, bounds: Size<Pixels>) -> Div {
+    let width = f32::from(bounds.width).max(0.);
+    let height = f32::from(bounds.height).max(0.);
+    let show_name = width >= 84. && height >= 76.;
+    let show_label = !label.is_empty() && width >= 105. && height >= 96.;
+    let show_logo = width >= 34. && height >= 40.;
+    let scale = ((width - 12.) / 144.)
+        .min(height / if show_label { 183. } else { 142. })
+        .clamp(0., 1.);
+    let gap = (16. * scale).min((height - 72.).max(6.) / 3.);
+    let name = (18. * scale).max(12.);
+    let caption = (13. * scale).max(10.);
+    let side = (64. * scale).max(18.).min((width - 8.).max(0.));
+    let thickness = height.min(3.);
+    let track = (144. * scale).max(36.).min((width * 0.92).max(0.));
     let bar = div().h_full().rounded_full().bg(rgb(p.primary));
     let bar = if motion::motion_enabled() {
         bar.w(relative(0.4))
@@ -137,41 +184,54 @@ pub(super) fn startup_loading(
         bar.w_full().into_any_element()
     };
     stack()
-        .size_full()
-        .overflow_hidden()
-        .debug_selector(move || id.into())
+        .w(bounds.width)
+        .h(bounds.height)
         .items_center()
         .justify_center()
-        .bg(rgb(p.bg))
         .text_color(rgb(p.ink))
-        .rounded(px(4.))
-        .gap(px(16.))
-        .child(
-            img(logo())
-                .debug_selector(move || format!("{id}-logo"))
-                .size(px(64.))
-                .flex_none(),
-        )
-        .child(
-            div()
-                .text_size(px(18.))
-                .line_height(px(23.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("OpenSCP"),
-        )
+        .gap(px(gap))
+        .when(show_logo, |d| {
+            d.child(
+                img(logo())
+                    .debug_selector(move || format!("{id}-logo"))
+                    .size(px(side))
+                    .flex_none(),
+            )
+        })
+        .when(show_name, |d| {
+            d.child(
+                div()
+                    .debug_selector(move || format!("{id}-name"))
+                    .text_size(px(name))
+                    .line_height(px((name + 5.).round()))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .whitespace_nowrap()
+                    .child("OpenSCP"),
+            )
+        })
         .child(
             div()
                 .debug_selector(move || format!("{id}-progress"))
                 .flex_none()
-                .w(px(144.))
-                .max_w_full()
-                .h(px(3.))
+                .w(px(track))
+                .h(px(thickness))
                 .rounded_full()
                 .overflow_hidden()
                 .bg(rgb(p.line))
                 .child(bar),
         )
-        .when(!label.is_empty(), |d| d.child(muted(p, label)))
+        .when(show_label, |d| {
+            d.child(
+                div()
+                    .debug_selector(move || format!("{id}-caption"))
+                    .max_w(px((width - 12.).max(0.)))
+                    .text_size(px(caption))
+                    .line_height(px((caption + 5.).round()))
+                    .text_color(rgb(p.muted))
+                    .truncate()
+                    .child(label),
+            )
+        })
 }
 
 #[cfg(test)]
@@ -212,6 +272,87 @@ mod tests {
         assert!((progress_offset(0.5) - 0.5).abs() < 0.001);
         assert!(progress_offset(1.) > 1.);
         assert!(Arc::ptr_eq(&logo(), &logo()));
+    }
+
+    #[cfg(feature = "overview-tests")]
+    #[test]
+    fn studio_loading_fits_each_nested_thumbnail_and_survives_resize() {
+        struct Card(f32, f32, bool);
+        impl Render for Card {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let p = Palette::new(Locale(self.2), true);
+                gpui::div().pl(px(63.)).pt(px(29.)).child(
+                    gpui::div()
+                        .w(px(self.0))
+                        .h(px(self.1))
+                        .child(startup_loading(
+                            "thumb",
+                            p,
+                            p.language.t("正在加载预览…", "Loading preview…"),
+                        )),
+                )
+            }
+        }
+        for (width, height) in [
+            (216., 120.),
+            (184., 118.),
+            (164., 96.),
+            (88., 76.),
+            (66., 40.),
+            (42., 13.),
+            (14., 2.),
+            (510., 320.),
+        ] {
+            // gpui 0.2.2's Frame::clear retains old debug_bounds for
+            // children no longer in the tree. Isolate sizes, then resize
+            // the card within the same window and switch languages.
+            let mut test = TestAppContext::single();
+            let (view, cx) = test.add_window_view(|_, _| Card(20., 4., false));
+            cx.simulate_resize(size(px(1280.), px(800.)));
+            cx.run_until_parked();
+            for en in [false, true] {
+                cx.update(|_, cx| {
+                    view.update(cx, |s, cx| {
+                        *s = Card(width, height, en);
+                        cx.notify()
+                    })
+                });
+                cx.run_until_parked();
+                let b = cx.debug_bounds("thumb").unwrap();
+                assert_eq!(b.size, size(px(width), px(height)));
+                let mut previous = b.top();
+                for part in [
+                    "thumb-logo",
+                    "thumb-name",
+                    "thumb-progress",
+                    "thumb-caption",
+                ] {
+                    let rect = cx.debug_bounds(part);
+                    let visible = match part {
+                        "thumb-caption" => width >= 105. && height >= 96.,
+                        "thumb-logo" => width >= 34. && height >= 40.,
+                        "thumb-name" => width >= 84. && height >= 76.,
+                        _ => true,
+                    };
+                    assert_eq!(rect.is_some(), visible, "{part} {b:?}");
+                    if let Some(r) = rect {
+                        assert!(
+                            r.top() >= previous && r.bottom() <= b.bottom(),
+                            "{part} {r:?} in {b:?}"
+                        );
+                        assert!(
+                            r.left() >= b.left() && r.right() <= b.right(),
+                            "{part} {r:?} in {b:?}"
+                        );
+                        assert!(
+                            (r.center().x - b.center().x).abs() <= px(1.),
+                            "{part} {r:?} in {b:?}"
+                        );
+                        previous = r.bottom();
+                    }
+                }
+            }
+        }
     }
 
     #[cfg(feature = "overview-tests")]

@@ -823,6 +823,11 @@ impl Painter {
     }
     // Compare before waiting for a swap-chain image. A hidden/repositioned
     // child must still present once even when all camera settings match.
+    pub(crate) fn tick_map_water(&mut self) {
+        if self.map_ground.as_mut().is_some_and(map_ground::Ground::tick) {
+            self.last_uniform = None;
+        }
+    }
     pub fn changed(&self, ed: &Editor, size: [u32; 2]) -> bool {
         ed.dirty.is_some()
             || ed.field_dirty.is_some()
@@ -992,6 +997,9 @@ impl Painter {
                 }
             }
             self.last_offset = offset;
+            if let Some(ground) = &self.map_ground {
+                params[35] = ground.water_time;
+            }
             let mut editing = params;
             if let Some(scene) = &self.scene {
                 if ed.show_building || ed.show_props {
@@ -1082,9 +1090,11 @@ impl Painter {
                 if let Some(ground) = &self.map_ground
                     && ed.map_layers[2]
                     && ed.channel == 0
-                    && ed.map_preview.is_none()
                 {
                     ground.draw_canopy(&mut pass);
+                }
+                if let Some(ground) = &self.map_ground {
+                    ground.draw_lake(&mut pass, ed.map_layers[1] && ed.channel == 0);
                 }
             }
             if let Some(scene) = &self.scene {

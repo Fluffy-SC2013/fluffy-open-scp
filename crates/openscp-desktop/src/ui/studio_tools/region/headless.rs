@@ -197,7 +197,11 @@ fn map_panel_inline_pick_layers_camera_and_fullscreen() {
     cx.update(|_, cx| assert_eq!(view.read(cx).shell.tools.map.camera, home));
     click(cx, "region-full");
     assert!(cx.debug_bounds("map-stage").unwrap().size.width > initial.size.width);
-    assert!(cx.debug_bounds("map-stage").unwrap().right() > details.right());
+    let stage = cx.debug_bounds("map-stage").unwrap();
+    assert!(stage.right() > details.right());
+    let plots = cx.debug_bounds("region-layer-0").unwrap();
+    assert!(plots.left() > stage.left() + stage.size.width * 0.7);
+    assert!(cx.debug_bounds("region-layer-1").unwrap().top() > plots.bottom());
     click(cx, "region-resource-5");
     cx.update(|_, cx| {
         let s = view.read(cx);

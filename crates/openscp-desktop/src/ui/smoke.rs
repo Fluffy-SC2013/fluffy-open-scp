@@ -32,6 +32,10 @@ impl Studio {
         self.shell_test = true;
         let (app, root) = isolated();
         self.shell.services = Some(app);
+        if let Ok(path) = std::env::var("OPENSCP_MAP_PREVIEW_SMOKE") {
+            self.smoke_map_preview(path, w, cx);
+            return;
+        }
         if let Ok(page) = std::env::var("OPENSCP_STUDIO_PARITY") {
             self.studio_parity(page, w, cx);
             return;

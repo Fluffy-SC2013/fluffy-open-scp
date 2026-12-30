@@ -252,6 +252,10 @@ impl Viewport {
         } else {
             self.map_labels.take().is_some()
         };
+        if map_language.is_some() && editor.map_layers[1] && editor.channel == 0 {
+            self.painter.tick_map_water();
+            window.request_animation_frame();
+        }
         let interactive = resized || labels_changed || self.painter.changed(editor, dims);
         if !interactive {
             let Some(index) = self.idle_sample else {

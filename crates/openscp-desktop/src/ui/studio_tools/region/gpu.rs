@@ -383,6 +383,8 @@ impl Scene {
                     "\n",
                     include_str!("../../../terrain_material.wgsl"),
                     "\n",
+                    include_str!("../../../map_water.wgsl"),
+                    "\n",
                     include_str!("terrain.wgsl")
                 )
                 .into(),
@@ -855,10 +857,8 @@ impl Scene {
                     }
                 }
             }
-            if shot.layers[2] {
-                pass.set_pipeline(&self.lake);
-                pass.draw(0..6, 0..1);
-            }
+            pass.set_pipeline(&self.lake);
+            pass.draw(0..6, 0..1 + u32::from(shot.layers[2]));
         }
         encoder.copy_texture_to_buffer(
             target.color.as_image_copy(),

@@ -97,41 +97,15 @@ fn stitch_coord(i:u32, neighbours:u32, side:u32)->u32{
     }
     return fog(v.p,terrain_light(rgb,n));
 }
-@vertex fn lake(@builtin(vertex_index) i:u32)->Out{
+@vertex fn lake(@builtin(vertex_index) i:u32,@builtin(instance_index) layer:u32)->Out{
     let uv=array<vec2f,6>(vec2f(0.,0.),vec2f(1.,0.),vec2f(1.,1.),vec2f(0.,0.),vec2f(1.,1.),vec2f(0.,1.))[i];
-    return position(vec3f(u.map.xy+uv*u.map.z,u.map.w),uv,vec3f(0.,0.,1.));
+    return position(vec3f(u.map.xy+uv*u.map.z,u.map.w-select(0.,6.,layer==0u)),uv,vec3f(0.,0.,f32(layer)));
 }
 
-// map-water.ts periodic wave field and terrain-clipped, antialiased shoreline.
-fn ripple(uv:vec2f)->vec2f{
-    let t=uv*6.2831853;
-    let uv3=cos(3.*t.x+2.*t.y)*.32+cos(7.*t.x-5.*t.y)*.13;
-    let uv2=cos(2.*t.x-3.*t.y)*.30+cos(5.*t.x+7.*t.y)*.12;
-    return vec2f(uv3,uv2)*.5;
-}
 @fragment fn waves(v:Out)->@location(0) vec4f{
-    let depth=u.map.w-height(v.uv);
-    let shoreline=max(1.5,fwidth(depth));
-    let p=v.p.xy/150.;
-    let dt=u.water.x;
-    let wave=(ripple(p+dt*vec2f(.0024,.0014))+ripple(p*1.73+dt*vec2f(-.0016,.0018)))*.55;
-    let waveLOD=1.-smoothstep(.02,.3,length(fwidth(p)));
-    let n=normalize(vec3f(wave*waveLOD,1.));
-    let dir=normalize(u.eye.xyz-v.p);
-    let nv=max(dot(n,dir),0.);
-    let fresnel=clamp(.925-sqrt(sqrt(nv*nv*5.)),.01,1.);
-    let sky=vec3f(.34,.48,.62);
-    let refraction=mix(vec3f(.055,.22,.20),vec3f(.012,.063,.115),1.-exp(-max(depth,0.)/24.));
-    var color=mix(refraction,sky,fresnel);
-    let sun=reflect(-normalize(vec3f(.4,.3,.85)),n);
-    let specular=pow(max(dot(sun,dir),.00001),u.water.y)*u.water.z;
-    let beach=textureSample(foamMap,wrap,v.p.xy/48.+vec2f(dt*.0004));
-    var foam=clamp((3.5-max(0.,depth-1.))/7.75,0.,1.)*beach.a;
-    foam*=foam;
-    color+=vec3f(.8,.75,.6)*specular*(1.-clamp(foam*2.5,0.,1.));
-    foam*=1.-smoothstep(2000.,10000.,1./v.clip.w);
-    color=mix(color,beach.rgb*mix(vec3f(1.),sky,.7),foam);
-    return vec4f(color,smoothstep(0.,shoreline,depth)*.94);
+    let grid=map_bed_grid(v.uv,u.map.z);
+    if v.normal.z<.5 {return grid;}
+    return water_color(v.p.xy,u.map.w-height(v.uv),u.eye.xyz-v.p,1./v.clip.w,u.water.xyz);
 }
 struct Asset {
     @location(0) point: vec3f,

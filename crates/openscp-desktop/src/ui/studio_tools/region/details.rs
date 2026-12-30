@@ -207,6 +207,9 @@ impl Panel {
             .debug_selector(move || format!("region-resource-{i}"))
             .h(px(24.))
             .px_2()
+            .font_weight(FontWeight::MEDIUM)
+            .text_size(px(12.))
+            .text_color(rgb(if selected { p.ink } else { p.muted }))
             .when(!selected, |d| d.border_color(rgb(p.surface)))
             .when(selected, |d| d.bg(rgb(p.hover)))
             .when(!enabled, |d| {
@@ -221,6 +224,8 @@ impl Panel {
             options = options.child(button);
         }
         let controls = stack()
+            .min_w_0()
+            .max_w_full()
             .gap_2()
             .child(options)
             .when_some(self.resource, |d, i| {
@@ -290,8 +295,8 @@ impl Panel {
         let mut bar = row()
             .p_2()
             .flex_none()
-            .flex_wrap()
-            .gap_4()
+            .when(!self.fullscreen, |d| d.flex_wrap())
+            .gap_3()
             .border_t_1()
             .border_color(rgb(p.line))
             .bg(rgb(p.surface));
@@ -317,6 +322,9 @@ impl Panel {
                             })),
                     ),
             );
+        }
+        if self.fullscreen {
+            return bar;
         }
         bar.child(div().flex_1()).child(muted(
             p,

@@ -19,20 +19,15 @@ struct Biome { forest:vec4f,gain:vec4f };
     let eco=fields.rgb*vec3f(1.,c.lot[0].z,1.);
     let p=vec3f((v.uv-.5)*c.dims.w,altitude(i));
     let soil=terrain_material(p,n,eco,c.settings.z,biome.gain.x,biome.forest);
-    var color=terrain_light(soil,n);
-    let depth=c.settings.z-p.z;
-    let shoreline=max(1.5,fwidth(depth));
+    var color=soil;
     if v.prop == -2 {return vec4f(v.color,1.);}
-    if c.lot[0].y>0. && depth>0. {
-        let water=mix(vec3f(.055,.22,.20),vec3f(.012,.063,.115),1.-exp(-depth/24.));
-        color=mix(color,water,.94*smoothstep(0.,shoreline,depth));
-    }
     if c.settings.w>0. {
         let amount=fields[u32(c.settings.w)-1u];
         let band=floor(clamp(amount,0.,.999)*4.)/3.;
         let heat=mix(vec3f(.85),c.lot[1].rgb,.25+band*.75);
         color=mix(color,heat,.8*smoothstep(0.,.035,amount));
     }
+    color=terrain_light(color,n);
     if c.brush.z>0. && abs(distance(pt,c.brush.xy)-c.brush.z)<c.brush.w {color=vec3f(1.,.85,.4);}
     return vec4f(color,1.);
 }
@@ -62,4 +57,28 @@ struct TreeVertex { @builtin(position) clip:vec4f, @location(0) normal:vec3f };
 }
 @fragment fn live_leaves(v:TreeVertex)->@location(0) vec4f{
     return vec4f(crown_color(v.normal,biome.forest.rgb),1.);
+}
+
+// Match MapViewer3D's horizontal water plane. Fetch the same four live height
+// samples used by the terrain, so a stamp/undo moves the shore immediately.
+@group(1) @binding(8) var foamMap:texture_2d<f32>;
+struct LiveWater { @builtin(position) pos:vec4f, @location(0) uv:vec2f, @location(1) @interpolate(flat) layer:u32 };
+@vertex fn live_lake(@builtin(vertex_index) i:u32,@builtin(instance_index) layer:u32)->LiveWater{
+    let uv=vec2f(f32(i&1u),f32(i>>1u));
+    return LiveWater(c.vp*vec4f(uv-.5,select(0.,-6./c.dims.w,layer==0u),1.),uv,layer);
+}
+@fragment fn live_waves(v:LiveWater)->@location(0) vec4f{
+    let grid=map_bed_grid(v.uv,c.dims.w);
+    if v.layer==0u {return grid;}
+    let p=v.uv*c.dims.xy;
+    let base=vec2i(floor(p));
+    let f=fract(p);
+    let ground_height=mix(
+        mix(altitude(base),altitude(base+vec2i(1,0)),f.x),
+        mix(altitude(base+vec2i(0,1)),altitude(base+vec2i(1,1)),f.x),f.y);
+    let xy=(v.uv-.5)*c.dims.w;
+    let eye=c.eye.xyz*c.dims.w-vec3f(xy,0.);
+    let color=water_color(xy,c.settings.z-ground_height,eye,c.dims.w/v.pos.w,vec3f(c.lot[1].w,500.,11.));
+    if c.brush.z>0. && abs(distance(p,c.brush.xy)-c.brush.z)<c.brush.w {return vec4f(1.,.85,.4,color.a);}
+    return color;
 }

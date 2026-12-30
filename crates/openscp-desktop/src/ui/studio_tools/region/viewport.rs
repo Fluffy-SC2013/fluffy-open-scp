@@ -144,6 +144,15 @@ impl Overlay {
     ) {
         labels.0.borrow_mut().clear();
         let aspect = shot.aspect();
+        // MapViewer3D.textSprite displays a 260 m sprite with 12 px of padding
+        // above and below the glyphs. Project its world height at the anchor.
+        let vp = shot.camera.matrix(aspect);
+        let sprite_font = |anchor: Vec3, font: f32| {
+            let depth = (vp * anchor.extend(1.)).w.max(1.);
+            (130. * f32::from(b.size.height) * font * vp.row(1).truncate().length()
+                / ((font + 24.) * depth))
+                .clamp(5., 64.)
+        };
         let project = |p| {
             shot.camera
                 .project(p, aspect)
@@ -205,8 +214,9 @@ impl Overlay {
                     && b.contains(&p)
                 {
                     let text = format!("{:.0}m", offset + d);
-                    if let Some(q) = labels.place(usize::MAX, &text, p, b, 10., w) {
-                        label(&text, q, blue, 10., w, cx);
+                    let size = sprite_font(a + tick * 320., 40.);
+                    if let Some(q) = labels.place(usize::MAX, &text, p, b, size, w) {
+                        label(&text, q, blue, size, w, cx);
                     }
                 }
             }
@@ -215,8 +225,12 @@ impl Overlay {
             && b.contains(&p)
         {
             let text = format!("{} {:.0} m", l.t("高", "Height"), height);
-            if let Some(q) = labels.place(usize::MAX, &text, p, b, 11., w) {
-                label(&text, q, blue, 11., w, cx);
+            let size = sprite_font(
+                corner + Vec3::Z * (height * 0.5 + 200.) + Vec3::Y * 380.,
+                42.,
+            );
+            if let Some(q) = labels.place(usize::MAX, &text, p, b, size, w) {
+                label(&text, q, blue, size, w, cx);
             }
         }
         let mut captions = Vec::new();
@@ -264,7 +278,8 @@ impl Overlay {
                 } else {
                     0xffe9a8
                 };
-                if let Some(q) = labels.place(i, &mark.text, p, b, 12., w) {
+                let size = sprite_font(pos, 38.);
+                if let Some(q) = labels.place(i, &mark.text, p, b, size, w) {
                     if (xy(q) - xy(p)).length() > 11. {
                         let mut line = PathBuilder::stroke(px(1.));
                         line.move_to(p);
@@ -273,13 +288,23 @@ impl Overlay {
                             w.paint_path(path, rgb(color));
                         }
                     }
-                    captions.push((&mark.text, q, color));
+                    captions.push((&mark.text, q, color, size));
                 }
             }
         }
-        for (text, p, color) in captions {
-            label(text, p + point(px(1.), px(1.)), 0x101419, 12., w, cx);
-            label(text, p, color, 12., w, cx);
+        for (text, p, color, size) in captions {
+            let stroke = px((size * 3. / 38.).max(0.5));
+            for (x, y) in [(-1., 0.), (1., 0.), (0., -1.), (0., 1.)] {
+                label(
+                    text,
+                    p + point(stroke * x, stroke * y),
+                    0x080c14,
+                    size,
+                    w,
+                    cx,
+                );
+            }
+            label(text, p, color, size, w, cx);
         }
     }
 }
@@ -546,9 +571,11 @@ impl Panel {
             .overflow_hidden()
             .child(stage)
             .when(self.frame.is_none(), |d| {
-                d.items_center()
-                    .justify_center()
-                    .child(muted(p, l.t("正在生成地图预览…", "Rendering map preview…")))
+                d.child(startup_loading(
+                    "region-loading",
+                    p,
+                    l.t("正在生成地图预览…", "Rendering map preview…"),
+                ))
             })
             .child(
                 ctl("region-reset", "", false, cx, |s, _, cx| {
