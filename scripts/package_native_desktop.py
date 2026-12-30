@@ -13,6 +13,9 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 RESOURCES = ROOT / "src-tauri" / "resources"
 PACKAGE = "openscp-desktop"
+# The off-screen building panel runs the original scripts using the Windows
+# COM interface. This does not change the GPUI application shell.
+PANEL_COM = {"webview2-com", "webview2-com-macros", "webview2-com-sys"}
 
 
 def resources():
@@ -38,13 +41,18 @@ def build(profile):
         cwd=ROOT, text=True, encoding="utf-8",
     )
     deps = {row.split()[0].lower() for row in tree.splitlines() if row.strip()}
-    legacy = sorted(name for name in deps if name.startswith(
+    legacy = sorted(name for name in deps - PANEL_COM if name.startswith(
         ("tauri", "webview", "webkit", "wry", "tao-", "cef-")) or name == "tao")
     if legacy or not {"gpui", "wgpu"} <= deps:
         raise RuntimeError(f"Unexpected native dependencies {legacy}")
     command = ["cargo"]
     if profile == "dev":
-        command += ["--config", 'profile.dev.package."*".opt-level=0']
+        command += [
+            "--config", 'profile.dev.package."*".opt-level=0',
+            # A packaged build is launched from Explorer. Keep cargo run's
+            # console for local development, never for the delivered app.
+            "--config", 'profile.dev.package.openscp-desktop.debug-assertions=false',
+        ]
     command += ["build", *flags, "--profile", profile, "--message-format=json-render-diagnostics"]
     result = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE)
     for row in result.stdout.splitlines():
