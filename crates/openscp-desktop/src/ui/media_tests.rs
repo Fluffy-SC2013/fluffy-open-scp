@@ -267,19 +267,188 @@ fn audio_source_layout_keeps_the_file_and_key_visible() {
             })
         });
         cx.run_until_parked();
-        let file = cx.debug_bounds("audio-source-name").unwrap();
-        let key = cx.debug_bounds("audio-source-key").unwrap();
-        for rect in [file, key] {
+        check_audio_layout(cx, width, width, 590., bank, false);
+    }
+}
+
+#[cfg(all(feature = "overview-tests", feature = "shell-smoke", debug_assertions))]
+fn check_audio_layout(
+    cx: &mut gpui::VisualTestContext,
+    width: f32,
+    right: f32,
+    height: f32,
+    bank: bool,
+    player: bool,
+) {
+    use gpui::px;
+    let [file, key, extra, wem] = [
+        "audio-source-name",
+        "audio-source-key",
+        "audio-source-extra",
+        "audio-wem",
+    ]
+    .map(|id| cx.debug_bounds(id).expect(id));
+    for rect in [file, key, extra, wem] {
+        assert!(
+            rect.size.width > px(0.)
+                && rect.size.height > px(0.)
+                && rect.left() >= px(right - width - 1.)
+                && rect.right() <= px(right)
+                && rect.bottom() <= px(height),
+            "{width}: {rect:?}"
+        );
+    }
+    assert!(
+        file.size.width >= px(width - 40.) && file.size.height <= px(19.),
+        "file {file:?}"
+    );
+    // Check the intrinsic text extent, not just its full-width clipping parent.
+    let text = cx
+        .debug_bounds("audio-source-text")
+        .expect("audio filename");
+    assert!(
+        text.left() == file.left()
+            && text.size.width > px(120.)
+            && text.size.height <= px(19.)
+            && text.bottom() <= file.bottom() + px(1.),
+        "{width}: filename {text:?} within {file:?}"
+    );
+    assert!(file.bottom() <= key.top() && key.left() >= file.left() && key.right() <= extra.left());
+    assert_eq!(key.center().y, extra.center().y);
+    assert!(key.bottom() <= wem.top() && extra.bottom() <= wem.top());
+    if bank {
+        let list = cx.debug_bounds("audio-source-list").unwrap();
+        let row = cx.debug_bounds("audio-row-0").unwrap();
+        let location = cx.debug_bounds("audio-track-location-0").unwrap();
+        assert!(
+            list.size.height >= px(if player { 90. } else { 44. })
+                && (row.size.height - px(44.)).abs() <= px(1.),
+            "{width}: {list:?} {row:?}"
+        );
+        assert!(
+            location.size.height <= px(19.)
+                && location.size.width > px(125.)
+                && location.bottom() <= row.bottom()
+        );
+        assert!(row.top() >= list.top() && row.bottom() <= list.bottom());
+        if player {
+            let play = cx.debug_bounds("media-play").unwrap();
+            let seek = cx.debug_bounds("media-seek").unwrap();
+            assert!(list.bottom() <= play.top() && play.bottom() <= file.top());
             assert!(
-                rect.size.width > px(100.)
-                    && rect.size.height > px(0.)
-                    && rect.right() <= px(width),
-                "{rect:?}"
+                play.right() <= seek.left()
+                    && seek.right() <= px(right)
+                    && seek.size.width > px(60.)
             );
         }
-        assert!(
-            key.top() >= file.bottom() || key.left() >= file.right(),
-            "{file:?} {key:?}"
+    }
+}
+
+#[cfg(all(feature = "overview-tests", feature = "shell-smoke", debug_assertions))]
+#[test]
+#[ignore = "offline Eco_Health bank and stream packages, no playback"]
+fn retail_eco_health_source_layout() {
+    use gpui::AppContext;
+    use gpui::{TestAppContext, px, size};
+    let media_root = std::path::PathBuf::from(std::env::var("OPENSCP_AUDIO_DATA").unwrap());
+    let folder = scratch();
+    drop(sc_store::Store::open(folder.0.join("openscp.db")).unwrap());
+    let app = std::sync::Arc::new(
+        Services::open(service::Paths {
+            local: folder.0.clone(),
+            roaming: folder.0.clone(),
+            resources: folder.0.clone(),
+        })
+        .unwrap(),
+    );
+    let open = |name: &str| {
+        app.block_on(package::open_package(
+            &app.state,
+            package::OpenPackageRequest {
+                path: media_root.join(name).display().to_string(),
+            },
+        ))
+        .unwrap()
+    };
+    open("SimCity_Audio_Streams.package");
+    let source = open("SimCity_Audio_Banks.package");
+    let tgi = Tgi {
+        type_id: BANK_TYPE,
+        group: 0x40490000,
+        instance: 0x438104a5,
+    };
+    let mut test = TestAppContext::single();
+    test.update(|cx| {
+        gpui_component::init(cx);
+        super::super::apply_controls(super::Palette::new(super::Locale(false), true), cx);
+    });
+    let mut owner = None;
+    let (_, cx) = test.add_window_view(|w, cx| {
+        let v = cx.new(|cx| {
+            let mut s = super::Studio::new(w, cx);
+            s.smoke = true;
+            s.shell.page = super::Page::Packages;
+            s.shell.browser.workspace.sizes = [0.2, 0.4];
+            s
+        });
+        owner = Some(v.clone());
+        gpui_component::Root::new(v, w, cx)
+    });
+    let view = owner.unwrap();
+    cx.simulate_resize(size(px(1706.), px(1000.)));
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            s.shell.services = Some(app.clone());
+            s.shell.working = false;
+            s.shell.browser.workspace.remember(source.clone());
+            s.shell.browser.current = Some(source);
+            s.shell.browser.workspace.codecs = super::Codecs::default();
+            s.resource_preview(tgi.clone(), w, cx)
+        })
+    });
+    cx.run_until_parked();
+    let target = cx.update(|_, cx| {
+        let b = &view.read(cx).shell.browser;
+        let m = b.media.as_ref().expect("Eco_Health should open");
+        assert_eq!(m.rows.len(), 127);
+        let current = m.current().expect("selected stream");
+
+        assert_eq!(current.id, 0x032fd4e9);
+        assert_eq!(current.file, "SimCity_Audio_Streams.package");
+        current.target.clone().unwrap()
+    });
+    let mut audio = player::audio(&app, &target).unwrap();
+    audio.test_duration(24000);
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            audio.attach(cx);
+            let b = &mut s.shell.browser;
+            b.workspace.codecs.audio = true;
+            b.media.as_mut().unwrap().player = Some(audio);
+            cx.notify();
+        })
+    });
+    for (width, height) in [(572., 1000.), (358., 850.), (710., 1010.)] {
+        cx.simulate_resize(size(px(1706.), px(height)));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                let ws = &mut s.shell.browser.workspace;
+                let bounds = ws.bounds.get();
+
+                ws.sizes[1] = width / f32::from(bounds.size.width);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        let bounds = cx.update(|_, cx| view.read(cx).shell.browser.workspace.bounds.get());
+        check_audio_layout(
+            cx,
+            width,
+            bounds.right().into(),
+            bounds.bottom().into(),
+            true,
+            true,
         );
     }
 }

@@ -794,3 +794,17 @@ mod tests {
         eprintln!("video soundtrack {len} bytes (not played)");
     }
 }
+
+#[cfg(all(
+    test,
+    feature = "overview-tests",
+    feature = "shell-smoke",
+    debug_assertions
+))]
+impl Player {
+    pub(super) fn test_duration(&mut self, duration: usize) {
+        if let Kind::Wave(w) = &mut self.kind {
+            w.duration = duration
+        }
+    }
+}

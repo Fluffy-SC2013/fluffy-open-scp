@@ -403,6 +403,7 @@ impl Panel {
                                 let available = sound.target.is_some();
                                 let mut line = row()
                                     .id(("wwise-source", index))
+                                    .debug_selector(move || format!("audio-row-{index}"))
                                     .h(px(44.))
                                     .w_full()
                                     .px(px(7.))
@@ -423,10 +424,22 @@ impl Panel {
                                                             .child(format!("0x{:08x}", sound.id)),
                                                     )
                                                     .child(muted(p, sound.kind(l)).flex_none())
-                                                    .child(muted(p, sound.status(l)).truncate()),
+                                                    .child(
+                                                        muted(p, sound.status(l))
+                                                            .min_w_0()
+                                                            .flex_1()
+                                                            .truncate(),
+                                                    ),
                                             )
                                             .when(available, |d| {
-                                                d.child(muted(p, sound.location()).truncate())
+                                                d.child(
+                                                    muted(p, sound.location())
+                                                        .w_full()
+                                                        .truncate()
+                                                        .debug_selector(move || {
+                                                            format!("audio-track-location-{index}")
+                                                        }),
+                                                )
                                             }),
                                     );
                                 if available {
@@ -458,8 +471,9 @@ impl Panel {
                 )
                 .w_full()
                 .flex_1()
-                .min_h_0()
+                .min_h(px(46.))
                 .max_h(px(320.))
+                .debug_selector(|| "audio-source-list".into())
                 .rounded(px(3.))
                 .border_1()
                 .border_color(rgb(p.line))
@@ -492,33 +506,48 @@ impl Panel {
         if let Some(current) = self.current() {
             let mut actions = row().flex_wrap().flex_none();
             if let Some(target) = &current.target {
-                // Keep source identity readable when the inspector is narrow. A bare
-                // truncated text node can measure against a zero-width flex basis.
-                let mut details = row()
+                // A percentage max-width in a wrapping flex row can give the
+                // filename a zero-width text layout, collapsing the source list.
+                // Give each line its own width before asking GPUI to shape text.
+                let location = current.location();
+                let extra = if self.bank {
+                    format!("0x{:08X} × {}", current.id, current.references)
+                } else {
+                    source_size(current.bytes)
+                };
+                let name = row()
+                    .id("audio-source-name")
+                    .debug_selector(|| "audio-source-name".into())
                     .w_full()
                     .flex_none()
-                    .flex_wrap()
-                    .gap_y_0()
+                    .h(px(18.))
+                    .overflow_hidden()
                     .child(
-                        muted(p, current.location())
-                            .max_w_full()
-                            .debug_selector(|| "audio-source-name".into()),
+                        muted(p, location.clone())
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .debug_selector(|| "audio-source-text".into()),
                     )
+                    .tooltip(move |w, cx| Tooltip::new(location.clone()).build(w, cx));
+                let identity = row()
+                    .w_full()
+                    .flex_none()
+                    .h(px(18.))
+                    .font_family("Consolas")
+                    .whitespace_nowrap()
                     .child(
                         muted(p, key(&target.tgi))
+                            .text_size(px(11.))
                             .flex_none()
-                            .font_family("Consolas")
                             .debug_selector(|| "audio-source-key".into()),
+                    )
+                    .child(
+                        muted(p, extra)
+                            .text_size(px(11.))
+                            .flex_none()
+                            .debug_selector(|| "audio-source-extra".into()),
                     );
-                if self.bank {
-                    details = details.child(
-                        muted(p, format!("0x{:08X} × {}", current.id, current.references))
-                            .flex_none(),
-                    );
-                } else {
-                    details = details.child(muted(p, source_size(current.bytes)).flex_none());
-                }
-                body = body.child(details);
+                body = body.child(stack().w_full().flex_none().child(name).child(identity));
                 if self.player.is_none() && self.pending.is_none() && codecs.audio {
                     actions = actions.child(ctl(
                         "audio-preview",
@@ -528,13 +557,16 @@ impl Panel {
                         |s, _, cx| s.decode_sound(cx),
                     ))
                 }
-                actions = actions.child(ctl(
-                    "audio-wem",
-                    l.t("导出 WEM", "Export WEM"),
-                    false,
-                    cx,
-                    |s, _, cx| s.raw_wem(cx),
-                ));
+                actions = actions.child(
+                    ctl(
+                        "audio-wem",
+                        l.t("导出 WEM", "Export WEM"),
+                        false,
+                        cx,
+                        |s, _, cx| s.raw_wem(cx),
+                    )
+                    .debug_selector(|| "audio-wem".into()),
+                );
             } else {
                 actions = actions.child(muted(p, current.status(l)))
             }
