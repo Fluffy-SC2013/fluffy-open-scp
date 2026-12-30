@@ -293,8 +293,13 @@ impl Editor {
             }
         }
         if self.map_layers[3] && !editing {
-            for (kind, path) in map.routes() {
-                let (color, width) = match kind {
+            for lane in map.lanes() {
+                // Leave invalid drafts visible for repair. Validation and packaging
+                // still reject paths exceeding the native sample limit.
+                let path = lane
+                    .preview_path()
+                    .unwrap_or_else(|_| std::borrow::Cow::Borrowed(&lane.vertices));
+                let (color, width) = match lane.kind.as_str() {
                     "shipping" | "shore" => ([0.2, 0.83, 1.], 6.),
                     "rail" => ([0.075, 0.074, 0.072], 7.),
                     _ => ([0.046, 0.054, 0.059], 21.),
@@ -421,4 +426,34 @@ pub(crate) fn map_axes(span: f32) -> [(Vec2, Vec2, Vec2); 2] {
         (Vec2::new(-half, half + 1500.), Vec2::X, Vec2::Y),
         (Vec2::new(-half - 1500., -half), Vec2::Y, Vec2::NEG_X),
     ]
+}
+
+#[test]
+fn studio_preview_path_preserves_control_points_and_explicit_straight_segments() {
+    let mut lane = Route {
+        id: "route-1".into(),
+        kind: "highway".into(),
+        vertices: vec![[0., 0., 0.], [80., 20., 0.], [140., 95., 0.]],
+        smooth: None,
+        snap_to_ground: Some(true),
+        manual_elevation: None,
+    };
+    let authored = lane.vertices.clone();
+    let display = lane.preview_path().unwrap();
+    assert!(display.len() > authored.len());
+    assert_eq!(display.first(), authored.first());
+    assert_eq!(display.last(), authored.last());
+    assert!(display.contains(&authored[1]));
+    assert!(
+        display
+            .windows(2)
+            .all(|p| (p[0][0] - p[1][0]).hypot(p[0][1] - p[1][1]) < 10.)
+    );
+    let sampled = display.into_owned();
+    assert_eq!(lane.vertices, authored);
+    lane.smooth = Some(false);
+    assert_eq!(&*lane.preview_path().unwrap(), authored);
+    lane.snap_to_ground = Some(false);
+    lane.smooth = Some(true);
+    assert_eq!(&*lane.preview_path().unwrap(), sampled);
 }

@@ -11,6 +11,7 @@ mod route_controls;
 #[path = "ui/scene_controls.rs"]
 mod scene_controls;
 mod shell;
+pub(crate) mod map_labels;
 
 pub(crate) use opening::Opening;
 #[path = "ui/map_palette.rs"]
@@ -808,7 +809,12 @@ impl Studio {
             self.viewport = Some(Viewport::new(window, gpu, ed, self.prepared.take())?)
         }
         let viewport = self.viewport.as_mut().unwrap();
-        viewport.draw(bounds, window, ed)?;
+        viewport.draw(
+            bounds,
+            window,
+            ed,
+            self.project_terrain.then_some(self.language.0),
+        )?;
         if self.project_terrain && !self.shell.map_picker_open() {
             viewport.layer(3, None, window.scale_factor())
         }

@@ -54,6 +54,7 @@ mod startup;
 use startup::startup_loading;
 #[path = "studio_tools.rs"]
 mod studio_tools;
+pub(super) use studio_tools::text_mask;
 #[path = "support.rs"]
 mod support;
 #[path = "variant.rs"]

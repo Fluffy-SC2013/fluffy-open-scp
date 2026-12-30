@@ -698,7 +698,6 @@ impl Studio {
                 .overflow_hidden()
                 .debug_selector(|| "studio-map-canvas".into())
                 .child(viewport)
-                .child(world_labels(ed, l, cx))
                 .child(
                     row()
                         .absolute()
@@ -730,104 +729,4 @@ impl Studio {
             .child(self.map_toolbar(ed, p, cx))
             .child(body)
     }
-}
-
-/// Draw the city and scale text at the projection used by the presented
-/// frame. Clipping the small glyph rectangles keeps DX12 on the swap chain.
-fn world_labels(ed: &Editor, l: Locale, cx: &Context<Studio>) -> impl IntoElement {
-    use crate::edit::map_axes;
-    let camera = ed.camera;
-    let span = ed.doc.extent;
-    let mut labels = Vec::new();
-    if ed.map_layers[0]
-        && let Some(map) = ed.map()
-    {
-        for (i, [x, y, _, _]) in map.city_boxes().enumerate() {
-            let zh = map.city_names().nth(i);
-            let en = map.city_names_en().nth(i);
-            let name = if l.0 {
-                en.filter(|s| !s.is_empty()).or(zh)
-            } else {
-                zh.filter(|s| !s.is_empty()).or(en)
-            };
-            if let Some(name) = name.filter(|s| !s.is_empty()) {
-                labels.push((
-                    Vec3::new(x, y, 214.),
-                    name.replace(['\r', '\n'], " "),
-                    12.,
-                    0xffe9a8,
-                ))
-            }
-        }
-    }
-    if camera.perspective {
-        for (start, axis, tick) in map_axes(span) {
-            let count = (span / 2048.).floor() as u32;
-            for i in 0..=count {
-                if i == count || i % 2 == 0 {
-                    let d = 2048. * i as f32;
-                    labels.push((
-                        (start + axis * d + tick * 320.).extend(20.),
-                        format!("{:.0}m", d - span / 2.),
-                        10.,
-                        0x7cbcff,
-                    ))
-                }
-            }
-        }
-    }
-    let weak = cx.weak_entity();
-    canvas(
-        |_, _, _| (),
-        move |b, _, w, cx| {
-            let size = Vec2::new(b.size.width.into(), b.size.height.into());
-            let proj = camera.matrix(size);
-            let mut rects = vec![];
-            for (world, text, font_size, color) in labels {
-                let screen = proj * (world / span).extend(1.);
-                if screen.w <= 0. {
-                    continue;
-                }
-                let uv = screen.truncate().truncate() / screen.w * Vec2::new(0.5, -0.5)
-                    + Vec2::splat(0.5);
-                let center = b.origin + point(b.size.width * uv.x, b.size.height * uv.y);
-                if !b.contains(&center) {
-                    continue;
-                }
-                let run = TextRun {
-                    len: text.len(),
-                    font: w.text_style().font(),
-                    color: rgb(color).into(),
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                };
-                let line = w
-                    .text_system()
-                    .shape_line(text.into(), px(font_size), &[run], None);
-                let origin = center - point(line.width * 0.5, px(font_size * 0.65));
-                let rect = Bounds::new(
-                    origin - point(px(1.), px(1.)),
-                    gpui::size(line.width + px(2.), px(font_size * 1.3 + 2.)),
-                );
-                if !b.contains(&rect.origin)
-                    || !b.contains(&rect.bottom_right())
-                    || rects
-                        .iter()
-                        .any(|other: &Bounds<Pixels>| other.intersects(&rect))
-                {
-                    continue;
-                }
-                let _ = line.paint(origin, px(font_size * 1.3), w, cx);
-                rects.push(rect)
-            }
-            let _ = weak.update(cx, |s, _| {
-                if let Some(v) = &mut s.viewport {
-                    v.labels(&rects, w.scale_factor())
-                }
-            });
-        },
-    )
-    .absolute()
-    .inset_0()
 }

@@ -4,6 +4,7 @@ use std::path::Path;
 mod editor_packages;
 #[path = "studio_tools/raster.rs"]
 mod raster;
+pub(in crate::ui) use raster::lettering::mask as text_mask;
 #[path = "studio_tools/region.rs"]
 pub(super) mod region;
 #[path = "studio_tools/scope.rs"]

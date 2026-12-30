@@ -388,7 +388,7 @@ mod files;
 #[path = "raster/ground.rs"]
 mod ground;
 #[path = "raster/lettering.rs"]
-mod lettering;
+pub(in crate::ui) mod lettering;
 #[path = "raster/paint.rs"]
 mod paint;
 #[path = "raster/plan.rs"]

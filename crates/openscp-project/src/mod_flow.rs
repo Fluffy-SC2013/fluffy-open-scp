@@ -48,6 +48,19 @@ mod map_route_smoothing;
 mod map_shore;
 
 pub use map_editor::Route;
+
+impl Route {
+    /// Match map_ground_routes::compile before terrain grading. Editing still
+    /// addresses the original control points, never these display samples.
+    pub fn preview_path(&self) -> Result<std::borrow::Cow<'_, [[f32; 3]]>, String> {
+        if self.vertices.len() >= 2 && self.smooth.unwrap_or(self.snap_to_ground == Some(true)) {
+            map_route_smoothing::sample(&self.vertices).map(std::borrow::Cow::Owned)
+        } else {
+            Ok(std::borrow::Cow::Borrowed(&self.vertices))
+        }
+    }
+}
+
 #[path = "map_brush.rs"]
 mod map_brush;
 pub use map_brush::{FIELD_NAMES, FieldChange};

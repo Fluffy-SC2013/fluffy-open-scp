@@ -145,6 +145,7 @@ pub struct Viewport {
     config: w::SurfaceConfiguration,
     rect: [i32; 4],
     overlays: Vec<Option<[i32; 6]>>,
+    map_labels: Option<crate::ui::map_labels::Layer>,
     painter: Painter,
     gpu: Gpu,
 }
@@ -184,6 +185,7 @@ impl Viewport {
             idle_sample: None,
             rect: [0; 4],
             overlays: Vec::new(),
+            map_labels: None,
             painter,
             gpu,
         })
@@ -218,26 +220,6 @@ impl Viewport {
             self.overlays[slot] = previous;
         }
     }
-    pub fn labels(&mut self, labels: &[Bounds<Pixels>], scale: f32) {
-        let [x, y, w, h] = self.rect;
-        let new = labels
-            .iter()
-            .map(|r| {
-                let [x0, y0, x1, y1] = [r.left(), r.top(), r.right(), r.bottom()]
-                    .map(|p| (f32::from(p) * scale).round() as i32);
-                Some([w, h, x0 - x, y0 - y, x1 - x, y1 - y])
-            })
-            .collect::<Vec<_>>();
-        if self.overlays.get(5..) == Some(&new[..]) {
-            return;
-        }
-        self.overlays.resize(5, None);
-        self.overlays.extend(new);
-        let clips = self.overlays.iter().flatten().copied().collect::<Vec<_>>();
-        if !self.child.clip_overlay(&clips) {
-            self.overlays.truncate(5);
-        }
-    }
     pub fn hide(&mut self) {
         self.child.hide();
         self.rect[0] = i32::MIN;
@@ -247,6 +229,7 @@ impl Viewport {
         bounds: Bounds<Pixels>,
         window: &mut Window,
         editor: &mut Editor,
+        map_language: Option<bool>,
     ) -> Result<()> {
         let rect = [
             bounds.origin.x,
@@ -260,7 +243,16 @@ impl Viewport {
         }
         let resized = self.rect != rect;
         let dims = [self.config.width, self.config.height];
-        let interactive = resized || self.painter.changed(editor, dims);
+        let labels_changed = if let Some(english) = map_language {
+            self.map_labels
+                .get_or_insert_with(|| {
+                    crate::ui::map_labels::Layer::new(&self.gpu, self.config.format)
+                })
+                .update(&self.gpu, editor, english)
+        } else {
+            self.map_labels.take().is_some()
+        };
+        let interactive = resized || labels_changed || self.painter.changed(editor, dims);
         if !interactive {
             let Some(index) = self.idle_sample else {
                 return Ok(());
@@ -316,6 +308,14 @@ impl Viewport {
             self.painter
                 .refine(&self.gpu, editor, dims, 3, Some(&view))?;
             self.idle_sample = None;
+        }
+        if let Some(labels) = &self.map_labels {
+            labels.paint(
+                &self.gpu,
+                &view,
+                editor,
+                [self.config.width, self.config.height],
+            );
         }
         frame.present();
         self.presented = true;
