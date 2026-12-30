@@ -13,18 +13,18 @@ use service::editor_packages::*;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Alias {
+pub(in crate::ui::shell) struct Alias {
     pub package_id: u64,
     pub path: String,
 }
 #[derive(Deserialize, Default)]
-pub(super) struct Scope {
+pub(in crate::ui::shell) struct Scope {
     pub packages: Vec<Alias>,
     pub missing: Vec<String>,
     #[serde(default)]
     pub directory: String,
 }
-pub(super) fn acquire<T>(
+pub(in crate::ui::shell) fn acquire<T>(
     a: &Services,
     directory: String,
     map: bool,
@@ -84,7 +84,7 @@ fn load(a: &Services, dir: Option<String>, map: bool) -> Result<Sources, Command
 pub(super) fn name(path: &str) -> String {
     path.rsplit(['\\', '/']).next().unwrap_or(path).to_string()
 }
-pub(super) fn menu(
+pub(in crate::ui::shell) fn menu(
     id: &'static str,
     values: Vec<String>,
     selected: Option<usize>,

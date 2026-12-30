@@ -1,6 +1,9 @@
 //! Native counterpart of roadSeries.ts, roadSchema.ts and roadDraft.ts.
 use super::*;
 use uuid::Uuid;
+#[path = "road_workbench.rs"]
+mod workbench;
+pub(super) use workbench::{Tab, Workbench};
 const DENSITIES: [(&str, &str, &str, &str); 3] = [
     ("low", "lowStreet", "低密度", "Low density"),
     ("medium", "mediumStreet", "中密度", "Medium density"),
@@ -119,11 +122,21 @@ pub(in crate::ui::shell) enum RoadAction {
     Recipe(usize),
     Pick(usize),
     Insert(usize),
+    InsertAt(usize, usize),
+    Preset(usize),
     Move(isize),
     Delete,
     Mirror(bool),
     Lights(&'static str),
     Width(f64),
+    OneWay,
+    Reverse,
+    Duplicate,
+    Drop(usize, usize),
+    Undo,
+    Redo,
+    ApplyBridge(bool),
+    Toggle(&'static str, bool),
 }
 use RoadAction::*;
 impl Desk {
@@ -142,6 +155,12 @@ impl Desk {
         let tpl = &self.data["schema"]["template"];
         let mut fields = json!({"gamePackage":tpl["gamePackage"],"scriptsPackage":tpl["scriptsPackage"],
         "metadata":{"name":m["name"],"author":m["author"],"version":m["version"],"description":m["description"]}});
+        fields["gallery"] = Value::Array(array(&m["gallery"]).iter().map(|pic|json!({"zh-CN":text(&pic["caption"]["zh-CN"]),"en-US":text(&pic["caption"]["en-US"])})).collect());
+        fields["metadata"]["version"] = m["distribution"]
+            .get("version")
+            .or_else(|| m.get("version"))
+            .cloned()
+            .unwrap_or(json!("0.1.0"));
         if self.cards().is_empty() {
             return fields;
         }
@@ -166,9 +185,36 @@ impl Desk {
         if v["width"].as_f64().is_some_and(|w| w <= 0.) {
             return Err("road_schema_invalid".into());
         }
+        if let Some(w) = v["width"].as_f64()
+            && let Some(part) = array(&self.member()["section"]).get(self.strip)
+            && part["width"] != w
+        {
+            self.road
+                .remember(Workbench::snapshot(self.member()), self.strip);
+        }
         let d = &mut self.data;
         for key in ["name", "author", "version", "description"] {
-            d["manifest"][key] = v["metadata"][key].clone()
+            d["manifest"][key] = v["metadata"][key].clone();
+            if key == "version" && d["manifest"]["distribution"].get("version").is_some() {
+                d["manifest"]["distribution"]["version"] = v["metadata"][key].clone();
+            }
+        }
+        if let Some(gallery) = d["manifest"]["gallery"].as_array_mut() {
+            for (entry, update) in gallery.iter_mut().zip(array(&v["gallery"])) {
+                for lang in ["zh-CN", "en-US"] {
+                    let caption = text(&update[lang]).trim();
+                    if caption != text(&entry["caption"][lang]) {
+                        self.road.art_dirty = true;
+                        if caption.is_empty() {
+                            if let Some(captions) = entry["caption"].as_object_mut() {
+                                captions.remove(lang);
+                            }
+                        } else {
+                            entry["caption"][lang] = json!(caption);
+                        }
+                    }
+                }
+            }
         }
         let doc = &mut d["schema"];
         for key in ["gamePackage", "scriptsPackage"] {
@@ -190,16 +236,23 @@ impl Desk {
             ] {
                 s[key] = v[key].clone()
             }
-            if let Some(part) = s["section"].get_mut(self.strip) {
-                part["width"] = v["width"].clone()
+            if let Some(parts) = s["section"].as_array_mut()
+                && self.strip < parts.len()
+                && parts[self.strip]["width"] != v["width"]
+            {
+                set_width(parts, self.strip, v["width"].clone(), self.road.pair)
             }
             doc["lastEditedIdentity"] = s["identity"].clone()
         }
         Ok(())
     }
-    fn road_action(&mut self, action: RoadAction, l: Locale) -> Result<(), String> {
+    fn road_action(&mut self, action: RoadAction, _l: Locale) -> Result<(), String> {
+        if matches!(action, Select(_) | Create(_, _) | Remove) {
+            self.road.change_member();
+        }
         let doc = &mut self.data["schema"];
         let template = doc["template"].clone();
+        let previous = doc["lastEditedIdentity"].clone();
         let cards = doc["assets"].as_array_mut().unwrap();
         match action {
             Select(i) if i < cards.len() => {
@@ -208,12 +261,18 @@ impl Desk {
                 return Ok(());
             }
             Create(i, duplicate) => {
-                let (density, recipe, zh, en) = DENSITIES[i];
+                let (density, recipe, _, _) = DENSITIES[i];
                 if cards.iter().any(|c| c["density"] == density) {
                     return Ok(());
                 }
-                let mut card = if duplicate && self.row < cards.len() {
-                    cards[self.row]["schema"].clone()
+                let doc_title = text(&template["title"]).trim().to_string();
+                let mut card = if let Some(source) = cards
+                    .iter()
+                    .find(|a| a["schema"]["identity"] == previous)
+                    .or_else(|| cards.last())
+                    .filter(|_| duplicate)
+                {
+                    source["schema"].clone()
                 } else {
                     template
                 };
@@ -224,11 +283,18 @@ impl Desk {
                     }
                 };
                 card["identity"] = json!(identity);
-                card["title"] = json!(format!("{} · {}", text(&card["title"]), l.t(zh, en)));
+                card["title"] = json!(doc_title);
+                let copy_recipe = card["recipe"].as_str().unwrap_or(recipe).to_owned();
                 card["recipe"] = json!(recipe);
                 card["baseRecipe"] = json!(recipe);
                 if !duplicate || array(&card["section"]).is_empty() {
-                    card["section"] = json!(section(recipe))
+                    card["section"] = json!(section(
+                        if duplicate && RECIPES.iter().any(|v| v.0 == copy_recipe) {
+                            &copy_recipe
+                        } else {
+                            recipe
+                        }
+                    ))
                 } else {
                     for p in card["section"].as_array_mut().unwrap() {
                         p["id"] = json!(Uuid::new_v4().to_string())
@@ -242,11 +308,13 @@ impl Desk {
                     card["streetlights"] = json!("original")
                 }
                 card.as_object_mut().unwrap().remove("composition");
-                self.row = cards.len();
                 self.strip = 0;
-                cards.push(json!({"density":density,"schema":card}))
+                self.road.legacy = false;
+                cards.push(json!({"density":density,"schema":card}));
+                cards.sort_by_key(|a| DENSITIES.iter().position(|d| a["density"] == d.0));
+                self.row = cards.iter().position(|a| a["density"] == density).unwrap();
             }
-            Remove if self.row < cards.len() => {
+            Remove if self.row < cards.len() && cards.len() > 1 => {
                 cards.remove(self.row);
                 self.row = self.row.min(cards.len().saturating_sub(1));
                 self.strip = 0
@@ -256,10 +324,78 @@ impl Desk {
                     return Ok(());
                 };
                 let s = &mut card["schema"];
+                if matches!(action, Undo | Redo) {
+                    self.road
+                        .history(s, &mut self.strip, matches!(action, Undo));
+                    self.modified = true;
+                    return Ok(());
+                }
+                if matches!(
+                    action,
+                    OneWay
+                        | Recipe(_)
+                        | Insert(_)
+                        | InsertAt(_, _)
+                        | Preset(_)
+                        | Move(_)
+                        | Delete
+                        | Duplicate
+                        | Mirror(_)
+                        | Width(_)
+                        | Reverse
+                        | Drop(_, _)
+                ) {
+                    self.road.remember(Workbench::snapshot(s), self.strip);
+                    self.road.legacy = false;
+                }
                 match action {
+                    ApplyBridge(ornate) => {
+                        s["ornateBridge"] = json!(ornate);
+                        self.road.legacy = false;
+                    }
+                    Toggle(key, value) => {
+                        if key == "frontageEnabled" {
+                            s[key] = json!(value);
+                        } else {
+                            if s["structures"].is_null() {
+                                s["structures"] = json!({"enabled":false,"bridge":true,"tunnel":true,"bridgeSnap":false});
+                            }
+                            s["structures"][key] = json!(value);
+                            self.road.legacy = false;
+                            if !workbench::can_preview(s, self.road.view) {
+                                self.road.view = "ground";
+                            }
+                        }
+                    }
+                    OneWay | Preset(_) => {
+                        s["section"] = if let Preset(index) = action {
+                            json!(section(RECIPES[index].0))
+                        } else {
+                            json!([
+                                strip("walk", 3.),
+                                strip("forward", 3.2),
+                                strip("forward", 3.2),
+                                strip("forward", 3.2),
+                                strip("forward", 3.2),
+                                strip("walk", 3.)
+                            ])
+                        };
+                        if s["baseRecipe"].is_null() {
+                            s["baseRecipe"] = if s["recipe"] == "dirt" {
+                                json!("lowStreet")
+                            } else {
+                                s["recipe"].clone()
+                            };
+                        }
+                        s.as_object_mut().unwrap().remove("composition");
+                        self.strip = 0;
+                    }
                     Recipe(i) => {
                         let recipe = RECIPES[i].0;
                         s["recipe"] = json!(recipe);
+                        if matches!(recipe, "streetcar" | "dirt") {
+                            s["streetlights"] = json!("original");
+                        }
                         if recipe == "dirt" {
                             s.as_object_mut().unwrap().remove("baseRecipe");
                         } else {
@@ -272,12 +408,23 @@ impl Desk {
                     Lights(k) => s["streetlights"] = json!(k),
                     _ => {
                         if !s["section"].is_array() {
+                            if let Pick(index) = action {
+                                self.strip = index;
+                                return Ok(());
+                            }
                             let recipe = text(&s["recipe"]);
                             if !RECIPES.iter().any(|v| v.0 == recipe) {
                                 return Err("road_schema_invalid".into());
                             }
                             s["section"] = json!(section(recipe));
                             s.as_object_mut().unwrap().remove("composition");
+                        }
+                        if s["baseRecipe"].is_null() && !matches!(action, Pick(_)) {
+                            s["baseRecipe"] = if s["recipe"] == "dirt" {
+                                json!("lowStreet")
+                            } else {
+                                s["recipe"].clone()
+                            };
                         }
                         let parts = s["section"].as_array_mut().unwrap();
                         let n = self.strip;
@@ -286,15 +433,38 @@ impl Desk {
                                 self.strip = i;
                                 return Ok(());
                             }
-                            Insert(i) => {
+                            Insert(i) | InsertAt(i, _) => {
                                 let (kind, _, _, w, _, _) = STRIPS[i];
-                                self.strip = (n + 1).min(parts.len());
+                                self.strip = if let InsertAt(_, gap) = action {
+                                    gap.min(parts.len())
+                                } else {
+                                    parts.len()
+                                };
                                 parts.insert(self.strip, strip(kind, w))
                             }
                             Move(dir) if n < parts.len() => {
                                 let dest = n.saturating_add_signed(dir).min(parts.len() - 1);
                                 parts.swap(n, dest);
                                 self.strip = dest
+                            }
+                            Reverse if n < parts.len() => {
+                                let kind = match text(&parts[n]["kind"]) {
+                                    "forward" => "backward",
+                                    "backward" => "forward",
+                                    _ => return Ok(()),
+                                };
+                                parts[n]["kind"] = json!(kind);
+                            }
+                            Duplicate if n < parts.len() => {
+                                let mut part = parts[n].clone();
+                                part["id"] = json!(Uuid::new_v4().to_string());
+                                self.strip = n + 1;
+                                parts.insert(self.strip, part);
+                            }
+                            Drop(from, to) if from < parts.len() && to <= parts.len() => {
+                                let part = parts.remove(from);
+                                self.strip = if from < to { to - 1 } else { to };
+                                parts.insert(self.strip, part);
                             }
                             Delete if n < parts.len() => {
                                 parts.remove(n);
@@ -304,7 +474,12 @@ impl Desk {
                             Width(delta) if n < parts.len() => {
                                 let next = parts[n]["width"].as_f64().unwrap_or(0.) + delta;
                                 if next > 0. {
-                                    parts[n]["width"] = json!((next * 1e9).round() / 1e9)
+                                    set_width(
+                                        parts,
+                                        n,
+                                        json!((next * 1e9).round() / 1e9),
+                                        self.road.pair,
+                                    )
                                 }
                             }
                             _ => return Ok(()),
@@ -324,201 +499,57 @@ impl Desk {
     }
 }
 impl Studio {
+    // RoadSeriesWorkbench creates and removes a card transactionally. Never
+    // expose a new card or forget the previous one until both revisions match.
+    pub(super) fn change_road_series(&mut self, action: RoadAction, cx: &mut Context<Self>) {
+        if self.shell.working {
+            return;
+        }
+        let l = self.language;
+        let d = current(self);
+        if let Err(error) = d.flush(cx, l) {
+            self.failed = Some(error);
+            cx.notify();
+            return;
+        }
+        let data = d.data.clone();
+        let project = d.project.clone();
+        let row = d.row;
+        self.service(
+            cx,
+            move |a| {
+                let mut candidate = Desk::new(project.clone(), Kind::Road, data, Some(row))?;
+                candidate.road_action(action, l).map_err(support::invalid)?;
+                candidate.reset();
+                let stored = call(a, &project, Kind::Road.save(), candidate.payload(), l)?;
+                Desk::new(project, Kind::Road, stored, Some(candidate.row))
+            },
+            move |s, mut ready, _| {
+                let old = current(s);
+                ready.road = std::mem::take(&mut old.road);
+                ready.road.change_member();
+                ready.road.tab = Tab::Assets;
+                ready.road.legacy = false;
+                ready.reset();
+                s.shell.flow.special = Some(ready);
+                s.saved = true;
+            },
+        );
+    }
     pub(in crate::ui::shell) fn road(&mut self, action: RoadAction, cx: &mut Context<Self>) {
         self.edit_special(cx, |d, l| d.road_action(action, l))
     }
 }
 
-impl Desk {
-    pub(super) fn road_view(&self, p: Palette, cx: &Context<Studio>, busy: bool) -> Div {
-        let l = p.language;
-        let cards = self.cards();
-        let mut left = scroll("road-density").child(heading(l.t("道路系列", "Road series")));
-        for (i, (id, _, zh, en)) in DENSITIES.iter().enumerate() {
-            left = left.child(muted(p, l.t(zh, en)).mt_2());
-            if let Some(index) = cards.iter().position(|c| c["density"] == *id) {
-                left = left.child(
-                    item(("member", i), index == self.row, cx, move |s, _, cx| {
-                        s.road(Select(index), cx)
-                    })
-                    .child(
-                        div()
-                            .truncate()
-                            .child(text(&cards[index]["schema"]["title"]).to_owned()),
-                    ),
-                );
-            } else {
-                left = left.child(
-                    row()
-                        .flex_wrap()
-                        .child(ctl(
-                            ("new-road", i),
-                            l.t("新建", "New"),
-                            false,
-                            cx,
-                            move |s, _, cx| s.road(Create(i, false), cx),
-                        ))
-                        .when(!cards.is_empty(), |r| {
-                            r.child(ctl(
-                                ("copy-road", i),
-                                l.t("复制当前", "Duplicate"),
-                                false,
-                                cx,
-                                move |s, _, cx| s.road(Create(i, true), cx),
-                            ))
-                        }),
-                );
-            }
+fn set_width(parts: &mut [Value], n: usize, width: Value, pair: bool) {
+    parts[n]["width"] = width.clone();
+    if pair {
+        let i = parts.len() - 1 - n;
+        let a = text(&parts[n]["kind"]);
+        let b = text(&parts[i]["kind"]);
+        if a == b || matches!((a, b), ("forward", "backward") | ("backward", "forward")) {
+            parts[i]["width"] = width;
         }
-        let mut body = scroll("road-edit");
-        if cards.is_empty() {
-            body = body
-                .child(heading(l.t("创建道路", "Create a road")))
-                .child(muted(
-                    p,
-                    l.t(
-                        "选择道路密度，然后设置车道、人行道与路灯。",
-                        "Select a density, then lay out lanes, sidewalks and lighting.",
-                    ),
-                ));
-        } else {
-            let member = self.member();
-            let mut recipes = row().flex_wrap();
-            for (i, (id, zh, en)) in RECIPES.iter().enumerate() {
-                recipes = recipes.child(ctl(
-                    ("recipe", i),
-                    l.t(zh, en),
-                    member["recipe"] == *id,
-                    cx,
-                    move |s, _, cx| s.road(Recipe(i), cx),
-                ))
-            }
-            let parts = array(&member["section"]);
-            let total: f64 = parts.iter().filter_map(|part| part["width"].as_f64()).sum();
-            let mut section = div()
-                .id("road-section")
-                .flex()
-                .w_full()
-                .h(px(156.))
-                .flex_none()
-                .overflow_x_scroll();
-            for (i, part) in parts.iter().enumerate() {
-                let Some((_, zh, en, _, color, mark)) = STRIPS.iter().find(|v| part["kind"] == v.0)
-                else {
-                    continue;
-                };
-                let width = part["width"].as_f64().unwrap_or_default();
-                let chosen = i == self.strip;
-                section = section.child(
-                    stack()
-                        .id(("road-strip", i))
-                        .flex_none()
-                        .w(relative((width / total) as f32))
-                        .min_w(px(36.))
-                        .h_full()
-                        .bg(rgb(*color))
-                        .text_color(rgb(0xffffff))
-                        .items_center()
-                        .justify_center()
-                        .gap_2()
-                        .border_2()
-                        .border_color(rgb(if chosen { 0x7ac8ff } else { p.side }))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |s, _, _, cx| s.road(Pick(i), cx)))
-                        .child(div().text_size(px(24.)).child(*mark))
-                        .child(
-                            div()
-                                .w_full()
-                                .text_center()
-                                .text_size(px(11.))
-                                .truncate()
-                                .child(l.t(zh, en)),
-                        )
-                        .child(div().text_size(px(11.)).child(format!("{width:.2}"))),
-                )
-            }
-            let mut tools = row().flex_wrap();
-            for (i, (caption, act)) in [
-                ("←", Move(-1)),
-                ("→", Move(1)),
-                ("− 0.1 m", Width(-0.1)),
-                ("+ 0.1 m", Width(0.1)),
-                (l.t("删除条带", "Remove strip"), Delete),
-                (l.t("左侧镜像", "Mirror left"), Mirror(true)),
-                (l.t("右侧镜像", "Mirror right"), Mirror(false)),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                tools = tools.child(ctl(("strip-op", i), caption, false, cx, move |s, _, cx| {
-                    s.road(act, cx)
-                }))
-            }
-            let mut insert = row().flex_wrap();
-            for (i, (_, zh, en, _, _, _)) in STRIPS.iter().enumerate() {
-                insert = insert.child(ctl(
-                    ("insert", i),
-                    format!("+ {}", l.t(zh, en)),
-                    false,
-                    cx,
-                    move |s, _, cx| s.road(Insert(i), cx),
-                ))
-            }
-            let mut lights = row().flex_wrap();
-            for (i, (id, zh, en)) in [
-                ("original", "原版", "Original"),
-                ("both", "双侧", "Both"),
-                ("left", "左侧", "Left"),
-                ("right", "右侧", "Right"),
-                ("none", "无路灯", "None"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                lights = lights.child(ctl(
-                    ("lights", i),
-                    l.t(zh, en),
-                    member["streetlights"].as_str().unwrap_or("original") == id,
-                    cx,
-                    move |s, _, cx| s.road(Lights(id), cx),
-                ))
-            }
-            body = body
-                .gap_3()
-                .child(heading(l.t("道路配方", "Road recipes")))
-                .child(recipes)
-                .child(
-                    row()
-                        .justify_between()
-                        .child(heading(l.t("横断面", "Cross section")))
-                        .child(muted(p, format!("{total:.2} m"))),
-                )
-                .when(!parts.is_empty(), |v| v.child(section).child(tools))
-                .child(insert)
-                .child(heading(l.t("路灯", "Streetlights")))
-                .child(lights);
-            left = left.child(ctl(
-                "remove-road",
-                l.t("移除当前道路", "Remove road"),
-                false,
-                cx,
-                |s, w, cx| s.remove_member(w, cx),
-            ))
-        }
-        div()
-            .flex()
-            .gap_2()
-            .min_h_0()
-            .flex_1()
-            .child(panel(p).w(px(182.)).flex_none().child(left))
-            .child(panel(p).min_w_0().flex_1().child(body))
-            .child(
-                panel(p)
-                    .w(px(282.))
-                    .flex_none()
-                    .child(heading(l.t("道路设置", "Road settings")))
-                    .child(self.form.show(p, cx, form, busy)),
-            )
     }
 }
 #[cfg(test)]

@@ -1091,6 +1091,9 @@ impl Studio {
             bar = bar
                 .child(history)
                 .child(div().w(px(1.)).h(px(16.)).bg(rgb(p.line)));
+            if let Some(link) = self.map_settings_link(cx) {
+                bar = bar.child(link);
+            }
             if ed.doc.project() {
                 bar = bar.child(button(
                     l.t("保存项目", "Save project"),

@@ -103,9 +103,9 @@ fn saved_workbench_logic_reaches_the_real_compiler() {
     assert!(!merged.logic_present);
     assert!(d.data["megaTower"].get("labor").is_none());
 }
-fn isolated() -> (PathBuf, Services, String) {
+pub(super) fn isolated() -> (PathBuf, Services, String) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tmp/behavior-ui-tests")
+        .join("../../tmp/gpui-studio-assets-20261230")
         .join(uuid::Uuid::new_v4().to_string());
     fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();

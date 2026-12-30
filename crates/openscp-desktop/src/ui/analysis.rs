@@ -2,6 +2,8 @@ use super::*;
 use std::io::Read;
 pub(super) struct Analysis {
     log_filter: Entity<InputState>,
+    pub(super) units: Vec<u32>,
+    pub(super) metric: &'static str,
     pub log: Option<(PathBuf, Arc<Vec<String>>)>,
     saved: Arc<Vec<String>>,
     log_matches: Vec<usize>,
@@ -24,6 +26,8 @@ impl Analysis {
         .detach();
         Self {
             log_filter,
+            units: Vec::new(),
+            metric: "",
             log: None,
             saved: Default::default(),
             log_matches: vec![],
@@ -38,6 +42,8 @@ impl Analysis {
         events: &[service::ActivityEvent],
         cx: &mut Context<Studio>,
     ) {
+        self.units.clear();
+        self.metric = "";
         self.saved = Arc::new(
             events
                 .iter()
@@ -45,22 +51,26 @@ impl Analysis {
                 .map(|v| serde_json::to_string(v).unwrap_or_else(|_| v.message.clone()))
                 .collect(),
         );
-        if self.log.is_none() {
-            self.filter_logs(cx)
-        }
+        self.filter_logs(cx)
     }
     fn lines(&self) -> &Arc<Vec<String>> {
         self.log.as_ref().map(|v| &v.1).unwrap_or(&self.saved)
     }
     // A 32 MiB JSONL log should not be normalized or parsed on every hover.
-    fn filter_logs(&mut self, cx: &mut Context<Studio>) {
+    pub(super) fn filter_logs(&mut self, cx: &mut Context<Studio>) {
         self.log_page = 0;
         self.selected_line = None;
         self.log_generation += 1;
         let generation = self.log_generation;
         let query = val(&self.log_filter, cx).trim().to_lowercase();
         self.log_matches.clear();
-        self.filtering = !query.is_empty();
+        let metric = self.metric.to_ascii_lowercase();
+        let ids = self
+            .units
+            .iter()
+            .map(|x| (format!("{x:08x}"), x.to_string()))
+            .collect::<Vec<_>>();
+        self.filtering = !query.is_empty() || !ids.is_empty() || !metric.is_empty();
         cx.notify();
         if !self.filtering {
             return;
@@ -80,7 +90,17 @@ impl Analysis {
                         .iter()
                         .enumerate()
                         .filter_map(|(idx, line)| {
-                            line.to_lowercase().contains(&query).then_some(idx)
+                            let line = line.to_lowercase();
+                            (line.contains(&query)
+                                && line.contains(&metric)
+                                && (ids.is_empty()
+                                    || ids.iter().any(|(hex, num)| {
+                                        line.contains(hex)
+                                            || line
+                                                .split(|c: char| !c.is_ascii_digit())
+                                                .any(|v| v == num)
+                                    })))
+                            .then_some(idx)
                         })
                         .collect::<Vec<_>>()
                 })
@@ -207,7 +227,9 @@ impl Studio {
             ))
             .child(muted(p, l.t("筛选", "Filter")))
             .child(div().flex_1().child(Input::new(&a.log_filter)));
-        let filtered = !val(&a.log_filter, cx).trim().is_empty();
+        let filtered = !val(&a.log_filter, cx).trim().is_empty()
+            || !a.units.is_empty()
+            || !a.metric.is_empty();
         let lines = a.lines();
         let count = if filtered {
             a.log_matches.len()

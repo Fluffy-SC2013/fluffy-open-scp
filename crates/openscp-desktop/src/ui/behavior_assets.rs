@@ -1,0 +1,706 @@
+//! Asset configuration lives on the same workbench revision as behavior edits.
+//! Keep the draft intact across tabs and only commit via Save.
+use super::*;
+#[path = "behavior_annex.rs"]
+mod annex;
+#[cfg(all(test, feature = "overview-tests"))]
+#[path = "behavior_headless.rs"]
+mod headless;
+#[path = "behavior_import.rs"]
+mod imports;
+#[path = "behavior_lod.rs"]
+mod lod;
+#[path = "behavior_menu.rs"]
+mod menu;
+#[path = "behavior_panel.rs"]
+pub(super) mod panels;
+#[path = "behavior_parts.rs"]
+mod parts;
+#[path = "behavior_paths.rs"]
+mod paths;
+use imports::Binding;
+use packages::studio_scene::{Source as StageSource, Stage, View};
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Section {
+    #[default]
+    Model,
+    Annex,
+    Parts,
+    Material,
+    Paths,
+    Menu,
+    Panels,
+    Logic,
+    Dependencies,
+}
+#[derive(Default)]
+pub(super) struct Panel {
+    pub(super) section: Section,
+    pub(super) child: bool,
+    editing: Option<Text>,
+    images: HashMap<String, Arc<gpui::Image>>,
+
+    pub(super) ground: bool,
+    path: usize,
+    stage: Stage,
+    camera: View,
+    night: bool,
+    lod: usize,
+    drag: Option<Point<Pixels>>,
+    parts: parts::Library,
+    pub(super) panel: Option<panels::Config>,
+    panel_error: Option<String>,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Key {
+    Menu(&'static str),
+    Size(usize),
+    Offset(usize),
+    Path(usize, &'static str),
+    Annex(usize, &'static str),
+}
+impl Key {
+    fn display(self, data: &Value) -> String {
+        let v = match self {
+            Self::Menu(k) => &data["menu"][k],
+            Self::Size(i) => &data["lotSize"][i],
+            Self::Offset(i) => &data["modelTransform"][i + 9],
+            Self::Path(i, k) => &data["paths"][i][k],
+            Self::Annex(i, k) => &data["nearbyDraft"][i][k],
+        };
+        match v {
+            Value::Null => String::new(),
+            Value::String(s) => s.clone(),
+            _ => v.to_string(),
+        }
+    }
+    fn patch(self, data: &mut Value, text: &str, l: Locale) -> Result<(), String> {
+        match self {
+            Self::Menu(k) => {
+                let value=match k {
+                    "label" | "description"=>json!(text),
+                    _ if text.trim().is_empty()=>Value::Null,
+                    _=>json!(text.trim().parse::<i64>()
+                        .ok().filter(|&n|k=="uiPosition"||n>=0).ok_or_else(||
+                            l.t("排序需为整数，成本需为非负整数。","Use an integer for position and nonnegative integers for costs.").to_owned())?),
+                };
+                menu::binding(data)[k] = value;
+            }
+            Self::Annex(i, k) => annex::patch(data, i, k, text, l)?,
+            Self::Path(i, k) => {
+                if let Some(path) = data["paths"].get_mut(i).filter(|path| path.is_object()) {
+                    path[k] = json!(text);
+                }
+            }
+            Self::Offset(i) => {
+                let amount = text
+                    .trim()
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| {
+                        l.t("模型偏移量必须是有效数字。", "Enter a finite model offset.")
+                            .to_owned()
+                    })?;
+                if data["modelTransform"].is_null() {
+                    data["modelTransform"] =
+                        json!([1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0.]);
+                }
+                let matrix = data["modelTransform"]
+                    .as_array_mut()
+                    .filter(|arr| arr.len() == 12)
+                    .ok_or_else(|| {
+                        l.t("模型变换矩阵无效。", "The model transform is invalid.")
+                            .to_owned()
+                    })?;
+                matrix[i + 9] = json!(amount);
+            }
+            Self::Size(i) => {
+                let amount = text
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite() && *v > 0.)
+                    .ok_or_else(|| {
+                        l.t("地块尺寸必须大于零。", "Lot dimensions must be positive.")
+                            .to_owned()
+                    })?;
+                let mut size =
+                    serde_json::from_value::<[f64; 2]>(data["lotSize"].clone()).unwrap_or([32.; 2]);
+                size[i] = amount;
+                data["lotSize"] = json!(size);
+            }
+        }
+        Ok(())
+    }
+}
+struct Text {
+    key: Key,
+    original: String,
+    input: Entity<InputState>,
+}
+impl Panel {
+    pub(super) fn load(a: &Services, project: &str, base: &BehaviorSource) -> Self {
+        let mut panel = Self::default();
+        match panels::Config::read(a, project) {
+            Ok(config) => panel.panel = Some(config),
+            Err(error) => panel.panel_error = Some(error_text(error)),
+        }
+        for key in ["iconPng", "marqueePng"] {
+            if let Some(path) = base.authored["menu"][key]
+                .as_str()
+                .filter(|p| !p.is_empty())
+                && let Some(image) = workflow::artwork(a, project, path)
+                    .ok()
+                    .and_then(variant::image)
+            {
+                panel.images.insert(path.to_owned(), image);
+            }
+        }
+        if let Ok(scene) = serde_json::from_slice::<Value>(&base.revision) {
+            let wb = &scene["editor"]["workbench"];
+
+            panel.ground =
+                wb["lotStyle"]["authored"] == true || !wb["lotStyle"]["sourceLot"].is_null();
+        }
+        panel
+    }
+    pub(super) fn pending(&self, cx: &App) -> bool {
+        self.editing
+            .as_ref()
+            .is_some_and(|e| val(&e.input, cx) != e.original)
+            || self.panel.as_ref().is_some_and(panels::Config::dirty)
+    }
+    pub(super) fn patch(
+        &mut self,
+        data: &Value,
+        cx: &App,
+        l: Locale,
+    ) -> Result<Option<Value>, String> {
+        let mut next = None;
+        if let Some(e) = self
+            .editing
+            .as_ref()
+            .filter(|e| val(&e.input, cx) != e.original)
+        {
+            let mut updated = data.clone();
+            e.key.patch(&mut updated, &val(&e.input, cx), l)?;
+            next = Some(updated);
+        }
+        self.editing = None;
+        Ok(next)
+    }
+}
+fn text_field(
+    b: &Behaviors,
+    key: Key,
+    id: &'static str,
+    title: &'static str,
+    hint: &'static str,
+    p: Palette,
+    cx: &Context<Studio>,
+) -> Div {
+    let l = p.language;
+    let line = row()
+        .flex_none()
+        .min_h(px(36.))
+        .child(div().w(px(148.)).child(title));
+    if let Some(e) = b.assets.editing.as_ref().filter(|e| e.key == key) {
+        return line
+            .child(div().flex_1().min_w_0().child(Input::new(&e.input)))
+            .child(
+                ctl(
+                    "asset-field-apply",
+                    l.t("应用", "Apply"),
+                    true,
+                    cx,
+                    |s, _, cx| s.edit_behavior(cx, |_, _| {}),
+                )
+                .debug_selector(|| "asset-field-apply".into()),
+            )
+            .child(ctl(
+                "asset-field-cancel",
+                l.t("取消", "Cancel"),
+                false,
+                cx,
+                |s, _, cx| {
+                    if !s.shell.working
+                        && let Some(b) = s.shell.flow.behavior.as_mut()
+                    {
+                        b.assets.editing = None;
+                        s.failed = None;
+                        cx.notify();
+                    }
+                },
+            ));
+    }
+    let value = key.display(&b.draft.data);
+    line.child(
+        item(id, false, cx, move |s, w, cx| {
+            let mut ready = false;
+            s.edit_behavior(cx, |_, _| ready = true);
+            if ready && let Some(b) = s.shell.flow.behavior.as_mut() {
+                let original = key.display(&b.draft.data);
+                let input = field(w, cx, original.clone());
+                input.update(cx, |v, cx| v.focus(w, cx));
+                b.assets.editing = Some(Text {
+                    key,
+                    original,
+                    input,
+                });
+            }
+        })
+        .debug_selector(move || id.into())
+        .min_w_0()
+        .flex_1()
+        .bg(rgb(p.bg))
+        .child(if value.is_empty() {
+            muted(p, hint)
+        } else {
+            div().truncate().child(value)
+        }),
+    )
+}
+
+pub(super) fn tabs(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
+    let l = p.language;
+    let mut tabs = row().flex_none().flex_wrap().gap_2();
+    for (section, id, label) in [
+        (
+            Section::Model,
+            "asset-model",
+            l.t("模型与地块", "Model & Lot"),
+        ),
+        (
+            Section::Material,
+            "asset-material",
+            l.t("材质槽", "Material slots"),
+        ),
+        (Section::Parts, "asset-parts", l.t("组件库", "Components")),
+        (Section::Annex, "asset-annex", l.t("附楼管理", "Annexes")),
+        (Section::Paths, "asset-paths", l.t("路径规划", "Paths")),
+        (
+            Section::Panels,
+            "asset-panels",
+            l.t("建筑面板", "Building panels"),
+        ),
+        (Section::Menu, "asset-menu", l.t("菜单绑定", "Menu binding")),
+        (
+            Section::Logic,
+            "asset-logic",
+            l.t("建筑信息与行为", "Building & behavior"),
+        ),
+        (
+            Section::Dependencies,
+            "asset-dependencies",
+            l.t("依赖", "Dependencies"),
+        ),
+    ] {
+        if section == Section::Annex && b.assets.child {
+            continue;
+        }
+        tabs = tabs.child(
+            ctl(
+                id,
+                label,
+                section == b.assets.section,
+                cx,
+                move |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.section = section),
+            )
+            .debug_selector(move || id.into()),
+        );
+    }
+    tabs
+}
+pub(super) fn page(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Option<Div> {
+    let l = p.language;
+    let data = &b.draft.data;
+    let panel = panel(p).flex_none();
+    let panel = if data["source"] != "native"
+        && array(&data["paths"]).is_empty()
+        && nodes(data)
+            .iter()
+            .any(|node| kind(data, node) == "park" && attached(data, node))
+    {
+        panel.child(
+            muted(
+                p,
+                l.t(
+                    "公园缺少路径。在“路径规划”中从临街边绘制人行道。",
+                    "No park path. Draw a pedestrian path from the street-facing edge in Paths.",
+                ),
+            )
+            .text_color(rgb(p.danger)),
+        )
+    } else {
+        panel
+    };
+    let content = match b.assets.section {
+        Section::Logic => return None,
+        Section::Model => {
+            let fresh = b.base.revision.is_empty();
+            let mut card=panel.child(heading(l.t("建筑模型","Building model")))
+                .child(muted(p,l.t("导入 .blend、.lotm 或 .glb 文件。次级模型需从 LOD2 开始依次绑定，按相反顺序移除。","Import .blend, .lotm or .glb. Bind secondary models starting at LOD2 and remove them in reverse order.")));
+            let levels = array(&data["lodModels"]).len();
+            for level in 0..=3 {
+                let enabled = level == 0 || (data["source"] == "lotm" && level <= levels + 1);
+                let remove = if level == 0 {
+                    levels == 0 && array(&data["nearbyDraft"]).is_empty() && !b.assets.child
+                } else {
+                    level == levels
+                };
+                card = card.child(imports::line(
+                    b,
+                    Binding::Model(level),
+                    format!("LOD{}", level + 1),
+                    enabled,
+                    remove,
+                    p,
+                    cx,
+                ));
+            }
+            if data["source"] == "lotm" && levels < 3 {
+                card = card.child(
+                    ctl(
+                        "asset-lod-generate",
+                        l.t("自动生成次级模型", "Generate remaining LODs"),
+                        false,
+                        cx,
+                        |s, _, cx| lod::start(s, cx),
+                    )
+                    .debug_selector(|| "asset-lod-generate".into()),
+                );
+            }
+            if matches!(data["source"].as_str(), Some("glb" | "lotm")) {
+                for (i, id, title) in [
+                    (0, "asset-offset-x", l.t("模型偏移 X（米）", "Model X (m)")),
+                    (1, "asset-offset-y", l.t("模型偏移 Y（米）", "Model Y (m)")),
+                    (2, "asset-offset-z", l.t("模型偏移 Z（米）", "Model Z (m)")),
+                ] {
+                    card = card.child(text_field(b, Key::Offset(i), id, title, "0", p, cx));
+                }
+            }
+            card = card.child(heading(l.t("地块", "Lot")));
+            if data["source"] != "native" {
+                for (i, id, title) in [
+                    (0, "asset-width", l.t("宽度（米）", "Width (m)")),
+                    (1, "asset-depth", l.t("深度（米）", "Depth (m)")),
+                ] {
+                    card = card.child(text_field(b, Key::Size(i), id, title, "—", p, cx))
+                }
+            }
+            let mut facing = row()
+                .flex_none()
+                .flex_wrap()
+                .child(div().w(px(148.)).child(l.t("临街边", "Street-facing edge")));
+            let current = data["streetFacingDegrees"]
+                .as_u64()
+                .or_else(|| data["menu"]["streetFacingDegrees"].as_u64())
+                .unwrap_or(0);
+            for (i, axis) in ["+Y", "−X", "−Y", "+X"].into_iter().enumerate() {
+                let degree = i as u64 * 90;
+                facing = facing.child(ctl(
+                    ("asset-facing", i),
+                    format!("{axis}  {degree}°"),
+                    degree == current,
+                    cx,
+                    move |s, _, cx| {
+                        s.edit_behavior(cx, |b, _| {
+                            b.mutate(|d| d.data["streetFacingDegrees"] = json!(degree))
+                        })
+                    },
+                ))
+            }
+            card = card.child(facing);
+            if fresh {
+                card.child(muted(
+                    p,
+                    l.t(
+                        "保存草稿后可编辑场景和绘制地面。",
+                        "Save the draft to open the scene and paint the ground.",
+                    ),
+                ))
+            } else {
+                let ground = if b.assets.ground {
+                    l.t("已绑定地面", "Ground applied")
+                } else {
+                    l.t("尚未绑定地面", "No ground applied")
+                };
+                card.child(
+                    row()
+                        .flex_wrap()
+                        .child(
+                            ctl(
+                                "asset-scene",
+                                l.t("编辑场景", "Edit scene"),
+                                true,
+                                cx,
+                                |s, w, cx| {
+                                    if !s.flow_guard(cx) {
+                                        if let Some(b) = s.shell.flow.behavior.as_ref() {
+                                            let path = b.base.path.clone();
+                                            s.confirm_view(w, cx, move |s, cx| {
+                                                s.load(path, crate::document::Open::Auto, cx)
+                                            });
+                                        }
+                                    }
+                                },
+                            )
+                            .debug_selector(|| "asset-scene".into()),
+                        )
+                        .child(
+                            ctl(
+                                "asset-ground",
+                                l.t("绘制地面", "Paint ground"),
+                                false,
+                                cx,
+                                |s, w, cx| {
+                                    if !s.flow_guard(cx) {
+                                        if let Some(root) = s
+                                            .shell
+                                            .flow
+                                            .behavior
+                                            .as_ref()
+                                            .and_then(|b| b.base.path.parent())
+                                            .map(PathBuf::from)
+                                        {
+                                            s.open_lot_at(root, w, cx);
+                                        }
+                                    }
+                                },
+                            )
+                            .debug_selector(|| "asset-ground".into()),
+                        )
+                        .child(muted(p, ground)),
+                )
+            }
+        }
+        Section::Material => {
+            let mut card=panel.child(heading(l.t("六槽材质","Six-slot material")))
+                .child(muted(p,l.t("为 GLB 绑定项目内的材质参数和纹理。LOTM 内嵌的材质随模型导入。","Bind material parameters and textures for a GLB. LOTM materials are imported with the model.")));
+            for (k, label) in [
+                ("params", l.t("参数表", "Parameter table")),
+                ("slot1", l.t("着色遮罩", "Tint")),
+                ("slot2", l.t("法线", "Normal")),
+                ("slot3", l.t("材质", "Shader")),
+                ("slot4", l.t("调色板", "Palette")),
+                ("slot5", l.t("假内景", "Interior")),
+            ] {
+                card = card.child(imports::line(
+                    b,
+                    Binding::Slot(k),
+                    format!("{k}  ·  {label}"),
+                    data["source"] != "native",
+                    true,
+                    p,
+                    cx,
+                ));
+            }
+            card
+        }
+        Section::Parts => parts::view(b, p, cx),
+        Section::Annex => annex::view(b, p, cx),
+        Section::Paths => paths::view(b, p, cx),
+        Section::Menu => menu::view(b, p, cx),
+        Section::Panels => panels::view(b, p, cx),
+        Section::Dependencies => {
+            let mut card = panel.child(heading(l.t("工作台依赖", "Workbench dependencies")));
+            let scene = json!({"editor":{"workbench":{"menu":data["menu"],"paths":data["paths"]}}});
+            let (deps, warnings) = service::asset_dependencies::derive(&scene);
+            for (key, section) in [
+                ("menu", l.t("菜单", "Menu")),
+                ("statics", l.t("静态资源", "Static assets")),
+                ("resources", l.t("资源", "Resources")),
+            ] {
+                if let Some(value) = deps.get(key) {
+                    card = card.child(heading(section)).child(muted(
+                        p,
+                        serde_json::to_string_pretty(value).unwrap_or_default(),
+                    ));
+                }
+            }
+            for w in warnings {
+                card = card.child(muted(p, w).text_color(rgb(p.danger)))
+            }
+            card
+        }
+    };
+    if matches!(
+        b.assets.section,
+        Section::Model | Section::Material | Section::Parts | Section::Annex
+    ) && (data["assetPath"].is_string() || data["nativeLotm"].is_string())
+    {
+        return Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .w_full()
+                .gap_3()
+                .child(scene_preview(b, p, cx))
+                .child(content.flex_1().min_w(px(432.))),
+        );
+    }
+    Some(content)
+}
+
+pub(super) fn save_ground(base: &BehaviorSource, lot: &Value) -> Result<(), String> {
+    use base64::Engine;
+    let root = base.path.parent().ok_or("lot.scene")?;
+    let size = serde_json::from_value(base.authored["lotSize"].clone()).unwrap_or([32., 32.]);
+    let (mut g, _, _) = openscp_project::lot::Ground::open(root, size)?;
+    if std::fs::read(&base.path).map_err(|e| e.to_string())? != *base.revision {
+        return Err("flow.stale".into());
+    }
+    let mut meta = lot["meta"].clone();
+    let [x, y]: [f64; 2] =
+        serde_json::from_value(meta["size"].clone()).map_err(|_| "lot.invalid")?;
+    let w = meta["width"]
+        .as_u64()
+        .filter(|w| *w > 0)
+        .ok_or("lot.invalid")? as f64;
+    meta["size"] = json!([x.ceil().max(1.), y.round().max(1.)]);
+    meta["metersPerPixel"] = json!(x.ceil().max(1.) / w);
+    g.meta = meta;
+    g.applied = true;
+    let pixels = base64::engine::general_purpose::STANDARD
+        .decode(lot["mask"].as_str().ok_or("lot.mask")?)
+        .map_err(|_| "lot.mask")?;
+    g.save(&pixels)
+}
+
+fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
+    let a = &b.assets;
+    let l = p.language;
+    let mut snapshot = json!({});
+    let data = &b.draft.data;
+    let lods = array(&data["lodModels"]);
+    let level = a.lod.min(lods.len());
+    for k in [
+        "assetPath",
+        "modelTransform",
+        "nativeLotm",
+        "lotSize",
+        "source",
+        "materialSlots",
+        "modelRemoved",
+        "paths",
+        "pathPointUnits",
+    ] {
+        snapshot[k] = data[k].clone();
+    }
+    if level != 0 {
+        snapshot["assetPath"] = lods[level - 1].clone();
+    } else if !snapshot["assetPath"].is_string() {
+        snapshot["assetPath"] = data["nativeLotm"].clone();
+    }
+    let mut tools = row().flex_wrap().child(heading(l.t("场景", "Scene")));
+    for i in 0..=lods.len().min(3) {
+        tools = tools.child(ctl(
+            ("preview-lod", i),
+            format!("LOD{}", i + 1),
+            i == level,
+            cx,
+            move |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.lod = i),
+        ));
+    }
+    let stage = a.stage.show(
+        StageSource::Building(
+            b.base.path.parent().unwrap().to_path_buf(),
+            b.base.revision.clone(),
+            snapshot,
+            a.night,
+        ),
+        a.camera,
+        p,
+        cx,
+    );
+    let change = |s: &mut Studio, cx: &mut Context<Studio>, k: f32| {
+        if let Some(b) = s.shell.flow.behavior.as_mut() {
+            let v = &mut b.assets.camera;
+            v.zoom = (v.zoom + k).clamp(-2.5, 3.);
+            cx.notify();
+        }
+    };
+    let canvas = div()
+        .id("asset-3d-preview")
+        .debug_selector(|| "asset-3d-preview".into())
+        .w_full()
+        .h(px(410.))
+        .relative()
+        .overflow_hidden()
+        .child(stage)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                if let Some(b) = s.shell.flow.behavior.as_mut() {
+                    b.assets.drag = Some(e.position);
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+            let Some(b) = s.shell.flow.behavior.as_mut() else {
+                return;
+            };
+            if !e.dragging() {
+                b.assets.drag = None;
+                return;
+            }
+            if let Some(start) = b.assets.drag {
+                let delta = e.position - start;
+                let camera = &mut b.assets.camera;
+                camera.yaw += f32::from(delta.x) * 0.01;
+                camera.pitch = (camera.pitch + f32::from(delta.y) * 0.01).clamp(-1.45, 1.45);
+                b.assets.drag = Some(e.position);
+                cx.notify();
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|s, _, _, _| {
+                if let Some(b) = s.shell.flow.behavior.as_mut() {
+                    b.assets.drag = None;
+                }
+            }),
+        )
+        .on_scroll_wheel(cx.listener(move |s, e: &ScrollWheelEvent, _, cx| {
+            cx.stop_propagation();
+            change(s, cx, f32::from(e.delta.pixel_delta(px(26.)).y) * 0.005);
+        }));
+    panel(p)
+        .min_w(px(320.))
+        .flex_1()
+        .child(tools)
+        .child(canvas)
+        .child(
+            row()
+                .flex_wrap()
+                .child(
+                    Switch::new("asset-night")
+                        .checked(a.night)
+                        .label(l.t("夜景", "Night"))
+                        .on_click(cx.listener(|s, check: &bool, _, cx| {
+                            s.edit_behavior(cx, |b, _| b.assets.night = *check)
+                        })),
+                )
+                .child(ctl(
+                    "asset-zoom-minus",
+                    "−",
+                    false,
+                    cx,
+                    move |s, _, cx| change(s, cx, -0.25),
+                ))
+                .child(ctl("asset-zoom-plus", "+", false, cx, move |s, _, cx| {
+                    change(s, cx, 0.25)
+                }))
+                .child(ctl(
+                    "asset-zoom-reset",
+                    l.t("重置视角", "Reset camera"),
+                    false,
+                    cx,
+                    |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.camera = View::default()),
+                )),
+        )
+}

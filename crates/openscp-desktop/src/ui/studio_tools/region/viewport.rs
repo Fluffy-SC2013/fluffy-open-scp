@@ -1,7 +1,10 @@
 //! Inline GPUI surface. Only one asynchronous frame is ever in flight.
 //! Project overlays and pick against the displayed camera, not a later drag.
 use super::*;
+#[path = "resources.rs"]
+mod resources;
 use gpui_component::tooltip::Tooltip;
+pub(in crate::ui::shell) use resources::ResourcePreview;
 use std::f32::consts::TAU;
 fn label(
     text: &str,

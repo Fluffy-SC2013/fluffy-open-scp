@@ -416,6 +416,8 @@ pub(super) struct Edit {
     input: Entity<InputState>,
 }
 impl Edit {
+    #[cfg(all(test, feature="overview-tests"))]
+    pub(super) fn text(&self,cx:&App)->String{ val(&self.input,cx) }
     pub(super) fn changed(&self, cx: &App) -> bool {
         val(&self.input, cx) != self.original
     }
@@ -505,15 +507,19 @@ pub(super) fn form(b: &Behaviors, k: &str, busy: bool, p: Palette, cx: &Context<
                         div()
                             .min_w_0()
                             .flex_1()
+                            .debug_selector(move || format!("behavior-edit-{key}"))
                             .child(Input::new(&e.input).disabled(busy)),
                     )
-                    .child(ctl(
-                        "behavior-apply",
-                        l.t("应用", "Apply"),
-                        true,
-                        cx,
-                        |s, _, cx| s.edit_behavior(cx, |_, _| {}),
-                    ))
+                    .child(
+                        ctl(
+                            "behavior-apply",
+                            l.t("应用", "Apply"),
+                            true,
+                            cx,
+                            |s, _, cx| s.edit_behavior(cx, |_, _| {}),
+                        )
+                        .debug_selector(|| "behavior-apply".into()),
+                    )
                     .child(ctl(
                         "behavior-cancel",
                         l.t("取消", "Cancel"),
@@ -555,6 +561,7 @@ pub(super) fn form(b: &Behaviors, k: &str, busy: bool, p: Palette, cx: &Context<
                                 });
                             }
                         })
+                        .debug_selector(move || format!("behavior-field-{key}"))
                         .flex_1()
                         .min_w_0()
                         .bg(rgb(p.bg))

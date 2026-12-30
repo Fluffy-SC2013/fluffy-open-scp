@@ -1,28 +1,22 @@
 //! ProjectFormSheet, ProjectTaskPicker and GroupManagerSheet.
 use super::*;
-fn hint(k: &str, l: Locale) -> &'static str {
-    match k{
-        "assets"=>l.t("创建后导入建筑模型，编辑材质、Lot 地面、菜单和建筑行为。","Import a model, then edit materials, Lot ground, menus and behavior."),
-        "vanilla_variant"=>l.t("先选择原版建筑，再按其支持的参数制作独立变体。","Pick a base building, then edit supported settings for a new variant."),
-        "numeric_tuning"=>l.t("按 TGI 添加资产卡片，调整费用、劳工、排班和水电。","Add resource cards by TGI to edit costs, labor, shifts and utilities."),
-        "picture_filter"=>l.t("创建源文件副本，在同一集合中编辑多个滤镜的颜色和名称。","Copy source files and edit named color filters in a shared collection."),
-        "camera"=>l.t("读取镜头配置，再调整距离、角度和移动效果。","Load the camera configuration before editing distance, angles and motion."),
-        "map"=>l.t("绘制地形、道路和资源。全图扩展为单城 8192 × 8192 米，需要扩展运行环境。","Author terrain, roads and resources. The 8192 × 8192 m single-city workflow needs the extended runtime."),
-        "map_resources"=>l.t("选择地图包、存档或 EGB，编辑矿产、地下水、森林和风向。","Choose a map package, save or EGB to edit deposits, groundwater, forests and wind."),
-        "road"=>l.t("选择道路配方，编辑断面、路灯、建造成本和菜单。","Choose a road recipe and edit cross sections, lighting, cost and menus."),
-        _=>l.t("使用源文件和现有流程工具。初始化工作流时需填写作者和描述。","Manage source files with existing workflow tools. Initialization requires the author and description.")
-    }
-}
 fn valid(kind: Option<&str>, name: &str, author: &str, description: &str) -> bool {
     if name.trim().is_empty() {
         return false;
     }
     let Some(kind) = kind else { return false };
-    (!matches!(kind, "assets" | "map") || !author.trim().is_empty())
+    TASKS.contains(&kind)
+        && (!matches!(kind, "assets" | "map") || !author.trim().is_empty())
         && (kind != "assets" || !description.trim().is_empty())
 }
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Picker {
+    Task,
+    Group,
+}
 impl Studio {
-    pub(super) fn start_project_form(
+    pub(in crate::ui::shell) fn start_project_form(
         &mut self,
         item: Option<ModProjectView>,
         w: &mut Window,
@@ -37,13 +31,18 @@ impl Studio {
             item.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
         );
         self.shell.author = field(w, cx, "");
-        self.shell.description = field(
-            w,
-            cx,
-            item.as_ref()
-                .and_then(|p| p.description.clone())
-                .unwrap_or_default(),
-        );
+        self.shell.description = cx.new(|cx| {
+            InputState::new(w, cx)
+                .multi_line(true)
+                .rows(2)
+                .default_value(
+                    item.as_ref()
+                        .and_then(|p| p.description.clone())
+                        .unwrap_or_default(),
+                )
+        });
+        self.shell.project.catalog.form_locale = None;
+        self.project_placeholders(w, cx);
         for input in [
             &self.shell.target,
             &self.shell.author,
@@ -55,7 +54,8 @@ impl Studio {
             .detach()
         }
         let project = &mut self.shell.project;
-        project.catalog.chosen = false;
+        project.task = None;
+        project.catalog.picker = None;
         project.group = item.as_ref().and_then(|p| p.group_id);
         project.creating = item.is_none();
         project.editing = item;
@@ -83,11 +83,11 @@ impl Studio {
         }
         let answer=w.prompt(PromptLevel::Warning,l.t("永久删除项目及目录中的全部文件？此操作无法撤销。","Permanently delete the project and all files in its folder? This cannot be undone."),
             Some(target.folder_path.as_deref().unwrap_or(&target.name)),&[l.t("取消","Cancel"),l.t("永久删除","Delete permanently")],cx);
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(w, async move |this, cx| {
             if let Ok(1) = answer.await {
-                let _ = this.update(cx, move |s, cx| {
+                let _ = this.update_in(cx, move |s, _, cx| {
                     let id = target.id;
-                    if s.shell.project.editing.as_ref().is_none_or(|v| v.id != id) {
+                    if s.shell.project.selected.as_ref().is_none_or(|v| v.id != id) {
                         return;
                     }
                     s.service(
@@ -139,6 +139,7 @@ impl Studio {
                                 s.shell.buffer = None;
                             }
                             s.shell.project.editing = None;
+                            s.navigate(Page::Projects, cx);
                             s.refresh(cx)
                         },
                     )
@@ -147,69 +148,325 @@ impl Studio {
         })
         .detach()
     }
-    pub(super) fn project_form(&self, p: Palette, cx: &Context<Self>) -> Div {
+
+    pub(in crate::ui::shell) fn project_dialog_open(&self) -> bool {
+        self.shell.page == Page::Projects
+            && (self.shell.project.creating || self.shell.project.editing.is_some())
+    }
+    pub(in crate::ui::shell) fn project_placeholders(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let l = self.language;
+        if self.shell.project.catalog.form_locale == Some(l.0) {
+            return;
+        }
+        self.shell.project.catalog.form_locale = Some(l.0);
+        self.shell.target.update(cx, |f, cx| {
+            f.set_placeholder(l.t("例如：地铁 Mod", "e.g. Metro Mod"), w, cx)
+        });
+        self.shell.description.update(cx, |f, cx| {
+            f.set_placeholder(
+                l.t("用一句话说明这个项目", "Describe the project in one line"),
+                w,
+                cx,
+            )
+        });
+    }
+    fn close_project_form(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.shell.working {
+            return;
+        }
+        let pr = &mut self.shell.project;
+        pr.catalog.picker = None;
+        pr.task = None;
+        pr.editing = None;
+        pr.creating = false;
+        pr.group = None;
+        self.failed = None;
+        self.focus.focus(w);
+        cx.notify()
+    }
+    fn can_submit_project(&self, cx: &App) -> bool {
+        let name = val(&self.shell.target, cx);
+        let pr = &self.shell.project;
+        !self.shell.working
+            && if pr.creating {
+                valid(
+                    pr.task,
+                    &name,
+                    &val(&self.shell.author, cx),
+                    &val(&self.shell.description, cx),
+                )
+            } else {
+                pr.editing.is_some() && !name.trim().is_empty()
+            }
+    }
+    fn submit_project_form(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_submit_project(cx) {
+            return;
+        }
+        if let Some(task) = self.shell.project.task {
+            self.guard(w, cx, move |s, _, cx| s.create_project(task, cx))
+        } else {
+            self.save_project_details(cx)
+        }
+    }
+    pub(in crate::ui::shell) fn project_form_key(
+        &mut self,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = e.keystroke.key.as_str();
+        let picker = self.shell.project.catalog.picker;
+        if let Some(which) = picker {
+            let task = which == Picker::Task;
+            let len = 1 + if task {
+                TASKS.len()
+            } else {
+                self.shell.desk.groups.len()
+            };
+            let pr = &mut self.shell.project;
+            let cur = pr.catalog.picker_index.min(len - 1);
+            let next = match key {
+                "home" => 0,
+                "end" => len - 1,
+                "down" => (cur + 1) % len,
+                "up" => (cur + len - 1) % len,
+                "enter" | "space" => {
+                    if task {
+                        pr.task = cur.checked_sub(1).map(|i| TASKS[i]);
+                    } else {
+                        pr.group = cur.checked_sub(1).map(|i| self.shell.desk.groups[i].id)
+                    }
+                    pr.catalog.picker = None;
+                    cur
+                }
+                "tab" => {
+                    pr.catalog.picker = None;
+                    cx.notify();
+                    return;
+                }
+                "escape" => {
+                    pr.catalog.picker = None;
+                    cur
+                }
+                _ => return,
+            };
+            pr.catalog.picker_index = next;
+            pr.catalog.picker_scroll.scroll_to_item(next);
+            cx.notify();
+        } else if key == "escape" {
+            self.close_project_form(w, cx)
+        } else if key == "enter"
+            && (e.keystroke.modifiers.control
+                || e.keystroke.modifiers.platform
+                || self.shell.target.read(cx).focus_handle(cx).is_focused(w)
+                || self.shell.author.read(cx).focus_handle(cx).is_focused(w))
+        {
+            self.submit_project_form(w, cx)
+        } else {
+            return;
+        }
+        w.prevent_default();
+        cx.stop_propagation();
+    }
+    fn form_picker(&self, which: Picker, p: Palette, cx: &Context<Self>) -> Div {
         let l = p.language;
         let pr = &self.shell.project;
-        let creating = pr.creating;
-        let task = pr.catalog.chosen.then_some(KINDS[pr.kind].0);
-        let can_save = if creating {
-            valid(
-                task,
-                &val(&self.shell.target, cx),
-                &val(&self.shell.author, cx),
-                &val(&self.shell.description, cx),
+        let task = which == Picker::Task;
+        let id = if task { "task-picker" } else { "group-picker" };
+        let (selected, options): (usize, Vec<String>) = if task {
+            (
+                pr.task
+                    .and_then(|k| TASKS.iter().position(|s| *s == k))
+                    .map_or(0, |i| i + 1),
+                std::iter::once("")
+                    .chain(TASKS)
+                    .map(|k| task_text(k, l).0.to_owned())
+                    .collect(),
             )
         } else {
-            !val(&self.shell.target, cx).trim().is_empty()
+            (
+                self.shell
+                    .desk
+                    .groups
+                    .iter()
+                    .position(|g| Some(g.id) == pr.group)
+                    .map_or(0, |i| i + 1),
+                std::iter::once(l.t("未分组", "Ungrouped").to_owned())
+                    .chain(self.shell.desk.groups.iter().map(|g| g.name.clone()))
+                    .collect(),
+            )
         };
-        let mut form = panel(p)
-            .max_w(px(790.))
-            .w_full()
-            .flex_none()
-            .child(heading(if creating {
-                l.t("新建项目", "New project")
-            } else {
-                l.t("项目资料", "Project details")
-            }));
-        if creating {
-            let mut options = row().gap_2().flex_wrap().flex_none();
-            for i in [0usize, 7, 6, 4, 5, 1, 3, 2, 9, 8] {
-                let (k, zh, en) = KINDS[i];
-                options = options.child(ctl(
-                    ("kind", i),
-                    l.t(zh, en),
-                    task == Some(k),
-                    cx,
-                    move |s, _, cx| {
-                        s.shell.project.catalog.chosen = true;
-                        s.shell.project.kind = i;
+        let open = pr.catalog.picker == Some(which);
+        let surface = if p.dark { 0x18243f } else { p.surface };
+        let mut picker = stack().relative().flex_none().child(
+            row()
+                .id(id)
+                .focusable()
+                .tab_index(0)
+                .debug_selector(move || id.to_string())
+                .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
+                    if !s.shell.working
+                        && matches!(e.keystroke.key.as_str(), "down" | "up" | "enter" | "space")
+                    {
+                        s.focus.focus(w);
+                        let c = &mut s.shell.project.catalog;
+                        c.picker = Some(which);
+                        c.picker_index = selected;
+                        c.picker_scroll.scroll_to_item(selected);
+                        cx.notify();
+                        cx.stop_propagation()
+                    }
+                }))
+                .w_full()
+                .h(px(32.))
+                .px_2()
+                .bg(rgb(surface))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgb(if open { p.brand } else { p.line }))
+                .cursor_pointer()
+                .child(div().flex_1().truncate().child(options[selected].clone()))
+                .child(Icon::new(IconName::ChevronDown).size(px(13.)))
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    if !s.shell.working {
+                        s.focus.focus(w);
+                        let c = &mut s.shell.project.catalog;
+                        c.picker = (!open).then_some(which);
+                        c.picker_index = selected;
+                        c.picker_scroll.scroll_to_item(selected);
                         cx.notify()
-                    },
-                ))
-            }
-            form = form
-                .child(muted(
-                    p,
-                    l.t("你想制作什么？", "What would you like to create?"),
-                ))
-                .child(options)
-                .child(
-                    muted(
-                        p,
-                        task.map(|k| hint(k, l))
-                            .unwrap_or_else(|| l.t("请选择创作任务。", "Choose a creation task.")),
+                    }
+                })),
+        );
+        if open {
+            let mut list = stack()
+                .id("project-picker-options")
+                .track_scroll(&pr.catalog.picker_scroll)
+                .overflow_y_scroll()
+                .max_h(px(242.))
+                .p_1()
+                .rounded(px(4.))
+                .shadow_md()
+                .bg(rgb(surface))
+                .border_1()
+                .border_color(rgb(p.line));
+            for (i, label) in options.into_iter().enumerate() {
+                let choice = if task && i > 0 {
+                    Some(TASKS[i - 1])
+                } else {
+                    None
+                };
+                let group = if !task && i > 0 {
+                    Some(self.shell.desk.groups[i - 1].id)
+                } else {
+                    None
+                };
+                list = list.child(
+                    item((id, i), i == selected, cx, move |s, _, cx| {
+                        if s.shell.working {
+                            return;
+                        }
+                        let pr = &mut s.shell.project;
+                        if task {
+                            pr.task = choice
+                        } else {
+                            pr.group = group
+                        }
+                        pr.catalog.picker = None;
+                        cx.notify()
+                    })
+                    .when(i == pr.catalog.picker_index, |d| d.bg(rgb(p.hover)))
+                    .debug_selector(move || format!("{id}-{i}"))
+                    .child(
+                        Icon::new(if i == selected {
+                            IconName::Check
+                        } else {
+                            IconName::Minus
+                        })
+                        .size(px(13.)),
                     )
-                    .border_l_2()
-                    .border_color(rgb(p.brand))
-                    .pl_2(),
+                    .child(div().flex_1().truncate().child(label)),
                 )
+            }
+            picker = picker.child(
+                deferred(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .w(px(if task { 280. } else { 220. }))
+                        .max_w_full()
+                        .when(task, |el| el.top(px(34.)))
+                        .when(!task, |el| el.bottom(px(34.)))
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(move |s, _, _, cx| {
+                            if s.shell.project.catalog.picker == Some(which) {
+                                s.shell.project.catalog.picker = None;
+                                cx.notify()
+                            }
+                        }))
+                        .child(list),
+                )
+                .with_priority(2),
+            );
         }
-        for (i, (title, input, required)) in [
+        picker
+    }
+    pub(in crate::ui::shell) fn project_form(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let l = p.language;
+        let pr = &self.shell.project;
+        let create = pr.creating;
+        let busy = self.shell.working;
+        let task = pr.task;
+        let submit = self.can_submit_project(cx);
+        let mut form = stack().flex_none().gap(px(16.)).p(px(20.)).child(
+            row()
+                .child(
+                    heading(if create {
+                        l.t("新建项目", "New project")
+                    } else {
+                        l.t("编辑项目", "Edit project")
+                    })
+                    .flex_1(),
+                )
+                .child(
+                    ctl("project-form-close", "", false, cx, |s, w, cx| {
+                        s.close_project_form(w, cx)
+                    })
+                    .child(Icon::new(IconName::Close).size(px(14.))),
+                ),
+        );
+        if create {
+            let (_, desc, next) = task_text(task.unwrap_or_default(), l);
+            form = form.child(
+                stack()
+                    .gap_2()
+                    .child(muted(
+                        p,
+                        l.t("你想制作什么？", "What would you like to create?"),
+                    ))
+                    .child(self.form_picker(Picker::Task, p, cx))
+                    .child(
+                        stack()
+                            .gap_1()
+                            .border_l_2()
+                            .border_color(rgb(p.primary))
+                            .pl_2()
+                            .child(desc)
+                            .when(!next.is_empty(), |d| d.child(muted(p, next))),
+                    ),
+            );
+        }
+        for (i, (label, input, required)) in [
             (l.t("项目名称", "Project name"), &self.shell.target, true),
             (
                 l.t("作者", "Author"),
                 &self.shell.author,
-                matches!(task, Some("assets" | "map")),
+                matches!(task, Some("map" | "assets")),
             ),
             (
                 l.t("描述", "Description"),
@@ -220,126 +477,121 @@ impl Studio {
         .into_iter()
         .enumerate()
         {
-            if !creating && i == 1 {
+            if i == 1 && !create {
                 continue;
             }
-            form = form.child(
-                row()
-                    .child(
-                        muted(p, format!("{title}{}", if required { " *" } else { "" }))
-                            .w(px(115.)),
+            let hint = if required {
+                l.t("（必填）", "(required)")
+            } else {
+                l.t("（可选）", "(optional)")
+            };
+            form=form.child(stack().gap_1().flex_none().child(muted(p,format!("{label} {hint}")))
+                .child(Input::new(input).disabled(busy).when(i==2,|v|v.h(px(58.))))
+                .when(i==0,|d|d.child(muted(p,l.t("名称同时用作项目文件夹名（改名会同步磁盘）","The name is also used for the project folder. Renaming it updates the folder on disk.")))));
+        }
+        form = form.child(
+            stack()
+                .gap_1()
+                .child(muted(p, l.t("分组", "Group")))
+                .child(self.form_picker(Picker::Group, p, cx)),
+        );
+        if let Some(edit) = &pr.editing {
+            let mut statuses = row().gap_2();
+            for status_id in ["active", "released", "archived"] {
+                statuses = statuses.child(
+                    ctl(
+                        status_id,
+                        status(status_id, l),
+                        edit.status == status_id,
+                        cx,
+                        move |s, _, cx| {
+                            if !s.shell.working
+                                && let Some(edit) = &mut s.shell.project.editing
+                            {
+                                edit.status = status_id.to_owned();
+                                cx.notify()
+                            }
+                        },
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(Input::new(input).disabled(self.shell.working)),
-                    ),
-            )
-        }
-        let mut groups = row()
-            .gap_2()
-            .flex_wrap()
-            .child(muted(p, l.t("所属分组", "Group")).w(px(115.)));
-        for (i, (id, label)) in std::iter::once((None, l.t("未分组", "Ungrouped")))
-            .chain(
-                self.shell
-                    .desk
-                    .groups
-                    .iter()
-                    .map(|g| (Some(g.id), g.name.as_str())),
-            )
-            .enumerate()
-        {
-            groups = groups.child(ctl(
-                ("form-group", i),
-                label.to_owned(),
-                pr.group == id,
-                cx,
-                move |s, _, cx| {
-                    s.shell.project.group = id;
-                    cx.notify()
-                },
-            ))
-        }
-        form = form.child(groups);
-        let mut footer = row().border_t_1().border_color(rgb(p.line)).pt_3();
-        if let Some(project) = &pr.editing {
-            let mut statuses = row().child(muted(p, l.t("状态", "Status")).w(px(115.)));
-            for id in ["active", "released", "archived"] {
-                statuses = statuses.child(ctl(
-                    id,
-                    status(id, l),
-                    project.status == id,
-                    cx,
-                    move |s, _, cx| {
-                        if let Some(v) = s.shell.project.editing.as_mut() {
-                            v.status = id.to_owned();
-                            cx.notify()
-                        }
-                    },
-                ))
+                    .flex_1(),
+                );
             }
-            let target = project.clone();
-            form = form
-                .child(statuses)
-                .child(muted(p, project.folder_path.clone().unwrap_or_default()).truncate());
-            footer = footer.child(
-                ctl(
-                    "remove-project",
-                    l.t("删除项目", "Delete project"),
+            form = form.child(
+                stack()
+                    .gap_1()
+                    .child(muted(p, l.t("状态", "Status")))
+                    .child(statuses),
+            );
+        }
+        if let Some(error) = &self.failed {
+            form = form.child(muted(p, error.clone()).text_color(rgb(p.danger)))
+        }
+        if create && task.is_none() {
+            form = form.child(muted(p, l.t("请先选择创作任务。", "Choose a task first.")))
+        }
+        let button = if busy {
+            l.t("加载中…", "Loading…")
+        } else if create {
+            l.t("创建项目", "Create project")
+        } else {
+            l.t("保存", "Save")
+        };
+        form = form.child(
+            row()
+                .justify_end()
+                .child(ctl(
+                    "cancel-project",
+                    l.t("取消", "Cancel"),
                     false,
                     cx,
-                    move |s, w, cx| s.confirm_project_removal(target.clone(), w, cx),
-                )
-                .text_color(rgb(p.danger)),
-            );
-        }
-        footer = footer
-            .child(div().flex_1())
-            .child(ctl(
-                "cancel-project",
-                l.t("取消", "Cancel"),
-                false,
-                cx,
-                |s, _, cx| {
-                    if s.shell.working {
-                        return;
-                    }
-                    s.shell.project.editing = None;
-                    s.shell.project.creating = false;
-                    s.shell.project.group = None;
-                    s.failed = None;
-                    cx.notify()
-                },
-            ))
+                    |s, w, cx| s.close_project_form(w, cx),
+                ))
+                .child(
+                    ctl("save-project", button, true, cx, |s, w, cx| {
+                        s.submit_project_form(w, cx)
+                    })
+                    .debug_selector(|| "submit-project".into())
+                    .child(Icon::new(IconName::Check).size(px(14.)))
+                    .flex_row_reverse()
+                    .when(!submit, |d| d.opacity(0.55)),
+                ),
+        );
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .occlude()
+            .bg(rgba(0x00000066))
             .child(
-                ctl(
-                    "save-project",
-                    if creating {
-                        l.t("创建并打开", "Create and open")
-                    } else {
-                        l.t("保存", "Save")
-                    },
-                    true,
-                    cx,
-                    move |s, w, cx| {
-                        if !can_save || s.shell.working {
-                            return;
-                        }
-                        if creating {
-                            s.guard(w, cx, |s, _, cx| s.create_project(cx))
-                        } else {
-                            s.save_project_details(cx)
-                        }
-                    },
-                )
-                .when(!can_save, |d| d.opacity(0.45)),
-            );
-        stack().flex_1().child(
-            scroll("project-form")
-                .items_center()
-                .child(form.child(footer)),
-        )
+                div()
+                    .id("form-mask")
+                    .flex_1()
+                    .h_full()
+                    .on_click(cx.listener(|s, _, w, cx| s.close_project_form(w, cx))),
+            )
+            .child(
+                stack()
+                    .id("project-form")
+                    .debug_selector(|| "project-form-sheet".into())
+                    .h_full()
+                    .w(px(360.))
+                    .max_w(relative(0.92))
+                    .bg(rgb(p.surface))
+                    .border_l_1()
+                    .border_color(rgb(p.line))
+                    .shadow_xl()
+                    .overflow_y_scroll()
+                    .child(form),
+            )
+    }
+    pub(in crate::ui::shell) fn remove_selected_project(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(project) = self.shell.project.selected.clone() {
+            self.confirm_project_removal(project, w, cx)
+        }
     }
     pub(super) fn manage_groups(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = p.language;
@@ -502,6 +754,26 @@ mod tests {
     #[test]
     fn project_task_requirements_match_the_form() {
         assert!(!valid(None, "Title", "A", "D"));
+        for kind in [
+            "code",
+            "gameplay",
+            "numeric_tuning",
+            "vanilla_variant",
+            "unknown",
+        ] {
+            assert!(!valid(Some(kind), "Title", "Author", "Description"));
+        }
+        assert_eq!(
+            super::TASKS,
+            [
+                "assets",
+                "picture_filter",
+                "camera",
+                "map",
+                "map_resources",
+                "road"
+            ]
+        );
         assert!(!valid(Some("map"), "Title", " ", ""));
         assert!(valid(Some("map"), "Title", "A", ""));
         assert!(!valid(Some("assets"), "Title", "A", ""));

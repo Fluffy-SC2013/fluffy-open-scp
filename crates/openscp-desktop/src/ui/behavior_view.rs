@@ -103,12 +103,15 @@ fn selectors(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div
         if mode && k != INFO || issue(v, k, l).is_some() {
             continue;
         }
-        list = list.child(ctl(
+        list = list.child(wiring::draggable(
+            ctl(
+                k,
+                format!("＋ {}", label(k, l)),
+                false,
+                cx,
+                move |s, _, cx| s.add_behavior(k, cx),
+            ),
             k,
-            format!("＋ {}", label(k, l)),
-            false,
-            cx,
-            move |s, _, cx| s.add_behavior(k, cx),
         ))
     }
     if !mode {
@@ -150,12 +153,15 @@ fn selectors(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div
                 }
                 options = options.child(muted(p, label(k, l)).h(px(28.)).px_2().pt_1().opacity(0.7))
             } else {
-                options = options.child(ctl(
-                    ("behavior-add", i),
-                    label(k, l),
-                    false,
-                    cx,
-                    move |s, _, cx| s.add_behavior(k, cx),
+                options = options.child(wiring::draggable(
+                    ctl(
+                        ("behavior-add", i),
+                        label(k, l),
+                        false,
+                        cx,
+                        move |s, _, cx| s.add_behavior(k, cx),
+                    ),
+                    k,
                 ))
             }
         }
@@ -166,7 +172,7 @@ fn selectors(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div
     }
     panel(p).flex_none().w(px(262.)).p_3().child(list)
 }
-fn details(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div {
+pub(super) fn details(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
     let v = &b.draft.data;
     let mut card = panel(p).flex_none();
@@ -300,30 +306,43 @@ impl Studio {
     ) -> Div {
         let l = p.language;
         let b = self.shell.flow.behavior.as_ref().unwrap();
-        top = top.child(ctl(
-            "behavior-back",
-            l.t("返回工作流", "Back to workflow"),
-            false,
-            cx,
-            |s, w, cx| s.close_behavior(w, cx),
-        ));
-        if !b.undo.is_empty() || b.pending(cx) {
-            top = top.child(ctl(
-                "behavior-undo",
-                l.t("撤销", "Undo"),
+        top = top.child(
+            ctl(
+                "behavior-back",
+                if b.assets.child {
+                    l.t("返回主楼", "Back to host")
+                } else {
+                    l.t("返回工作流", "Back to workflow")
+                },
                 false,
                 cx,
-                |s, _, cx| s.edit_behavior(cx, |b, _| b.history(false)),
-            ))
+                |s, w, cx| s.close_behavior(w, cx),
+            )
+            .debug_selector(|| "behavior-back".into()),
+        );
+        if !b.undo.is_empty() || b.pending(cx) {
+            top = top.child(
+                ctl(
+                    "behavior-undo",
+                    l.t("撤销", "Undo"),
+                    false,
+                    cx,
+                    |s, _, cx| s.edit_behavior(cx, |b, _| b.history(false)),
+                )
+                .debug_selector(|| "behavior-undo".into()),
+            )
         }
         if !b.redo.is_empty() {
-            top = top.child(ctl(
-                "behavior-redo",
-                l.t("重做", "Redo"),
-                false,
-                cx,
-                |s, _, cx| s.edit_behavior(cx, |b, _| b.history(true)),
-            ))
+            top = top.child(
+                ctl(
+                    "behavior-redo",
+                    l.t("重做", "Redo"),
+                    false,
+                    cx,
+                    |s, _, cx| s.edit_behavior(cx, |b, _| b.history(true)),
+                )
+                .debug_selector(|| "behavior-redo".into()),
+            )
         }
         top = top
             .child(ctl(
@@ -333,19 +352,35 @@ impl Studio {
                 cx,
                 |s, _, cx| s.review_behavior(false, cx),
             ))
-            .child(ctl(
-                "behavior-save",
-                if b.changed(cx) {
-                    l.t("保存草稿 •", "Save draft •")
-                } else {
-                    l.t("保存草稿", "Save draft")
-                },
-                true,
-                cx,
-                |s, _, cx| s.save_flow(cx),
-            ));
+            .child(
+                ctl(
+                    "behavior-save",
+                    if b.changed(cx) {
+                        l.t("保存草稿 •", "Save draft •")
+                    } else {
+                        l.t("保存草稿", "Save draft")
+                    },
+                    true,
+                    cx,
+                    |s, _, cx| s.save_flow(cx),
+                )
+                .debug_selector(|| "behavior-save".into()),
+            );
         let busy = self.shell.working;
-        stack().size_full().gap_3().child(top).child(
+        let outer = stack()
+            .size_full()
+            .gap_3()
+            .child(top)
+            .child(assets::tabs(b, p, cx));
+        if let Some(page) = assets::page(b, p, cx) {
+            return outer.child(
+                scroll("asset-workbench-page")
+                    .gap_3()
+                    .child(page)
+                    .child(diagnostics(b, p, cx)),
+            );
+        }
+        outer.child(
             div()
                 .flex()
                 .flex_1()
@@ -355,7 +390,13 @@ impl Studio {
                 .child(
                     scroll("behavior-details")
                         .gap_3()
-                        .child(details(b, busy, p, cx))
+                        .when(b.draft.data["megaTower"].is_null(), |d| {
+                            d.child(wiring::graph(b, busy, p, cx))
+                        })
+                        .when(
+                            !b.draft.data["megaTower"].is_null() || b.draft.selected.is_empty(),
+                            |d| d.child(details(b, busy, p, cx)),
+                        )
                         .child(diagnostics(b, p, cx)),
                 ),
         )

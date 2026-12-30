@@ -420,7 +420,7 @@ struct Attachments {
     multisampled: Option<w::TextureView>,
 }
 impl Attachments {
-    fn new(device: &w::Device, p: &Pipelines, size: [u32; 2]) -> Self {
+    fn new(device: &w::Device, p: &Pipelines, size: [u32; 2], sample_depth: bool) -> Self {
         let attachment = |format| {
             device
                 .create_texture(&w::TextureDescriptor {
@@ -434,7 +434,9 @@ impl Attachments {
                     sample_count: p.samples,
                     dimension: w::TextureDimension::D2,
                     format,
-                    usage: w::TextureUsages::RENDER_ATTACHMENT,
+                    usage: if sample_depth && format == w::TextureFormat::Depth32Float {
+                        w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::TEXTURE_BINDING
+                    } else { w::TextureUsages::RENDER_ATTACHMENT },
                     view_formats: &[],
                 })
                 .create_view(&Default::default())
@@ -447,6 +449,9 @@ impl Attachments {
     }
 }
 pub struct Painter {
+    // Only enabled on the dedicated camera workbench painter. Other editor
+    // views retain their usual orbit projection and transient depth buffers.
+    pub(crate) camera_projection: Option<(glam::Mat4, Vec3)>,
     resolve: Option<refine::Resolve>,
     last_offset: [f32; 2],
     shadow: shadow::Shadow,
@@ -473,7 +478,9 @@ impl Painter {
     pub fn shadow_updates(&self) -> u32 {
         self.shadow.updates
     }
-    #[cfg(test)]
+    pub(crate) fn workbench_depth(&self) -> Option<&w::TextureView> {
+        self.targets.as_ref().map(|a| &a.depth)
+    }
     pub fn sample_count(&self) -> u32 {
         self.pipelines.samples
     }
@@ -683,6 +690,7 @@ impl Painter {
         };
         Ok(Self {
             resolve: None,
+            camera_projection: None,
             last_offset: [0.; 2],
             shadow,
             scene,
@@ -902,12 +910,17 @@ impl Painter {
             ed.geometry_dirty = false;
         }
         if self.targets.as_ref().is_none_or(|a| a.size != size) {
-            self.targets = Some(Attachments::new(&gpu.device, &self.pipelines, size));
+            self.targets = Some(Attachments::new(&gpu.device, &self.pipelines, size, self.camera_projection.is_some()));
         }
         let attachments = self.targets.as_ref().unwrap();
         let msaa = attachments.multisampled.as_ref();
         self.last_layers = preview::visibility(ed);
-        let base = uniform(ed, size);
+        let mut base = uniform(ed, size);
+        if let Some((projection, eye)) = self.camera_projection {
+            base[..16].copy_from_slice(&projection.to_cols_array());
+            base[116..120].copy_from_slice(&eye.extend(1.).to_array());
+            base[121] = 1.;
+        }
         let mut params = base;
         let cells = params[21] as u32;
         if Some(base) != self.last_uniform || self.last_offset != offset {
@@ -972,7 +985,7 @@ impl Painter {
                     view: &attachments.depth,
                     depth_ops: Some(w::Operations {
                         load: w::LoadOp::Clear(1.),
-                        store: w::StoreOp::Discard,
+                        store: if self.camera_projection.is_some() { w::StoreOp::Store } else { w::StoreOp::Discard },
                     }),
                     stencil_ops: None,
                 }),

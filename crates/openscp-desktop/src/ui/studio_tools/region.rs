@@ -35,6 +35,7 @@ mod render_gpu;
 mod viewport;
 use orbit::Orbit;
 use render_gpu::{Scene, Shot};
+pub(in crate::ui::shell) use viewport::ResourcePreview;
 
 const KINDS: [(&str, &str, u32); 7] = [
     ("土壤", "Soil", 0xa06a3b),
@@ -184,7 +185,23 @@ fn prepare(
     let spacing = dto.meters_per_pixel;
     let extent = dto.size as f32 * spacing;
     let stride = (dto.size * dto.size * 2) as usize;
-    let mut fields = vec![0; stride * 7];
+    let extra = [0x1d716f2e, service::resources::POLLUTION];
+    let custom = sources
+        .iter()
+        .any(|s| s.maps.iter().any(|m| extra.contains(&m.id)));
+    let mut fields = vec![0; stride * if custom { 9 } else { 7 }];
+    if custom {
+        for (i, id) in extra.into_iter().enumerate() {
+            field(
+                &mut fields[(7 + i) * stride..(8 + i) * stride],
+                sources,
+                origin,
+                spacing,
+                dto.size,
+                id,
+            );
+        }
+    }
     let available = std::array::from_fn(|i| {
         let local = IDS[i] != 0
             && field(

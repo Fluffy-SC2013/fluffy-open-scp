@@ -108,6 +108,26 @@ fn cropped(im: &DynamicImage, slot: Slot, zoom: f32, center: Vec2) -> DynamicIma
     im.crop_imm(o.x as u32, o.y as u32, d.x as u32, d.y as u32)
         .resize_exact(slot.w, slot.h, image::imageops::FilterType::Lanczos3)
 }
+impl Flow {
+    pub(in crate::ui::shell) fn cropping_map(&self) -> bool {
+        self.images.cropping()
+    }
+    fn image_config(&self) -> &serde_json::Value {
+        self.cities
+            .as_ref()
+            .map(|layout| &layout.recipe)
+            .unwrap_or(&self.form.value)
+    }
+    fn edit_image_config(&mut self) -> &mut serde_json::Value {
+        if let Some(layout) = &mut self.cities {
+            layout.modified = true;
+            &mut layout.recipe
+        } else {
+            self.form.touch();
+            &mut self.form.value
+        }
+    }
+}
 impl Studio {
     pub(in crate::ui::shell) fn show_artwork(&mut self, cx: &mut Context<Self>) {
         if self.shell.working {
@@ -120,19 +140,25 @@ impl Studio {
             }
             return;
         }
-        let Some(doc) = &self.shell.flow.doc else {
-            return;
+        let project = if let Some(layout) = &self.shell.flow.cities {
+            layout.project.clone()
+        } else {
+            let Some(doc) = &self.shell.flow.doc else {
+                return;
+            };
+            let Some(i) = doc.graph.nodes.iter().position(|n| n.kind == "map-recipe") else {
+                return;
+            };
+            let project = doc.graph.project.clone();
+            self.choose_flow_node(i, cx);
+            if self.failed.is_some() {
+                return;
+            }
+            project
         };
-        let Some(i) = doc.graph.nodes.iter().position(|n| n.kind == "map-recipe") else {
-            return;
-        };
-        let project = doc.graph.project.clone();
-        self.choose_flow_node(i, cx);
-        if self.failed.is_some() {
-            return;
-        }
-        let values = self.shell.flow.form.value["images"].clone();
-        if !self.shell.flow.form.value.is_object() || (!values.is_object() && !values.is_null()) {
+        let cfg = self.shell.flow.image_config();
+        let values = cfg["images"].clone();
+        if !cfg.is_object() || (!values.is_object() && !values.is_null()) {
             self.failed = Some(
                 self.language
                     .t("地图图片字段格式错误。", "Invalid map image configuration.")
@@ -203,7 +229,14 @@ impl Studio {
         let Some(crop) = &self.shell.flow.images.pending else {
             return;
         };
-        let Some(project) = self.shell.flow.project().map(str::to_owned) else {
+        let Some(project) = self
+            .shell
+            .flow
+            .cities
+            .as_ref()
+            .map(|v| v.project.clone())
+            .or_else(|| self.shell.flow.project().map(str::to_owned))
+        else {
             return;
         };
         let (source, slot, zoom, center) = (crop.source.clone(), crop.slot, crop.zoom, crop.center);
@@ -218,8 +251,7 @@ impl Studio {
             move |s, (path, thumb), _| {
                 let flow = &mut s.shell.flow;
                 let i = SLOTS.iter().position(|v| v.key == slot.key).unwrap();
-                flow.form.value["images"][slot.key] = json!(path);
-                flow.form.touch();
+                flow.edit_image_config()["images"][slot.key] = json!(path);
                 flow.images.thumbs.resize(3, None);
                 flow.images.thumbs[i] = Some(thumb);
                 flow.images.pending = None;
@@ -242,7 +274,7 @@ impl Studio {
         })
         .detach()
     }
-    pub(super) fn artwork_view(&self, p: Palette, cx: &Context<Self>) -> Div {
+    pub(in crate::ui::shell) fn artwork_view(&self, p: Palette, cx: &Context<Self>) -> Div {
         let flow = &self.shell.flow;
         let l = p.language;
         if let Some(crop) = &flow.images.pending {
@@ -352,7 +384,7 @@ impl Studio {
         }
         let mut cards = row().flex_wrap().gap_3();
         for (i, slot) in SLOTS.into_iter().enumerate() {
-            let path = flow.form.value["images"][slot.key]
+            let path = flow.image_config()["images"][slot.key]
                 .as_str()
                 .filter(|s| !s.is_empty());
             let mut display = row()
@@ -407,11 +439,11 @@ impl Studio {
                                         if !s.shell.working {
                                             let f = &mut s.shell.flow;
                                             if let Some(images) =
-                                                f.form.value["images"].as_object_mut()
+                                                f.edit_image_config()["images"].as_object_mut()
                                             {
                                                 images.remove(slot.key);
                                             }
-                                            f.form.touch();
+
                                             if let Some(v) = f.images.thumbs.get_mut(i) {
                                                 *v = None
                                             }
@@ -423,7 +455,7 @@ impl Studio {
                     ),
             )
         }
-        stack().flex_1().gap_3().child(row().child(ctl("back-graph",l.t("返回工作流","Back to workflow"),false,cx,|s,_,cx|s.show_artwork(cx)))
+        stack().flex_1().gap_3().child(row().child(ctl("back-graph",l.t("返回","Back"),false,cx,|s,_,cx|s.show_artwork(cx)))
             .child(muted(p,l.t("正交透视图由构建器生成。下列图片独立保存，上传后请保存工作流。","The builder generates the isometric view. Save the workflow to apply your individual images."))))
             .child(scroll("map-art").child(cards))
     }

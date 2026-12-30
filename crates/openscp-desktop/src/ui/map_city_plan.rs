@@ -147,8 +147,35 @@ impl Plan {
         .detach()
     }
     pub(super) fn show(&self, a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
+        let brush = matches!(a.tab, Tab::Brush(_));
+        let width = meters(&a.draft, "sideMeters");
+        let marks: Vec<_> = if let Tab::Brush(i) = a.tab {
+            let kind = paint::kinds().nth(i).unwrap().0;
+            a.draft["strokes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .rev()
+                .filter(|stroke| stroke["kind"] == kind || stroke["kind"] == "erase")
+                .take(512)
+                .map(|stroke| {
+                    (
+                        to_plan(meters(stroke, "x"), meters(stroke, "y"), width),
+                        meters(stroke, "radius") / width,
+                        stroke["kind"] == "erase",
+                    )
+                })
+                .collect()
+        } else {
+            vec![]
+        };
         let l = p.language;
         let selected = a.tab;
+        let exits = if selected == Tab::Exits {
+            a.exits.marks(&a.draft)
+        } else {
+            vec![]
+        };
         let (bounds, plots, routes, image) = (
             self.bounds.clone(),
             self.plots.clone(),
@@ -197,6 +224,27 @@ impl Plan {
                         w.paint_path(path, rgb(if image.is_some() { 0xffe3a7 } else { p.muted }))
                     }
                 }
+                for (i, path) in exits.iter().enumerate() {
+                    let mut line = PathBuilder::stroke(px(3.));
+                    line.move_to(at(path[0]));
+                    for point in &path[1..] {
+                        line.line_to(at(*point));
+                    }
+                    if let Ok(line) = line.build() {
+                        w.paint_path(line, rgb(if i == 0 { 0x59acf8 } else { 0xffc55a }));
+                    }
+                }
+                for (q, radius, erase) in marks.iter().rev() {
+                    let r = radius * side;
+                    let rect = Bounds::new(
+                        at(*q - Vec2::splat(*radius)),
+                        gpui::size(px(2. * r), px(2. * r)),
+                    );
+                    w.paint_quad(
+                        fill(rect, rgba(if *erase { 0xf06b604f } else { 0x85c3ff5f }))
+                            .corner_radii(px(r)),
+                    );
+                }
                 for (i, c) in plots.iter().enumerate() {
                     let rect = Bounds::new(
                         at(c.center - c.extent / 2.),
@@ -225,7 +273,17 @@ impl Plan {
             .flex_1()
             .child(
                 row()
+                    .flex_wrap()
                     .child(heading(l.t("区域概览", "Region overview")))
+                    .when(a.draft["generation"]["mode"] != "empty", |d| {
+                        d.child(ctl(
+                            "map-preview",
+                            l.t("预览草稿", "Preview draft"),
+                            false,
+                            cx,
+                            |s, _, cx| s.preview_map_draft(cx),
+                        ))
+                    })
                     .child(muted(
                         p,
                         format!(
@@ -240,7 +298,35 @@ impl Plan {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
+                    .debug_selector(|| "map-plan".into())
                     .cursor_crosshair()
+                    .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
+                        if brush
+                            && e.dragging()
+                            && let Some(a) = &s.shell.flow.cities
+                        {
+                            let (origin, side) = a.plan.bounds.get();
+                            if side > 0. {
+                                s.map_stamp((xy(e.position) - origin) / side, false, cx)
+                            }
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|s, _, _, _| {
+                            if let Some(a) = &mut s.shell.flow.cities {
+                                a.paint.drag = None;
+                            }
+                        }),
+                    )
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|s, _, _, _| {
+                            if let Some(a) = &mut s.shell.flow.cities {
+                                a.paint.drag = None;
+                            }
+                        }),
+                    )
                     .child(drawing)
                     .on_mouse_down(
                         MouseButton::Left,
@@ -249,7 +335,13 @@ impl Plan {
                                 return;
                             };
                             let (origin, side) = a.plan.bounds.get();
-                            if side > 0.
+                            if side > 0. && a.tab == Tab::Exits {
+                                s.focus.focus(w);
+                                s.place_exit((xy(e.position) - origin) / side, cx);
+                            } else if side > 0. && matches!(a.tab, Tab::Brush(_)) {
+                                s.focus.focus(w);
+                                s.map_stamp((xy(e.position) - origin) / side, true, cx);
+                            } else if side > 0.
                                 && let Some(i) =
                                     hit(&a.plan.plots, (xy(e.position) - origin) / side)
                             {
@@ -259,8 +351,14 @@ impl Plan {
                         }),
                     ),
             );
-        if self.pending {
-            view = view.child(muted(p, l.t("正在加载地形…", "Loading terrain…")))
+        if let Some((min, max)) = a.stats {
+            view = view.child(muted(
+                p,
+                format!("{} {min:.1} – {max:.1} m", l.t("海拔", "Elevation")),
+            ))
+        }
+        if self.pending || a.preview.pending.get() {
+            view = view.child(muted(p, l.t("更新地图预览…", "Updating map preview…")))
         } else if let Some(error) = &self.error {
             view = view.child(muted(
                 p,
@@ -269,7 +367,7 @@ impl Plan {
                     l.t("地形预览不可用", "Terrain preview unavailable")
                 ),
             ))
-        } else {
+        } else if !brush && selected != Tab::Exits {
             view = view.child(muted(
                 p,
                 l.t(
@@ -313,4 +411,184 @@ mod tests {
             eprintln!("Native city plan {pass}: {:?}", now.elapsed())
         }
     }
+}
+/// useMapProject.ts watches the unsaved draft and invalidates stale previews
+/// after 180 ms. Formatting and pending text edits remain local to the form.
+#[derive(Default)]
+pub(super) struct Preview {
+    ticket: Rc<Cell<u64>>,
+    last: std::cell::RefCell<Option<(Value, Tab)>>,
+    pending: Cell<bool>,
+}
+impl Preview {
+    pub(super) fn cancel(&self) {
+        self.ticket.set(self.ticket.get().wrapping_add(1));
+        self.pending.set(false);
+    }
+    pub(super) fn watch(
+        &self,
+        a: &Layout,
+        app: Option<Arc<Services>>,
+        l: Locale,
+        cx: &Context<Studio>,
+        force: bool,
+    ) {
+        let Some(app) = app else { return };
+        if a.draft["generation"]["mode"] == "empty" {
+            return;
+        }
+        let mut draft = a.draft.clone();
+        let tab = a.tab;
+        if a.form.changed(cx) {
+            let mut form = a.form.clone();
+            if form.flush(cx, l).is_err() {
+                return;
+            }
+            update(
+                tab,
+                &form.value,
+                &mut draft,
+                &mut a.recipe.clone(),
+                &mut a.metadata.clone(),
+            );
+        }
+        let target = match tab {
+            Tab::Resources(_) | Tab::Brush(_) => tab,
+            _ => Tab::Generation,
+        };
+        if !force
+            && self
+                .last
+                .borrow()
+                .as_ref()
+                .is_some_and(|(d, t)| *d == draft && *t == target)
+        {
+            return;
+        }
+        self.cancel();
+        *self.last.borrow_mut() = Some((draft.clone(), target));
+        self.pending.set(true);
+        let stamp = self.ticket.get();
+        let ticket = self.ticket.clone();
+        let project = a.project.clone();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            if !force {
+                executor.timer(std::time::Duration::from_millis(180)).await;
+            }
+            if ticket.get() != stamp {
+                return;
+            }
+            let result = executor
+                .spawn(async move { draft_image(&app, project, draft, tab, l) })
+                .await;
+            if ticket.get() != stamp {
+                return;
+            }
+            let _ = this.update(cx, |s, cx| {
+                let Some(a) = s
+                    .shell
+                    .flow
+                    .cities
+                    .as_mut()
+                    .filter(|a| Rc::ptr_eq(&a.preview.ticket, &ticket))
+                else {
+                    return;
+                };
+                a.preview.pending.set(false);
+                a.plan.release(cx);
+                a.plan = Plan::new(&a.draft);
+                match result {
+                    Ok((image, stats, routes)) => {
+                        a.stats = stats;
+                        a.exits.resolve(routes);
+                        a.plan.image = Some(image);
+                    }
+                    Err(error) => {
+                        a.stats = None;
+                        a.plan.error = Some(error_text(error));
+                    }
+                }
+                cx.notify()
+            });
+        })
+        .detach();
+    }
+}
+impl Studio {
+    fn preview_map_draft(&mut self, cx: &mut Context<Self>) {
+        if let Some(a) = &self.shell.flow.cities {
+            a.preview
+                .watch(a, self.shell.services.clone(), self.language, cx, true);
+            cx.notify();
+        }
+    }
+}
+fn draft_image(
+    app: &Services,
+    project: String,
+    draft: Value,
+    tab: Tab,
+    l: Locale,
+) -> Result<(Arc<RenderImage>, Option<(f64, f64)>, Value), CommandError> {
+    let data = command(
+        app,
+        &project,
+        "map-editor-preview",
+        json!({"draft":draft}),
+        l,
+    )?;
+    use base64::Engine;
+    let terrain = &data["generationPreviews"]["terrain"];
+    let stats = terrain["minHeight"]
+        .as_f64()
+        .zip(terrain["maxHeight"].as_f64());
+    let mut raster = &terrain["png"];
+    if let Tab::Resources(i) = tab
+        && let Some(layer) = layers::list(&draft).get(i)
+        && let Some(result) = data["generationPreviews"]["resources"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|v| v["id"] == layer["id"])
+    {
+        raster = &result["resultPng"];
+    }
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(raster.as_str().unwrap_or_default())
+        .map_err(support::invalid)?;
+    let mut image = image::load_from_memory(&png)
+        .map_err(support::invalid)?
+        .into_rgba8();
+    if let Tab::Brush(i) = tab
+        && let Some((_, _, _, id)) = paint::kinds().nth(i)
+        && let Some(map) = data["staticLayers"]["sources"][0]["maps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|m| m["id"] == id)
+        && let Some(values) = map["values"].as_array()
+    {
+        let (width, height) = image.dimensions();
+        if values.len() == (width * height) as usize {
+            for (x, y, px) in image.enumerate_pixels_mut() {
+                let v = values[((height - 1 - y) * width + x) as usize]
+                    .as_i64()
+                    .unwrap_or_default()
+                    .clamp(0, 65535) as u32;
+                let c = px[0] as u32;
+                px.0 = [
+                    (c + (255 - c) * v / 65535) as u8,
+                    (c + (224 - c.min(224)) * v / 65535) as u8,
+                    (c * (65535 - v) / 65535) as u8,
+                    255,
+                ];
+            }
+        }
+    }
+    Ok((
+        Arc::new(RenderImage::new(vec![Frame::new(image)])),
+        stats,
+        data["resolvedRoutes"].clone(),
+    ))
 }

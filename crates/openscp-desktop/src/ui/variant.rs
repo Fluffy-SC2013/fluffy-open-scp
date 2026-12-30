@@ -43,7 +43,7 @@ fn canonical(input: &str) -> Option<String> {
     (values.len() == 3).then(|| values.join(":"))
 }
 
-fn image(bytes: Vec<u8>) -> Option<Arc<gpui::Image>> {
+pub(super) fn image(bytes: Vec<u8>) -> Option<Arc<gpui::Image>> {
     let format = match image::guess_format(&bytes).ok()? {
         image::ImageFormat::Png => gpui::ImageFormat::Png,
         image::ImageFormat::Jpeg => gpui::ImageFormat::Jpeg,

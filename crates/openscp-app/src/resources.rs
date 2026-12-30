@@ -11,6 +11,8 @@ pub struct Grid {
     pub values: Vec<i32>,
 }
 pub struct Site {
+    pub environment: u32,
+    pub name: Option<String>,
     pub uid: String,
     pub bounds: [f64; 4],
     pub wind: Option<i32>,
@@ -104,6 +106,13 @@ impl Document {
         let mut sites = Vec::new();
         for city in cities {
             let wind = read_wind_direction(&city.bytes).ok().flatten();
+            let name = if input.egb_file.is_some() {
+                egb::region(&input, &city)["displayName"]
+                    .as_str()
+                    .map(str::to_owned)
+            } else {
+                None
+            };
             let grids = city
                 .maps
                 .into_iter()
@@ -121,6 +130,8 @@ impl Document {
                 return Err("resource.size".into());
             }
             sites.push(Site {
+                environment: city.environment,
+                name,
                 uid: city.site,
                 bounds: city.bounds,
                 wind,
@@ -153,6 +164,30 @@ impl Document {
     /// The preview may batch any number of these before its next draw.
     pub fn drain_changes(&mut self) -> impl Iterator<Item = GridChange> + '_ {
         self.changes.drain(..)
+    }
+    /// MapResourceOverview compares the current cells to the original source,
+    /// including changes made before the last save. Count true cell differences,
+    /// not strokes: erasing a painted empty cell can restore its original value.
+    pub fn layer_coverage(&self, site: usize, id: u32) -> Option<(f32, bool)> {
+        let city = self.sites.get(site)?;
+        let index = city.grids.iter().position(|grid| grid.id == id)?;
+        let values = &city.grids[index].values;
+        let occupied = values.iter().filter(|v| **v > 0).count();
+        let mut original = None;
+        for op in self.history.iter().rev() {
+            if let Delta::Map(i, j, previous, Some(_)) = op
+                && (*i, *j) == (site, index)
+            {
+                let base = original.get_or_insert_with(|| values.clone());
+                for &(cell, value) in previous.iter().rev() {
+                    base[cell] = value;
+                }
+            }
+        }
+        Some((
+            occupied as f32 * 100. / values.len() as f32,
+            original.is_some_and(|base| base != *values),
+        ))
     }
     pub fn count(&self) -> usize {
         self.history.len()

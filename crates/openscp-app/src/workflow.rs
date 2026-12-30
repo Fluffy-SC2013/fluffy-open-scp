@@ -5,7 +5,7 @@ pub use super::{Diagnostic, Node, Schema};
 use crate::Application;
 #[path = "behavior.rs"]
 mod behavior;
-pub use behavior::{BehaviorReport, BehaviorSource, check_behavior, load_behavior, merge_behavior};
+pub use behavior::{BehaviorReport, BehaviorSource, asset_draft, model_footprint, project_model, WorkbenchModel, check_behavior, load_behavior, merge_behavior};
 
 #[derive(Clone)]
 pub struct Graph {

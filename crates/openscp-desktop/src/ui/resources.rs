@@ -8,6 +8,8 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
+#[path = "map_resource_overview.rs"]
+mod overview;
 #[path = "resource_tiles.rs"]
 mod tiles;
 use tiles::Tiles;
@@ -33,16 +35,22 @@ pub(super) struct Fields {
     pub doc: Option<Document>,
     pub modified: bool,
     package: Option<PathBuf>,
+    loaded: Vec<PathBuf>,
+    choosing: bool,
+    advanced: bool,
+    overview: Option<overview::Summary>,
+    pub(super) terrain: Option<Box<studio_tools::region::ResourcePreview>>,
     save_directory: Option<PathBuf>,
     regions: Vec<RegionSummary>,
     city: usize,
-    layer: usize,
+    pub(super) layer: usize,
     mode: Mode,
     cursor: Vec2,
     gesture: Option<usize>,
     last: Option<Vec2>,
     controls: Vec<Entity<SliderState>>,
     bounds: Rc<Cell<(Vec2, f32)>>,
+    gesture_bounds: Option<(Vec2, f32)>,
     tiles: Rc<RefCell<Tiles>>,
 }
 fn error(e: String, l: Locale) -> CommandError {
@@ -81,6 +89,12 @@ fn drag_steps(bounds: [f64; 4], from: Vec2, to: Vec2, radius: f64) -> usize {
 }
 impl Fields {
     pub fn release(&mut self, cx: &mut Context<Studio>) {
+        if let Some(mut terrain) = self.terrain.take() {
+            terrain.release(cx);
+        }
+        self.release_tiles(cx);
+    }
+    fn release_tiles(&mut self, cx: &mut Context<Studio>) {
         let images = self.tiles.borrow_mut().release();
         if !images.is_empty() {
             cx.defer(move |cx| {
@@ -90,8 +104,11 @@ impl Fields {
             })
         }
     }
-    fn install(&mut self, doc: Document, changed: bool, cx: &mut Context<Studio>) {
+    pub(super) fn install(&mut self, doc: Document, changed: bool, cx: &mut Context<Studio>) {
+        self.release(cx);
         self.doc = Some(doc);
+        self.choosing = false;
+        self.overview = None;
         self.modified = changed;
         self.regions.clear();
         self.package = None;
@@ -133,7 +150,7 @@ impl Fields {
         let value = self.control(1, cx).unwrap_or(32768.);
         self.controls.clear();
         for (min, max, step, initial) in [
-            (8., 512., 1., radius),
+            (8., 512., 8., radius),
             (1., 65534., 1., value),
             (0., 359., 1., wind),
         ] {
@@ -153,7 +170,7 @@ impl Fields {
             .iter()
             .find(|m| m.id == LAYERS[self.layer].0)
             .map(|m| m.size);
-        self.release(cx);
+        self.release_tiles(cx);
         if let Some(side) = size {
             self.tiles = Rc::new(RefCell::new(Tiles::new(side)))
         }
@@ -166,6 +183,9 @@ impl Fields {
         let Some(doc) = &mut self.doc else { return };
         let mut tiles = self.tiles.borrow_mut();
         for patch in doc.drain_changes() {
+            if let Some(v) = self.terrain.as_mut() {
+                v.invalidate(patch.site, patch.layer);
+            }
             if patch.site == self.city && patch.layer == LAYERS[self.layer].0 {
                 tiles.invalidate(patch)
             }
@@ -173,7 +193,12 @@ impl Fields {
         cx.notify()
     }
     fn pointer(&self, point: Point<Pixels>) -> Option<Vec2> {
-        let (origin, side) = self.bounds.get();
+        // The first dab reveals Undo and may reflow the toolbar. Keep the
+        // same transform for the entire pointer gesture, including mouse-up.
+        let (origin, side) = self
+            .gesture
+            .and(self.gesture_bounds)
+            .unwrap_or_else(|| self.bounds.get());
         let v = (xy(point) - origin) / side;
         (side > 0. && v.min_element() >= 0. && v.max_element() < 1.).then_some(v)
     }
@@ -184,19 +209,23 @@ impl Studio {
         self.service(
             cx,
             move |a| {
+                let loaded = overview::terrain_sources(a, None).unwrap_or_default();
                 resources::open(a, &project)
-                    .map(|doc| (project, doc))
+                    .map(|doc| (project, doc, loaded))
                     .map_err(|e| error(e, l))
             },
-            |s, (project, doc), cx| {
+            |s, (project, doc, loaded), cx| {
                 let fields = &mut s.shell.flow.fields;
                 fields.release(cx);
                 *fields = Fields {
                     project,
+                    loaded,
                     ..Default::default()
                 };
                 if let Some(doc) = doc {
-                    fields.install(doc, false, cx)
+                    fields.install(doc, false, cx);
+                    let id = LAYERS[fields.layer].0;
+                    s.preview_resource_map(id, cx);
                 }
             },
         )
@@ -211,7 +240,11 @@ impl Studio {
         self.service(
             cx,
             move |_| Document::new(source, revision).map_err(|e| error(e, l)),
-            |s, d, cx| s.shell.flow.fields.install(d, true, cx),
+            |s, d, cx| {
+                s.shell.flow.fields.install(d, true, cx);
+                let id = LAYERS[s.shell.flow.fields.layer].0;
+                s.preview_resource_map(id, cx);
+            },
         )
     }
     fn pick_field_path(&mut self, pick: usize, cx: &mut Context<Self>) {
@@ -220,11 +253,12 @@ impl Studio {
         let title = match pick {
             0 => l.t("选择地区地形包", "Choose a terrain package"),
             1 => l.t("选择区域存档目录", "Choose a region save folder"),
+            3 => l.t("选择游戏目录", "Select game directory"),
             _ => l.t("打开 EGB 快照", "Open an EGB snapshot"),
         };
         let q = cx.prompt_for_paths(PathPromptOptions {
-            files: pick != 1,
-            directories: pick == 1,
+            files: pick != 1 && pick != 3,
+            directories: pick == 1 || pick == 3,
             multiple: false,
             prompt: Some(title.into()),
         });
@@ -238,23 +272,11 @@ impl Studio {
                         return;
                     }
                     match pick {
-                        0 => s.service(
+                        0 => s.list_terrain(file, cx),
+                        3 => s.service(
                             cx,
-                            move |_| {
-                                let data = dbpf::Package::open(&file).map_err(support::invalid)?;
-                                let regions = region_map::list_regions(&data);
-                                if regions.is_empty() {
-                                    return Err(support::invalid(
-                                        l.t("没有找到地区。", "No regions found."),
-                                    ));
-                                }
-                                Ok((file, regions))
-                            },
-                            |s, (file, regions), _| {
-                                let f = &mut s.shell.flow.fields;
-                                f.package = Some(file);
-                                f.regions = regions
-                            },
+                            move |app| overview::terrain_sources(app, Some(file)),
+                            |s, loaded, _| s.shell.flow.fields.loaded = loaded,
                         ),
                         1 => {
                             f.save_directory = Some(file);
@@ -287,6 +309,33 @@ impl Studio {
                 s.saved = true
             },
         )
+    }
+    pub(super) fn stamp_region(
+        &mut self,
+        site: usize,
+        pos: Vec2,
+        begin: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let f = &mut self.shell.flow.fields;
+        if f.city != site {
+            if !begin || !f.available(site, f.layer) {
+                return;
+            }
+            let mode = f.mode;
+            let layer = f.layer;
+            self.choose_grid(site, layer, mode, cx);
+        }
+        if begin {
+            self.field_stamp(pos, true, cx)
+        } else {
+            self.drag_field(pos, cx)
+        }
+    }
+    pub(super) fn finish_region_stroke(&mut self) {
+        let f = &mut self.shell.flow.fields;
+        f.gesture = None;
+        f.last = None;
     }
     fn drag_field(&mut self, pos: Vec2, cx: &mut Context<Self>) {
         if self.shell.working {
@@ -465,7 +514,10 @@ impl Fields {
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseDownEvent, w, cx| {
                     s.focus.focus(w);
-                    if let Some(v) = s.shell.flow.fields.pointer(e.position) {
+                    let f = &mut s.shell.flow.fields;
+                    f.gesture = None;
+                    f.gesture_bounds = Some(f.bounds.get());
+                    if let Some(v) = f.pointer(e.position) {
                         s.field_stamp(v, true, cx)
                     }
                 }),
@@ -527,28 +579,71 @@ impl Studio {
         f.last = None;
         f.gesture = None;
         f.mode = mode;
+        if let Some(v) = f.terrain.as_mut() {
+            v.select(f.city, LAYERS[f.layer].0);
+        }
         cx.notify()
     }
     pub(super) fn fields_view(&self, p: Palette, cx: &Context<Self>, mut top: Div) -> Div {
         let l = p.language;
         let f = &self.shell.flow.fields;
         let busy = self.shell.working;
-        if !f.modified {
-            for (i, caption) in [
-                l.t("地区地形包", "Terrain package"),
-                l.t("区域存档", "Region save"),
-                l.t("EGB 快照", "EGB snapshot"),
-            ]
-            .into_iter()
-            .enumerate()
+        if let Some(summary) = &f.overview
+            && let Some(doc) = &f.doc
+        {
+            return stack().flex_1().gap_2().child(top).child(summary.show(
+                doc,
+                f.terrain.as_deref(),
+                p,
+                cx,
+            ));
+        }
+        if f.doc.is_some() && !f.choosing {
+            if f.terrain.is_none()
+                && f.doc
+                    .as_ref()
+                    .is_some_and(|doc| doc.source["egbFile"].is_null())
             {
+                let layer = LAYERS[f.layer].0;
                 top = top.child(ctl(
-                    ("resource-source", i),
-                    caption,
+                    "resource-terrain",
+                    l.t("3D 地区预览", "3D region preview"),
                     false,
                     cx,
-                    move |s, _, cx| s.pick_field_path(i, cx),
-                ))
+                    move |s, _, cx| s.preview_resource_map(layer, cx),
+                ));
+            }
+            top = top.child(
+                ctl(
+                    "resource-overview",
+                    l.t("项目概览", "Project overview"),
+                    false,
+                    cx,
+                    |s, _, cx| {
+                        if s.shell.working {
+                            return;
+                        }
+                        let f = &mut s.shell.flow.fields;
+                        f.overview = f.doc.as_ref().map(overview::Summary::new);
+                        f.gesture = None;
+                        cx.notify();
+                    },
+                )
+                .debug_selector(|| "studio-resource-overview".into()),
+            );
+            if !f.modified {
+                top = top.child(ctl(
+                    "resource-switch",
+                    l.t("更换来源", "Change source"),
+                    false,
+                    cx,
+                    |s, _, cx| {
+                        if !s.shell.working {
+                            s.shell.flow.fields.choosing = true;
+                            cx.notify();
+                        }
+                    },
+                ));
             }
         }
         top = top
@@ -569,6 +664,9 @@ impl Studio {
                 ))
             });
         let mut out = stack().gap_2().min_h_0().flex_1().child(top);
+        if (f.doc.is_none() || f.choosing) && f.package.is_none() {
+            return out.child(f.source_setup(p, cx));
+        }
         if let Some(dir) = &f.save_directory {
             out = out.child(
                 row()
@@ -599,14 +697,27 @@ impl Studio {
             return out.child(
                 panel(p)
                     .flex_1()
-                    .child(heading(l.t("选择地区", "Select a region")))
+                    .child(
+                        row()
+                            .child(heading(l.t("选择地区", "Select a region")))
+                            .child(ctl(
+                                "map-change-terrain",
+                                l.t("返回", "Back"),
+                                false,
+                                cx,
+                                |s, _, cx| {
+                                    if !s.shell.working {
+                                        s.shell.flow.fields.package = None;
+                                        cx.notify();
+                                    }
+                                },
+                            )),
+                    )
                     .child(muted(p, path.display().to_string()))
                     .child(list),
             );
         }
-        let Some(doc) = &f.doc else {
-            return out.child(panel(p).child(heading(l.t("地图资源","Map resources"))).child(muted(p,l.t("打开地区地形包并选择地区。编辑存档时，请先选择存档目录。也可以单独打开 EGB 快照。","Open a terrain package and select a region. To edit a save, select its directory first. You can also open an EGB snapshot directly."))));
-        };
+        let Some(doc) = &f.doc else { return out };
         let city = &doc.sites[f.city];
         let mut cities = scroll("city-list");
         let layer = f.layer;
@@ -615,7 +726,11 @@ impl Studio {
                 item(("city", i), i == f.city, cx, move |s, _, cx| {
                     s.choose_grid(i, layer, Mode::Inspect, cx)
                 })
-                .child(div().child(format!("{}  {}", l.t("城市", "City"), v.uid))),
+                .child(div().truncate().child(overview::city_name(
+                    v,
+                    f.terrain.as_deref(),
+                    l,
+                ))),
             )
         }
         let left = panel(p)
@@ -646,7 +761,14 @@ impl Studio {
         let mut actions = row().flex_wrap();
         for (i, (caption, mode)) in [
             (l.t("查看", "Inspect"), Mode::Inspect),
-            (l.t("绘制", "Paint"), Mode::Paint),
+            (
+                if id == WIND {
+                    l.t("放置风向", "Place wind")
+                } else {
+                    l.t("绘制", "Paint")
+                },
+                Mode::Paint,
+            ),
             (l.t("擦除", "Erase"), Mode::Erase),
         ]
         .into_iter()
@@ -655,13 +777,16 @@ impl Studio {
             if (mode == Mode::Erase && id == WIND) || (mode == Mode::Paint && id == POLLUTION) {
                 continue;
             }
-            actions = actions.child(ctl(
-                ("resource-mode", i),
-                caption,
-                f.mode == mode,
-                cx,
-                move |s, _, cx| s.choose_grid(city_index, layer, mode, cx),
-            ))
+            actions = actions.child(
+                ctl(
+                    ("resource-mode", i),
+                    caption,
+                    f.mode == mode,
+                    cx,
+                    move |s, _, cx| s.choose_grid(city_index, layer, mode, cx),
+                )
+                .debug_selector(move || format!("studio-grid-mode-{i}").into()),
+            )
         }
         right = right.child(heading(l.t("笔刷", "Brush"))).child(actions);
         for (i, caption) in [
@@ -687,6 +812,32 @@ impl Studio {
                 )
                 .child(Slider::new(&f.controls[i]).disabled(busy));
         }
+        right = right
+            .child(heading(l.t("城市信息", "City details")))
+            .child(muted(
+                p,
+                format!("{}  {:08X}", l.t("环境", "Environment"), city.environment),
+            ));
+        if doc.source["egbFile"].is_null() {
+            let [x0, y0, x1, y1] = city.bounds;
+            right = right.child(muted(
+                p,
+                format!(
+                    "{}  {:.0}, {:.0}",
+                    l.t("坐标", "Coordinates"),
+                    (x0 + x1) * 0.5,
+                    (y0 + y1) * 0.5
+                ),
+            ));
+        }
+        right = right.child(muted(
+            p,
+            if f.modified {
+                l.t("更改尚未保存", "Unsaved changes")
+            } else {
+                l.t("已保存", "Saved")
+            },
+        ));
         let [x, y] = world(city.bounds, f.cursor);
         let mut stats = format!("X {x:.0}   Y {y:.0}");
         if let Some(g) = city.grids.iter().find(|g| g.id == id) {
@@ -728,7 +879,12 @@ impl Studio {
                         ))
                     }),
             )
-            .child(f.canvas(p, cx))
+            .child(if let Some(preview) = &f.terrain {
+                preview.show(p, cx, f.mode, doc)
+            } else {
+                f.canvas(p, cx)
+                    .debug_selector(|| "studio-resource-grid".into())
+            })
             .child(muted(p, stats));
         out.child(
             div()

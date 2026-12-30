@@ -110,8 +110,7 @@ impl Studio {
                             6 => s.go(Page::Projects, w, cx),
                             7 => {
                                 s.shell.target = field(w, cx, "回归地图");
-                                s.shell.project.kind = 1;
-                                s.create_project(cx)
+                                s.create_project("map",cx)
                             }
                             8 => {
                                 assert_eq!(s.shell.page, Page::Files);
@@ -185,8 +184,7 @@ impl Studio {
                             25 => s.go(Page::Camera, w, cx),
                             26 => {
                                 s.shell.target = field(w, cx, "相机测试");
-                                s.shell.project.kind = 5;
-                                s.create_project(cx)
+                                s.create_project("camera",cx)
                             }
                             27 => {
                                 assert!(s.shell.project.camera);
@@ -323,8 +321,7 @@ impl Studio {
                                 s.shell.target=field(w,cx,"Native assets");
                                 s.shell.description=field(w,cx,"GPUI");
                                 s.shell.author=field(w,cx,"Author");
-                                s.shell.project.kind=0;
-                                s.create_project(cx)
+                                s.create_project("assets",cx)
                             }
                             61=>s.go(Page::Workflow,w,cx),
                             62=>{
@@ -353,11 +350,10 @@ impl Studio {
                                 assert_eq!(s.shell.flow.form.value["file"],"out.package");
                                 assert!(!s.shell.flow.changed(cx));
                                 s.shell.target=field(w,cx,"Native world");
-                                s.shell.project.kind=1;
-                                s.create_project(cx)
+                                s.create_project("map",cx)
                             }
                             68=>s.go(Page::Workflow,w,cx),
-                            69=>s.initialize_flow("half-coast",cx),
+                            69=>s.studio_map_landscape(cx),
                             70=>s.show_artwork(cx),
                             71=>{
                                 let file=root.join("cover.png");
@@ -367,9 +363,8 @@ impl Studio {
                             72=>s.finish_crop(cx),
                             73=>s.save_flow(cx),
                             74=>{
-                                assert!(s.shell.flow.form.value["images"]["thumb"].as_str().unwrap().ends_with(".png"));
+                                assert!(s.shell.flow.cities.as_ref().unwrap().recipe["images"]["thumb"].as_str().unwrap().ends_with(".png"));
                                 s.change_language(cx);
-                                s.show_artwork(cx)
                             }
                             75=>s.change_language(cx),
                             76=>s.open_cities(cx),
@@ -393,8 +388,7 @@ impl Studio {
                             }
                             83=>{
                                 s.shell.target=field(w,cx,"Native roads");
-                                s.shell.project.kind=2;
-                                s.create_project(cx)
+                                s.create_project("road",cx)
                             }
                             84=>s.go(Page::Workflow,w,cx),
                             85=>s.road(RoadAction::Create(0,false),cx),
@@ -416,8 +410,7 @@ impl Studio {
                             93=>{
                                 assert_eq!(s.shell.flow.special.as_ref().unwrap().form.value["unitCost"],12.5);
                                 s.shell.target=field(w,cx,"Native numeric");
-                                s.shell.project.kind=6;
-                                s.create_project(cx)
+                                s.create_project("numeric_tuning",cx)
                             }
                             94=>s.go(Page::Workflow,w,cx),
                             95=>s.numeric_begin("00B1B104:09878A01:1A90129D","Coal plant",w,cx),
@@ -439,8 +432,7 @@ impl Studio {
                             101=>s.change_language(cx),
                             102=>{
                                 s.shell.target=field(w,cx,"Native filters");
-                                s.shell.project.kind=4;
-                                s.create_project(cx)
+                                s.create_project("picture_filter",cx)
                             }
                             103=>s.go(Page::Workflow,w,cx),
                             104=>s.save_flow(cx),
@@ -475,8 +467,7 @@ impl Studio {
                             114=>s.change_language(cx),
                             115=>{
                                 s.shell.target=field(w,cx,"Native EcoMaps");
-                                s.shell.project.kind=3;
-                                s.create_project(cx)
+                                s.create_project("map_resources",cx)
                             }
                             116=>s.go(Page::Workflow,w,cx),
                             117=>{
@@ -510,8 +501,7 @@ impl Studio {
                             124=>s.change_language(cx),
                             125=>{
                                 s.shell.target=field(w,cx,"Painted Lot");
-                                s.shell.project.kind=0;
-                                s.create_project(cx)
+                                s.create_project("assets",cx)
                             }
                             126=>s.open_lot(w,cx),
                             127=>{
@@ -567,9 +557,8 @@ impl Studio {
                             137=>{assert!(s.viewport.is_some());s.change_language(cx)}
                             138=>s.change_language(cx),
                             139=>{
-                                s.shell.project.kind=7;
                                 s.shell.target=field(w,cx,"Native variant");
-                                s.create_project(cx)
+                                s.create_project("vanilla_variant",cx)
                             }
                             140=>s.go(Page::Workflow,w,cx),
                             141=>s.variant_select("1A90129D",cx),
@@ -807,8 +796,7 @@ impl Studio {
                             193=>{
                                 s.shell.target=field(w,cx,"Behavior editor");
                                 s.shell.description=field(w,cx,"Local smoke");
-                                s.shell.project.kind=0;
-                                s.create_project(cx)
+                                s.create_project("assets",cx)
                             }
                             194=>{
                                 let project=s.shell.project.selected.as_ref().unwrap();

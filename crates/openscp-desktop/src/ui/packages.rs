@@ -23,6 +23,7 @@ mod model_loading;
 mod properties;
 #[path = "packages/sections.rs"]
 mod sections;
+pub(super) use model::studio_scene;
 #[path = "packages/source.rs"]
 mod source;
 

@@ -10,7 +10,7 @@ use workspace::number;
 #[path = "actors.rs"]
 mod actors;
 #[path = "road.rs"]
-mod road;
+pub(super) mod road;
 #[path = "semantic_card.rs"]
 mod semantic_card;
 #[path = "slots.rs"]

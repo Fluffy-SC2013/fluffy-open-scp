@@ -1,35 +1,42 @@
 use super::*;
 use service::asset_build_m1::events::StageEventKind;
+#[path = "project_tasks.rs"]
+mod tasks;
+use tasks::{TASKS, task_text};
+#[path = "project_capture.rs"]
+mod capture;
+#[path = "project_checks.rs"]
+mod checks;
 #[path = "projects.rs"]
 mod projects;
+#[path = "project_detail.rs"]
+mod repo;
+#[path = "project_stages.rs"]
+mod stages;
 #[derive(Default)]
 pub(super) struct Project {
+    section: repo::Tab,
+    pub(super) source: Option<service::mod_project_repo::ModProjectRepoSummary>,
+    pub(super) readme: Option<String>,
+    pub(super) outline_loaded: bool,
+    evidence: checks::Evidence,
+    targets: capture::Targets,
+    pub(super) folded: std::collections::HashSet<String>,
     pub selected: Option<ModProjectView>,
     pub entries: Vec<CodeTreeNode>,
     pub map: bool,
     pub kind_name: String,
     pub camera: bool,
-    pub(super) kind: usize,
+    task: Option<&'static str>,
     catalog: projects::Catalog,
     group: Option<i64>,
     creating: bool,
     editing: Option<ModProjectView>,
     pub(super) jobs: Vec<BuildJob>,
     detail: Option<String>,
+    stage: Option<String>,
     generation: u64,
 }
-const KINDS: [(&str, &str, &str); 10] = [
-    ("assets", "建筑与资产", "Building & assets"),
-    ("map", "地图", "Map"),
-    ("road", "道路", "Road"),
-    ("map_resources", "地图资源", "Map resources"),
-    ("picture_filter", "画面滤镜", "Picture filter"),
-    ("camera", "相机", "Camera"),
-    ("numeric_tuning", "数值调整", "Numeric tuning"),
-    ("vanilla_variant", "原版变体", "Vanilla variant"),
-    ("gameplay", "玩法", "Gameplay"),
-    ("code", "代码", "Code"),
-];
 fn flatten(nodes: Vec<CodeTreeNode>, out: &mut Vec<CodeTreeNode>) {
     for mut n in nodes {
         let children = std::mem::take(&mut n.children);
@@ -54,24 +61,24 @@ impl Studio {
                 generation,
                 ..Default::default()
             };
-            if self.shell.page != Page::Files {
-                self.shell.buffer = None
-            }
+            self.shell.buffer = None;
         }
         self.shell.project.creating = false;
+        self.shell.project.section = repo::Tab::Overview;
         self.navigate(page, cx);
         self.fetch_files_for(page, cx)
     }
-    pub(super) fn create_project(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn create_project(&mut self, kind: &'static str, cx: &mut Context<Self>) {
         if self.flow_guard(cx) {
             return;
         }
         let request = ModProjectCreateRequest {
             name: val(&self.shell.target, cx),
             group_id: self.shell.project.group,
-            description: Some(val(&self.shell.description, cx)),
-            author: Some(val(&self.shell.author, cx)),
-            mod_type: Some(KINDS[self.shell.project.kind].0.to_string()),
+            description: Some(val(&self.shell.description, cx).trim().to_owned())
+                .filter(|v| !v.is_empty()),
+            author: Some(val(&self.shell.author, cx).trim().to_owned()),
+            mod_type: Some(kind.to_string()),
         };
         self.service(
             cx,
@@ -92,6 +99,16 @@ impl Studio {
         else {
             return;
         };
+        let selected = self.shell.project.selected.as_ref().unwrap();
+        let root = selected.folder_path.clone();
+        if !selected.folder_exists {
+            self.shell.project.entries.clear();
+            self.shell.project.evidence = Default::default();
+            return;
+        }
+        let details = page == Page::Files && self.shell.project.section != repo::Tab::Code;
+        let code = page == Page::Files && self.shell.project.section == repo::Tab::Code;
+        let capture = self.shell.project.section == repo::Tab::Capture;
         self.service(
             cx,
             move |a| {
@@ -104,35 +121,136 @@ impl Studio {
                         },
                     )
                     .await?;
-                    let manifest = code_read_text(
+                    let read = code_read_text(
                         &a.state,
                         CodePathRequest {
-                            project,
+                            project: project.clone(),
                             relative_path: "package.json".into(),
                         },
                     )
                     .await
-                    .ok()
-                    .and_then(|d| serde_json::from_str::<serde_json::Value>(&d.content).ok())
-                    .unwrap_or_default();
-                    let map = manifest["mod_type"] == "map";
-                    let camera = manifest["mod_type"] == "camera";
+                    .map_err(error_text)
+                    .and_then(|v| {
+                        serde_json::from_str(&v.content).map_err(|e| format!("package.json · {e}"))
+                    });
                     let mut entries = vec![];
                     flatten(tree.entries, &mut entries);
+                    let manifest = read.as_ref().ok().cloned().unwrap_or_default();
+                    let kind = checks::kind(&manifest);
+                    let evidence = if details {
+                        let mut e =
+                            checks::read(a, &project, &manifest, &entries, tree.truncated).await;
+                        if let Err(err) = read {
+                            e.errors.push(err);
+                        }
+                        Some(e)
+                    } else {
+                        None
+                    };
+                    let jobs = if details {
+                        root.map(|root| a.queue().list(&root))
+                    } else {
+                        None
+                    };
+                    let targets = if capture && kind == "assets" {
+                        Some(
+                            capture::targets(a, &project, jobs.as_deref().unwrap_or_default())
+                                .await,
+                        )
+                    } else {
+                        None
+                    };
+                    let events = if capture {
+                        Some(service::activity::activity_list_events(&a.state, Some(1000)).await)
+                    } else {
+                        None
+                    };
+                    let source = if code {
+                        let summary = service::mod_project_repo::mod_project_repo_summary(
+                            &a.state,
+                            CodeProjectRequest {
+                                project: project.clone(),
+                            },
+                        )
+                        .await;
+                        let readme = if let Some(entry) = entries
+                            .iter()
+                            .find(|e| e.relative_path.eq_ignore_ascii_case("README.md"))
+                        {
+                            Some(
+                                code_read_text(
+                                    &a.state,
+                                    CodePathRequest {
+                                        project,
+                                        relative_path: entry.relative_path.clone(),
+                                    },
+                                )
+                                .await,
+                            )
+                        } else {
+                            None
+                        };
+                        Some((summary, readme))
+                    } else {
+                        None
+                    };
                     Ok((
                         entries,
-                        map,
-                        camera,
                         tree.truncated,
-                        manifest["mod_type"].as_str().unwrap_or_default().to_owned(),
+                        kind,
+                        evidence,
+                        jobs,
+                        (events, targets),
+                        source,
                     ))
                 })
             },
-            move |s, (entries, map, camera, truncated, kind), cx| {
-                s.shell.project.kind_name = kind;
-                s.shell.project.entries = entries;
-                s.shell.project.map = map;
-                s.shell.project.camera = camera;
+            move |s, (entries, truncated, kind, evidence, jobs, events, source), cx| {
+                let pr = &mut s.shell.project;
+                pr.map = kind == "map";
+                pr.camera = kind == "camera";
+                pr.kind_name = kind;
+                if let Some((summary, readme)) = source {
+                    if !pr.outline_loaded {
+                        pr.folded = entries
+                            .iter()
+                            .filter(|e| e.kind == "folder" && e.relative_path.contains(['/', '\\']))
+                            .map(|e| e.relative_path.clone())
+                            .collect();
+                        pr.outline_loaded = true;
+                    }
+                    pr.source = match summary {
+                        Ok(value) => Some(value),
+                        Err(err) => {
+                            s.failed = Some(error_text(err));
+                            None
+                        }
+                    };
+                    pr.readme = match readme {
+                        Some(Ok(value)) => Some(value.content),
+                        Some(Err(err)) => {
+                            s.failed = Some(error_text(err));
+                            None
+                        }
+                        None => None,
+                    };
+                }
+                pr.entries = entries;
+                if let Some(e) = evidence {
+                    pr.evidence = e;
+                }
+                if let Some(jobs) = jobs {
+                    pr.jobs = jobs;
+                }
+                let (events, targets) = events;
+                if let Some(targets) = targets {
+                    pr.targets = targets
+                }
+                match events {
+                    Some(Ok(events)) => s.shell.analysis.set_saved_events(&events, cx),
+                    Some(Err(err)) => s.failed = Some(error_text(err)),
+                    _ => {}
+                }
                 if s.shell.page == page && page == Page::Actions {
                     s.fetch_jobs(cx)
                 }
@@ -157,6 +275,9 @@ impl Studio {
         else {
             return;
         };
+        self.open_lot_at(root, w, cx)
+    }
+    pub(super) fn open_lot_at(&mut self, root: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
         self.confirm_view(w, cx, move |s, cx| {
             let services = s.shell.services.clone();
             let sheets = s.lot_sheets.clone();
@@ -236,7 +357,8 @@ impl Studio {
         let request = ModProjectUpdateRequest {
             id: edit.id,
             name: val(&self.shell.target, cx),
-            description: Some(val(&self.shell.description, cx)),
+            description: Some(val(&self.shell.description, cx).trim().to_owned())
+                .filter(|v| !v.is_empty()),
             group_id: self.shell.project.group,
             status: edit.status.clone(),
         };
@@ -250,6 +372,18 @@ impl Studio {
                     .as_ref()
                     .is_some_and(|p| p.id == v.id)
                 {
+                    if s.shell
+                        .project
+                        .selected
+                        .as_ref()
+                        .is_some_and(|old| old.rel_path != v.rel_path)
+                    {
+                        s.shell.flow.clear(cx);
+                        s.shell.buffer = None;
+                        s.shell.project.entries.clear();
+                        s.shell.project.jobs.clear();
+                        s.shell.project.folded.clear();
+                    }
                     s.shell.project.selected = Some(v)
                 }
                 s.shell.project.editing = None;
@@ -301,6 +435,13 @@ impl Studio {
         let Some(project) = self.shell.project.selected.clone() else {
             return;
         };
+        self.build_saved_project(project, false, cx)
+    }
+    fn build_saved_project(&mut self, project: ModProjectView, home: bool, cx: &mut Context<Self>) {
+        if home && self.flow_guard(cx) {
+            return;
+        }
+        let pid = project.id;
         let Some(root) = project.folder_path else {
             return;
         };
@@ -322,7 +463,7 @@ impl Studio {
                 let r = a.enqueue(root.clone(), Some(project.name));
                 Ok((a.queue().list(&root), r))
             },
-            |s, (jobs, result), cx| {
+            move |s, (jobs, result), cx| {
                 if let Ok(response) = &result {
                     let id = response
                         .get("jobId")
@@ -337,8 +478,12 @@ impl Studio {
                     }
                 }
                 let e = result.err();
-                s.shell.project.detail = None;
-                s.jobs(jobs, cx);
+                if !home {
+                    s.shell.project.detail = None;
+                    s.shell.project.stage = None;
+                    s.jobs(jobs.clone(), cx);
+                }
+                s.focus_catalog_build(pid, jobs, cx);
                 s.failed = e.map(error_text)
             },
         )
@@ -349,71 +494,6 @@ impl Studio {
         let Some(pr) = &project.selected else {
             return stack();
         };
-        let mut list = scroll("job-list");
-        for (i, j) in project.jobs.iter().enumerate() {
-            let id = j.id.clone();
-            let status = match j.status {
-                BuildJobStatus::Queued => l.t("等待中", "Queued"),
-                BuildJobStatus::Running => l.t("构建中", "Running"),
-                BuildJobStatus::Finished => l.t("已完成", "Finished"),
-                BuildJobStatus::Failed => l.t("失败", "Failed"),
-            };
-            let selected = project.detail.as_ref().map_or(i == 0, |sel| *sel == j.id);
-            list = list.child(
-                item(("job", i), selected, cx, move |s, _, cx| {
-                    s.shell.project.detail = Some(id.clone());
-                    cx.notify()
-                })
-                .h(px(48.))
-                .child(
-                    stack()
-                        .child(status)
-                        .child(muted(p, j.id.clone()).truncate()),
-                ),
-            );
-        }
-        let mut events = scroll("job-events");
-        if let Some(job) = project
-            .jobs
-            .iter()
-            .find(|v| Some(&v.id) == project.detail.as_ref())
-            .or_else(|| project.jobs.first())
-        {
-            events = events.child(heading(
-                job.label.clone().unwrap_or_else(|| job.schema.clone()),
-            ));
-            if let Some(error) = &job.error {
-                events = events.child(div().text_color(rgb(p.danger)).child(error.clone()))
-            }
-            for event in &job.events {
-                let duration = event
-                    .duration_ms
-                    .map(|v| format!("{v} ms"))
-                    .unwrap_or_default();
-                events = events.child(
-                    stack()
-                        .gap_1()
-                        .py_2()
-                        .border_b_1()
-                        .border_color(rgb(p.line))
-                        .child(heading(format!(
-                            "{}  ·  {}   {duration}",
-                            event.stage,
-                            match event.kind {
-                                StageEventKind::Started => l.t("开始", "Started"),
-                                StageEventKind::Finished => l.t("完成", "Finished"),
-                                StageEventKind::Failed => l.t("失败", "Failed"),
-                            }
-                        )))
-                        .child(muted(p, event.detail.to_string())),
-                )
-            }
-            if let Some(result) = &job.result {
-                events = events.child(muted(p, result.to_string()))
-            }
-        } else {
-            events = events.child(muted(p, l.t("尚无构建记录", "No builds yet")))
-        }
         stack()
             .flex_1()
             .gap_3()
@@ -427,22 +507,166 @@ impl Studio {
                         cx,
                         |s, w, cx| s.go(Page::Files, w, cx),
                     ))
-                    .child(ctl(
-                        "build",
-                        l.t("构建已保存的项目", "Build saved project"),
-                        true,
-                        cx,
-                        |s, _, cx| s.build_project(cx),
-                    )),
+                    .child(
+                        ctl(
+                            "build",
+                            l.t("构建已保存的项目", "Build saved project"),
+                            true,
+                            cx,
+                            |s, _, cx| s.build_project(cx),
+                        )
+                        .debug_selector(|| "build-saved-project".into()),
+                    ),
             )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .flex_1()
-                    .min_h_0()
-                    .child(panel(p).w(px(245.)).child(list))
-                    .child(panel(p).flex_1().child(events)),
-            )
+            .child(self.job_history(pr, false, p, cx))
+    }
+    fn job_history(&self, pr: &ModProjectView, home: bool, p: Palette, cx: &Context<Self>) -> Div {
+        let l = p.language;
+        let project = &self.shell.project;
+        let (jobs, detail) = if home {
+            (&project.catalog.jobs, &project.catalog.detail)
+        } else {
+            (&project.jobs, &project.detail)
+        };
+        let mut list = scroll("job-list");
+        for (i, j) in jobs.iter().enumerate() {
+            let id = j.id.clone();
+            let status = match j.status {
+                BuildJobStatus::Queued => l.t("等待中", "Queued"),
+                BuildJobStatus::Running => l.t("构建中", "Running"),
+                BuildJobStatus::Finished => l.t("已完成", "Finished"),
+                BuildJobStatus::Failed => l.t("失败", "Failed"),
+            };
+            let selected = detail.as_ref().map_or(i == 0, |sel| *sel == j.id);
+            list = list.child(
+                item(("job", i), selected, cx, move |s, _, cx| {
+                    let pr = &mut s.shell.project;
+                    if home {
+                        pr.catalog.detail = Some(id.clone());
+                        pr.catalog.stage = None
+                    } else {
+                        pr.detail = Some(id.clone());
+                        pr.stage = None
+                    }
+                    cx.notify()
+                })
+                .h(px(48.))
+                .child(
+                    stack()
+                        .child(status)
+                        .child(muted(p, j.id.clone()).truncate()),
+                ),
+            );
+        }
+        let mut events = scroll("job-events");
+        if let Some(job) = jobs
+            .iter()
+            .find(|v| Some(&v.id) == detail.as_ref())
+            .or_else(|| jobs.first())
+        {
+            events = events.child(heading(
+                job.label.clone().unwrap_or_else(|| job.schema.clone()),
+            ));
+            let ms = job.duration_ms.unwrap_or_else(|| {
+                let start = job.started_at_ms.unwrap_or(job.submitted_at_ms);
+                job.finished_at_ms
+                    .unwrap_or_else(|| chrono::Utc::now().timestamp_millis().max(0) as u64)
+                    .saturating_sub(start)
+            });
+            let mut bar = row().child(muted(p, stages::elapsed(ms, l)));
+            if job.status == BuildJobStatus::Finished {
+                let project = pr.rel_path.clone();
+                let mut outputs = Vec::new();
+                if let Some(result) = &job.result {
+                    for value in [&result["distribution"]["path"], &result["path"]] {
+                        if let Some(path) = value.as_str().and_then(stages::artifact) {
+                            outputs.push(path)
+                        }
+                    }
+                }
+                bar=bar.child(ctl("reveal-build",l.t("打开构建产物所在位置","Show build output"),false,cx,move |s,_,cx|{
+                    let (project,outputs)=(project.clone(),outputs.clone());
+                    s.service(cx,move |a|{
+                        for path in outputs {
+                            let request=CodeExplorerRequest{project:project.clone(),relative_path:Some(path)};
+                            if a.block_on(code_open_in_explorer(&a.state,request)).is_ok(){return Ok(true)}
+                        }
+                        Ok(false)
+                    },|s,found,_|{
+                        if !found {s.failed=Some(s.language.t("无法打开这次构建的产物。请检查项目目录，若产物已被清理，请重新构建。","The build output is unavailable. Check the project folder or rebuild if the files were removed.").to_owned())}
+                    })
+                }));
+            }
+            events = events.child(bar).child(repo::failure(job, p));
+            let expanded = if home {
+                &project.catalog.stage
+            } else {
+                &project.stage
+            };
+            for (idx, event) in stages::steps(&job.events).into_iter().enumerate() {
+                let duration = event
+                    .duration_ms
+                    .map(|ms| stages::elapsed(ms, l))
+                    .unwrap_or_default();
+                let key = event.stage.clone();
+                let active = expanded.as_ref() == Some(&key);
+                let status = match event.kind {
+                    StageEventKind::Started => l.t("进行中", "Running"),
+                    StageEventKind::Finished => l.t("完成", "Finished"),
+                    StageEventKind::Failed => l.t("失败", "Failed"),
+                };
+                events = events.child(
+                    item(("stage-event", idx), active, cx, move |s, _, cx| {
+                        let pr = &mut s.shell.project;
+                        let sel = if home {
+                            &mut pr.catalog.stage
+                        } else {
+                            &mut pr.stage
+                        };
+                        *sel = (!active).then(|| key.clone());
+                        cx.notify()
+                    })
+                    .debug_selector(move || format!("studio-step-{idx}").into())
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .child(stages::label(&event.stage, l)),
+                    )
+                    .child(muted(p, format!("{status}   {duration}"))),
+                );
+                if active && !event.detail.is_null() {
+                    let value = event
+                        .detail
+                        .as_str()
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("{:#}", event.detail));
+                    events = events.child(
+                        stack()
+                            .flex_none()
+                            .gap_1()
+                            .p_2()
+                            .child(muted(p, event.stage.clone()))
+                            .child(div().font_family("Consolas").child(value)),
+                    )
+                }
+            }
+            if let Some(result) = &job.result {
+                events = events.child(muted(p, result.to_string()))
+            }
+        } else {
+            events = events.child(muted(p, l.t("尚无构建记录", "No builds yet")))
+        }
+        div()
+            .flex()
+            .gap_2()
+            .flex_1()
+            .min_h_0()
+            .child(panel(p).w(px(245.)).child(list))
+            .child(panel(p).flex_1().child(events))
     }
 }
+
+#[cfg(all(test, feature = "overview-tests"))]
+#[path = "project_headless.rs"]
+mod headless;

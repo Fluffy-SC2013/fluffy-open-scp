@@ -4,7 +4,7 @@ use gpui_component::switch::Switch;
 use serde_json::Value;
 
 type Access = fn(&mut Studio) -> &mut Form;
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Form {
     pub value: Value,
     path: String,
@@ -12,6 +12,7 @@ pub(super) struct Form {
     modified: bool,
     page: usize,
 }
+#[derive(Clone)]
 struct Edit {
     path: String,
     input: Entity<InputState>,
@@ -93,7 +94,7 @@ fn field_name(key: &str, l: Locale) -> String {
         "marqueePng" => ("横幅路径", "Marquee path"),
         "position" => ("菜单位置", "Menu position"),
         _ => {
-            return numeric_labels::numeric_label(key, l)
+            return map_cities::field_name(key, l).or_else(|| numeric_labels::numeric_label(key, l))
                 .unwrap_or(key)
                 .to_owned();
         }
@@ -143,9 +144,6 @@ impl Form {
             *p = v;
             self.modified = true
         }
-    }
-    pub fn editing(&self) -> bool {
-        self.input.is_some()
     }
     pub fn touch(&mut self) {
         self.modified = true

@@ -188,6 +188,13 @@ fn link_for(v: &Value, node: &Value) -> Option<(String, &'static str)> {
     }
 }
 pub(super) fn attached(v: &Value, node: &Value) -> bool {
+    if node["kind"] == "behavior-leaf" {
+        return array(&v["logic"]["edges"]).iter().any(|edge| {
+            edge["source"] == id(node)
+                && edge["targetHandle"] == "leaf"
+                && nodes(v).iter().any(|core| core["kind"] == CORE && edge["target"] == id(core))
+        });
+    }
     link_for(v, node).is_some_and(|(target, handle)| {
         array(&v["logic"]["edges"]).iter().any(|e| {
             e["source"] == id(node) && e["target"] == target && e["targetHandle"] == handle

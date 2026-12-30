@@ -636,7 +636,8 @@ impl Studio {
             Page::Camera => self.camera_view(p, cx),
             Page::Overview => self.overview(p, w, cx),
             Page::Settings => self.settings_view(p, cx),
-            Page::Docs | Page::Notes | Page::Files => self.library_view(p, w, cx),
+            Page::Docs | Page::Notes => self.library_view(p, w, cx),
+            Page::Files => self.repo_body(p, w, cx),
             Page::Projects => self.projects_view(p, cx),
             Page::Workflow => {
                 self.flow_view(p, cx)
@@ -655,23 +656,28 @@ impl Studio {
             Page::Activity => self.activity_view(p, cx),
             Page::Editor => unreachable!(),
         };
+        let repo = self.repo_active();
         stack()
             .flex_1()
+            .when(repo, |d| {
+                d.px_4().py_2().gap_2().child(self.repo_header(p, cx))
+            })
             .when(
-                !matches!(
-                    page,
-                    Page::Overview
-                        | Page::Docs
-                        | Page::Notes
-                        | Page::Packages
-                        | Page::Maps
-                        | Page::Raster
-                        | Page::Settings
-                        | Page::Feedback
-                        | Page::Knowledge
-                        | Page::Rendering
-                        | Page::Engine
-                ),
+                !repo
+                    && !matches!(
+                        page,
+                        Page::Overview
+                            | Page::Docs
+                            | Page::Notes
+                            | Page::Packages
+                            | Page::Maps
+                            | Page::Raster
+                            | Page::Settings
+                            | Page::Feedback
+                            | Page::Knowledge
+                            | Page::Rendering
+                            | Page::Engine
+                    ),
                 |d| {
                     d.gap(px(12.)).py(px(12.)).px(px(16.)).child(
                         row()
@@ -709,7 +715,10 @@ impl Studio {
             )
             .child(body)
             .when(
-                page != Page::Overview && !self.document_dialog_open() && self.failed.is_some(),
+                page != Page::Overview
+                    && !self.project_dialog_open()
+                    && !self.document_dialog_open()
+                    && self.failed.is_some(),
                 |d| {
                     d.child(
                         div()
@@ -738,7 +747,12 @@ impl Render for Studio {
             .startup
             .frame(w, self.smoke || self.failed.is_some());
         self.mount_buffer(w, cx);
+        if self.project_dialog_open() {
+            self.project_placeholders(w, cx);
+        }
         self.mount_camera(w, cx);
+        self.mount_filters(w, cx);
+        self.mount_road(w, cx);
         self.mount_variant(w, cx);
         let p = *cx.global::<Palette>();
         let l = self.language;
@@ -784,6 +798,10 @@ impl Render for Studio {
                     return;
                 }
                 if s.rw4_section_key(e, w, cx) {
+                    return;
+                }
+                if s.project_dialog_open() {
+                    s.project_form_key(e, w, cx);
                     return;
                 }
                 if s.document_dialog_open() {
@@ -875,6 +893,9 @@ impl Render for Studio {
             )
         };
         frame
+            .when(self.project_dialog_open(), |d| {
+                d.child(self.project_form(p, cx))
+            })
             .when(self.document_dialog_open(), |d| {
                 d.child(self.document_dialog(p, cx))
             })
@@ -885,7 +906,9 @@ impl Render for Studio {
                 d.child(self.command_overlay(p, w, cx))
             })
             .when_some(self.decal_overlay(p, cx), |d, sheet| d.child(sheet))
-            .when_some(self.rw4_section_overlay(p, w, cx), |d, sheet| d.child(sheet))
+            .when_some(self.rw4_section_overlay(p, w, cx), |d, sheet| {
+                d.child(sheet)
+            })
             .when_some(mark, |d, mark| {
                 d.capture_any_mouse_down(cx.listener(|s, _, _, cx| {
                     if s.shell.startup.dismiss() {

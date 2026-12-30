@@ -5,6 +5,10 @@ use super::*;
 use gpui_component::{Disableable, switch::Switch};
 use serde_json::Value;
 use workflow::{BehaviorReport, BehaviorSource};
+#[path = "behavior_assets.rs"]
+mod assets;
+#[path="behavior_wiring.rs"]
+mod wiring;
 #[path = "behavior_graph.rs"]
 mod graph;
 use graph::*;
@@ -80,11 +84,14 @@ impl Draft {
     }
 }
 pub(in crate::ui::shell) struct Behaviors {
+    project: String,
     base: BehaviorSource,
     draft: Draft,
+    board:wiring::Board,
     undo: Vec<Draft>,
     redo: Vec<Draft>,
     edit: Option<fields::Edit>,
+    assets: assets::Panel,
     report: Option<BehaviorReport>,
     conflicts: Vec<String>,
 }
@@ -94,7 +101,7 @@ impl Behaviors {
         &self.base.authored
     }
     fn pending(&self, cx: &App) -> bool {
-        self.edit.as_ref().is_some_and(|e| e.changed(cx))
+        self.edit.as_ref().is_some_and(|e| e.changed(cx)) || self.assets.pending(cx)
     }
     pub(super) fn changed(&self, cx: &App) -> bool {
         self.pending(cx) || self.draft.data != self.base.authored
@@ -127,6 +134,9 @@ impl Behaviors {
             self.mutate(|d| d.data["logic"]["params"][&d.selected] = params)
         }
         self.edit = None;
+        if let Some(data) = self.assets.patch(&self.draft.data, cx, l)? {
+            self.mutate(|d| d.data = data)
+        }
         Ok(())
     }
     fn history(&mut self, redo: bool) {
@@ -183,6 +193,21 @@ impl Studio {
         false
     }
     pub(in crate::ui::shell) fn open_behavior(&mut self, cx: &mut Context<Self>) {
+        self.open_asset_target(None, assets::Section::Model, cx);
+    }
+    fn asset_project(&self) -> Option<&str> {
+        self.shell
+            .flow
+            .behavior
+            .as_ref()
+            .map(|b| b.project.as_str())
+    }
+    fn open_asset_target(
+        &mut self,
+        child: Option<String>,
+        tab: assets::Section,
+        cx: &mut Context<Self>,
+    ) {
         if self.block_behavior(cx) || self.flow_guard(cx) {
             return;
         }
@@ -192,26 +217,40 @@ impl Studio {
         if state.metadata["mod_type"] != "assets" {
             return;
         }
-        let project = state.graph.project.clone();
+        let parent = state.graph.project.clone();
+        let project = if let Some(key) = &child {
+            if key.len() != 32 || !key.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return;
+            }
+            format!("{parent}/annexes/{key}")
+        } else {
+            parent.clone()
+        };
         let l = self.language;
         self.service(
             cx,
             move |a| {
-                let (base, report) = workflow::load_behavior(a, &project)
+                let (base, report) = workflow::asset_draft(a, &project)
                     .map_err(|e| support::invalid(message(e, l)))?;
                 let bins = bins(&base.authored);
-                Ok((project, base, report, bins))
+                let assets = assets::Panel::load(a, &project, &base);
+                Ok((project, base, report, bins, assets))
             },
-            |s, (project, base, report, conflicts), cx| {
-                if s.shell.flow.project() != Some(project.as_str()) || s.shell.flow.changed(cx) {
+            move |s, (project, base, report, conflicts, mut assets), cx| {
+                if s.shell.flow.project() != Some(parent.as_str()) || s.shell.flow.changed(cx) {
                     return;
                 }
+                assets.section = tab;
+                assets.child = child.is_some();
                 s.shell.flow.behavior = Some(Behaviors {
+                    project,
                     draft: Draft::new(base.authored.clone()),
+                    board:wiring::Board::new(cx),
                     base,
                     undo: vec![],
                     redo: vec![],
                     edit: None,
+                    assets,
                     report: Some(report),
                     conflicts,
                 });
@@ -264,6 +303,15 @@ impl Studio {
         if self.shell.flow.changed(cx) {
             return self.discard_flow(w, cx);
         }
+        if self
+            .shell
+            .flow
+            .behavior
+            .as_ref()
+            .is_some_and(|b| b.assets.child)
+        {
+            return self.open_asset_target(None, assets::Section::Annex, cx);
+        }
         self.shell.flow.behavior = None;
         self.load_flow(cx)
     }
@@ -274,7 +322,7 @@ impl Studio {
         if self.block_behavior(cx) {
             return;
         }
-        let Some(project) = self.shell.flow.project().map(str::to_owned) else {
+        let Some(project) = self.asset_project().map(str::to_owned) else {
             return;
         };
         let Some(b) = self.shell.flow.behavior.as_mut() else {
@@ -286,18 +334,44 @@ impl Studio {
             cx.notify();
             return;
         }
+        let panel_request = if save {
+            b.assets
+                .panel
+                .as_ref()
+                .and_then(assets::panels::Config::request)
+        } else {
+            None
+        };
         let source = b.base.clone();
         let data = b.draft.data.clone();
         self.service(
             cx,
             move |a| {
                 let concerns = bins(&data);
-                let (next, report) = workflow::check_behavior(a, &project, &source, data, save)
-                    .map_err(|e| support::invalid(message(e, l)))?;
-                Ok((project, next, report, concerns))
+                let ground = data["pendingScene"]
+                    .get("lot")
+                    .filter(|v| v.is_object())
+                    .cloned();
+                let (mut next, mut report) =
+                    workflow::check_behavior(a, &project, &source, data, save)
+                        .map_err(|e| support::invalid(message(e, l)))?;
+                if save && let Some(lot) = ground {
+                    match assets::save_ground(&next, &lot)
+                        .and_then(|()| workflow::load_behavior(a, &project))
+                    {
+                        Ok((saved, _)) => next = saved,
+                        Err(e) => report.warnings.push(format!(
+                            "{}  {e}",
+                            l.t("地面初始化失败。", "Could not initialize ground.")
+                        )),
+                    }
+                }
+                let panel = panel_request
+                    .map(|request| assets::panels::Config::commit(a, &project, request));
+                Ok((project, next, report, concerns, panel))
             },
-            move |s, (project, next, report, conflicts), _| {
-                if s.shell.flow.project() != Some(project.as_str()) {
+            move |s, (project, next, report, conflicts, panel), _| {
+                if s.asset_project() != Some(project.as_str()) {
                     return;
                 }
                 let Some(b) = s.shell.flow.behavior.as_mut() else {
@@ -311,10 +385,53 @@ impl Studio {
                             ..
                         } = &mut ed.doc.content
                     {
-                        file.rebase_behavior(json, &b.base, &next);
+                        let geometry = !b.draft.data["pendingScene"].is_null() || [
+                            "paths",
+                            "pathPointUnits",
+                            "materialSlots",
+                            "lotSize",
+                            "assetPath",
+                            "modelRemoved",
+                            "modelTransform",
+                        ]
+                        .iter()
+                        .any(|&k| b.base.authored[k] != next.authored[k]);
+                        if file.rebase_behavior(json, &b.base, &next) && geometry {
+                            // The old viewport's instance buffers and unit offsets
+                            // reference the previous geometry. Never re-save them.
+                            s.viewport = None;
+                            s.coordinate = None;
+                            s.editor = None;
+                            s.prepared = None;
+                        }
+                    }
+                    if !b.draft.data["pendingScene"].is_null() {
+                        b.assets.ground = serde_json::from_slice::<Value>(&next.revision)
+                            .is_ok_and(|scene| {
+                                scene["editor"]["workbench"]["lotStyle"]["authored"] == true
+                            });
+                        b.draft.data = next.authored.clone();
+                        b.undo.clear();
+                        b.redo.clear();
                     }
                     b.base = next;
-                    s.saved = true
+                    s.saved = true;
+                    if let (Some(panel), Some(c)) = (panel, b.assets.panel.as_mut()) {
+                        match panel {
+                            Ok(saved) => c.accept(saved),
+                            Err(error) => {
+                                s.saved = false;
+                                s.failed = Some(format!(
+                                    "{}  {}",
+                                    s.language.t(
+                                        "场景已保存，建筑面板保存失败。",
+                                        "Scene saved. The building panel could not be saved."
+                                    ),
+                                    error_text(error)
+                                ));
+                            }
+                        }
+                    }
                 }
                 b.report = Some(report);
                 b.conflicts = conflicts

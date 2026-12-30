@@ -97,7 +97,7 @@ impl Calendar {
             format!("{date}   ·   {}", l.t("没有记录", "No data"))
         }
     }
-    fn grid(&self, p: Palette, cx: &Context<Studio>) -> Div {
+    fn grid(&self, day: i64, p: Palette, cx: &Context<Studio>) -> Div {
         let l = p.language;
         let mut grid = row().gap(px(2.)).flex_none();
         let mut week = self.start;
@@ -142,6 +142,9 @@ impl Calendar {
                         .bg(Hsla::from(rgb(p.brand)).opacity(0.19 + 0.20 * level as f32))
                         .border_color(rgb(p.surface))
                 }
+                if date == day {
+                    cell = cell.border_color(rgb(p.ink))
+                }
                 let text = self.label(date, l);
                 column = column.child(
                     cell.id(("project-day", ((date - self.start) / DAY) as usize))
@@ -170,9 +173,27 @@ impl Calendar {
             )
         }
         let grid = stack().flex_none().child(labels).child(grid);
+        let (first, last) = (self.first, self.last);
         stack().flex_1().child(
             row()
                 .id("activity-calendar")
+                .focusable()
+                .tab_index(0)
+                .on_key_down(cx.listener(move |s, e: &KeyDownEvent, _, cx| {
+                    let offset = match e.keystroke.key.as_str() {
+                        "left" => -7,
+                        "right" => 7,
+                        "up" => -1,
+                        "down" => 1,
+                        _ => return,
+                    };
+                    let target = day + offset * DAY;
+                    if (first..=last).contains(&target) {
+                        s.shell.project.catalog.day = Some(target);
+                        cx.notify()
+                    }
+                    cx.stop_propagation()
+                }))
                 .overflow_x_scroll()
                 .h(px(101.))
                 .child(weekdays)
@@ -322,7 +343,7 @@ pub(super) fn view(
         .gap_1()
         .flex_1()
         .child(title)
-        .child(calendar.grid(p, cx))
+        .child(calendar.grid(day, p, cx))
         .child(muted(p, calendar.label(day, l)))
         .child(foot);
     dashboard = dashboard.child(

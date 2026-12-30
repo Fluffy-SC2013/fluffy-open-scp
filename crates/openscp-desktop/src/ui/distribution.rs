@@ -200,40 +200,60 @@ impl Library {
     }
 }
 impl Studio {
+    pub(in crate::ui::shell) fn inventory_data(
+        a: &Services,
+    ) -> Result<(Vec<Value>, Vec<String>, String), CommandError> {
+        let overview = a.block_on(dist::distribution_library(&a.state))?;
+        let installed = overview
+            .installed
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(invalid)?;
+        Ok((installed, overview.warnings, overview.directory))
+    }
+    pub(in crate::ui::shell) fn apply_inventory(
+        &mut self,
+        (files, warnings, directory): (Vec<Value>, Vec<String>, String),
+    ) {
+        let d = library(self);
+        if let Some(Selected::Installed(i)) = d.selected {
+            d.selected = d
+                .installed
+                .get(i)
+                .and_then(|old| {
+                    files
+                        .iter()
+                        .position(|v| v["id"] == old["id"] && v["directory"] == old["directory"])
+                })
+                .map(Selected::Installed);
+        }
+        d.installed = files;
+        d.warnings = warnings;
+        d.directory = directory;
+        if d.selected.is_none() && !d.installed.is_empty() {
+            d.selected = Some(Selected::Installed(0));
+        }
+    }
     pub(in crate::ui::shell) fn inventory(&mut self, cx: &mut Context<Self>) {
-        self.service(
-            cx,
-            |a| {
-                let overview = a.block_on(dist::distribution_library(&a.state))?;
-                let installed = overview
-                    .installed
-                    .iter()
-                    .map(serde_json::to_value)
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(invalid)?;
-                Ok((installed, overview.warnings, overview.directory))
-            },
-            |s, (files, warnings, directory), _| {
-                let d = library(s);
-                if let Some(Selected::Installed(i)) = d.selected {
-                    d.selected = d
-                        .installed
-                        .get(i)
-                        .and_then(|old| {
-                            files.iter().position(|v| {
-                                v["id"] == old["id"] && v["directory"] == old["directory"]
-                            })
-                        })
-                        .map(Selected::Installed);
+        self.service(cx, Self::inventory_data, |s, inventory, _| {
+            s.apply_inventory(inventory)
+        })
+    }
+    pub(in crate::ui::shell) fn project_mods(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let d = &self.shell.support.library;
+        stack()
+            .h(px(340.))
+            .flex_none()
+            .gap_2()
+            .debug_selector(|| "studio-library".into())
+            .when_some(d.message.clone(), |v, m| v.child(muted(p, m)))
+            .on_drop(cx.listener(|s, paths: &gpui::ExternalPaths, w, cx| {
+                if !s.shell.working {
+                    s.add_files(paths.paths().to_vec(), false, w, cx)
                 }
-                d.installed = files;
-                d.warnings = warnings;
-                d.directory = directory;
-                if d.selected.is_none() && !d.installed.is_empty() {
-                    d.selected = Some(Selected::Installed(0));
-                }
-            },
-        )
+            }))
+            .child(d.browser(p, cx))
     }
     // Like Studio::service, but the result can mount inputs on the live window.
     fn distribution_job<T: Send + 'static>(

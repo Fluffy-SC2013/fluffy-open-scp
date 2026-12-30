@@ -15,6 +15,8 @@ mod measures;
 #[path = "building_motion.rs"]
 mod motion;
 use asset::Viewer;
+#[path = "studio_scene.rs"]
+pub(in crate::ui::shell) mod studio_scene;
 
 // Match the measured GPUI stage, not the whole right column. Alignment is
 // applied to the COPY pitch only, never to the camera aspect or display size.
@@ -147,7 +149,6 @@ impl Scene {
             self.target = Some(Target::new(&self.gpu, dimensions));
         }
         let target = self.target.as_ref().context("texture.size")?;
-        let [width, height] = dimensions;
         if let Some(actor) = &mut self.actor {
             actor.render(self.pose, &self.editor.doc, &self.gpu, &mut self.painter);
         }
@@ -159,6 +160,11 @@ impl Scene {
         }
         self.painter
             .draw(&self.gpu, &mut self.editor, dimensions, &target.view)?;
+        self.read_pixels()
+    }
+    fn read_pixels(&self) -> Result<Arc<RenderImage>> {
+        let target = self.target.as_ref().context("texture.size")?;
+        let [width,height] = target.dimensions;
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         encoder.copy_texture_to_buffer(
             target.texture.as_image_copy(),
@@ -180,7 +186,7 @@ impl Scene {
         });
         self.gpu.device.poll(w::PollType::wait_indefinitely())?;
         rx.recv()??;
-        let data = compact_rows(&slice.get_mapped_range(), dimensions);
+        let data = compact_rows(&slice.get_mapped_range(), target.dimensions);
         target.staging.unmap();
         let frame = image::RgbaImage::from_raw(width, height, data).context("texture.size")?;
         Ok(Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))

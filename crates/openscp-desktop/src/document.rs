@@ -5,6 +5,8 @@ use openscp_project::{MapProject, write_atomic};
 use serde_json::{Value, json};
 #[path = "scene_asset.rs"]
 mod scene_asset;
+#[path = "scene_authored.rs"]
+mod scene_authored;
 #[path = "scene_props.rs"]
 pub(crate) mod scene_props;
 use std::{
@@ -32,7 +34,8 @@ impl SceneFile {
         if self.path != before.path
             || self.path != after.path
             || self.revision != before.revision
-            || openscp_app::workflow::merge_behavior(scene, &before.authored, &after.authored).is_err()
+            || openscp_app::workflow::merge_behavior(scene, &before.authored, &after.authored)
+                .is_err()
         {
             return false;
         }
@@ -202,8 +205,9 @@ pub fn open_with_game_data(path: &Path, mode: Open, game_data: Option<&Path>) ->
             path: path.canonicalize()?,
             revision: Arc::new(bytes),
         });
-        if let Some(directory) = game_data
-            && let Some((model, extent)) = scene_asset::load(json, directory, doc.extent)
+        if let Some((model, extent)) =
+            scene_authored::load(json, path.parent().unwrap(), doc.extent)
+                .or_else(|| game_data.and_then(|dir| scene_asset::load(json, dir, doc.extent)))
         {
             *building = Some(model);
             doc.extent = extent;
@@ -418,15 +422,15 @@ impl Document {
                 // walks high-detail vertices to fit or switch projections.
                 let mut radius_squared = 0.0f32;
                 for v in &mut vertices {
-                    let p=(Vec3::from(v.pos) - origin) / extent;
-                    radius_squared=radius_squared.max(p.length_squared());
-                    v.pos=p.into()
+                    let p = (Vec3::from(v.pos) - origin) / extent;
+                    radius_squared = radius_squared.max(p.length_squared());
+                    v.pos = p.into()
                 }
                 return Ok(Self {
                     name,
                     size: [1, 1],
                     content: Content::Mesh(Model {
-                        radius:radius_squared.sqrt(),
+                        radius: radius_squared.sqrt(),
                         vertices,
                         parts,
                         colored,
@@ -515,6 +519,62 @@ impl Document {
             scale: 1.,
         })
     }
+    pub(crate) fn workbench_preview(
+        root: &Path,
+        revision: &[u8],
+        fields: &Value,
+        game: Option<&Path>,
+    ) -> Result<Self> {
+        let mut json: Value = if revision.is_empty() {
+            serde_json::json!({"$schema":"openscp.lot-asset/1","units":[]})
+        } else {
+            serde_json::from_slice(revision)?
+        };
+        for key in [
+            "assetPath",
+            "modelTransform",
+            "nativeLotm",
+            "lotSize",
+            "source",
+            "materialSlots",
+            "modelRemoved",
+            "paths",
+        ] {
+            json["editor"]["workbench"][key] = fields[key].clone();
+        }
+        if fields["lotSize"].is_array() {
+            json["lot"]["size"] = fields["lotSize"].clone();
+        }
+        if let Some(rows) = json["units"].as_array_mut() {
+            rows.retain(|u| u["kind"] != "pathPoint");
+            rows.extend(
+                fields["pathPointUnits"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            );
+        }
+        let mut doc = Self::scene("asset.lot.json".into(), json)?;
+        if let Content::Scene {
+            json,
+            building,
+            props,
+            units,
+            ..
+        } = &mut doc.content
+        {
+            let (model, extent) = scene_authored::load(json, root, doc.extent)
+                .or_else(|| game.and_then(|dir| scene_asset::load(json, dir, doc.extent)))
+                .ok_or_else(|| anyhow!("mesh.missing"))?;
+            *building = Some(model);
+            doc.extent = extent;
+            if let Some(dir) = game {
+                *props = scene_props::load(json, units, dir);
+            }
+        }
+        Ok(doc)
+    }
     pub fn scene(name: String, json: Value) -> Result<Self> {
         let model = json
             .pointer("/model/lods")
@@ -598,7 +658,7 @@ impl Document {
                 building: None,
                 props: None,
                 floor: None,
-                paths: Vec::new(),
+                paths: scene_authored::segments(&json, &units),
                 decals: Vec::new(),
                 json,
                 units,

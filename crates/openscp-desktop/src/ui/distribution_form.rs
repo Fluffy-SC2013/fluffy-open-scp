@@ -449,7 +449,7 @@ impl Studio {
             },
         )
     }
-    pub(super) fn load_distribution_config(
+    pub(in crate::ui::shell) fn load_distribution_config(
         &mut self,
         reset: bool,
         w: &mut Window,
@@ -622,7 +622,11 @@ impl Studio {
         })
         .detach()
     }
-    pub(super) fn project_distribution_view(&self, p: Palette, cx: &Context<Studio>) -> Div {
+    pub(in crate::ui::shell) fn project_distribution_view(
+        &self,
+        p: Palette,
+        cx: &Context<Studio>,
+    ) -> Div {
         let l = p.language;
         let busy = self.shell.working;
         let mut top = row().flex_none().flex_wrap().child(ctl(

@@ -19,7 +19,7 @@
 | 文档工作区 | workspace/index.vue | documents、document_tree、markdown、preview。文档树、弹窗、标签、选区和预览的离线核对见下文 | 实机视觉和输入法待核对 |
 | 笔记工作区 | workspace/notes.vue、NotesTopicRail.vue | notes、note_pane。Property 和 Effect 两类批注，分类条、整组复制、检索、详情、删除确认与重载 | 失效引用和所有长文本的实机显示待核对 |
 | 源文件解析 | packages/index.vue 及各资源预览 | packages、resource_preview。目录、多包标签、三栏、虚拟列表、筛选、右键、批注、Hex、属性、贴花、字体、图像、RW4、音视频及导出 | 全部属性编辑子页、特效材质、演员与文本编辑器仍需分别核对 |
-| 开发工作台 | studio/index.vue、studio/components | projects、project_forms、project_dashboard、behavior。项目和分组、日历、项目总览、行为表单、已有图编辑、保存回读和 Actions 入口 | 尚缺旧图自由拖线、空工程创建全套建筑场景和日历方向键。未覆盖所有项目模板 |
+| 开发工作台 | studio/index.vue、studio/components | projects、project_forms、project_dashboard、project_detail、project_checks、workbench。六类新建任务、分组、日历键盘操作、模组库、配置检查、文件、开发、发布与安装、构建历史和离线日志 | 入口回归见 project_headless。按项目单独检查编辑器和构建产物，未逐像素比对全部旧版视图，也不在游戏内采样 |
 | 地图面板 | studio/panels/map.vue | studio_tools/region。内嵌三维地形、七种资源、地块与伟大工程、道路、水面、植被、镜头、全屏和详情 | 不同地区的材质与镜头还需对照原版画面 |
 | Raster 绘制 | studio/panels/raster.vue | studio_tools/raster。原位绘制、招牌、灯层、字形、锁定遮罩、Lot 材质和导出 | 跑马灯动画、全部调色组合与 DPI 下的实机观感待核对 |
 | devtool | runtime-observer | analysis。已存事件、离线日志和筛选，列表复用读取结果 | 未在游戏进程内做实时采集，未验证实时监控 |

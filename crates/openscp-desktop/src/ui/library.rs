@@ -7,6 +7,8 @@ mod markdown;
 mod notes;
 #[path = "preview.rs"]
 mod preview;
+#[path = "project_code.rs"]
+mod project_code;
 pub(super) use preview::syntax_theme;
 #[path = "settings_page.rs"]
 mod settings_page;
@@ -483,7 +485,8 @@ impl Studio {
         let markdown_path = matches!(file, File::Markdown).then(|| b.original.path.clone());
         let relative_path = b.original.path.clone();
         let content = val(&b.input, cx);
-        let expected_revision = Some(b.original.revision.clone());
+        let expected_revision =
+            (!b.original.revision.is_empty()).then(|| b.original.revision.clone());
         let title = val(&b.title, cx);
         let topic = val(&b.topic, cx);
         self.service(
@@ -621,6 +624,24 @@ impl Studio {
             .w(px(270.))
             .flex_none()
             .p_3()
+            .child(
+                row()
+                    .flex_wrap()
+                    .child(ctl(
+                        "reveal-folder",
+                        l.t("在文件夹中打开", "Open folder"),
+                        false,
+                        cx,
+                        |s, _, cx| s.reveal_project_file(None, cx),
+                    ))
+                    .child(ctl(
+                        "reload-tree",
+                        l.t("刷新", "Refresh"),
+                        false,
+                        cx,
+                        |s, _, cx| s.refresh(cx),
+                    )),
+            )
             .child(muted(p, l.t("相对路径", "Relative path")))
             .child(Input::new(&self.shell.name))
             .child(ctl(
@@ -644,7 +665,7 @@ impl Studio {
                     Page::Workflow.title(l),
                     true,
                     cx,
-                    |s, w, cx| s.go(Page::Workflow, w, cx),
+                    |s, w, cx| s.develop_project(w, cx),
                 ));
                 if matches!(
                     self.shell.project.kind_name.as_str(),
@@ -700,8 +721,37 @@ impl Studio {
                     .collect()
             };
             for (i, (path, kind)) in entries.into_iter().enumerate() {
+                let depth = path.matches(['/', '\\']).count();
+                let folded = &self.shell.project.folded;
+                if path
+                    .match_indices(['/', '\\'])
+                    .any(|(i, _)| folded.contains(&path[..i]))
+                {
+                    continue;
+                }
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
                 if kind == "folder" {
-                    list = list.child(muted(p, format!("▾   {path}")).mt_2());
+                    let folder = path.clone();
+                    let closed = folded.contains(path);
+                    list = list.child(
+                        item(("project-folder", i), false, cx, move |s, _, cx| {
+                            let set = &mut s.shell.project.folded;
+                            if !set.remove(&folder) {
+                                set.insert(folder.clone());
+                            }
+                            cx.notify()
+                        })
+                        .pl(px(5. + depth as f32 * 12.))
+                        .child(
+                            Icon::new(if closed {
+                                IconName::ChevronRight
+                            } else {
+                                IconName::ChevronDown
+                            })
+                            .size(px(12.)),
+                        )
+                        .child(div().flex_1().truncate().child(name)),
+                    );
                     continue;
                 }
                 let file = path.clone();
@@ -727,7 +777,8 @@ impl Studio {
                             s.guard(w, cx, move |s, _, cx| s.open_text(path, root, cx))
                         },
                     )
-                    .child(div().truncate().child(path.clone())),
+                    .pl(px(20. + depth as f32 * 12.))
+                    .child(div().truncate().child(name)),
                 )
             }
         }
@@ -737,7 +788,18 @@ impl Studio {
             .min_h_0()
             .flex_1()
             .child(side.child(list))
-            .child(self.text_panel(p, w, cx))
+            .child(
+                if self
+                    .shell
+                    .buffer
+                    .as_ref()
+                    .is_some_and(|b| matches!(b.original.file, File::Code(_)))
+                {
+                    self.text_panel(p, w, cx)
+                } else {
+                    self.project_readme(p, w, cx)
+                },
+            )
     }
     fn text_panel(&self, p: Palette, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let page = self.shell.page;
@@ -784,8 +846,24 @@ impl Studio {
             } else {
                 bar = bar.child(heading(b.original.path.clone()).flex_1().truncate())
             }
-            let preview = self.shell.desk.preview && page != Page::Files;
-            if page != Page::Files {
+            let can_preview =
+                page != Page::Files || b.original.path.to_ascii_lowercase().ends_with(".md");
+            let preview = self.shell.desk.preview && can_preview;
+            if page == Page::Files {
+                bar = bar.child(ctl(
+                    "close-code",
+                    l.t("返回文件列表", "Back to files"),
+                    false,
+                    cx,
+                    |s, w, cx| {
+                        s.guard(w, cx, |s, _, cx| {
+                            s.shell.buffer = None;
+                            s.refresh(cx)
+                        })
+                    },
+                ));
+            }
+            if can_preview {
                 bar = bar.child(ctl(
                     "preview",
                     if preview {
@@ -819,13 +897,14 @@ impl Studio {
                     .into_any_element()
             };
             right = right
-                .child(bar.child(ctl(
-                    "save-text",
-                    l.t("保存", "Save"),
-                    true,
-                    cx,
-                    |s, _, cx| s.save_text(cx),
-                )))
+                .child(
+                    bar.child(
+                        ctl("save-text", l.t("保存", "Save"), true, cx, |s, _, cx| {
+                            s.save_text(cx)
+                        })
+                        .debug_selector(|| "save-project-text".into()),
+                    ),
+                )
                 .child(div().flex_1().min_h_0().child(content))
                 .on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| {
                     if e.keystroke.key == "s"

@@ -40,6 +40,7 @@ pub(super) struct Desk {
     pub form: Form,
     row: usize,
     strip: usize,
+    road: road::Workbench,
     modified: bool,
     add: Option<(Entity<InputState>, Entity<InputState>)>,
     raw: bool,
@@ -105,6 +106,7 @@ impl Desk {
         mut data: Value,
         index: Option<usize>,
     ) -> Result<Self, CommandError> {
+        let legacy = kind == Kind::Road && data["schema"]["format"] == "openscp.road-asset/1";
         let row = match kind {
             Kind::Road => road::read(&mut data, index)?,
             Kind::Numeric => index
@@ -118,6 +120,7 @@ impl Desk {
             data,
             form: Form::default(),
             strip: 0,
+            road: road::Workbench::new(legacy),
             modified: false,
             add: None,
             raw: false,
@@ -127,6 +130,7 @@ impl Desk {
     }
     pub fn changed(&self, cx: &App) -> bool {
         self.modified
+            || self.road.field_error(Locale(false)).is_some()
             || self.form.changed(cx)
             || self
                 .add
@@ -134,12 +138,16 @@ impl Desk {
                 .is_some_and(|(a, b)| !val(a, cx).is_empty() || !val(b, cx).is_empty())
     }
     fn reset(&mut self) {
+        self.road.reset_fields();
         self.form = Form::new(match self.kind {
             Kind::Road => self.road_fields(),
             Kind::Numeric => self.numeric_fields(),
         });
     }
     fn flush(&mut self, cx: &App, l: Locale) -> Result<(), String> {
+        if let Some(problem) = self.road.field_error(l) {
+            return Err(problem.to_owned());
+        }
         self.form.flush(cx, l)?;
         if self.form.changed(cx) {
             match self.kind {
@@ -153,9 +161,7 @@ impl Desk {
     }
     fn payload(&self) -> Value {
         match self.kind {
-            Kind::Road => {
-                json!({"manifestRevision":self.data["manifestRevision"],"schemaRevision":self.data["schemaRevision"],"schema":self.data["schema"],"metadata":self.data["manifest"]})
-            }
+            Kind::Road => self.road_payload(),
             Kind::Numeric => {
                 json!({"documentRevision":self.data["documentRevision"],"assets":array(&self.data["assets"]).iter().map(|v|json!({"id":v["id"],"name":v["name"],"edits":v["edits"]})).collect::<Vec<_>>()})
             }
@@ -169,7 +175,11 @@ impl Studio {
             cx,
             move |a| {
                 let data = call(a, &project, kind.read(), json!({}), l)?;
-                Desk::new(project, kind, data, None)
+                let mut d = Desk::new(project, kind, data, None)?;
+                if kind == Kind::Road {
+                    d.road_thumbnails(a, l);
+                }
+                Ok(d)
             },
             |s, d, _| s.shell.flow.special = Some(d),
         )
@@ -193,6 +203,9 @@ impl Studio {
         cx.notify()
     }
     pub(super) fn save_special(&mut self, cx: &mut Context<Self>) {
+        self.save_special_then(cx, None)
+    }
+    fn save_special_then(&mut self, cx: &mut Context<Self>, page: Option<road::Tab>) {
         if self.shell.working {
             return;
         }
@@ -204,6 +217,10 @@ impl Studio {
             return;
         }
         if !d.modified {
+            if let Some(tab) = page {
+                d.road.tab = tab;
+                cx.notify();
+            }
             return;
         }
         let project = d.project.clone();
@@ -214,7 +231,16 @@ impl Studio {
                 let data = call(a, &project, kind.save(), payload, l)?;
                 Desk::new(project, kind, data, Some(row))
             },
-            |s, mut ready, _| {
+            move |s, mut ready, _| {
+                if ready.kind == Kind::Road {
+                    let old = current(s);
+                    ready.strip = old.strip;
+                    ready.road = std::mem::take(&mut old.road);
+                    if let Some(tab) = page {
+                        ready.road.tab = tab;
+                    }
+                    ready.reset();
+                }
                 ready.add = current(s).add.take();
                 s.shell.flow.special = Some(ready);
                 s.saved = true;
@@ -276,7 +302,7 @@ impl Studio {
                         return;
                     }
                     match stamp.1 {
-                        Kind::Road => s.road(road::RoadAction::Remove, cx),
+                        Kind::Road => s.change_road_series(road::RoadAction::Remove, cx),
                         Kind::Numeric => s.edit_special(cx, |d, _| {
                             let a = d.data["assets"].as_array_mut().unwrap();
                             if d.row < a.len() {

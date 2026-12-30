@@ -3,9 +3,9 @@ use std::path::Path;
 #[path = "studio_tools/raster.rs"]
 mod raster;
 #[path = "studio_tools/region.rs"]
-mod region;
+pub(super) mod region;
 #[path = "studio_tools/scope.rs"]
-mod scope;
+pub(super) mod scope;
 use gpui_component::switch::Switch;
 use service::raster_edit::{RasterOverlay, save_raster_pixels};
 pub(super) const RASTER: u32 = 0x2f4e681c;

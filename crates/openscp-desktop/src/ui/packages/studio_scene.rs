@@ -1,0 +1,461 @@
+//! Mod Studio uses the package viewer's exact DBPF resolver, material and Lot
+//! pipelines. A single in-flight render per stage coalesces resize/drag events.
+use super::*;
+use glam::Mat4;
+use serde_json::Value;
+use std::sync::Mutex;
+#[path = "studio_draft.rs"]
+mod draft;
+#[path = "studio_lens.rs"]
+mod effects;
+#[cfg(all(
+    test,
+    feature = "shell-smoke",
+    feature = "overview-tests",
+    debug_assertions
+))]
+#[path = "studio_project_tests.rs"]
+mod tests;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    Station(Option<u64>, String),
+    Building(PathBuf, Arc<Vec<u8>>, Value, bool),
+    Road(String, Value),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct View {
+    pub yaw: f32,
+    pub pan: Vec2,
+    pub pitch: f32,
+    pub zoom: f32,
+    pub lens: Option<Lens>,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lens {
+    pub distance: f32,
+    pub near: f32,
+    pub far: f32,
+    pub fov: f32,
+    pub motion: f32,
+    pub previous_yaw: Option<f32>,
+    pub focus: [f32; 5],
+    pub auto: Option<[f32; 11]>,
+}
+#[derive(Clone, Debug, PartialEq)]
+struct Request(Source, View, [u32; 2]);
+#[derive(Default)]
+struct State {
+    last: Option<Request>,
+    scene: Option<Box<Renderer>>,
+    native: Option<draft::Native>,
+    running: bool,
+    frame: Option<Arc<RenderImage>>,
+    error: Option<String>,
+}
+#[derive(Default)]
+pub struct Stage(Arc<Mutex<State>>);
+impl Stage {
+    pub fn reset(&mut self, cx: &mut Context<Studio>) {
+        if let Some(frame) = self.0.lock().unwrap().frame.take() {
+            resource_preview::release_image(frame, cx)
+        }
+        *self = Self::default();
+    }
+
+    pub fn show(&self, source: Source, view: View, p: Palette, cx: &Context<Studio>) -> Div {
+        let owner = cx.weak_entity();
+        let handle = Arc::downgrade(&self.0);
+        let measure = canvas(
+            |_, _, _| (),
+            move |b, _, w, cx| {
+                let size = dimensions(
+                    [b.size.width.into(), b.size.height.into()],
+                    w.scale_factor(),
+                );
+                if size[0] < 2 || size[1] < 2 {
+                    return;
+                }
+                let request = Request(source, view, size);
+                let Some(state) = handle.upgrade() else {
+                    return;
+                };
+                let state = state.lock().unwrap();
+                if state.running || state.last.as_ref() == Some(&request) {
+                    return;
+                }
+                cx.defer(move |cx| {
+                    let _ = owner.update(cx, |s, cx| {
+                        let (Some(app), Some(slot)) = (s.shell.services.clone(), handle.upgrade())
+                        else {
+                            return;
+                        };
+                        let gpu = s.gpu.clone();
+                        let mut state = slot.lock().unwrap();
+                        if state.running || state.last.as_ref() == Some(&request) {
+                            return;
+                        }
+                        state.running = true;
+                        let scene = state
+                            .scene
+                            .take()
+                            .filter(|_| state.last.as_ref().is_some_and(|r| r.0 == request.0));
+                        if scene.is_none()
+                            && let Some(frame) = state.frame.take()
+                        {
+                            resource_preview::release_image(frame, cx);
+                        }
+                        state.last = Some(request.clone());
+                        state.error = None;
+                        let mut native = state.native.take();
+                        let task = cx.background_executor().spawn(async move {
+                            let mut scene = match scene {
+                                Some(v) => v,
+                                None => {
+                                    let gpu = match gpu {
+                                        Some(gpu) => gpu,
+                                        None => Gpu::new().await?,
+                                    };
+                                    Box::new(Renderer::load(app, gpu, request.0, &mut native)?)
+                                }
+                            };
+                            let rendered = scene.paint(request.1, request.2)?;
+                            Ok::<_, anyhow::Error>((scene, rendered, native))
+                        });
+                        cx.spawn(async move |this, cx| {
+                            let result = task.await;
+                            let _ = this.update(cx, |s, cx| {
+                                let Some(slot) = handle.upgrade() else { return };
+                                let mut state = slot.lock().unwrap();
+                                state.running = false;
+                                match result {
+                                    Ok((scene, image, native)) => {
+                                        state.native = native;
+                                        s.gpu.get_or_insert_with(|| scene.scene.gpu.clone());
+                                        state.scene = Some(scene);
+                                        if let Some(old) = state.frame.replace(image) {
+                                            resource_preview::release_image(old, cx)
+                                        }
+                                    }
+                                    Err(e) => state.error = Some(e.to_string()),
+                                }
+                                cx.notify();
+                            });
+                        })
+                        .detach()
+                    });
+                });
+            },
+        )
+        .absolute()
+        .size_full();
+        let state = self.0.lock().unwrap();
+        div()
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .bg(rgb(p.bg))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(measure)
+            .when_some(state.frame.clone(), |d, frame| {
+                d.child(img(frame).size_full().object_fit(ObjectFit::Contain))
+            })
+            .when(state.frame.is_none(), |d| {
+                if let Some(reason) = &state.error {
+                    d.child(
+                        muted(
+                            p,
+                            format!(
+                                "{} · {}",
+                                p.language.t(
+                                    "预览不可用，请检查原版资源包",
+                                    "Preview unavailable. Check the game packages"
+                                ),
+                                reason
+                            ),
+                        )
+                        .p_2()
+                        .text_color(rgb(p.danger)),
+                    )
+                } else {
+                    d.child(model_loading::logo(p))
+                }
+            })
+    }
+}
+struct Renderer {
+    scene: Scene,
+    building_bounds: Option<[Vec3; 2]>,
+    center: Vec3,
+    ground: f32,
+    previous: Option<Mat4>,
+    effects: Option<effects::Effects>,
+}
+fn service_error(e: CommandError) -> anyhow::Error {
+    anyhow::anyhow!(error_text(e))
+}
+impl Renderer {
+    fn load(
+        app: Arc<Services>,
+        gpu: Gpu,
+        source: Source,
+        native: &mut Option<draft::Native>,
+    ) -> Result<Self> {
+        let building = matches!(&source, Source::Building(..));
+        let night = matches!(&source, Source::Building(_, _, _, true));
+        let doc = match source {
+            Source::Building(root, revision, data, _) => {
+                let path = app
+                    .block_on(service::settings::settings_get(&app.state))
+                    .ok()
+                    .and_then(|s| s.game_data_path);
+                let mut doc = crate::document::Document::workbench_preview(
+                    &root,
+                    &revision,
+                    &data,
+                    path.as_deref().map(std::path::Path::new),
+                )?;
+                crate::scene_floor::attach(
+                    &mut doc,
+                    &root,
+                    Some(&app),
+                    path.as_deref().unwrap_or_default(),
+                    &Default::default(),
+                );
+                doc
+            }
+            Source::Station(anchor, path) => {
+                let path = PathBuf::from(path);
+                let game =
+                    if anchor.is_none() && path.with_file_name("SimCity_Game.package").is_file() {
+                        studio_tools::scope::acquire(
+                            &app,
+                            path.parent().unwrap().display().to_string(),
+                            false,
+                            |scope| {
+                                app.block_on(service::city_camera::city_camera_preview_packages(
+                                    &app.state,
+                                    scope.packages.first().map(|p| p.package_id),
+                                ))
+                            },
+                        )
+                    } else {
+                        app.block_on(service::city_camera::city_camera_preview_packages(
+                            &app.state, anchor,
+                        ))
+                    }
+                    .map_err(service_error)?;
+                let prepared = asset_scene::read(
+                    app.clone(),
+                    game,
+                    Tgi {
+                        type_id: 0x00b1b104,
+                        group: 0x40e1c000,
+                        instance: 0xe917279c,
+                    },
+                    &[],
+                )
+                .map_err(service_error)?;
+                let session = &prepared.session;
+                let doc = asset_scene::load(&app, game, session, asset_scene::first_lod(session))?;
+                ensure!(
+                    matches!(
+                        &doc.content,
+                        Content::Scene {
+                            building: Some(_),
+                            ..
+                        }
+                    ),
+                    "mesh.missing"
+                );
+                doc
+            }
+            Source::Road(project, s) => {
+                let recipe = s["recipe"].as_str().context("road_schema_invalid")?;
+                let draft = s["draft"].as_array();
+                let (id, mut assets) = draft::appearance(native, &project, &s, || {
+                    Ok(app
+                        .block_on(
+                            service::road_appearance_preview::read_road_recipe_appearance(
+                                &app.state,
+                                project.clone(),
+                                s["gamePackage"].as_str().unwrap_or_default().to_owned(),
+                                serde_json::from_value(s["recipe"].clone())?,
+                                s["future"] == true,
+                                serde_json::from_value(s["streetlights"].clone())?,
+                                serde_json::from_value(s["composition"].clone())?,
+                                Some(draft.is_some()),
+                                s["structure"].as_str().map(str::to_owned),
+                                s["scriptsPackage"].as_str().map(str::to_owned),
+                            ),
+                        )
+                        .map_err(service_error)?)
+                })?;
+                if let Some(parts) = draft
+                    && recipe != "dirt"
+                {
+                    draft::compose(&mut assets, id, recipe, parts)?;
+                }
+                properties::road::document(assets, id)?
+            }
+        };
+        let bounds = Viewer::from_document(&doc).bounds;
+        let center = bounds.map_or(Vec3::ZERO, |[a, b]| (a + b) * 0.5);
+        let ground = match &doc.content {
+            Content::Scene {
+                floor: Some(floor), ..
+            } => floor.axes[2][2] / doc.extent,
+            _ => bounds.map_or(0., |b| b[0].z),
+        };
+        let building_bounds = if building {
+            crate::gpu::preview_bounds(&doc, bounds)
+        } else {
+            None
+        };
+        let mut scene = Scene::new(gpu, doc, bounds)?;
+        scene.editor.show_units = false;
+        scene.editor.time_of_day = if night { 22. } else { 12. };
+        scene.editor.relief = true;
+        Ok(Self {
+            scene,
+            building_bounds,
+            center,
+            ground,
+            previous: None,
+            effects: None,
+        })
+    }
+
+    fn paint(&mut self, v: View, size: [u32; 2]) -> Result<Arc<RenderImage>> {
+        let scene = &mut self.scene;
+        let Some(lens) = v.lens else {
+            let c = &mut scene.editor.camera;
+            *c = Camera::framed(&scene.editor.doc, true);
+            if let Some(bounds) = self.building_bounds {
+                // ThreeViewer.frameContent uses the model and the Lot, not the
+                // world origin. Reuse the package viewer's asset framing.
+                c.frame_asset(bounds);
+            }
+            c.yaw += v.yaw;
+            c.pitch = (c.pitch + v.pitch).clamp(0., 1.55);
+            c.zoom *= v.zoom.exp();
+            c.pan = v.pan;
+            return scene.paint(size);
+        };
+        let extent = scene.editor.doc.extent;
+        let aspect = size[0] as f32 / size[1] as f32;
+        let (sn, cs) = v.pitch.to_radians().sin_cos();
+        let run = cs * lens.distance / extent;
+        let rise = sn * lens.distance / extent;
+        let z = (self.center.z + rise).max(self.ground + 1.7 / extent);
+        let pivot = Vec3::new(self.center.x, self.center.y, z - rise) + v.pan.extend(0.) / extent;
+        let projection = Mat4::perspective_rh(
+            lens.fov.to_radians(),
+            aspect,
+            lens.near / extent,
+            lens.far / extent,
+        );
+        let pose = |angle: f32| {
+            let (y, x) = angle.sin_cos();
+            let eye = pivot + Vec3::new(run * x, run * y, rise);
+            let view = Mat4::look_to_rh(eye, Vec3::new(-cs * x, -cs * y, -sn), Vec3::Z);
+            (projection * view, eye)
+        };
+        let (matrix, eye) = pose(v.yaw);
+        ensure!(
+            matrix.is_finite() && matrix.inverse().is_finite(),
+            "camera_edit_invalid"
+        );
+        let previous = lens
+            .previous_yaw
+            .map(|yaw| pose(yaw).0)
+            .or(self.previous)
+            .unwrap_or(matrix);
+        self.previous = Some(matrix);
+        scene.painter.camera_projection = Some((matrix, eye));
+        if scene.target.as_ref().is_none_or(|t| t.dimensions != size) {
+            scene.target = Some(Target::new(&scene.gpu, size));
+            self.effects = None;
+        }
+        let fx = self.effects.get_or_insert_with(|| {
+            effects::Effects::new(&scene.gpu, size, scene.painter.sample_count())
+        });
+        scene
+            .painter
+            .draw(&scene.gpu, &mut scene.editor, size, &fx.input)?;
+        let depth = scene.painter.workbench_depth().context("camera.depth")?;
+        let target = &scene.target.as_ref().unwrap().view;
+        let focus = effects::focus(lens, (z - self.ground) * extent, v.pitch, aspect);
+        fx.apply(
+            &scene.gpu,
+            target,
+            depth,
+            lens,
+            focus,
+            previous * matrix.inverse(),
+        );
+        scene.read_pixels()
+    }
+}
+
+#[cfg(test)]
+mod building_test {
+    use super::{Arc, Gpu, PathBuf, Renderer, Services, Source, View, service};
+    use std::fs;
+    #[test]
+    #[ignore = "requires a native LOTM and DirectX 12"]
+    fn studio_building_day_night_preview() {
+        let model = PathBuf::from(std::env::var_os("OPENSCP_STUDIO_MODEL").unwrap());
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp/gpui-studio-assets-20261230")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        drop(sc_store::Store::open(root.join("openscp.db")).unwrap());
+        let app = Arc::new(
+            Services::open(service::Paths {
+                local: root.clone(),
+                roaming: root.clone(),
+                resources: root.clone(),
+            })
+            .unwrap(),
+        );
+        fs::copy(&model, root.join("preview.lotm")).unwrap();
+        let gpu = pollster::block_on(Gpu::new()).unwrap();
+        let mut previous = None;
+        for night in [false, true] {
+            let data =
+                serde_json::json!({"source":"lotm","assetPath":"preview.lotm","lotSize":[32,32]});
+            let source = Source::Building(root.clone(), Arc::new(vec![]), data, night);
+            let mut stage = Renderer::load(app.clone(), gpu.clone(), source, &mut None).unwrap();
+            let image = stage.paint(View::default(), [720, 660]).unwrap();
+            let bytes = image.as_bytes(0).unwrap();
+            let coverage = bytes.chunks_exact(4).filter(|p| *p != &bytes[..4]).count();
+            assert!(coverage > 2500, "{coverage}");
+            let mut limits = [usize::MAX, 0];
+            for (i, row) in bytes.chunks_exact(720 * 4).enumerate() {
+                if row.chunks_exact(4).any(|p| p != &bytes[..4]) {
+                    limits[0] = limits[0].min(i);
+                    limits[1] = limits[1].max(i);
+                }
+            }
+            assert!(
+                ((limits[0] + limits[1]) / 2).abs_diff(330) < 56,
+                "building frame {limits:?}"
+            );
+            let path = root.join(if night { "night.png" } else { "day.png" });
+            let mut rgba = bytes.to_vec();
+            for pixel in rgba.chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+            }
+            image::save_buffer(&path, &rgba, 720, 660, image::ColorType::Rgba8).unwrap();
+            eprintln!("{} {coverage} pixels", path.display());
+            if let Some(old) = previous {
+                assert!(old != rgba);
+            }
+            previous = Some(rgba);
+        }
+    }
+}

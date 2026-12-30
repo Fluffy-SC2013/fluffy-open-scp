@@ -153,6 +153,12 @@ impl MapProject {
         let heights = project.open_heights()?;
         Ok((project, heights))
     }
+    /// The settings panel must belong to this exact scene, even after a
+    /// workspace or project selection change in another tab.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn side(&self) -> usize {
         (self.draft.side_meters / 8.).round() as usize
     }

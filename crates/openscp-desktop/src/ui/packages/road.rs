@@ -55,7 +55,7 @@ fn ground(assets: &RoadAssets, id: u32) -> f32 {
         0.
     }
 }
-fn document(assets: RoadAssets, id: u32) -> anyhow::Result<document::Document> {
+pub(in crate::ui::shell::packages) fn document(assets: RoadAssets, id: u32) -> anyhow::Result<document::Document> {
     let source = StateSource {
         site: "0".into(),
         origin: [0.; 2],

@@ -1,0 +1,266 @@
+//! Real project services, GPUI hit testing and an isolated project directory.
+use super::{
+    Arc, GameDirectoryRequest, Locale, Page, Palette, PathBuf, Services, Studio, TASKS,
+    apply_controls, service, settings_set_game_directory, task_text,
+};
+use gpui::{AppContext, TestAppContext, VisualTestContext, px, size};
+use std::fs;
+fn click(cx: &mut VisualTestContext, id: &'static str) {
+    let bounds = cx
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("Missing control {id}"));
+    assert!(
+        bounds.size.width > px(0.) && bounds.size.height > px(0.),
+        "{id}: {bounds:?}"
+    );
+    cx.simulate_click(bounds.center(), Default::default());
+    cx.run_until_parked()
+}
+const OPTIONS: [&str; 7] = [
+    "task-picker-0",
+    "task-picker-1",
+    "task-picker-2",
+    "task-picker-3",
+    "task-picker-4",
+    "task-picker-5",
+    "task-picker-6",
+];
+fn exercise(index: usize) {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tmp/gpui-mod-studio-20261230")
+        .join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir_all(dir.join("workspace")).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let store = sc_store::Store::open(dir.join("openscp.db")).unwrap();
+    store
+        .set_workspace_config(&dir.join("workspace").to_string_lossy())
+        .unwrap();
+    drop(store);
+    let svc = Services::open(service::Paths {
+        local: dir.clone(),
+        resources: dir.clone(),
+        roaming: dir.clone(),
+    })
+    .unwrap();
+    // Exercise the empty map onboarding without automatically indexing the
+    // whole installation. The real project + sources run in map_studio_tests.
+    if TASKS[index] != "map"
+        && let Some(path) = std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").map(PathBuf::from)
+    {
+        svc.block_on(settings_set_game_directory(
+            &svc.state,
+            GameDirectoryRequest {
+                path: path.parent().unwrap().display().to_string(),
+            },
+        ))
+        .unwrap();
+    }
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        gpui_component::init(cx);
+        apply_controls(Palette::new(Locale(false), true), cx)
+    });
+    let mut handle = None;
+    let (_, cx) = app.add_window_view(|w, cx| {
+        let studio = cx.new(|cx| {
+            let mut s = Studio::new(w, cx);
+            s.smoke = true;
+            s.shell.compact = true;
+            s.shell.services = Some(Arc::new(svc));
+            s
+        });
+        handle = Some(studio.clone());
+        gpui_component::Root::new(studio, w, cx)
+    });
+    let view = handle.unwrap();
+    let kind = TASKS[index];
+    cx.simulate_resize(size(px(1360.), px(1000.)));
+    cx.update(|w, cx| view.update(cx, |s, cx| s.go(Page::Projects, w, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("studio-library").is_some());
+    click(cx, "create-project");
+    let sheet = cx.debug_bounds("project-form-sheet").unwrap();
+    assert_eq!(sheet.size.width, px(360.));
+    assert_eq!(sheet.right(), px(1360.));
+    click(cx, "submit-project");
+    click(cx, "task-picker");
+    for i in 0..=6 {
+        let item = cx.debug_bounds(OPTIONS[i]).unwrap();
+        assert!(
+            item.left() >= sheet.left() && item.right() <= sheet.right(),
+            "{item:?}"
+        );
+    }
+    assert!(cx.debug_bounds("task-picker-7").is_none());
+    if index == 0 {
+        cx.simulate_resize(size(px(960.), px(600.)));
+        cx.run_until_parked();
+        let last = cx.debug_bounds(OPTIONS[6]).unwrap();
+        assert!(
+            last.bottom() <= px(600.) && last.right() <= px(960.),
+            "{last:?}"
+        );
+        cx.simulate_keystrokes("end enter");
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(view.read(cx).shell.project.task, Some("road")));
+        cx.simulate_resize(size(px(1360.), px(1000.)));
+        cx.run_until_parked();
+        click(cx, "task-picker");
+    }
+    click(cx, OPTIONS[index + 1]);
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            assert_eq!(s.shell.project.task, Some(kind));
+            assert_ne!(
+                task_text(kind, Locale(false)).0,
+                task_text(kind, Locale(true)).0
+            );
+            s.change_language(cx);
+            s.shell.target.update(cx, |state, cx| {
+                state.set_value(format!("Studio {kind}"), w, cx)
+            });
+            s.shell
+                .author
+                .update(cx, |state, cx| state.set_value("Studio", w, cx));
+            s.shell.description.update(cx, |state, cx| {
+                state.set_value("保存项目\nNative desktop", w, cx)
+            });
+        })
+    });
+    cx.run_until_parked();
+    click(cx, "submit-project");
+    let manifest = cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert_eq!(s.shell.page, Page::Files, "{kind} {:?}", s.failed);
+        assert_eq!(s.shell.project.kind_name, kind);
+        assert!(!s.shell.project.evidence.checks.is_empty());
+        let root = PathBuf::from(
+            s.shell
+                .project
+                .selected
+                .as_ref()
+                .unwrap()
+                .folder_path
+                .as_ref()
+                .unwrap(),
+        )
+        .canonicalize()
+        .unwrap();
+        assert!(root.starts_with(&dir));
+        root.join("package.json")
+    });
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    assert_eq!(json["mod_type"], kind);
+    assert_eq!(json["author"], "Studio");
+    assert_eq!(
+        cx.debug_bounds("repo-capture").is_some(),
+        matches!(kind, "map" | "map_resources" | "assets")
+    );
+    if matches!(kind, "map" | "map_resources" | "assets") {
+        click(cx, "repo-capture");
+        click(cx, "capture-filter-1");
+        cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).shell.analysis.metric,
+                if kind == "assets" { "vehicles" } else { "coal" }
+            )
+        });
+        click(cx, "capture-filter-0");
+    }
+    click(cx, "repo-code");
+    if kind == "camera" {
+        let readme = manifest.with_file_name("README.md");
+        if !readme.exists() {
+            click(cx, "add-readme");
+            click(cx, "save-project-text");
+            assert!(
+                fs::read_to_string(readme)
+                    .unwrap()
+                    .contains("Studio camera")
+            );
+        }
+    }
+    click(cx, "repo-develop");
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.failed.is_none(), "{kind}: {:?}", s.failed);
+        assert_eq!(
+            s.shell.page,
+            if kind == "camera" {
+                Page::Camera
+            } else {
+                Page::Workflow
+            }
+        );
+    });
+    click(cx, "repo-actions");
+    assert!(cx.debug_bounds("build-saved-project").is_some());
+    click(cx, "repo-settings");
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.failed.is_none(), "{kind} settings: {:?}", s.failed);
+    });
+    click(cx, "repo-overview");
+    click(cx, "repo-back");
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            assert_eq!(s.shell.page, Page::Projects);
+            assert_eq!(s.shell.desk.projects.len(), 1);
+            s.change_language(cx);
+            s.choose_project(s.shell.desk.projects[0].clone(), cx);
+            s.focus.focus(w);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| assert_eq!(view.read(cx).shell.project.kind_name, kind));
+    if kind == "camera" {
+        fs::write(&manifest, "{").unwrap();
+        click(cx, "repo-actions");
+        click(cx, "build-saved-project");
+        cx.update(|_, cx| {
+            let s = view.read(cx);
+            let job = &s.shell.project.jobs[0];
+            assert!(matches!(job.status, super::BuildJobStatus::Failed));
+            assert!(job.error.is_some());
+            assert!(
+                job.events
+                    .iter()
+                    .any(|ev| matches!(ev.kind, super::StageEventKind::Failed))
+            );
+        });
+        click(cx, "studio-step-0");
+        cx.update(|_, cx| assert!(view.read(cx).shell.project.stage.is_some()));
+        click(cx, "repo-back");
+        assert!(cx.debug_bounds("studio-build").is_some());
+        cx.update(|_, cx| {
+            assert!(matches!(
+                view.read(cx).shell.project.catalog.jobs[0].status,
+                super::BuildJobStatus::Failed
+            ))
+        });
+    }
+}
+#[test]
+fn studio_entry_assets() {
+    exercise(0)
+}
+#[test]
+fn studio_entry_filters() {
+    exercise(1)
+}
+#[test]
+fn studio_entry_camera() {
+    exercise(2)
+}
+#[test]
+fn studio_entry_map() {
+    exercise(3)
+}
+#[test]
+fn studio_entry_map_resources() {
+    exercise(4)
+}
+#[test]
+fn studio_entry_road() {
+    exercise(5)
+}

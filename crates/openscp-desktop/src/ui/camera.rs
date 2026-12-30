@@ -1,12 +1,24 @@
 use super::*;
+use crate::ui::shell::slider::{Slider, SliderEvent, SliderState};
+use packages::studio_scene::{Lens, Source, Stage, View};
 use serde_json::{Value, json};
 use service::city_camera;
+use studio_tools::scope::menu;
 use support::invalid;
+#[path = "camera_workbench.rs"]
+mod workbench;
+use workbench::*;
+#[path = "camera_samples.rs"]
+mod samples;
+use samples::*;
 
 struct Curve {
     instance: u32,
     hash: u32,
     inherited: bool,
+    was_override: bool,
+    override_value: bool,
+    reflected: String,
     source: Vec<f32>,
     saved: String,
     value: Entity<InputState>,
@@ -15,8 +27,17 @@ struct EditorForm {
     source_path: String,
     revision: String,
     curves: Vec<Curve>,
-    strength: Entity<InputState>,
-    saved_strength: String,
+    strength: Entity<SliderState>,
+    saved_strength: f32,
+    autos: std::collections::HashMap<u32, [f32; 11]>,
+    instance: u32,
+    selected: u32,
+    sample: Option<usize>,
+    chart: FocusHandle,
+    preview: FocusHandle,
+    precise: Entity<InputState>,
+    drag: Option<Drag>,
+    pose: Pose,
     base_strength: f32,
 }
 #[derive(Default)]
@@ -26,6 +47,9 @@ pub(super) struct CameraDesk {
     document_revision: Value,
     form: Option<EditorForm>,
     output: Option<String>,
+    stage: Stage,
+    cached: Option<String>,
+    restore_pose: bool,
 }
 fn samples_text(values: &[f32]) -> String {
     values
@@ -35,11 +59,17 @@ fn samples_text(values: &[f32]) -> String {
         .join(", ")
 }
 fn parse(text: &str) -> Option<Vec<f32>> {
-    let samples: Vec<_> = text
-        .split([',', '，'])
-        .map(|s| s.trim().parse::<f32>().ok().filter(|v| v.is_finite()))
+    let trimmed = text.trim();
+    if trimmed.starts_with([',', '，']) || trimmed.ends_with([',', '，']) {
+        return None;
+    }
+    let samples: Vec<_> = trimmed
+        .split(|ch: char| ch.is_whitespace() || ch == ',' || ch == '，')
+        .filter(|s| !s.is_empty())
+        .take(1025)
+        .map(|s| s.parse::<f32>().ok().filter(|v| v.is_finite()))
         .collect::<Option<_>>()?;
-    (!samples.is_empty()).then_some(samples)
+    (1..=1024).contains(&samples.len()).then_some(samples)
 }
 fn title(hash: u32, l: Locale) -> String {
     match hash {
@@ -64,8 +94,7 @@ impl CameraDesk {
     pub(super) fn smoke_edit(&self, w: &mut Window, cx: &mut Context<Studio>) {
         let form = self.form.as_ref().unwrap();
         assert!(!form.curves.is_empty());
-        form.strength
-            .update(cx, |v, cx| v.set_value("0.375", w, cx));
+        form.strength.update(cx, |v, cx| v.set_value(0.375, w, cx));
     }
     #[cfg(all(feature = "shell-smoke", debug_assertions))]
     pub(super) fn awaiting_form(&self) -> bool {
@@ -73,8 +102,8 @@ impl CameraDesk {
     }
     pub fn changed(&self, cx: &App) -> bool {
         self.form.as_ref().is_some_and(|f| {
-            val(&f.strength, cx) != f.saved_strength
-                || f.curves.iter().any(|c| val(&c.value, cx) != c.saved)
+            f.strength.read(cx).value().start() != f.saved_strength
+                || f.curves.iter().any(|c| c.dirty(cx))
         })
     }
     fn payload(&self, l: Locale, cx: &App) -> Result<Value, String> {
@@ -84,26 +113,23 @@ impl CameraDesk {
             .ok_or_else(|| l.t("未选择相机来源", "No camera source").to_owned())?;
         let mut edits = vec![];
         for c in &form.curves {
-            let values = parse(&val(&c.value, cx)).ok_or_else(|| {
-                format!(
-                    "{} · {}",
-                    title(c.hash, l),
-                    l.t("请输入逗号分隔的数值", "Enter comma-separated numbers")
-                )
-            })?;
-            if values != c.source {
+            if c.inherited && !c.overridden(cx) {
+                continue;
+            }
+            let values = parse(&val(&c.value, cx))
+                .filter(|v| valid(c.hash, v))
+                .ok_or_else(|| {
+                    format!(
+                        "{} · {}",
+                        title(c.hash, l),
+                        l.t("请检查数值范围与顺序", "Check sample range and order")
+                    )
+                })?;
+            if c.inherited || values != c.source {
                 edits.push(json!({"instance":c.instance,"hash":c.hash,"samples":values}))
             }
         }
-        let strength = val(&form.strength, cx)
-            .trim()
-            .parse::<f32>()
-            .ok()
-            .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
-            .ok_or_else(|| {
-                l.t("动态模糊强度无效", "Invalid motion blur strength")
-                    .to_owned()
-            })?;
+        let strength = form.strength.read(cx).value().start();
         Ok(
             json!({"documentRevision":self.document_revision,"sourcePath":form.source_path,"revision":form.revision,"edits":edits,"motionStrength":(strength!=form.base_strength).then_some(strength)}),
         )
@@ -115,8 +141,14 @@ impl Studio {
             return;
         };
         let camera = &mut self.shell.camera;
+        if let Some(path) = value["cached"].as_str() {
+            camera.cached = Some(path.into());
+        }
         camera.document_revision = value["documentRevision"].clone();
-        camera.form = None;
+        let previous = camera
+            .form
+            .take()
+            .filter(|_| std::mem::take(&mut camera.restore_pose));
         camera.output = None;
         let source = &value["source"];
         let Some(profiles) = source["profiles"].as_array() else {
@@ -137,31 +169,90 @@ impl Studio {
                 let samples = saved
                     .and_then(|e| serde_json::from_value::<Vec<f32>>(e["samples"].clone()).ok())
                     .unwrap_or_else(|| source.clone());
+                let was_override = saved.is_some() && c["inherited"] == true;
                 let saved = samples_text(&samples);
+                let input = field(w, cx, saved.clone());
+                cx.subscribe(
+                    &input,
+                    |s, entity, event: &gpui_component::input::InputEvent, cx| {
+                        if matches!(event, gpui_component::input::InputEvent::Change)
+                            && let Some(f) = &mut s.shell.camera.form
+                            && f.curves.iter().any(|c| c.value == entity && c.dirty(cx))
+                        {
+                            f.pose.original = false;
+                            s.saved = false;
+                            cx.notify();
+                        } else {
+                            cx.notify();
+                        }
+                    },
+                )
+                .detach();
                 curves.push(Curve {
                     instance: instance.as_u64().unwrap_or_default() as u32,
                     hash: hash.as_u64().unwrap_or_default() as u32,
                     inherited: c["inherited"] == true,
                     source,
-                    value: field(w, cx, saved.clone()),
+                    value: input,
+                    reflected: saved.clone(),
+                    was_override,
+                    override_value: was_override,
                     saved,
                 });
             }
         }
         let base_strength = source["motionStrength"].as_f64().unwrap_or(1.) as f32;
-        let saved_strength = (value["motionStrength"]
+        let saved_strength = value["motionStrength"]
             .as_f64()
             .map(|v| v as f32)
-            .unwrap_or(base_strength))
-        .to_string();
-        camera.form = Some(EditorForm {
+            .unwrap_or(base_strength);
+        let autos = profiles
+            .iter()
+            .filter_map(|p| {
+                let a = p["autoFocus"].as_array()?;
+                let row = a.get(1).or_else(|| a.first())?;
+                Some((
+                    p["instance"].as_u64()? as u32,
+                    serde_json::from_value(row.clone()).ok()?,
+                ))
+            })
+            .collect();
+        let instance = profiles
+            .first()
+            .and_then(|p| p["instance"].as_u64())
+            .unwrap_or_default() as u32;
+        let mut form = EditorForm {
             source_path: value["sourcePath"].as_str().unwrap_or_default().into(),
             revision: source["revision"].as_str().unwrap_or_default().into(),
             curves,
-            strength: field(w, cx, saved_strength.clone()),
             saved_strength,
             base_strength,
-        })
+            strength: slider(saved_strength, cx, true),
+            autos,
+            instance,
+            selected: DISTANCE,
+            sample: None,
+            drag: None,
+            chart: cx.focus_handle(),
+            preview: cx.focus_handle(),
+            precise: field(w, cx, ""),
+            pose: Pose::new(cx),
+        };
+        if let Some(previous) =
+            previous.filter(|previous| form.curves.iter().any(|c| c.instance == previous.instance))
+        {
+            form.instance = previous.instance;
+            form.selected = previous.selected;
+            form.pose = previous.pose;
+            form.pose.drag = None;
+            form.sync(w, cx);
+            if let Some(index) = previous.sample {
+                form.select(index, w, cx);
+            }
+        } else {
+            form.sync(w, cx);
+        }
+        camera.form = Some(form)
     }
     fn camera_confirm(
         &mut self,
@@ -203,9 +294,43 @@ impl Studio {
                 action: "camera-project-read".into(),
                 payload: Value::Null,
             };
+            let cached = s
+                .shell
+                .browser
+                .current
+                .as_ref()
+                .map(|c| c.package.path.clone())
+                .filter(|path| path.to_ascii_lowercase().ends_with("simcity_app.package"));
             s.service(
                 cx,
-                move |a| a.block_on(code_flow(&a.state, req)),
+                move |a| {
+                    let mut result = a.block_on(code_flow(&a.state, req))?;
+                    let path = cached.or_else(|| {
+                        a.block_on(settings_get(&a.state))
+                            .ok()?
+                            .game_data_path
+                            .map(|dir| {
+                                PathBuf::from(dir)
+                                    .join("SimCity_App.package")
+                                    .display()
+                                    .to_string()
+                            })
+                    });
+                    if let Some(path) = path.filter(|path| std::path::Path::new(path).is_file()) {
+                        result["cached"] = json!(path);
+                        if result["source"].is_null()
+                            && let Ok(source) = a.block_on(city_camera::read_city_camera(
+                                &a.state,
+                                Some(path.clone()),
+                                None,
+                            ))
+                        {
+                            result["source"] = json!(source);
+                            result["sourcePath"] = json!(path);
+                        }
+                    }
+                    Ok(result)
+                },
                 move |s, v, cx| {
                     s.shell.camera.project = Some(project);
                     s.shell.camera.pending = Some(v);
@@ -265,6 +390,7 @@ impl Studio {
                 move |a| a.block_on(code_flow(&a.state, req)),
                 |s, v, _| {
                     s.shell.camera.pending = Some(v);
+                    s.shell.camera.restore_pose = true;
                     s.saved = true
                 },
             );
@@ -299,124 +425,6 @@ impl Studio {
             })
             .detach()
         }
-    }
-    pub(super) fn camera_view(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let l = self.language;
-        let camera = &self.shell.camera;
-        let mut bar = row().child(ctl(
-            "camera-pick",
-            l.t("选择相机来源", "Choose camera source"),
-            false,
-            cx,
-            |s, w, cx| s.camera_picker(w, cx),
-        ));
-        if let Some(project) = &camera.project {
-            bar = bar
-                .child(heading(project.clone()).flex_1().truncate())
-                .child(ctl(
-                    "standalone",
-                    l.t("切至独立导出", "Standalone export"),
-                    false,
-                    cx,
-                    |s, w, cx| {
-                        s.camera_confirm(w, cx, |s, cx| {
-                            s.shell.camera = CameraDesk::default();
-                            cx.notify()
-                        })
-                    },
-                ))
-        }
-        let Some(form) = &camera.form else {
-            return panel(p).flex_1().child(bar).child(muted(
-                p,
-                l.t(
-                    "打开 SimCity_App.package 或包含相机配置的资源包。",
-                    "Open SimCity_App.package or a package with camera profiles.",
-                ),
-            ));
-        };
-        bar = bar.child(ctl(
-            "camera-save",
-            if camera.project.is_some() {
-                l.t("保存项目", "Save project")
-            } else {
-                l.t("导出副本", "Export copy")
-            },
-            true,
-            cx,
-            |s, _, cx| s.save_camera(cx),
-        ));
-        let mut body = scroll("camera-curves").gap_2().child(
-            row()
-                .child(muted(p, l.t("动态模糊强度", "Motion blur")).w(px(170.)))
-                .child(
-                    div()
-                        .w(px(148.))
-                        .child(Input::new(&form.strength).disabled(self.shell.working)),
-                ),
-        );
-        let mut profile = None;
-        for (i, c) in form.curves.iter().enumerate() {
-            if profile != Some(c.instance) {
-                profile = Some(c.instance);
-                body = body.child(
-                    heading(format!(
-                        "{}  ·  {:08X}",
-                        l.t("相机配置", "Camera profile"),
-                        c.instance
-                    ))
-                    .pt_2(),
-                )
-            }
-            let f = c.value.clone();
-            let initial = samples_text(&c.source);
-            body = body.child(
-                row()
-                    .flex_none()
-                    .child(
-                        stack()
-                            .w(px(170.))
-                            .child(title(c.hash, l))
-                            .when(c.inherited, |d| d.child(muted(p, l.t("继承", "Inherited")))),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(Input::new(&c.value).disabled(self.shell.working)),
-                    )
-                    .child(ctl(
-                        ("reset", i),
-                        l.t("复位", "Reset"),
-                        false,
-                        cx,
-                        move |s, w, cx| {
-                            if !s.shell.working {
-                                f.update(cx, |v, cx| v.set_value(initial.clone(), w, cx))
-                            }
-                        },
-                    )),
-            )
-        }
-        panel(p)
-            .flex_1()
-            .child(bar)
-            .child(muted(
-                p,
-                PathBuf::from(&form.source_path)
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_string(),
-            ))
-            .child(muted(
-                p,
-                l.t(
-                    "按顺序输入各缩放级别的数值，用逗号分隔。",
-                    "Enter values in zoom order, separated by commas.",
-                ),
-            ))
-            .child(body)
-            .when_some(camera.output.clone(), |d, path| d.child(muted(p, path)))
     }
 }
 #[cfg(test)]

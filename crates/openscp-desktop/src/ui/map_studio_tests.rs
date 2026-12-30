@@ -1,0 +1,376 @@
+use super::{
+    BuildJobStatus, Locale, ModProjectCreateRequest, ModProjectView, Page, Palette, PathBuf,
+    Services, Studio, Tab, active, apply_controls, command, config, json, layers,
+    mod_project_create, persist,
+};
+use gpui::{AppContext, px};
+use gpui::{TestAppContext, VisualTestContext, size};
+
+fn click(cx: &mut VisualTestContext, id: &'static str) {
+    let bounds = cx.debug_bounds(id).expect(id);
+    assert!(
+        bounds.size.width > px(0.) && bounds.size.height > px(0.),
+        "{id}: {bounds:?}"
+    );
+    cx.simulate_click(bounds.center(), Default::default());
+    cx.run_until_parked();
+}
+
+fn setup(kind: &str) -> (Services, ModProjectView) {
+    use openscp_app::Paths;
+    use std::fs;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tmp/gpui-studio-maps-20261230")
+        .join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir_all(root.join("workspace")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let store = sc_store::Store::open(root.join("openscp.db")).unwrap();
+    store
+        .set_workspace_config(&root.join("workspace").to_string_lossy())
+        .unwrap();
+    drop(store);
+    let app = Services::open(Paths {
+        local: root.clone(),
+        roaming: root.clone(),
+        resources: root,
+    })
+    .unwrap();
+    let project = app
+        .block_on(mod_project_create(
+            &app.state,
+            ModProjectCreateRequest {
+                name: "Map Studio".into(),
+                author: Some("Terrain test".into()),
+                description: Some("Map author".into()),
+                mod_type: Some(kind.into()),
+                group_id: None,
+            },
+        ))
+        .unwrap();
+    (app, project)
+}
+
+#[test]
+fn studio_blank_map_generation_layers_brush_save_and_reopen() {
+    let (app, project) = setup("map");
+    let app = std::sync::Arc::new(app);
+    let name = project.rel_path.clone();
+    let load = || command(&app, &name, "map-editor-open", json!({}), Locale(false)).unwrap();
+    let initial = load();
+    assert_eq!(initial["draft"]["generation"]["mode"], "empty");
+    let mut platform = TestAppContext::single();
+    platform.update(|cx| {
+        gpui_component::init(cx);
+        apply_controls(Palette::new(Locale(false), true), cx);
+    });
+    let timer = platform.executor();
+    let mut view = None;
+    let (_, cx) = platform.add_window_view(|w, cx| {
+        let state = cx.new(|cx| {
+            let mut s = Studio::new(w, cx);
+            s.smoke = true;
+            s.shell.compact = true;
+            s.shell.page = Page::Workflow;
+            s.shell.services = Some(app.clone());
+            s.shell.project.kind_name = "map".into();
+            s.shell.project.selected = Some(project);
+            s.install_cities(name.clone(), initial.clone(), Tab::Generation, cx);
+            s
+        });
+        view = Some(state.clone());
+        gpui_component::Root::new(state, w, cx)
+    });
+    let view = view.unwrap();
+    cx.simulate_resize(size(px(1440.), px(960.)));
+    cx.run_until_parked();
+    click(cx, "studio-landscape");
+    click(cx, "studio-map-layers");
+    click(cx, "studio-map-layer-preset");
+    click(cx, "studio-map-paint");
+    click(cx, "map-plan");
+    timer.advance_clock(std::time::Duration::from_millis(179));
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .shell
+                .flow
+                .cities
+                .as_ref()
+                .unwrap()
+                .stats
+                .is_none()
+        )
+    });
+    timer.advance_clock(std::time::Duration::from_millis(2));
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let a = view.read(cx).shell.flow.cities.as_ref().unwrap();
+        assert!(a.stats.is_some(), "auto preview did not update");
+    });
+    assert!(load()["draft"]["strokes"].as_array().unwrap().is_empty());
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            let a = active(s);
+            assert_eq!(a.draft["generation"]["realistic"], true);
+            assert_eq!(a.draft["generation"]["amplitude"], 140.);
+            assert_eq!(layers::list(&a.draft).len(), 6);
+            assert_eq!(a.draft["strokes"][0]["kind"], "forest");
+            assert!(a.modified);
+            s.change_language(cx);
+        })
+    });
+    cx.run_until_parked();
+    click(cx, "studio-map-overview");
+    let payload = cx.update(|_, cx| {
+        let a = view.read(cx).shell.flow.cities.as_ref().unwrap();
+        assert!(a.tab == Tab::Overview);
+        json!({"revision":a.state["revision"],"draft":a.draft,"recipe":a.recipe})
+    });
+    let saved = persist(&app, &name, &initial, payload, Locale(true)).unwrap();
+    assert_eq!(load()["draft"], saved["draft"]);
+    assert_eq!(saved["draft"]["strokes"][0]["kind"], "forest");
+    assert_eq!(
+        saved["draft"]["resourceLayers"][5]["terrainMask"],
+        "sedimentary_basin"
+    );
+    assert_eq!(saved["draft"]["generation"]["amplitude"], 140.);
+}
+
+#[test]
+fn studio_height_import_preserves_waterline_and_calibration() {
+    let mut draft = json!({"seaLevel":-870.,"routes":[{"kind":"shipping","vertices":[[10.,2.,-863.]]}],"generation":{"mode":"noise","realistic":true,"offset":3.}});
+    config::imported(
+        &mut draft,
+        "map.png",
+        &json!({"asset":"a.png","peakMeters":175.}),
+    );
+    assert_eq!(draft["generation"]["offset"], 25.);
+    assert_eq!(draft["generation"]["reliefScale"], 1.);
+    assert_eq!(draft["seaLevel"], -848.);
+    assert_eq!(draft["routes"][0]["vertices"][0][2], -841.);
+    config::imported(
+        &mut draft,
+        "Heightmaps_test_520m.png",
+        &json!({"asset":"b.png","lakeCutoff":0.25}),
+    );
+    assert_eq!(draft["generation"]["grayView"]["lake"]["threshold"], 130.);
+    assert_eq!(draft["generation"]["grayView"]["coast"]["datum"], -848.);
+    assert!(draft["generation"]["realistic"].is_null());
+    assert_eq!(draft["generation"]["asset"], "b.png");
+}
+fn build_saved(app: &Services, root: &str) {
+    let request = app
+        .enqueue(root.to_owned(), Some("Studio map".into()))
+        .unwrap();
+    let id = request["jobId"]
+        .as_str()
+        .or_else(|| request["id"].as_str())
+        .unwrap();
+    // The build queue owns the production 45 minute timeout. Debug builds
+    // hash every source package again before compiling an 8192 m region.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(46 * 60);
+    eprintln!("Actions job {id} at {root}");
+    loop {
+        let job = app
+            .queue()
+            .list(root)
+            .into_iter()
+            .find(|v| v.id == id)
+            .unwrap();
+        match job.status {
+            BuildJobStatus::Finished => {
+                let result = job.result.unwrap();
+                eprintln!(
+                    "map package {:?}, sha256 {:?}",
+                    result["path"], result["sha256"]
+                );
+                assert!(result["sha256"].as_str().is_some_and(|v| v.len() == 64));
+                return;
+            }
+            BuildJobStatus::Failed => panic!("{:?}", job.error),
+            _ => {
+                assert!(std::time::Instant::now() < deadline, "build timeout");
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires OPENSCP_TERRAIN_PACKAGE"]
+fn studio_resource_paint_overview_reopen_and_build() {
+    use openscp_app::resources::{Document, commit, open};
+    let (app, project) = setup("map_resources");
+    let name = project.rel_path.clone();
+    let root = project.folder_path.clone().unwrap();
+    let path = std::env::var("OPENSCP_TERRAIN_PACKAGE").unwrap();
+    let doc = Document::new(json!({"packagePath":path,"group":"A0B60DDE"}), None).unwrap();
+    let coal = 0xd779c976;
+    assert!(!doc.layer_coverage(0, coal).unwrap().1);
+    let mut platform = TestAppContext::single();
+    platform.update(|cx| {
+        gpui_component::init(cx);
+        apply_controls(Palette::new(Locale(false), true), cx);
+    });
+    let mut view = None;
+    let (_, cx) = platform.add_window_view(|w, cx| {
+        let state = cx.new(|cx| {
+            let mut s = Studio::new(w, cx);
+            s.smoke = true;
+            s.shell.compact = true;
+            s.shell.page = Page::Workflow;
+            s.shell.project.kind_name = "map_resources".into();
+            s.shell.project.selected = Some(project);
+            s.shell.flow.fields.install(doc, true, cx);
+            s
+        });
+        view = Some(state.clone());
+        gpui_component::Root::new(state, w, cx)
+    });
+    let view = view.unwrap();
+    cx.simulate_resize(size(px(1440.), px(960.)));
+    cx.run_until_parked();
+    click(cx, "studio-grid-mode-1");
+    click(cx, "studio-resource-grid");
+    click(cx, "studio-resource-overview");
+    cx.update(|_, cx| view.update(cx, |s, cx| s.change_language(cx)));
+    cx.run_until_parked();
+    click(cx, "studio-open-city-0");
+    let schema = cx.update(|_, cx| {
+        let doc = view.read(cx).shell.flow.fields.doc.as_ref().unwrap();
+        assert_eq!(doc.count(), 1, "{:?}", doc.snapshot()["strokes"]);
+        assert!(doc.layer_coverage(0, coal).unwrap().1);
+        doc.snapshot()
+    });
+    let rev = commit(&app, &name, schema.clone(), None).unwrap();
+    let mut saved = open(&app, &name).unwrap().unwrap();
+    assert_eq!(saved.revision.as_deref(), Some(rev.as_str()));
+    assert_eq!(saved.snapshot(), schema);
+    assert!(saved.layer_coverage(0, coal).unwrap().1);
+    saved.undo();
+    assert!(!saved.layer_coverage(0, coal).unwrap().1);
+    saved.redo().unwrap();
+    assert!(saved.layer_coverage(0, coal).unwrap().1);
+    build_saved(&app, &root);
+}
+#[test]
+#[ignore = "requires OPENSCP_HALF_COAST_SOURCE_DIR"]
+fn studio_saved_half_coast_discovery_and_actions() {
+    let (app, project) = setup("map");
+    let name = project.rel_path;
+    let root = project.folder_path.unwrap();
+    let l = Locale(false);
+    command(&app,&name,"initialize",json!({"mod_type":"map","workflow":"half-coast","author":"Terrain test","description":"Map author"}),l).unwrap();
+    let initial = command(&app, &name, "map-editor-open", json!({}), l).unwrap();
+    let found=command(&app,&name,"map-editor-discover-sources",json!({"directory":std::env::var("OPENSCP_HALF_COAST_SOURCE_DIR").unwrap(),"language":initial["recipe"]["language"]}),l).unwrap();
+    assert_eq!(found["ready"], true, "{found}");
+    let mut payload =
+        json!({"revision":initial["revision"],"draft":initial["draft"],"recipe":initial["recipe"]});
+    for key in ["sources", "shared_sources"] {
+        payload["recipe"][key] = found[key].clone();
+    }
+    eprintln!("Saving map with discovered source packages");
+    let saved = persist(&app, &name, &initial, payload, l).unwrap();
+    eprintln!("Reopening map with discovered source packages");
+    assert_eq!(saved["recipe"]["sources"], found["sources"]);
+    let reopened = command(&app, &name, "map-editor-open", json!({}), l).unwrap();
+    assert_eq!(reopened["draft"], saved["draft"]);
+    // The distribution step reads the installation setting for the shared map UI,
+    // independently of the package paths persisted in the recipe.
+    app.block_on(super::settings_set_game_directory(
+        &app.state,
+        super::GameDirectoryRequest {
+            path: std::env::var("OPENSCP_HALF_COAST_SOURCE_DIR").unwrap(),
+        },
+    ))
+    .unwrap();
+    build_saved(&app, &root);
+}
+
+#[test]
+fn studio_exit_fraction_follows_distance_and_ignores_duplicate_points() {
+    let points = [
+        glam::Vec2::ZERO,
+        glam::Vec2::ZERO,
+        glam::Vec2::new(100., 0.),
+        glam::Vec2::new(100., 300.),
+    ];
+    assert_eq!(
+        super::exits::nearest(&points, glam::Vec2::new(90., 100.)),
+        Some(0.5)
+    );
+    assert_eq!(super::exits::nearest(&points[..2], glam::Vec2::ZERO), None);
+}
+
+#[test]
+#[ignore = "requires a native graphics device"]
+fn studio_saved_map_opens_3d_and_returns_to_project_settings() {
+    let (app, project) = setup("map");
+    let name = project.rel_path.clone();
+    let initial = command(&app, &name, "map-editor-open", json!({}), Locale(false)).unwrap();
+    let mut payload =
+        json!({"revision":initial["revision"],"draft":initial["draft"],"recipe":initial["recipe"]});
+    config::set_mode(&mut payload["draft"], "landscape");
+    persist(&app, &name, &initial, payload, Locale(false)).unwrap();
+    let mut platform = TestAppContext::single();
+    platform.update(|cx| {
+        gpui_component::init(cx);
+        apply_controls(Palette::new(Locale(false), true), cx);
+    });
+    // TestPlatform has no HWND to host the native swap chain. Load the
+    // real 3D document and GPU resources, then mount only the toolbar
+    // control for hit-testing. Live rendering is covered in region/brush.rs.
+    struct Toolbar(gpui::Entity<Studio>);
+    impl gpui::Render for Toolbar {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::ParentElement;
+            let link = self.0.update(cx, |s, cx| s.map_settings_link(cx));
+            gpui::div().children(link)
+        }
+    }
+    let mut view = None;
+    let (_, cx) = platform.add_window_view(|w, cx| {
+        let state = cx.new(|cx| {
+            let mut s = Studio::new(w, cx);
+            s.smoke = true;
+            s.shell.compact = true;
+            s.shell.services = Some(std::sync::Arc::new(app));
+            s.shell.page = Page::Workflow;
+            s.shell.project.kind_name = "map".into();
+            s.shell.project.selected = Some(project);
+            s
+        });
+        view = Some(state.clone());
+        let toolbar = cx.new(|cx| {
+            cx.observe(&state, |_, _, cx| cx.notify()).detach();
+            Toolbar(state)
+        });
+        gpui_component::Root::new(toolbar, w, cx)
+    });
+    let view = view.unwrap();
+    cx.simulate_resize(size(px(1440.), px(960.)));
+    cx.update(|_, cx| view.update(cx, |s, cx| s.open_map_config(cx)));
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert_eq!(s.shell.page, Page::Editor, "{:?}", s.failed);
+        assert!(s.editor.is_some(), "{:?}", s.failed);
+    });
+    click(cx, "studio-map-settings");
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert_eq!(s.shell.page, Page::Workflow, "{:?}", s.failed);
+        assert!(
+            s.shell
+                .flow
+                .cities
+                .as_ref()
+                .is_some_and(|a| a.project == name && a.tab == Tab::Package)
+        );
+    });
+}

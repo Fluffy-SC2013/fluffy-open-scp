@@ -35,8 +35,15 @@ pub(super) struct Catalog {
     day: Option<i64>,
     groups: bool,
     rename: Option<i64>,
-    chosen: bool,
+    picker: Option<forms::Picker>,
+    picker_index: usize,
+    picker_scroll: ScrollHandle,
+    form_locale: Option<bool>,
     installed: Option<usize>,
+    pub(super) jobs: Vec<BuildJob>,
+    pub(super) detail: Option<String>,
+    pub(super) stage: Option<String>,
+    generation: u64,
     build_target: Option<i64>,
     show_targets: bool,
     synced: Option<u64>,
@@ -51,7 +58,7 @@ fn stamp(ms: i64) -> String {
         })
         .unwrap_or_else(|| "—".into())
 }
-fn status<'a>(k: &'a str, l: Locale) -> &'a str {
+pub(super) fn status<'a>(k: &'a str, l: Locale) -> &'a str {
     match k {
         "active" => l.t("开发中", "Active"),
         "released" => l.t("已发布", "Released"),
@@ -62,7 +69,7 @@ fn status<'a>(k: &'a str, l: Locale) -> &'a str {
 fn pages(count: usize) -> usize {
     count.div_ceil(PER_PAGE).max(1)
 }
-fn badge(text: String, color: u32) -> Div {
+pub(super) fn badge(text: String, color: u32) -> Div {
     div()
         .text_size(px(12.))
         .rounded(px(4.))
@@ -77,6 +84,7 @@ impl Studio {
         self.service(
             cx,
             |a| {
+                let installed = Self::inventory_data(a);
                 a.block_on(async {
                     let state = &a.state;
                     let projects = mod_project_list(state).await?;
@@ -86,14 +94,21 @@ impl Studio {
                     let root = setup["modRoot"]["path"].as_str().map(str::to_string);
                     let legacy = studio_legacy_status(state).await.ok();
                     let stats = mod_project_stats(state).await;
-                    let installed = service::distribution::distribution_library(state)
-                        .await
-                        .ok()
-                        .map(|v| v.installed.len());
                     Ok((projects, groups, root, legacy, stats, installed))
                 })
             },
-            |s, (projects, groups, root, legacy, stats, installed), _| {
+            |s, (projects, groups, root, legacy, stats, installed), cx| {
+                let installed = match installed {
+                    Ok(data) => {
+                        let count = data.0.len();
+                        s.apply_inventory(data);
+                        Some(count)
+                    }
+                    Err(e) => {
+                        s.failed = Some(error_text(e));
+                        None
+                    }
+                };
                 let state = &mut s.shell.project;
                 let c = &mut state.catalog;
                 if let Filter::Group(id) = c.filter
@@ -136,7 +151,10 @@ impl Studio {
                     *selected = fresh.clone()
                 }
                 s.shell.desk.projects = projects;
-                s.shell.desk.groups = groups
+                s.shell.desk.groups = groups;
+                if s.shell.page == Page::Projects {
+                    s.load_catalog_history(cx)
+                }
             },
         )
     }
@@ -252,6 +270,7 @@ impl Studio {
                     }
                 },
             )
+            .debug_selector(|| "create-project".into())
             .child(Icon::new(IconName::Plus).size(px(14.)))
             .flex_row_reverse()
             .when(!enabled, |d| d.opacity(0.5)),
@@ -435,9 +454,7 @@ impl Studio {
                                     cx,
                                     move |s, w, cx| {
                                         let project = project.clone();
-                                        if !project.folder_exists {
-                                            return s.start_project_form(Some(project), w, cx);
-                                        }
+
                                         s.guard(w, cx, move |s, _, cx| {
                                             s.choose_project(project, cx)
                                         })
@@ -500,6 +517,74 @@ impl Studio {
                 ),
         )
     }
+    fn load_catalog_history(&mut self, cx: &mut Context<Self>) {
+        let c = &mut self.shell.project.catalog;
+        let Some(target) = self
+            .shell
+            .desk
+            .projects
+            .iter()
+            .find(|v| Some(v.id) == c.build_target)
+        else {
+            c.jobs.clear();
+            return;
+        };
+        let Some(root) = target.folder_path.clone() else {
+            c.jobs.clear();
+            return;
+        };
+        let Some(app) = self.shell.services.clone() else {
+            return;
+        };
+        c.generation += 1;
+        let generation = c.generation;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let app = app.clone();
+                let root = root.clone();
+                let jobs = cx
+                    .background_executor()
+                    .spawn(async move { app.queue().list(&root) })
+                    .await;
+                let pending = jobs
+                    .iter()
+                    .any(|j| matches!(j.status, BuildJobStatus::Queued | BuildJobStatus::Running));
+                let active = this
+                    .update(cx, |s, cx| {
+                        let c = &mut s.shell.project.catalog;
+                        if c.generation != generation || s.shell.page != Page::Projects {
+                            return false;
+                        }
+                        c.jobs = jobs;
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !active || !pending {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(800))
+                    .await;
+            }
+        })
+        .detach()
+    }
+    pub(super) fn focus_catalog_build(
+        &mut self,
+        id: i64,
+        jobs: Vec<BuildJob>,
+        cx: &mut Context<Self>,
+    ) {
+        let c = &mut self.shell.project.catalog;
+        c.build_target = Some(id);
+        c.jobs = jobs;
+        c.detail = None;
+        c.stage = None;
+        if self.shell.page == Page::Projects {
+            self.load_catalog_history(cx)
+        }
+    }
     fn project_shortcuts(&self, p: Palette, cx: &Context<Self>) -> Div {
         let c = &self.shell.project.catalog;
         let projects = &self.shell.desk.projects;
@@ -518,15 +603,28 @@ impl Studio {
                     false,
                     cx,
                     |s, w, cx| s.go(Page::Distribution, w, cx),
-                ))),
+                )))
+                .child(self.project_mods(p, cx)),
         );
         let mut bar = row()
             .child(heading(l.t("构建与记录", "Builds and history")))
             .child(div().flex_1());
-        if let Some(v) = projects
+        let project = projects
             .iter()
-            .find(|v| Some(v.id) == c.build_target && v.folder_exists)
-        {
+            .find(|v| Some(v.id) == c.build_target && v.folder_exists);
+        if let Some(v) = project {
+            let build = v.clone();
+            bar = bar.child(
+                ctl(
+                    "studio-build",
+                    l.t("构建已保存的项目", "Build saved project"),
+                    true,
+                    cx,
+                    move |s, _, cx| s.build_saved_project(build.clone(), true, cx),
+                )
+                .debug_selector(|| "studio-build".into()),
+            );
+
             let target = v.clone();
             bar = bar
                 .child(
@@ -570,6 +668,10 @@ impl Studio {
                             let c = &mut s.shell.project.catalog;
                             c.build_target = Some(id);
                             c.show_targets = false;
+                            c.jobs.clear();
+                            c.detail = None;
+                            c.stage = None;
+                            s.load_catalog_history(cx);
                             cx.notify()
                         },
                     )
@@ -578,15 +680,20 @@ impl Studio {
             }
             actions = actions.child(choices)
         }
+        if let Some(project) = project {
+            actions = actions.child(
+                stack()
+                    .h(px(296.))
+                    .flex_none()
+                    .child(self.job_history(project, true, p, cx)),
+            );
+        }
         cards.child(actions)
     }
     pub(in crate::ui::shell) fn projects_view(&self, p: Palette, cx: &Context<Self>) -> Div {
         let c = &self.shell.project.catalog;
         if c.groups {
             return self.manage_groups(p, cx);
-        }
-        if self.shell.project.creating || self.shell.project.editing.is_some() {
-            return self.project_form(p, cx);
         }
         let mut content = scroll("project-overview")
             .gap_3()

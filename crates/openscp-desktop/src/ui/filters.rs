@@ -68,7 +68,19 @@ fn command(
     .map_err(|e| error(e.message, l))
 }
 
+#[derive(Default)]
+struct Inputs {
+    fields: Vec<Entity<InputState>>,
+    numbers: Vec<Entity<InputState>>,
+    sync: Option<usize>,
+    slider_sync: Option<(usize, f32)>,
+}
+const PATHS: [&str; 4] = ["appPath", "menuPath", "zhPath", "enPath"];
+const NAMES: [&str; 2] = ["zh", "en"];
 pub(super) struct Filters {
+    inputs: Inputs,
+    focus: FocusHandle,
+    directory: String,
     project: String,
     pub collection: Option<Collection>,
     pub form: Form,
@@ -79,6 +91,7 @@ pub(super) struct Filters {
     modified: bool,
     sliders: Vec<Entity<SliderState>>,
     split: Entity<SliderState>,
+    frame_ratio: f32,
     original: Option<Arc<RenderImage>>,
     pub graded: Option<Arc<RenderImage>>,
     epoch: u64,
@@ -138,6 +151,7 @@ impl Filters {
         Ok(())
     }
     fn set_controls(&mut self, cx: &mut Context<Studio>) {
+        self.inputs = Inputs::default();
         self.sliders.clear();
         if self.configuring {
             self.form = Form::new(self.paths.clone());
@@ -203,12 +217,24 @@ impl Studio {
                 });
                 cx.subscribe(&split, |_, _, _: &SliderEvent, cx| cx.notify())
                     .detach();
+                let index = if index == 1
+                    && collection
+                        .as_ref()
+                        .is_some_and(|c| custom(&c.document, 21).is_some())
+                {
+                    21
+                } else {
+                    index
+                };
                 let selected = collection
                     .as_ref()
                     .filter(|v| index < 21 || custom(&v.document, index).is_some())
                     .map(|_| index)
                     .unwrap_or(1);
                 let mut filters = Filters {
+                    inputs: Inputs::default(),
+                    focus: cx.focus_handle(),
+                    directory: setup["directory"].as_str().unwrap_or_default().into(),
                     project,
                     configuring: collection.is_none(),
                     paths: setup["paths"].clone(),
@@ -219,6 +245,7 @@ impl Studio {
                     modified: false,
                     sliders: vec![],
                     split,
+                    frame_ratio: 1.,
                     original,
                     graded: None,
                     epoch: 0,
@@ -285,6 +312,9 @@ impl Studio {
         .detach()
     }
     pub(super) fn save_filters(&mut self, cx: &mut Context<Self>) {
+        self.save_filters_then(false, cx)
+    }
+    fn save_filters_then(&mut self, paths: bool, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
         }
@@ -312,13 +342,17 @@ impl Studio {
             self.service(
                 cx,
                 move |a| command(a, &project, "filter-project-save", payload, l),
-                |s, next, _| {
+                move |s, next, cx| {
                     let d = active(s);
                     d.revision = next["documentRevision"].clone();
                     if let Some(c) = &mut d.collection {
                         c.revision = d.revision.as_str().unwrap_or_default().to_owned()
                     }
                     d.modified = false;
+                    if paths {
+                        d.configuring = true;
+                        d.set_controls(cx);
+                    }
                     s.saved = true
                 },
             );
@@ -335,6 +369,7 @@ impl Studio {
         }
         let (key, _, _, lo, hi, _, _) = PARAMS[i];
         let v = f64::from((value.clamp(lo, hi) * 100.).round()) / 100.;
+        d.inputs.sync = Some(i);
         c.document["entries"][d.selected - 21]["parameters"][key] = json!(v);
         d.modified = true;
         self.saved = false;
@@ -354,11 +389,7 @@ impl Studio {
         }
         if matches!(action, Operation::Paths) {
             if d.modified {
-                self.failed = Some(
-                    l.t("请先保存滤镜修改。", "Save your filter edits first.")
-                        .into(),
-                );
-                cx.notify();
+                self.save_filters_then(true, cx);
                 return;
             }
             if d.collection.is_some() {
@@ -450,6 +481,123 @@ pub(super) enum Operation {
 }
 
 impl Studio {
+    pub(super) fn mount_filters(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(d) = self.shell.flow.filters.as_mut() else {
+            return;
+        };
+        if d.inputs.fields.is_empty() {
+            let keys: &[&str] = if d.configuring { &PATHS } else { &NAMES };
+            for (i, &key) in keys.iter().enumerate() {
+                let input = field(
+                    w,
+                    cx,
+                    d.form.value[key].as_str().unwrap_or_default().to_owned(),
+                );
+                cx.subscribe(
+                    &input,
+                    move |s, entity, event: &gpui_component::input::InputEvent, cx| {
+                        if !matches!(event, gpui_component::input::InputEvent::Change)
+                            || s.shell.working
+                        {
+                            return;
+                        }
+                        let Some(d) = &mut s.shell.flow.filters else {
+                            return;
+                        };
+                        if d.inputs.fields.get(i) != Some(&entity) {
+                            return;
+                        }
+                        d.form.replace(&format!("/{key}"), json!(val(&entity, cx)));
+                        s.saved = false;
+                        cx.notify();
+                    },
+                )
+                .detach();
+                d.inputs.fields.push(input);
+            }
+        }
+        let Some(entry) = d
+            .collection
+            .as_ref()
+            .and_then(|c| custom(&c.document, d.selected))
+        else {
+            return;
+        };
+        if d.configuring {
+            return;
+        }
+        if let Some(i) = d.inputs.sync.take()
+            && let Some(input) = d.inputs.numbers.get(i)
+        {
+            let text = format!(
+                "{:.2}",
+                entry["parameters"][PARAMS[i].0]
+                    .as_f64()
+                    .unwrap_or_default()
+            );
+            if val(input, cx) != text {
+                input.update(cx, |v, cx| v.set_value(text, w, cx));
+            }
+        }
+        if let Some((i, number)) = d.inputs.slider_sync.take()
+            && let Some(slider) = d.sliders.get(i)
+        {
+            slider.update(cx, |v, cx| v.set_value(number, w, cx));
+        }
+        if !d.inputs.numbers.is_empty() {
+            return;
+        }
+        for (i, (key, _, _, lo, hi, _, _)) in PARAMS.into_iter().enumerate() {
+            let initial = entry["parameters"][key].as_f64().unwrap_or_default();
+            let input = field(w, cx, format!("{initial:.2}"));
+            cx.subscribe(
+                &input,
+                move |s, entity, event: &gpui_component::input::InputEvent, cx| {
+                    if s.shell.working {
+                        return;
+                    }
+                    let Some(d) = &mut s.shell.flow.filters else {
+                        return;
+                    };
+                    if d.inputs.numbers.get(i) != Some(&entity) {
+                        return;
+                    }
+                    match event {
+                        gpui_component::input::InputEvent::Blur
+                        | gpui_component::input::InputEvent::PressEnter { .. } => {
+                            d.inputs.sync = Some(i);
+                            cx.notify();
+                            return;
+                        }
+                        gpui_component::input::InputEvent::Change => (),
+                        _ => return,
+                    }
+                    let Ok(raw) = val(&entity, cx).trim().parse::<f32>() else {
+                        return;
+                    };
+                    if !raw.is_finite() {
+                        return;
+                    }
+                    let number = (raw.clamp(lo, hi) * 100.).round() / 100.;
+                    let Some(c) = &mut d.collection else {
+                        return;
+                    };
+                    let field = &mut c.document["entries"][d.selected - 21]["parameters"][key];
+                    if field.as_f64().map(|v| v as f32) == Some(number) {
+                        return;
+                    }
+                    *field = json!(number.to_string().parse::<f64>().unwrap());
+                    d.modified = true;
+                    d.inputs.slider_sync = Some((i, number));
+                    s.saved = false;
+                    s.refresh_filter(cx);
+                    cx.notify();
+                },
+            )
+            .detach();
+            d.inputs.numbers.push(input);
+        }
+    }
     fn pick_filter(&mut self, kind: Option<&'static str>, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
@@ -500,6 +648,9 @@ impl Studio {
                             },
                             |s, setup, _| {
                                 let d = active(s);
+                                d.directory =
+                                    setup["directory"].as_str().unwrap_or_default().into();
+                                d.inputs = Inputs::default();
                                 d.form = Form::new(setup["paths"].clone());
                                 d.form.touch();
                             },
@@ -508,6 +659,7 @@ impl Studio {
                             let d = active(s);
                             if d.form.flush(cx, l).is_ok() {
                                 d.form.replace(&format!("/{key}"), json!(path));
+                                d.inputs = Inputs::default();
                                 cx.notify()
                             }
                         }
@@ -544,43 +696,93 @@ impl Studio {
                 ))
             })
             .when(d.configuring || d.changed(cx), |v| {
-                v.child(ctl(
-                    "save-filters",
-                    if d.configuring {
-                        l.t("读取并保存来源", "Capture sources")
-                    } else {
-                        l.t("保存滤镜", "Save filters")
-                    },
-                    true,
-                    cx,
-                    |s, _, cx| s.save_filters(cx),
-                ))
+                v.child(
+                    ctl(
+                        "save-filters",
+                        if d.configuring {
+                            l.t("读取并保存来源", "Capture sources")
+                        } else {
+                            l.t("保存滤镜", "Save filters")
+                        },
+                        true,
+                        cx,
+                        |s, _, cx| s.save_filters(cx),
+                    )
+                    .debug_selector(|| "studio-filter-save".into()),
+                )
             });
         let out = stack().min_h_0().flex_1().gap_2().child(top);
         if d.configuring {
-            let mut buttons = row().flex_wrap();
-            for key in ["folder", "appPath", "menuPath", "zhPath", "enPath"] {
-                buttons = buttons.child(ctl(
-                    key,
-                    match key {
-                        "folder" => l.t("自动识别目录", "Scan directory"),
-                        "appPath" => l.t("应用资源包", "Application package"),
-                        "menuPath" => l.t("菜单资源包", "Menu package"),
-                        "zhPath" => l.t("中文语言包", "Chinese locale"),
-                        _ => l.t("英文语言包", "English locale"),
-                    },
-                    false,
-                    cx,
-                    move |s, _, cx| s.pick_filter(Some(key), cx),
-                ))
+            let mut fields=scroll("filter-paths").gap_2()
+                .child(heading(l.t("滤镜来源","Filter sources")))
+                .child(muted(p,l.t("选择 SimCityData 自动识别资源，或单独指定文件。更新来源时保留已有滤镜与自定义名称。","Scan SimCityData or select each source. Reconfiguration preserves custom filters and names.")))
+                .child(row().flex_wrap().child(ctl("filter-directory",l.t("自动识别目录","Scan directory"),false,cx,|s,_,cx|s.pick_filter(Some("folder"),cx))).child(muted(p,d.directory.clone())));
+            for (i, (&key, input)) in PATHS.iter().zip(&d.inputs.fields).enumerate() {
+                let name = match i {
+                    0 => l.t("应用资源包 *", "Application package *"),
+                    1 => l.t("菜单资源包", "Menu package"),
+                    2 => l.t("中文语言包", "Chinese locale"),
+                    _ => l.t("英文语言包", "English locale"),
+                };
+                fields = fields.child(
+                    row()
+                        .flex_none()
+                        .child(muted(p, name).w(px(148.)))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .child(Input::new(input).disabled(busy)),
+                        )
+                        .child(ctl(
+                            key,
+                            l.t("浏览", "Browse"),
+                            false,
+                            cx,
+                            move |s, _, cx| s.pick_filter(Some(key), cx),
+                        )),
+                );
             }
-            return out.child(panel(p).flex_1().child(heading(l.t("滤镜来源","Filter sources"))).child(muted(p,l.t("选择 SimCityData 自动识别资源，或单独指定文件。更新来源时保留已有滤镜与自定义名称。","Scan SimCityData or select each source. Reconfiguration preserves custom filters and names."))).child(buttons)
-          .child(d.form.show(p,cx,|s|&mut active(s).form,busy)));
+            return out.child(panel(p).flex_1().child(fields));
         }
         let Some(c) = &d.collection else { return out };
         let doc = &c.document;
         let entries = doc["entries"].as_array().unwrap();
         let entry = custom(doc, d.selected);
+        let out = out.child(
+            row()
+                .flex_none()
+                .child(heading(l.t("画面滤镜", "Picture filters")))
+                .child(muted(
+                    p,
+                    if d.changed(cx) {
+                        l.t("未保存", "Unsaved")
+                    } else {
+                        l.t("已保存", "Saved")
+                    },
+                ))
+                .child(
+                    muted(
+                        p,
+                        format!(
+                            "{} · {}",
+                            l.t("菜单来源", "Menu source"),
+                            doc["source"]["menuSource"].as_str().unwrap_or_default()
+                        ),
+                    )
+                    .min_w_0()
+                    .flex_1()
+                    .truncate(),
+                )
+                .child(muted(
+                    p,
+                    format!(
+                        "{} / 64 {}",
+                        entries.len(),
+                        l.t("个自定义滤镜", "custom filters")
+                    ),
+                )),
+        );
         let mut library = scroll("filter-list");
         for (title, begin, count) in [
             (l.t("自定义", "Custom"), 21, entries.len()),
@@ -609,13 +811,16 @@ impl Studio {
             .w(px(202.))
             .flex_none()
             .when(entries.len() < 64, |v| {
-                v.child(ctl(
-                    "add-filter",
-                    l.t("新建滤镜", "New filter"),
-                    true,
-                    cx,
-                    |s, _, cx| s.filter_command(Add, cx),
-                ))
+                v.child(
+                    ctl(
+                        "add-filter",
+                        l.t("新建滤镜", "New filter"),
+                        true,
+                        cx,
+                        |s, _, cx| s.filter_command(Add, cx),
+                    )
+                    .debug_selector(|| "studio-filter-add".into()),
+                )
             })
             .child(library);
         let mut center = panel(p).min_w_0().flex_1().child(
@@ -639,7 +844,7 @@ impl Studio {
                     v.child(muted(p, l.t("正在预览…", "Rendering…")))
                 }),
         );
-        let split = d.split.read(cx).value().start() * 0.01;
+        let split = 0.5 + (d.split.read(cx).value().start() * 0.01 - 0.5) * d.frame_ratio;
         let mut frame = div()
             .relative()
             .bg(rgb(p.bg))
@@ -686,6 +891,75 @@ impl Studio {
                     ),
             )
         }
+        let area = std::rc::Rc::new(std::cell::Cell::new((0., 1.)));
+        let ratio = c.image.width() as f32 / c.image.height().max(1) as f32;
+        let rect = area.clone();
+        let last_ratio = d.frame_ratio;
+        let owner = cx.weak_entity();
+        let mouse = move |s: &mut Studio, x: Pixels, w: &mut Window, cx: &mut Context<Studio>| {
+            let d = active(s);
+            let (left, width) = area.get();
+            let value = ((f32::from(x) - left) * 100. / width).clamp(0., 100.);
+            d.split.update(cx, |v, cx| v.set_value(value, w, cx));
+            cx.notify()
+        };
+        let down = mouse.clone();
+        let frame = frame
+            .id("filter-compare")
+            .track_focus(&d.focus)
+            .cursor(CursorStyle::ResizeLeftRight)
+            .debug_selector(|| "filter-compare".into())
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |b, _, _, cx| {
+                        let available = f32::from(b.size.width).max(1.);
+                        let width = available.min(f32::from(b.size.height) * ratio).max(1.);
+                        rect.set((f32::from(b.origin.x) + (available - width) * 0.5, width));
+                        let fraction = width / available;
+                        if (last_ratio - fraction).abs() > 0.0001 {
+                            cx.defer(move |cx| {
+                                let _ = owner.update(cx, |s, cx| {
+                                    if let Some(d) = &mut s.shell.flow.filters {
+                                        d.frame_ratio = fraction;
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+                    w.focus(&active(s).focus);
+                    down(s, e.position.x, w, cx)
+                }),
+            )
+            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, w, cx| {
+                if e.pressed_button == Some(MouseButton::Left) {
+                    mouse(s, e.position.x, w, cx)
+                }
+            }))
+            .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                let d = active(s);
+                let step = if e.keystroke.modifiers.shift { 10. } else { 1. };
+                let old = d.split.read(cx).value().start();
+                let next = match e.keystroke.key.as_str() {
+                    "left" => old - step,
+                    "right" => old + step,
+                    "home" => 0.,
+                    "end" => 100.,
+                    _ => return,
+                };
+                d.split
+                    .update(cx, |v, cx| v.set_value(next.clamp(0., 100.), w, cx));
+                cx.stop_propagation();
+                cx.notify()
+            }));
         center = center.child(frame).child(
             row()
                 .child(muted(p, l.t("原图", "Before")))
@@ -693,54 +967,57 @@ impl Studio {
                 .child(muted(p, l.t("效果", "After"))),
         );
         let mut right = panel(p)
-            .w(px(284.))
+            .p_3()
+            .w(px(312.))
             .flex_none()
             .min_h_0()
-            .child(heading(l.t("菜单名称", "Menu names")))
-            .child(
-                stack()
-                    .h(px(if d.form.editing() { 245. } else { 98. }))
-                    .flex_none()
-                    .child(d.form.show(p, cx, |s| &mut active(s).form, busy)),
+            .gap_2()
+            .child(heading(l.t("菜单名称", "Menu names")));
+        for (name, field) in [l.t("中文名称", "Chinese"), l.t("英文名称", "English")]
+            .into_iter()
+            .zip(&d.inputs.fields)
+        {
+            right = right.child(
+                row().flex_none().child(muted(p, name).w(px(64.))).child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .child(Input::new(field).disabled(busy)),
+                ),
             );
+        }
         if let Some(entry) = entry {
             let base = entry["base"].as_u64().unwrap_or(0) as usize;
-            let mut controls = scroll("filter-adjust").gap_2().child(
-                row()
-                    .justify_between()
-                    .child(ctl("prev-base", "‹", false, cx, move |s, _, cx| {
-                        s.filter_command(Base((base + 17) % 18), cx)
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .child(localized(names(doc, base), l)),
-                    )
-                    .child(ctl("next-base", "›", false, cx, move |s, _, cx| {
-                        s.filter_command(Base((base + 1) % 18), cx)
-                    })),
+            let picker = studio_tools::scope::menu(
+                "filter-base",
+                (0..18).map(|i| localized(names(doc, i), l)).collect(),
+                Some(base),
+                l.t("基础滤镜", "Base filter"),
+                cx,
+                |s, i, _, cx| {
+                    if s.shell.flow.filters.is_some() {
+                        s.filter_command(Base(i), cx);
+                    }
+                },
             );
-            for (i, slider) in d.sliders.iter().enumerate() {
-                let (key, zh, en, ..) = PARAMS[i];
+            let mut controls = scroll("filter-adjust")
+                .gap_2()
+                .child(heading(l.t("调整参数", "Adjustments")))
+                .child(
+                    row()
+                        .flex_wrap()
+                        .child(muted(p, l.t("基础滤镜", "Base filter")))
+                        .child(picker),
+                );
+            for (i, (slider, input)) in d.sliders.iter().zip(&d.inputs.numbers).enumerate() {
+                let (_, zh, en, ..) = PARAMS[i];
                 controls = controls.child(
-                    stack()
-                        .gap_1()
+                    row()
                         .flex_none()
-                        .child(
-                            row()
-                                .justify_between()
-                                .child(div().child(l.t(zh, en)))
-                                .child(muted(
-                                    p,
-                                    format!(
-                                        "{:.2}",
-                                        entry["parameters"][key].as_f64().unwrap_or_default()
-                                    ),
-                                )),
-                        )
-                        .child(Slider::new(slider).disabled(busy)),
-                )
+                        .child(div().w(px(88.)).child(l.t(zh, en)))
+                        .child(div().flex_1().child(Slider::new(slider).disabled(busy)))
+                        .child(div().w(px(76.)).child(Input::new(input).disabled(busy))),
+                );
             }
             right = right.child(controls).child(
                 row()
@@ -761,7 +1038,7 @@ impl Studio {
                     )),
             )
         } else {
-            right = right.child(ctl(
+            right = right.child(muted(p,l.t("原版滤镜仅可更改菜单名称。要调整参数，请新建滤镜。","You can rename original filters. Create a custom filter to edit parameters."))).child(ctl(
                 "restore",
                 l.t("恢复原名", "Restore name"),
                 false,

@@ -299,7 +299,8 @@ pub(super) struct Scene {
     origin: Vec2,
     span: f32,
     sea: f32,
-    collision: Vec<u16>,
+    collision: std::sync::Arc<[u16]>,
+    resources: w::TextureView,
     samples: usize,
     pub peak: f32,
     pub water_present: bool,
@@ -461,6 +462,15 @@ impl Scene {
             w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
             &[0; 160],
         );
+        let count = fields.len() as u32 / (dto.size * dto.size * 2);
+        let resources = texture(
+            gpu,
+            dto.size,
+            dto.size,
+            count,
+            w::TextureFormat::Rg8Unorm,
+            fields,
+        );
         let group = d.create_bind_group(&w::BindGroupDescriptor {
             label: None,
             layout: &layout,
@@ -487,14 +497,7 @@ impl Scene {
                 },
                 w::BindGroupEntry {
                     binding: 5,
-                    resource: w::BindingResource::TextureView(&texture(
-                        gpu,
-                        dto.size,
-                        dto.size,
-                        7,
-                        w::TextureFormat::Rg8Unorm,
-                        fields,
-                    )),
+                    resource: w::BindingResource::TextureView(&resources),
                 },
                 w::BindGroupEntry {
                     binding: 6,
@@ -690,7 +693,8 @@ impl Scene {
             origin,
             span,
             peak,
-            collision,
+            collision: collision.into(),
+            resources,
             samples: dto.size as usize,
             water_present,
             sea: dto.water_z,
@@ -705,6 +709,36 @@ impl Scene {
         })
     }
 
+    pub(super) fn world_heights(&self) -> std::sync::Arc<[u16]> {
+        self.collision.clone()
+    }
+
+    pub(super) fn update_field(&self, slot: usize, start: [u32; 2], size: [u32; 2], pixels: &[u8]) {
+        let [width, height] = size;
+        self.gpu.queue.write_texture(
+            w::TexelCopyTextureInfo {
+                texture: self.resources.texture(),
+                mip_level: 0,
+                origin: w::Origin3d {
+                    x: start[0],
+                    y: start[1],
+                    z: slot as u32,
+                },
+                aspect: w::TextureAspect::All,
+            },
+            pixels,
+            w::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 2),
+                rows_per_image: Some(height),
+            },
+            w::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
     pub fn draw(&mut self, shot: Shot) -> Result<RgbaImage> {
         let [width, height] = shot.size;
         ensure!(width > 0 && width % 64 == 0 && height > 0);
@@ -719,7 +753,11 @@ impl Scene {
         let target = self.target.as_ref().unwrap();
         let eye = shot.camera.eye();
         let n = (self.span / 2048.).round().max(1.) as u32;
-        let color = shot.resource.map_or(0, |i| KINDS[i].2);
+        let color = shot.resource.map_or(0, |i| match i {
+            7 => 0x8fc377,
+            8 => 0xcc92ca,
+            _ => KINDS[i].2,
+        });
         let mut data = [0f32; 40];
         data[..16].copy_from_slice(&shot.camera.matrix(shot.aspect()).to_cols_array());
         data[16..20].copy_from_slice(&eye.extend(0.).to_array());

@@ -28,7 +28,7 @@ pub(super) struct Flow {
     source: Option<String>,
     board: board::Board,
     images: art::Artwork,
-    show_images: bool,
+    pub(super) show_images: bool,
     history: Vec<Graph>,
     redo: Vec<Graph>,
 }
@@ -238,6 +238,9 @@ impl Studio {
         if variant::applicable(&self.shell.project) {
             return self.load_variant(project, cx);
         }
+        if self.shell.project.kind_name == "map" {
+            return self.open_map_config(cx);
+        }
         if self.shell.project.kind_name == "map_resources" {
             return self.load_fields(project, cx);
         }
@@ -247,6 +250,9 @@ impl Studio {
         if let Some(kind) = special::Kind::for_type(&self.shell.project.kind_name) {
             return self.load_special(project, kind, cx);
         }
+        self.load_graph(project, cx)
+    }
+    pub(super) fn load_graph(&mut self, project: String, cx: &mut Context<Self>) {
         if self.shell.flow.project() != Some(project.as_str()) {
             self.shell.flow.clear(cx)
         }
@@ -502,11 +508,11 @@ impl Studio {
         if kind == "assets" {
             top = top.child(ctl(
                 "asset-behavior",
-                l.t("建筑行为", "Building behavior"),
+                l.t("建筑与资产工作台", "Building & assets"),
                 false,
                 cx,
                 |s, _, cx| s.open_behavior(cx),
-            ))
+            ).debug_selector(|| "asset-behavior".into()))
         }
         if g.nodes.is_empty() {
             let mut card = panel(p).child(heading(l.t("初始化工作流", "Initialize workflow")));
