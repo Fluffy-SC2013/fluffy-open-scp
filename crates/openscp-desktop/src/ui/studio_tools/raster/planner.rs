@@ -47,6 +47,13 @@ impl Planner {
             running: None,
         }
     }
+    pub(super) fn preview_image(&self) -> Option<Bitmap> {
+        self.draft
+            .as_ref()?
+            .as_ref()
+            .ok()
+            .map(|(_, image)| image.clone())
+    }
     pub fn cancel(&mut self) {
         self.enabled = false;
         self.generation += 1;
@@ -145,8 +152,17 @@ fn resize(art: &Art, world: [f64; 2], pad: bool) -> Art {
     next.style.meta["lot"]["size"] = json!(world);
     next
 }
-fn preview(input: PlanInput, north_up: bool) -> Result<(Arc<Plan>, Bitmap), plan::Error> {
-    let data = plan::quick(input)?;
+fn preview(
+    input: PlanInput,
+    north_up: bool,
+    facing: usize,
+    projection: Option<Bitmap>,
+) -> Result<(Arc<Plan>, Bitmap), plan::Error> {
+    let data = plan::quick(
+        input,
+        facing,
+        projection.as_ref().and_then(|image| image.as_bytes(0)),
+    )?;
     let [w, h] = input.size.map(|v| v as usize);
     let image = board::bitmap(
         w,
@@ -200,7 +216,10 @@ fn apply(art: &mut Art, data: &Plan) {
 impl Studio {
     pub(super) fn raster_plan(&mut self, cx: &mut Context<Self>) {
         let d = &mut self.shell.tools.raster.desk;
-        d.end_path(false);
+        if !d.planner.enabled {
+            d.end_path(false);
+            d.cursor = None;
+        }
         let Some(art) = d.art.as_ref().filter(|a| a.profile == 0) else {
             return;
         };
@@ -209,11 +228,26 @@ impl Studio {
         ui.draft = None;
         ui.generation += 1;
         let generation = ui.generation;
+        if !d.projection.ready_for(art) {
+            ui.running = None;
+            cx.notify();
+            return;
+        }
+        let projection = d.projection.visible(true);
+        let facing = if projection.is_some() {
+            self.shell
+                .flow
+                .behavior
+                .as_ref()
+                .map_or(0, |b| b.lot_facing())
+        } else {
+            0
+        };
         let input = ui.request(art, cx);
         let north_up = d.tiles.borrow().north_up;
         let job = cx
             .background_executor()
-            .spawn(async move { preview(input, north_up) });
+            .spawn(async move { preview(input, north_up, facing, projection) });
         ui.running = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |s, cx| {
@@ -424,62 +458,22 @@ impl Studio {
                 .debug_selector(|| "raster-auto".into()),
             )
     }
-    pub(super) fn raster_plan_view(&self, p: Palette) -> Div {
-        let ui = &self.shell.tools.raster.desk.planner;
-        let l = self.language;
-        let stage = stack()
-            .flex_1()
-            .h_full()
-            .items_center()
-            .justify_center()
-            .p_4()
-            .bg(rgb(p.bg));
-        match &ui.draft {
-            None => stage.child(muted(p, l.t("正在计算布局…", "Planning the lot…"))),
-            Some(Ok((_, bitmap))) => stage.child(
-                div()
-                    .relative()
-                    .size_full()
-                    .child(
-                        img(bitmap.clone())
-                            .size_full()
-                            .object_fit(ObjectFit::Contain),
-                    )
-                    .when_some(
-                        self.shell.tools.raster.desk.projection.visible(true),
-                        |d, image| {
-                            d.child(
-                                img(image)
-                                    .absolute()
-                                    .inset_0()
-                                    .size_full()
-                                    .object_fit(ObjectFit::Contain),
-                            )
-                        },
-                    ),
-            ),
-            Some(Err(plan::Error::Size)) => stage.child(muted(
-                p,
-                l.t(
-                    "快速布局需要每边不超过 512 米且分辨率不低于每 1.5 米一个像素。",
-                    "Use sides up to 512 m and at least one pixel per 1.5 m.",
-                ),
-            )),
-            Some(Err(plan::Error::Slots)) => stage.child(muted(
-                p,
-                l.t(
-                    "此原版地块的材质已锁定，缺少当前布局所需的纹理。",
-                    "The imported lot lacks the locked materials needed for this layout.",
-                ),
-            )),
-        }
-    }
     pub(super) fn raster_planner(&self, p: Palette, cx: &Context<Self>) -> Div {
         let d = &self.shell.tools.raster.desk;
         let l = self.language;
         let ui = &d.planner;
-        let mut panel=stack().gap_3().flex_none().child(heading(l.t("快速布局","Quick layout")))
-            .child(muted(p,l.t("临街边为 +Y。按整块地的面积分配，预览独立配色，应用后可继续手绘或撤销。","The street faces +Y. The preview uses a separate palette. Apply to paint or undo.")));
+        let facing = if d.projection.available() {
+            self.shell
+                .flow
+                .behavior
+                .as_ref()
+                .map_or(0, |b| b.lot_facing())
+        } else {
+            0
+        };
+        let edge = ["+Y", "−X", "−Y", "+X"][facing];
+        let mut panel = stack().gap_3().flex_none().child(heading(l.t("快速布局","Quick layout")))
+            .child(muted(p,l.t("临街边为 {edge}。按整块地的面积分配，预览独立配色，应用后可继续手绘或撤销。","The street faces {edge}. The preview uses a separate palette. Apply to paint or undo.").replace("{edge}",edge)));
         for (i, slider) in ui.density.iter().enumerate() {
             let v = slider.read(cx).value().start();
             let title = if i == 0 {
@@ -490,6 +484,21 @@ impl Studio {
             panel = panel
                 .child(format!("{title} · {v:.0}%"))
                 .child(Slider::new(slider))
+        }
+        let message = match &ui.draft {
+            None => Some(l.t("正在计算布局…", "Planning the lot…")),
+            Some(Err(plan::Error::Size)) => Some(l.t(
+                "快速布局需要每边不超过 512 米且分辨率不低于每 1.5 米一个像素。",
+                "Use sides up to 512 m and at least one pixel per 1.5 m.",
+            )),
+            Some(Err(plan::Error::Slots)) => Some(l.t(
+                "此原版地块的材质已锁定，缺少当前布局所需的纹理。",
+                "The imported lot lacks the locked materials needed for this layout.",
+            )),
+            Some(Ok(_)) => None,
+        };
+        if let Some(message) = message {
+            panel = panel.child(muted(p, message));
         }
         if let Some(Ok((plan, _))) = &ui.draft {
             let stats = if l.0 {
@@ -563,15 +572,19 @@ mod tests {
     fn raster_quick_lot_application_is_one_revision() {
         let mut art = Art::new(0, [64, 64], vec![0; 64 * 64 * 4]);
         let prev = art.style.colors;
-        let plan = plan::quick(PlanInput {
-            size: art.size,
-            meters: [48., 48.],
-            green: 26,
-            parking: 18,
-            seed: 0,
-            locked: None,
-            base: 8,
-        })
+        let plan = plan::quick(
+            PlanInput {
+                size: art.size,
+                meters: [48., 48.],
+                green: 26,
+                parking: 18,
+                seed: 0,
+                locked: None,
+                base: 8,
+            },
+            0,
+            None,
+        )
         .unwrap();
         apply(&mut art, &plan);
         assert!(art.pixels == plan.pixels);

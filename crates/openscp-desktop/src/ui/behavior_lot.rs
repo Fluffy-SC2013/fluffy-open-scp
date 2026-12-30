@@ -4,6 +4,18 @@ use super::*;
 #[path="behavior_shelves.rs"]
 pub(super) mod shelves;
 
+impl Behaviors {
+    pub(in crate::ui::shell) fn lot_facing(&self) -> usize {
+        let data = &self.draft.data;
+        data["streetFacingDegrees"]
+            .as_u64()
+            .or_else(|| data["menu"]["streetFacingDegrees"].as_u64())
+            .filter(|n| matches!(n, 0 | 90 | 180 | 270))
+            .unwrap_or_default() as usize
+            / 90
+    }
+}
+
 pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
     let data = &b.draft.data;
@@ -84,12 +96,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         size = size.child(cell);
     }
     body = body.child(size);
-    let current = data["streetFacingDegrees"]
-        .as_u64()
-        .or_else(|| data["menu"]["streetFacingDegrees"].as_u64())
-        .filter(|n| matches!(n, 0 | 90 | 180 | 270))
-        .unwrap_or_default() as usize
-        / 90;
+    let current = b.lot_facing();
     let labels = [
         l.t("+Y 前", "+Y front"),
         l.t("−X 左", "−X left"),

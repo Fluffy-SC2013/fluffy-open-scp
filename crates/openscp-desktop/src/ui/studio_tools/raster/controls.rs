@@ -1080,11 +1080,7 @@ impl Studio {
         } else if d.fold[0] {
             content = content.child(self.raster_browse(p, stacked, cx))
         }
-        let stage = if d.planner.enabled {
-            self.raster_plan_view(p)
-        } else {
-            self.raster_stage(p, cx)
-        };
+        let stage = self.raster_stage(p, cx);
         if stacked {
             content = content.child(
                 div()

@@ -1,8 +1,5 @@
-//! Standalone branch of quickLot.ts, quickLotPlan.ts and lotBeds.ts.
-//! RasterEditor mounted by panels/raster.vue has no lotProjection. Its
-//! footprint is empty, the street is +Y, and the model-specific court
-//! detection in sitePlan reduces to the centered entrance and walk grid.
-//! Keep the original one-metre solve grid, bank tie order and mask density.
+//! quickLot.ts, quickLotPlan.ts and lotBeds.ts. Both the preview and Apply
+//! use the same one-metre solve grid. Only the planning coordinates rotate.
 #[derive(Clone, Copy, Debug)]
 pub enum Error {
     Size,
@@ -69,41 +66,202 @@ struct Site {
     walk: Vec<u8>,
     land: Vec<u8>,
     free: usize,
+    reserved: Vec<bool>,
+    enclosed: Vec<bool>,
+    dist: Vec<f32>,
+    center: [f64; 2],
 }
+
+fn neighbors(i: usize, w: usize, n: usize) -> impl Iterator<Item = usize> {
+    [i.wrapping_sub(1), i + 1, i.wrapping_sub(w), i + w]
+        .into_iter()
+        .filter(move |&j| j < n && (i % w).abs_diff(j % w) <= 1)
+}
+
 impl Site {
-    fn new(w: usize, h: usize, g: u32, p: u32) -> Self {
-        let (cx, cy) = (w as f64 * 0.5, h as f64 * 0.5);
-        let (axis, cross) = (cx.floor() + 0.5, cy.round());
+    // quickLotPlan.ts: solve and sitePlan.
+    fn new(w: usize, h: usize, g: u32, p: u32, land: Vec<u8>) -> Self {
+        let n = w * h;
+        let (mut cx, mut cy, mut count) = (0., 0., 0usize);
+        let mut dist = vec![f32::INFINITY; n];
+        for (i, &cell) in land.iter().enumerate() {
+            if cell != 0 {
+                dist[i] = 0.;
+                cx += (i % w) as f64 + 0.5;
+                cy += (i / w) as f64 + 0.5;
+                count += 1;
+            }
+        }
+        if count == 0 {
+            cx = w as f64 * 0.5;
+            cy = h as f64 * 0.5;
+            dist.fill(w.max(h) as f32);
+        } else {
+            cx /= count as f64;
+            cy /= count as f64;
+            for forward in [true, false] {
+                for k in 0..n {
+                    let i = if forward { k } else { n - 1 - k };
+                    let x = i % w;
+                    let prev = |step| {
+                        if forward {
+                            i.wrapping_sub(step)
+                        } else {
+                            i + step
+                        }
+                    };
+                    if if forward { x > 0 } else { x + 1 < w } {
+                        dist[i] = dist[i].min(dist[prev(1)] + 1.);
+                    }
+                    let t = prev(w);
+                    if t < n {
+                        dist[i] = dist[i].min(dist[t] + 1.);
+                        for j in [t.wrapping_sub(1), t + 1] {
+                            if j / w == t / w {
+                                dist[i] = dist[i].min((dist[j] as f64 + 1.414) as f32);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Detached details still occupy land, but do not define the facade.
+        let mut components = vec![0usize; n];
+        let mut sizes = vec![0usize];
+        let mut queue = Vec::new();
+        for i in 0..n {
+            if land[i] == 0 || components[i] != 0 {
+                continue;
+            }
+            queue.clear();
+            queue.push(i);
+            components[i] = sizes.len();
+            let mut k = 0;
+            while k < queue.len() {
+                for j in neighbors(queue[k], w, n) {
+                    if land[j] != 0 && components[j] == 0 {
+                        components[j] = sizes.len();
+                        queue.push(j);
+                    }
+                }
+                k += 1;
+            }
+            sizes.push(queue.len());
+        }
+        let cutoff = (*sizes.iter().max().unwrap() as f64 * 0.04).min(32.);
+        let mut front = vec![0usize; w]; // exclusive end, zero for an empty column
+        let mut rear = vec![h; w];
+        let mut lo = vec![w; h];
+        let mut hi = vec![0; h];
+        let mut mass = 0;
+        for (i, &id) in components.iter().enumerate() {
+            if id == 0 || (sizes[id] as f64) < cutoff {
+                continue;
+            }
+            let (x, y) = (i % w, i / w);
+            mass += 1;
+            front[x] = y + 1;
+            rear[x] = rear[x].min(y);
+            lo[y] = lo[y].min(x);
+            hi[y] = x;
+        }
+        let mut ex = cx.floor() as usize;
+        let mut best = f64::INFINITY;
+        for x in 0..w {
+            if front[x] == 0 {
+                continue;
+            }
+            let mut span = 0;
+            let mut solid = 0;
+            for j in x.saturating_sub(5)..(x + 6).min(w) {
+                span += usize::from(front[j].abs_diff(front[x]) <= 2);
+                solid += usize::from(rear[j] + 5 <= front[j]);
+            }
+            let u = x as f64 + 0.5;
+            let cost = (u - cx).abs()
+                + 0.15 * (u - w as f64 * 0.5).abs()
+                + 0.1 * (h + 1 - front[x]) as f64
+                - 1.2 * span as f64
+                - solid as f64;
+            if cost < best {
+                best = cost;
+                ex = x;
+            }
+        }
+        let mut clear = ex;
+        best = f64::INFINITY;
+        for x in 0..w {
+            if front[x] == 0 || (front[x]..h).any(|y| land[y * w + x] != 0) {
+                continue;
+            }
+            let score = x.abs_diff(ex) as f64 + 0.3 * front[x].abs_diff(front[ex]) as f64;
+            if score < best {
+                best = score;
+                clear = x;
+            }
+        }
+        let (axis, cross, ey) = (clear as f64 + 0.5, cy.round(), front[clear]);
+        // Flood from the lot boundary to distinguish inner courts.
+        let mut enclosed = vec![count != 0; n];
+        if count != 0 {
+            queue.clear();
+            for i in 0..n {
+                if land[i] == 0 && (i < w || i >= n - w || i % w == 0 || i % w == w - 1) {
+                    queue.push(i);
+                    enclosed[i] = false;
+                }
+            }
+            let mut k = 0;
+            while k < queue.len() {
+                for j in neighbors(queue[k], w, n) {
+                    if land[j] == 0 && enclosed[j] {
+                        queue.push(j);
+                        enclosed[j] = false;
+                    }
+                }
+                k += 1;
+            }
+        }
         let short = w.min(h) as f64;
         let step = (short * 0.31).clamp(20., 38.);
-        let mut walk = vec![0; w * h];
+        let mut walk = vec![0; n];
+        let mut reserved = vec![false; n];
         let mut free = 0;
         for (i, slot) in walk.iter_mut().enumerate() {
-            let (u, v) = ((i % w) as f64 + 0.5, (i / w) as f64 + 0.5);
+            let (x, y) = (i % w, i / w);
+            let (u, v) = (x as f64 + 0.5, y as f64 + 0.5);
             let (dx, dy) = ((u - axis).abs(), (v - cross).abs());
             let along = if u.min(w as f64 - u) < v.min(h as f64 - v) {
                 dy
             } else {
                 dx
             };
-            let plaza = v < 9f64.min(h as f64 * 0.52) && dx < 7.;
+            let entry = y >= ey && dx <= 2.;
+            let pocket =
+                enclosed[i] || (x > lo[y] && x < hi[y]) || (y > rear[x] && y + 1 < front[x]);
+            let plaza = y >= ey && v - (ey as f64) < 9f64.min((h - ey) as f64 * 0.52) && dx < 7.;
             let radius = (u - cx).abs().max((v - cy).abs());
-            let ring = p == 0 && radius > short * 0.3 && radius < short * 0.3 + 3.;
-            let lane = dx < 1.75
+            let ring = p == 0
+                && (mass as f64) < n as f64 * 0.21
+                && radius > short * 0.3
+                && radius < short * 0.3 + 3.;
+            let lane = (pocket && dx.min(dy) < 2.5)
+                || dx < 1.75
                 || dy < 1.75
                 || ring
                 || (g < 18 && along > step * 0.5 && (along - step).abs() < 2.);
-            *slot = if dx <= 2. {
+            *slot = if entry {
                 3
             } else if lane {
                 2
-            } else if plaza || w.max(h) < 3 {
+            } else if plaza || dist[i] < 3. {
                 1
             } else {
                 0
             };
-            if dx > 2. && w.max(h) > 1 {
-                free += 1
+            reserved[i] = entry || dist[i] <= 1.;
+            if !reserved[i] {
+                free += 1;
             }
         }
         Self {
@@ -111,8 +269,12 @@ impl Site {
             height: h,
             axis,
             walk,
-            land: vec![0; w * h],
+            land,
             free,
+            reserved,
+            enclosed,
+            dist,
+            center: [cx, cy],
         }
     }
     fn paint(&mut self, x: usize, y: usize, w: usize, h: usize, value: u8) {
@@ -123,7 +285,7 @@ impl Site {
     }
     fn access(&self) -> (Vec<isize>, Vec<i32>) {
         let (w, h) = (self.width, self.height);
-        let blocked = Prefix::new(w, h, |k| self.walk[k] == 3 || self.land[k] == 3);
+        let blocked = Prefix::new(w, h, |k| self.reserved[k] || self.land[k] == 3);
         let mut prev = vec![-2isize; w * h];
         let mut steps = vec![0; w * h];
         let mut queue = Vec::with_capacity(w * h);
@@ -164,7 +326,11 @@ impl Site {
                 break;
             }
             let solid = Prefix::new(w, h, |k| {
-                self.walk[k] == 3 || self.land[k] == 3 || self.land[k] == 4 || k >= (h - 4) * w
+                self.reserved[k]
+                    || self.enclosed[k]
+                    || self.land[k] == 3
+                    || self.land[k] == 4
+                    || k >= (h - 4) * w
             });
             let (prev, steps) = self.access();
             let mut best: Option<Bank> = None;
@@ -321,22 +487,31 @@ impl Site {
         }
         banks
     }
-    // lotBeds.ts: all beds on a standalone (no building footprint) lot are
-    // exterior. The same histogram stack and score preserve the seed's bias.
+    // lotBeds.ts: plantBeds. Use recessed beds only after exterior beds.
     fn beds(&mut self, mut goal: usize, seed: usize) {
         let (w, h) = (self.width, self.height);
-        let mut zone: Vec<bool> = (0..w * h)
-            .map(|i| {
-                let (x, y) = (i % w, i / w);
-                self.land[i] == 0
-                    && self.walk[i] != 3
-                    && x >= 1
-                    && y >= 1
-                    && x + 1 < w
-                    && y + 2 < h
-                    && (x + 2 < w || x > 2 || y + 2 < h || y > 2)
-            })
-            .collect();
+        let (mut left, mut right, mut top, mut bottom) = (w, 0, h, 0);
+        for (i, &cell) in self.land.iter().enumerate() {
+            if cell == 1 {
+                left = left.min(i % w);
+                right = right.max(i % w);
+                top = top.min(i / w);
+                bottom = bottom.max(i / w);
+            }
+        }
+        let mut zone = vec![0u8; w * h];
+        for (i, slot) in zone.iter_mut().enumerate() {
+            let (x, y) = (i % w, i / w);
+            if self.land[i] != 0 || self.walk[i] == 3 || x < 1 || y < 1 || x + 1 >= w || y + 2 >= h
+            {
+                continue;
+            }
+            if x + 2 < left || x > right + 2 || y + 2 < top || y > bottom + 2 {
+                *slot = 1;
+            } else if self.dist[i] >= 4. && x > left && x < right && y > top && y < bottom {
+                *slot = 2;
+            }
+        }
         let mut heights = vec![0usize; w + 1];
         let mut stack: Vec<usize> = Vec::with_capacity(w + 1);
         for _ in 0..16 {
@@ -344,45 +519,51 @@ impl Site {
                 break;
             }
             let mut best = (0., 0, 0, 0, 0);
-            heights.fill(0);
-            for y in 0..h {
-                stack.clear();
-                for x in 0..=w {
-                    heights[x] = if x < w && zone[y * w + x] {
-                        heights[x] + 1
-                    } else {
-                        0
-                    };
-                    while stack.last().is_some_and(|&j| heights[j] > heights[x]) {
-                        let bh = heights[stack.pop().unwrap()];
-                        let bx = stack.last().map_or(0, |&v| v + 1);
-                        let bw = x - bx;
-                        if bh < 3 || bw < 3 {
-                            continue;
-                        }
-                        let (mut width, mut height) = (bw, bh);
-                        if width * height > goal {
-                            if width >= height {
-                                height = height.min(goal.div_ceil(width).max(3));
-                                width = width.min(goal / height)
-                            } else {
-                                width = width.min(goal.div_ceil(height).max(3));
-                                height = height.min(goal / width)
+            for (group, min) in [(1, 3), (2, 6)] {
+                heights.fill(0);
+                for y in 0..h {
+                    stack.clear();
+                    for x in 0..=w {
+                        heights[x] = if x < w && zone[y * w + x] == group {
+                            heights[x] + 1
+                        } else {
+                            0
+                        };
+                        while stack.last().is_some_and(|&j| heights[j] > heights[x]) {
+                            let bh = heights[stack.pop().unwrap()];
+                            let bx = stack.last().map_or(0, |&v| v + 1);
+                            let bw = x - bx;
+                            if bh < min || bw < min {
+                                continue;
+                            }
+                            let (mut width, mut height) = (bw, bh);
+                            if width * height > goal {
+                                if width >= height {
+                                    height = height.min(goal.div_ceil(width).max(min));
+                                    width = width.min(goal / height)
+                                } else {
+                                    width = width.min(goal.div_ceil(height).max(min));
+                                    height = height.min(goal / width)
+                                }
+                            }
+                            if width < min || height < min {
+                                continue;
+                            }
+                            let xx = bx + (bw - width) / 2;
+                            let yy = y + 1 - bh + (bh - height) / 2;
+                            let side = [yy, w - xx - width, h - yy - height, xx][seed % 4];
+                            let score = (width * height) as f64
+                                * if group == 1 { 1. } else { 0.65 }
+                                * (1. - 0.45 * side as f64 / w.max(h) as f64);
+                            if score > best.0 {
+                                best = (score, xx, yy, width, height)
                             }
                         }
-                        if width < 3 || height < 3 {
-                            continue;
-                        }
-                        let xx = bx + (bw - width) / 2;
-                        let yy = y + 1 - bh + (bh - height) / 2;
-                        let side = [yy, w - xx - width, h - yy - height, xx][seed % 4];
-                        let score =
-                            (width * height) as f64 * (1. - 0.45 * side as f64 / w.max(h) as f64);
-                        if score > best.0 {
-                            best = (score, xx, yy, width, height)
-                        }
+                        stack.push(x);
                     }
-                    stack.push(x);
+                }
+                if best.0 > 0. {
+                    break;
                 }
             }
             let (score, x, y, b, d) = best;
@@ -390,7 +571,7 @@ impl Site {
                 break;
             }
             for j in y.saturating_sub(2)..(y + d + 2).min(h) {
-                zone[j * w + x.saturating_sub(2)..j * w + (x + b + 2).min(w)].fill(false)
+                zone[j * w + x.saturating_sub(2)..j * w + (x + b + 2).min(w)].fill(0)
             }
             self.paint(x, y, b, d, 2);
             goal -= b * d;
@@ -398,7 +579,9 @@ impl Site {
     }
     fn water(&mut self) {
         let (w, h) = (self.width, self.height);
-        let avoid = Prefix::new(w, h, |i| self.land[i] != 0 || self.walk[i] != 0);
+        let avoid = Prefix::new(w, h, |i| {
+            self.land[i] != 0 || self.reserved[i] || self.walk[i] != 0
+        });
         let mut best: Option<(f64, usize, usize, usize, usize)> = None;
         for (b, d) in [(20, 8), (8, 20), (14, 6), (6, 14)] {
             if w < b + 6 || h < d + 6 {
@@ -409,9 +592,13 @@ impl Site {
                     if avoid.has(x - 2, y - 2, b + 4, d + 4) {
                         continue;
                     }
-                    let side = (2 * x + b).abs_diff(w).min((2 * y + d).abs_diff(h)) as f64 * 0.5;
-                    let score =
-                        (b * d) as f64 / 10. - (w.max(h) as f64 - 13.).abs() * 0.45 - side * 0.3;
+                    let (mx, my) = (x + b / 2, y + d / 2);
+                    let side = (mx as f64 - self.center[0])
+                        .abs()
+                        .min((my as f64 - self.center[1]).abs());
+                    let score = (b * d) as f64 / 10.
+                        - (self.dist[my * w + mx] as f64 - 13.).abs() * 0.45
+                        - side * 0.3;
                     if best.is_none_or(|(v, ..)| score > v) {
                         best = Some((score, x, y, b, d))
                     }
@@ -474,9 +661,27 @@ fn stripes(roles: &mut [u8], size: [u32; 2], grid: [usize; 2], bank: &Bank) -> u
     bank.len / 3 * if bank.double { 2 } else { 1 }
 }
 
-pub fn quick(input: Input) -> Result<Plan, Error> {
-    let [w, h] = input.size.map(|v| v as usize);
-    let [cols, rows] = input.meters.map(|v| v.round() as usize);
+pub fn quick(input: Input, facing: usize, projection: Option<&[u8]>) -> Result<Plan, Error> {
+    // quickLot.ts: rotate grid coordinates to put the street on +Y. The
+    // north-up display image is flipped once when sampling the footprint.
+    let [width, height] = input.size.map(|v| v as usize);
+    let swap = matches!(facing, 1 | 3);
+    let [w, h] = if swap {
+        [height, width]
+    } else {
+        [width, height]
+    };
+    let mut grid = input.meters.map(|v| v.round() as usize);
+    if swap {
+        grid.swap(0, 1);
+    }
+    let [cols, rows] = grid;
+    let index = |x: usize, y: usize| match facing {
+        1 => x * width + width - 1 - y,
+        2 => (height - 1 - y) * width + width - 1 - x,
+        3 => (height - 1 - x) * width + y,
+        _ => y * width + x,
+    };
     if !(1..=512).contains(&cols)
         || !(1..=512).contains(&rows)
         || (w as f64) < cols as f64 * 0.67
@@ -484,7 +689,24 @@ pub fn quick(input: Input) -> Result<Plan, Error> {
     {
         return Err(Error::Size);
     }
-    let mut site = Site::new(cols, rows, input.green, input.parking);
+    let mut land = vec![0; cols * rows];
+    let xs: Vec<_> = (0..w).map(|x| (2 * x + 1) * cols / (2 * w)).collect();
+    let ys: Vec<_> = (0..h).map(|y| (2 * y + 1) * rows / (2 * h)).collect();
+    if let Some(image) = projection {
+        if image.len() != width * height * 4 {
+            return Err(Error::Size);
+        }
+        for (y, &row) in ys.iter().enumerate() {
+            for (x, &col) in xs.iter().enumerate() {
+                let i = index(x, y);
+                let above = (height - 1 - i / width) * width + i % width;
+                if image[above * 4 + 3] != 0 {
+                    land[row * cols + col] = 1;
+                }
+            }
+        }
+    }
+    let mut site = Site::new(cols, rows, input.green, input.parking, land);
     let n = (cols * rows) as f64;
     let ratio =
         (site.free as f64 / (n * (input.green + input.parking) as f64 / 100.).max(1.)).min(1.);
@@ -497,18 +719,20 @@ pub fn quick(input: Input) -> Result<Plan, Error> {
     }
     let mut roles = vec![0; w * h];
     let mut counts = [0usize; 6];
-    for y in 0..h {
-        let row = (2 * y + 1) * rows / (2 * h);
-        for x in 0..w {
-            let col = (2 * x + 1) * cols / (2 * w);
+    for (y, &row) in ys.iter().enumerate() {
+        for (x, &col) in xs.iter().enumerate() {
             let cell = site.land[row * cols + col];
             counts[cell as usize] += 1;
-            roles[y * w + x] = if cell == 4 { 3 } else { cell }
+            roles[y * w + x] = match cell {
+                1 => 0,
+                4 => 3,
+                _ => cell,
+            }
         }
     }
     let stalls = banks
         .iter()
-        .map(|bank| stripes(&mut roles, input.size, [cols, rows], bank))
+        .map(|bank| stripes(&mut roles, [w as u32, h as u32], grid, bank))
         .sum();
     let mut slots = input.locked.unwrap_or([None; 4]);
     let mut channels = [None; 6];
@@ -555,7 +779,7 @@ pub fn quick(input: Input) -> Result<Plan, Error> {
     let mut pixels = vec![0; w * h * 4];
     for (i, role) in roles.into_iter().enumerate() {
         if let Some(n) = channels[role as usize] {
-            pixels[i * 4 + n] = 255
+            pixels[index(i % w, i / w) * 4 + n] = 255
         }
     }
     let pct = |i: usize| (1000. * counts[i] as f64 / (w * h) as f64).round() / 10.;
@@ -698,15 +922,19 @@ mod tests {
                 [0f64, 90.8f64, 0.6f64],
             ),
         ] {
-            let p = quick(Input {
-                size,
-                meters,
-                green,
-                parking,
-                seed,
-                locked: None,
-                base: 8,
-            })
+            let p = quick(
+                Input {
+                    size,
+                    meters,
+                    green,
+                    parking,
+                    seed,
+                    locked: None,
+                    base: 8,
+                },
+                0,
+                None,
+            )
             .unwrap();
             let sum = p
                 .pixels
@@ -732,8 +960,8 @@ mod tests {
             base: 8,
             locked: Some([None; 4]),
         };
-        assert!(matches!(quick(input), Err(Error::Slots)));
+        assert!(matches!(quick(input, 0, None), Err(Error::Slots)));
         input.meters[0] = 513.;
-        assert!(matches!(quick(input), Err(Error::Size)));
+        assert!(matches!(quick(input, 0, None), Err(Error::Size)));
     }
 }

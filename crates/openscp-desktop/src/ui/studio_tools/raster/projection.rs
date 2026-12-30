@@ -29,6 +29,11 @@ impl Overlay {
     pub(super) fn available(&self) -> bool {
         self.pending.is_some()
     }
+    pub(super) fn ready_for(&self, art: &Art) -> bool {
+        self.pending.is_none_or(|(_, geometry)| {
+            Some(geometry) == Geometry::read(art) && self.image.is_some()
+        })
+    }
     pub(super) fn visible(&self, auto_ground: bool) -> Option<Bitmap> {
         self.image.clone().filter(|_| auto_ground || !self.hidden)
     }
@@ -56,6 +61,9 @@ impl Studio {
         if let Some(old) = d.projection.image.take() {
             d.tiles.borrow_mut().old.push(old);
         }
+        if d.planner.enabled {
+            self.raster_plan(cx);
+        }
         let task = cx.background_executor().spawn(async move {
             let [w, h] = size.pixels.map(|v| v as usize);
             let alpha = silhouette(&triangles, center.into(), size);
@@ -67,6 +75,9 @@ impl Studio {
                 let d = &mut s.shell.tools.raster.desk;
                 if d.projection.pending == Some((ticket, size)) {
                     d.projection.image = Some(image);
+                    if d.planner.enabled {
+                        s.raster_plan(cx);
+                    }
                     cx.notify();
                 }
             });

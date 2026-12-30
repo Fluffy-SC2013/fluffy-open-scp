@@ -60,6 +60,7 @@ pub(super) struct Tiles {
     pub(super) old: Vec<Bitmap>,
     pub(super) north_up: bool,
     pulse: Option<Pulse>,
+    last_plan: Option<Bitmap>,
 }
 fn rect(pos: Vec2, span: Vec2) -> Bounds<Pixels> {
     Bounds::new(point(px(pos.x), px(pos.y)), size(px(span.x), px(span.y)))
@@ -69,6 +70,9 @@ impl Tiles {
         self.old
             .extend(self.live.drain(..).flatten().map(|(_, im)| im));
         self.clear_pulse();
+        if let Some(image) = self.last_plan.take() {
+            self.old.push(image);
+        }
         self.size = [0; 2]
     }
     fn clear_pulse(&mut self) {
@@ -132,14 +136,29 @@ impl Tiles {
             }
         }
     }
-    fn draw(&mut self, w: &mut Window, top: Vec2, unit: f32) {
+    fn draw(
+        &mut self,
+        w: &mut Window,
+        top: Vec2,
+        unit: f32,
+        plan: Option<Bitmap>,
+        projection: Option<Bitmap>,
+    ) {
+        if let Some(previous) = self.last_plan.take()
+            && plan
+                .as_ref()
+                .is_none_or(|next| !Arc::ptr_eq(&previous, next))
+        {
+            self.old.push(previous);
+        }
+        self.last_plan = plan;
         for img in self.old.drain(..) {
             let _ = w.drop_image(img);
         }
         let scale = w.scale_factor();
         let snap = |v: Vec2| (v * scale).round() / scale;
-        for ([x, y, b, d], image) in self.live.iter().flatten() {
-            let origin = snap(top + Vec2::new(*x as f32, *y as f32) * unit);
+        let mut paint = |[x, y, b, d]: [usize; 4], image: &Bitmap| {
+            let origin = snap(top + Vec2::new(x as f32, y as f32) * unit);
             let end = snap(top + Vec2::new((x + b) as f32, (y + d) as f32) * unit);
             let _ = w.paint_image(
                 rect(origin, end - origin),
@@ -148,6 +167,17 @@ impl Tiles {
                 0,
                 false,
             );
+        };
+        let full = [0, 0, self.size[0] as usize, self.size[1] as usize];
+        if let Some(image) = &self.last_plan {
+            paint(full, image);
+        } else {
+            for (tile, image) in self.live.iter().flatten() {
+                paint(*tile, image);
+            }
+        }
+        if let Some(image) = &projection {
+            paint(full, image);
         }
     }
 }
@@ -184,7 +214,7 @@ impl Desk {
     }
     fn down(&mut self, e: &MouseDownEvent) {
         let pos = xy(e.position);
-        if self.brush.pen == Pen::Pan || e.button == MouseButton::Middle {
+        if self.planner.enabled || self.brush.pen == Pen::Pan || e.button == MouseButton::Middle {
             self.panning = Some(pos);
             return;
         }
@@ -305,6 +335,8 @@ impl Studio {
         let l = self.language;
         let d = &self.shell.tools.raster.desk;
         let art = d.art.as_ref().unwrap();
+        let planning = d.planner.enabled;
+        let active = if planning { Pen::Pan } else { d.brush.pen };
         let mut toolbar = row()
             .flex_wrap()
             .gap_1()
@@ -338,16 +370,15 @@ impl Studio {
             }
             let label = l.t(zh, en);
             toolbar = toolbar.child(
-                ctl(
-                    ("raster-pen", i),
-                    "",
-                    d.brush.pen == pen,
-                    cx,
-                    move |s, _, cx| {
+                ctl(("raster-pen", i), "", active == pen, cx, move |s, _, cx| {
+                    if !planning {
                         s.shell.tools.raster.desk.select(pen);
                         cx.notify()
-                    },
-                )
+                    }
+                })
+                .when(planning && pen != Pen::Pan, |v| {
+                    v.opacity(0.38).cursor_default()
+                })
                 .w(px(28.))
                 .gap_0()
                 .px_0()
@@ -358,7 +389,7 @@ impl Studio {
                     v.child(
                         div()
                             .size(px(12.))
-                            .bg(rgb(if d.brush.pen == pen { 0xffffff } else { p.ink }))
+                            .bg(rgb(if active == pen { 0xffffff } else { p.ink }))
                             .rounded_full(),
                     )
                 })
@@ -376,9 +407,12 @@ impl Studio {
         .into_iter()
         .enumerate()
         {
-            let disabled = i < 2 && !art.history(i == 1);
+            let disabled = i < 2 && (planning || !art.history(i == 1));
             toolbar = toolbar.child(
                 ctl(("raster-tool", i), "", false, cx, move |s, _, cx| {
+                    if disabled {
+                        return;
+                    }
                     let d = &mut s.shell.tools.raster.desk;
                     match i {
                         0 | 1 => d.history(i == 1),
@@ -464,11 +498,15 @@ impl Studio {
         let surface = d.tiles.clone();
         let layout = d.layout.clone();
         let north_up = surface.borrow().north_up;
-        let projection = d.projection.visible(false);
+        // RasterEditor.vue mounts the ground plan and footprint inside RasterCanvas.
+        // Keep the same viewport and document transform when switching modes.
+        let planning = d.planner.enabled;
+        let plan = d.planner.preview_image();
+        let projection = d.projection.visible(planning);
         let size = Vec2::new(art.size[0] as f32, art.size[1] as f32);
         let zoom = d.zoom;
         let pan = d.pan;
-        let cursor = d.cursor;
+        let cursor = if planning { None } else { d.cursor };
         let width = d.brush.width;
         let view = canvas(
             |_, _, _| (),
@@ -485,19 +523,7 @@ impl Studio {
                     rect(top, dimensions),
                     rgb(if p.dark { 0x111927 } else { 0xe5e8eb }),
                 ));
-                surface.borrow_mut().draw(w, top, unit);
-                if let Some(image) = &projection {
-                    let scale = w.scale_factor();
-                    let start = (top * scale).round() / scale;
-                    let end = ((top + dimensions) * scale).round() / scale;
-                    let _ = w.paint_image(
-                        rect(start, end - start),
-                        Corners::default(),
-                        image.clone(),
-                        0,
-                        false,
-                    );
-                }
+                surface.borrow_mut().draw(w, top, unit, plan, projection);
                 if unit >= 9. {
                     for x in 0..=size.x as i32 {
                         w.paint_quad(fill(
@@ -541,7 +567,8 @@ impl Studio {
             .min_h_0()
             .min_w_0()
             .overflow_hidden()
-            .cursor_crosshair()
+            .when(!planning, |v| v.cursor_crosshair())
+            .when(planning, |v| v.cursor(CursorStyle::OpenHand))
             .child(view)
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
                 let d = &mut s.shell.tools.raster.desk;
@@ -596,6 +623,10 @@ impl Studio {
                 )
         }
         let hint = match d.brush.pen {
+            _ if planning => l.t(
+                "自动铺地预览，滚轮缩放，拖动平移。",
+                "Auto layout preview. Scroll to zoom, drag to pan.",
+            ),
             Pen::Curve => l.t(
                 "拖出起止点，移动鼠标调整弧度，单击完成",
                 "Drag the endpoints, move to bend, then click to finish.",
@@ -632,7 +663,12 @@ impl Studio {
         stage
             .child(self.raster_bar(p, cx))
             .child(board)
-            .child(muted(p, hint).px_3().py_2())
+            .child(
+                muted(p, hint)
+                    .px_3()
+                    .py_2()
+                    .when(profile == 0, |v| v.truncate()),
+            )
             .child(
                 row()
                     .px_3()
@@ -678,7 +714,7 @@ impl Studio {
                         if let Some(pulse) = &mut tiles.pulse {
                             pulse.draw(w, rect(top, size * unit), play)
                         } else {
-                            tiles.draw(w, top, unit)
+                            tiles.draw(w, top, unit, None, None)
                         }
                         if night {
                             w.paint_quad(fill(area, rgba(0x08133283)))
