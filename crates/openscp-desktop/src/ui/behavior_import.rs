@@ -189,7 +189,7 @@ pub(super) fn line(
     line
 }
 
-fn imported(
+pub(super) fn imported(
     a: &Services,
     project: &str,
     binding: Binding,

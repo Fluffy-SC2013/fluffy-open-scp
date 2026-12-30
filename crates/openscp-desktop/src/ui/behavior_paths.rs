@@ -41,7 +41,7 @@ fn points(doc: &Value, path: &Value) -> Vec<[f32; 3]> {
         .filter_map(|key| serde_json::from_value((*by_id.get(key.as_str()?)?).clone()).ok())
         .collect()
 }
-fn tangents(doc: &mut Value, index: usize) {
+pub(super) fn tangents(doc: &mut Value, index: usize) {
     let path = &doc["paths"][index];
     let coordinates = points(doc, path);
     let keys = array(&path["pointIds"]);

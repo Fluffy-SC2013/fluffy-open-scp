@@ -1,0 +1,373 @@
+//! PropertyEditorViewport.vue, viewport-tools, LOD tiles, light controls and tool rail.
+use super::*;
+use crate::ui::shell::slider::{Slider, SliderEvent, SliderState};
+use gpui_component::tooltip::Tooltip;
+use inspector::Unit;
+const INITIAL: [f32; 3] = [45., 55., 1.];
+#[derive(Default)]
+pub(super) struct Tools {
+    panel: Option<usize>,
+    pub(super) mode: usize,
+    dragging: bool,
+}
+#[derive(IntoElement)]
+struct LightSlider {
+    index: usize,
+    value: f32,
+    owner: WeakEntity<Studio>,
+}
+impl RenderOnce for LightSlider {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        let i = self.index;
+        let [min, max, step] = [[0., 360., 1.], [5., 175., 1.], [0., 2., 0.05]][i];
+        let bound = w.use_keyed_state(("scene-light", i), cx, |_, cx| {
+            let entity = cx.new(|_| {
+                SliderState::new()
+                    .min(min)
+                    .max(max)
+                    .step(step)
+                    .default_value(self.value)
+            });
+            cx.subscribe(
+                &entity,
+                move |_: &mut Entity<SliderState>, _, SliderEvent::Change(v): &SliderEvent, cx| {
+                    let _ = self.owner.update(cx, |s, cx| {
+                        if let Some(b) = s.shell.flow.behavior.as_mut() {
+                            b.assets.camera.light.get_or_insert(INITIAL)[i] = v.start();
+                            cx.notify()
+                        }
+                    });
+                },
+            )
+            .detach();
+            entity
+        });
+        let entity = bound.read(cx).clone();
+        if entity.read(cx).value().start() != self.value {
+            entity.update(cx, |s, cx| s.sync_value(self.value, cx));
+        }
+        Slider::new(&entity)
+    }
+}
+fn icon(
+    i: usize,
+    label: &'static str,
+    name: &str,
+    active: bool,
+    p: Palette,
+    cx: &Context<Studio>,
+) -> Stateful<Div> {
+    row()
+        .id(("studio-viewport-icon", i))
+        .debug_selector(move || format!("studio-viewport-icon-{i}"))
+        .size(px(if i >= 4 { 30. } else { 26. }))
+        .justify_center()
+        .cursor_pointer()
+        .rounded(px(4.))
+        .bg(rgb(if active { p.active } else { p.surface }))
+        .text_color(rgb(if active { p.ink } else { p.muted }))
+        .border_1()
+        .border_color(rgb(p.line))
+        .hover(|d| d.bg(rgb(p.active)).text_color(rgb(p.ink)))
+        .child(asset_icon(name, if i >= 4 { 14. } else { 13. }))
+        .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+        .on_click(cx.listener(move |s, _, _, cx| {
+            s.edit_behavior(cx, |b, _| {
+                let a = &mut b.assets;
+                match i {
+                    0..=2 => a.tools.panel = (a.tools.panel != Some(i)).then_some(i),
+                    3 => {
+                        a.camera = View {
+                            light: a.camera.light,
+                            ..View::default()
+                        };
+                        a.tools.panel = None;
+                    }
+                    _ => {
+                        a.tools.mode = i - 4;
+                        a.tools.panel = None;
+                        if i != 4 {
+                            a.inspector.tab = 1;
+                        }
+                    }
+                }
+            })
+        }))
+}
+pub(super) fn controls(
+    mut stage: Div,
+    b: &Behaviors,
+    p: Palette,
+    level: usize,
+    lods: &[Value],
+    cx: &Context<Studio>,
+) -> Div {
+    let a = &b.assets;
+    let l = p.language;
+    let captions = [
+        l.t("切换模型层级", "Switch LOD"),
+        l.t("光照控制", "Lighting"),
+        l.t("模型信息", "Model information"),
+        l.t("重置视角", "Reset camera"),
+    ];
+    let mut top = row()
+        .absolute()
+        .top(px(10.))
+        .right(px(10.))
+        .gap_1()
+        .occlude();
+    for (i, glyph) in ["Layers", "Lightbulb", "Info", "RotateCcw"]
+        .iter()
+        .enumerate()
+    {
+        top = top.child(icon(i, captions[i], glyph, a.tools.panel == Some(i), p, cx))
+    }
+    stage = stage.child(top);
+    if a.native.is_none() {
+        let mut rail = stack()
+            .absolute()
+            .top(relative(0.5))
+            .mt(px(-66.))
+            .right(px(10.))
+            .gap_1()
+            .occlude();
+        for (i, (glyph, label)) in [
+            ("MousePointer2", l.t("选择", "Select")),
+            ("Move", l.t("移动", "Translate")),
+            ("RotateCw", l.t("旋转", "Rotate")),
+            ("Expand", l.t("缩放", "Scale")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            rail = rail.child(icon(i + 4, label, glyph, a.tools.mode == i, p, cx))
+        }
+        stage = stage.child(rail);
+    }
+    if let Some(which) = a.tools.panel {
+        let mut card = panel(p)
+            .w(px(264.))
+            .max_w_full()
+            .gap_2()
+            .p_3()
+            .occlude()
+            .child(
+                row()
+                    .justify_between()
+                    .child(heading(captions[which]))
+                    .child(
+                        row()
+                            .id("studio-close-tools")
+                            .cursor_pointer()
+                            .size(px(22.))
+                            .justify_center()
+                            .child(asset_icon("X", 14.))
+                            .tooltip(move |w, cx| Tooltip::new(l.t("关闭", "Close")).build(w, cx))
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.edit_behavior(cx, |b, _| b.assets.tools.panel = None)
+                            })),
+                    ),
+            );
+        match which {
+            0 => {
+                for start in [0, 2] {
+                    let mut r = row().gap_2();
+                    for i in start..start + 2 {
+                        let exists = i == 0
+                            || (a.native.is_none()
+                                && lods.get(i - 1).is_some_and(|s| s.is_string()));
+                        let tile = row()
+                            .h(px(56.))
+                            .min_w_0()
+                            .flex_1()
+                            .justify_center()
+                            .gap_1()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(rgb(if level == i { p.brand } else { p.line }))
+                            .child(format!("LOD{}", i + 1));
+                        r = if exists {
+                            r.child(
+                                tile.id(("preview-lod", i))
+                                    .cursor_pointer()
+                                    .hover(|d| d.bg(rgb(p.active)))
+                                    .on_click(cx.listener(move |s, _, _, cx| {
+                                        s.edit_behavior(cx, |b, _| {
+                                            b.assets.lod = i;
+                                            b.assets.tools.panel = None
+                                        })
+                                    })),
+                            )
+                        } else {
+                            r.child(tile.opacity(0.55).child(muted(p, l.t("缺失", "Missing"))))
+                        };
+                    }
+                    card = card.child(r);
+                }
+            }
+            1 => {
+                let v = a.camera.light.unwrap_or(INITIAL);
+                for (i, label) in [
+                    l.t("方位角", "Azimuth"),
+                    l.t("仰角", "Elevation"),
+                    l.t("亮度", "Brightness"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    card = card.child(
+                        row()
+                            .gap_2()
+                            .child(muted(p, label).w(px(67.)))
+                            .child(div().flex_1().child(LightSlider {
+                                index: i,
+                                value: v[i],
+                                owner: cx.weak_entity(),
+                            }))
+                            .child(muted(
+                                p,
+                                if i == 2 {
+                                    format!("{:.2}", v[i])
+                                } else {
+                                    format!("{:.0}°", v[i])
+                                },
+                            )),
+                    );
+                }
+                card = card.child(
+                    Switch::new("asset-night")
+                        .checked(a.night)
+                        .label(l.t("夜景", "Night"))
+                        .on_click(cx.listener(|s, check: &bool, _, cx| {
+                            s.edit_behavior(cx, |b, _| b.assets.night = *check)
+                        })),
+                );
+            }
+            _ => {
+                if let Some((triangles, parts, textures)) = a.stage.model_info() {
+                    let info = format!(
+                        "LOD{}\n{}  {}\n{}  {}\n{}  {}",
+                        level + 1,
+                        l.t("三角面", "Triangles"),
+                        triangles,
+                        l.t("模型部件", "Parts"),
+                        parts,
+                        l.t("贴图部件", "Textured parts"),
+                        textures
+                    );
+                    card = card.child(div().child(info.clone())).child(ctl(
+                        "model-info-copy",
+                        l.t("复制诊断信息", "Copy diagnostics"),
+                        false,
+                        cx,
+                        move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(info.clone()))
+                        },
+                    ));
+                } else {
+                    card = card.child(muted(
+                        p,
+                        l.t("暂无模型信息", "No model information available."),
+                    ))
+                }
+            }
+        }
+        stage = if which == 1 {
+            stage.child(card.absolute().right(px(10.)).top(px(42.)))
+        } else {
+            stage.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .occlude()
+                    .bg(rgba(0x04091877))
+                    .child(card),
+            )
+        }
+    }
+    stage
+}
+
+impl Tools {
+    pub(super) fn begin(&mut self) {
+        self.dragging = false;
+    }
+}
+/// A single drag writes the same matrix as the inspector. Keep the original
+/// draft once for Undo, irrespective of the number of mouse-move events.
+pub(super) fn transform(b: &mut Behaviors, delta: Vec2, l: Locale) -> Result<bool, String> {
+    let mode = b.assets.tools.mode;
+    if mode == 0 || b.assets.native.is_some() {
+        return Ok(false);
+    }
+    let Some(unit) = b.assets.inspector.selected else {
+        return Ok(false);
+    };
+    if matches!(unit, Unit::Saved(_)) {
+        return Err(l
+            .t(
+                "请在场景编辑器中变换已保存的组件。",
+                "Transform saved units in the scene editor.",
+            )
+            .into());
+    }
+    if delta.length_squared() < 0.01 {
+        return Ok(true);
+    }
+    let mut next = b.draft.data.clone();
+    if mode == 1 {
+        for (i, d) in [delta.x, -delta.y].into_iter().enumerate() {
+            let key = inspector::Property::Position(i);
+            let Some(x) = unit.display(&next, key).as_f64() else {
+                return Ok(false);
+            };
+            unit.patch(&mut next, key, &(x + f64::from(d) * 0.1).to_string(), l)?;
+        }
+    } else {
+        if matches!(unit, Unit::Path(_)) {
+            return Err(l
+                .t(
+                    "路径点仅支持移动。",
+                    "Path points support translation only.",
+                )
+                .into());
+        }
+        let Some(values) = next
+            .pointer_mut(&format!("{}/transform/matrix", unit.path()))
+            .and_then(Value::as_array_mut)
+            .filter(|v| v.len() == 12)
+        else {
+            return Ok(false);
+        };
+        let mut basis = [0.; 9];
+        for (dst, v) in basis.iter_mut().zip(values.iter()) {
+            let Some(x) = v.as_f64() else {
+                return Ok(false);
+            };
+            *dst = x as f32;
+        }
+        let m = glam::Mat3::from_cols_array(&basis);
+        let transformed = if mode == 2 {
+            glam::Mat3::from_rotation_z(delta.x * 0.01) * m
+        } else {
+            m * ((delta.x - delta.y) * 0.005).exp()
+        };
+        if !transformed.is_finite() || transformed.determinant().abs() < 1e-9 {
+            return Ok(true);
+        }
+        for (dst, v) in values.iter_mut().zip(transformed.to_cols_array()) {
+            *dst = json!(v);
+        }
+    }
+    if b.assets.tools.dragging {
+        b.draft.data = next;
+        b.invalidate();
+    } else {
+        b.mutate(|draft| draft.data = next);
+        b.assets.tools.dragging = true;
+    }
+    Ok(true)
+}

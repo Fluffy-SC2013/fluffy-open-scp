@@ -138,6 +138,7 @@ impl Studio {
             return self.studio_catalog_parity(page, w, cx);
         }
         let empty = page.ends_with("-empty");
+        let mut fixture = std::env::var_os("OPENSCP_STUDIO_MAP_FIXTURE").map(PathBuf::from);
         let task = match page.trim_end_matches("-empty") {
             "assets" => "assets",
             "picture_filter" => "picture_filter",
@@ -213,14 +214,49 @@ impl Studio {
                             s.shell.author = field(w, cx, "OpenSCP");
                             s.create_project(task, cx);
                         }
+                        1 if task == "map" && fixture.is_some() => {
+                            // Load through the normal project service, after copying only authored
+                            // inputs into the fresh isolated workspace. Never open the original for editing.
+                            let source = fixture.take().unwrap();
+                            let project = s.shell.project.selected.clone().unwrap();
+                            let root = PathBuf::from(project.folder_path.as_ref().unwrap());
+                            assert!(root.ancestors().any(|a| a.file_name().is_some_and(|v| v.to_string_lossy().starts_with("shell-smoke-"))));
+                            s.service(cx, move |_| {
+                                fn inputs(src:&std::path::Path, dst:&std::path::Path, data:bool) {
+                                    std::fs::create_dir_all(dst).unwrap();
+                                    for item in std::fs::read_dir(src).unwrap() {
+                                        let item=item.unwrap();
+                                        let ty=item.file_type().unwrap();
+                                        if ty.is_symlink(){continue;}
+                                        let name=item.file_name();
+                                        let dest=dst.join(&name);
+                                        if ty.is_dir(){
+                                            inputs(&item.path(),&dest,data && name!="build" && name!=".build");
+                                        }else if data && ty.is_file(){
+                                            std::fs::copy(item.path(),dest).unwrap();
+                                        }
+                                    }
+                                }
+                                inputs(&source,&root,true);
+                                Ok(project)
+                            },|s,pr,cx|s.choose_project(pr,cx));
+                            return false;
+                        }
                         1 => s.develop_project(w, cx),
                         2 if !empty => match task {
-                            "assets" => {},
+                            "assets" => s.studio_asset_visual(w,cx),
                             // The project entry already loads SimCity_App from the selected
                             // package directory. Do not replace it with a second manual read.
                             "camera" => {},
                             "picture_filter" => s.save_flow(cx),
                             "road" => s.road(RoadAction::Create(0, false), cx),
+                            "map" if std::env::var_os("OPENSCP_STUDIO_MAP_FIXTURE").is_some() => {
+                                assert_eq!(s.shell.page,Page::Editor);
+                                assert!(s.editor.as_ref().is_some_and(|e| e.map().is_some()));
+                                if std::env::var_os("OPENSCP_STUDIO_EXCLUSIVE").is_some(){
+                                    s.focus_view = true;
+                                }
+                            }
                             "map" => s.studio_map_landscape(cx),
                             "map_resources" => {
                                 let package = graphics.with_file_name("SimCity_RegionTerrain0.package");
@@ -230,6 +266,10 @@ impl Studio {
                         },
                         3 if !empty && task == "picture_filter" => {
                             s.filter_command(filters::Operation::Add, cx)
+                        }
+                        3 | 4 if !empty && matches!(task,"road"|"camera"|"picture_filter") && std::env::var_os("OPENSCP_STUDIO_STATE").is_some() => {
+                            s.studio_effect_state(&std::env::var("OPENSCP_STUDIO_STATE").unwrap(),w,cx);
+                            step = 4;
                         }
                         _ if step <= 4 && std::env::var_os("OPENSCP_STUDIO_REFERENCE").is_some() => {
                             let item = s.shell.project.selected.as_ref().unwrap();

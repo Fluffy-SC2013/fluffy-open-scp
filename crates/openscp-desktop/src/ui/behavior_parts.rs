@@ -101,7 +101,7 @@ fn decal(
         )
     })
 }
-fn light(kind: &str) -> Value {
+pub(super) fn light(kind: &str) -> Value {
     json!({"kind":"light","lightType":kind,"color":[1,1,1],"outerRadius":if kind=="Point"{8}else{6},
            "innerRadius":null,"diffuse":null,"length":if kind=="Point"{None}else{Some(12)},
            "cullDistance":"Far","isVolumetric":kind=="Spot","volumetricStrength":if kind=="Spot"{1}else{0},"debugName":null,"fields":[]})
@@ -117,7 +117,7 @@ fn prop(row: &Value) -> Value {
     };
     json!({"kind":"prop","resourceId":row["resourceId"],"modelTgi":row["model"],"modelPackageId":row["modelPackageId"],"modelPackagePath":row["modelPackagePath"],"bin":bin,"slot":null,"scale":null,"fields":[]})
 }
-fn place(data: &mut Value, mut template: Value, at: [f32; 3]) {
+pub(super) fn place(data: &mut Value, mut template: Value, at: [f32; 3]) {
     if let Some(object) = template.as_object_mut() {
         object.remove("_neon");
     }

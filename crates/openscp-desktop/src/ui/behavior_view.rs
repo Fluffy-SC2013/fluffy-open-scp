@@ -65,80 +65,133 @@ fn selectors(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div
             )
         }
     }
-    let title = if mode {
-        l.t("共享配置", "Shared settings")
-    } else {
-        l.t(
-            "基础行为（水电垃圾）",
-            "Basic behavior (utilities and waste)",
-        )
-    };
-    list = list.child(
-        heading(title)
-            .border_t_1()
-            .border_color(rgb(p.line))
-            .pt_3()
-            .mt_1(),
-    );
-    for (i, node) in nodes(v).iter().enumerate() {
-        if node["kind"] == INFO || mode {
-            continue;
-        }
-        let key = id(node).to_string();
-        let mut choice = item(
-            ("behavior-node", i),
-            b.draft.selected == key,
-            cx,
-            move |s, _, cx| s.edit_behavior(cx, |b, _| b.draft.selected = key.clone()),
-        )
-        .when(node["kind"] == "behavior-leaf", |d| d.pl_5())
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(label(kind(v, node), l)),
-        );
-        if !attached(v, node) {
-            choice = choice.child(warning(p, l.t("未连接", "Unlinked")))
-        }
-        list = list.child(choice)
+    if mode {
+        return list;
     }
-    for k in [CORE] {
-        if mode && k != INFO || issue(v, k, l).is_some() {
-            continue;
-        }
-        list = list.child(
+    let mut core = panel(p).p_3().gap_2().flex_none();
+    let mut head = row()
+        .justify_between()
+        .child(heading(l.t("基础行为（水电垃圾）", "Utilities and waste")));
+    if issue(v, CORE, l).is_none() {
+        head = head.child(
             ctl(
-                k,
-                format!("＋ {}", label(k, l)),
+                "logic-add-core",
+                l.t("添加基础行为", "Add basic behavior"),
                 false,
                 cx,
-                move |s, _, cx| s.add_behavior(k, cx),
+                |s, _, cx| s.add_behavior(CORE, cx),
             )
-            .debug_selector(move || format!("logic-add-{k}")),
-        )
+            .debug_selector(|| "logic-add-behavior-core".into()),
+        );
+        core = core.child(head).child(muted(
+            p,
+            l.t(
+                "尚未添加基础行为。添加行为时会自动创建。",
+                "Adding a behavior automatically creates the basic settings.",
+            ),
+        ));
+    } else {
+        core = core.child(head);
+        if nodes(v)
+            .iter()
+            .any(|n| n["kind"] == CORE && id(n) == b.draft.selected)
+        {
+            core = core
+                .child(muted(
+                    p,
+                    l.t(
+                        "建筑作为统一管理的容器，所有功能由内部行为组件提供。岗位属于各组件，整栋只有一个开关。组合运营仍需游戏内验证。",
+                        "The building has a single switch. Internal components provide behavior and own their jobs. Verify combined operation in-game.",
+                    ),
+                ))
+                .child(fields::form(b, CORE, busy, p, cx));
+        } else {
+            core = core.child(ctl(
+                "behavior-edit-core",
+                l.t("编辑基础行为", "Edit basic behavior"),
+                false,
+                cx,
+                |s, _, cx| s.edit_behavior(cx, |b, _| select_core(&mut b.draft)),
+            ));
+        }
     }
-    if !mode {
+    list = list.child(core);
+    let mut leaves = panel(p)
+        .p_3()
+        .gap_2()
+        .flex_none()
+        .child(heading(l.t("行为叶子", "Behavior leaves")));
+    for (i, node) in nodes(v)
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n["kind"] == "behavior-leaf")
+    {
+        let key = id(node).to_string();
+        let edit = key.clone();
+        let remove_key = key.clone();
+        let mut line = row()
+            .gap_2()
+            .flex_none()
+            .child(div().child(label(kind(v, node), l)))
+            .child(muted(p, key.clone()).truncate().min_w_0().flex_1());
+        if !attached(v, node) {
+            let key = key.clone();
+            line = line.child(ctl(
+                ("leaf-link", i),
+                l.t("连接", "Connect"),
+                false,
+                cx,
+                move |s, _, cx| {
+                    s.edit_behavior(cx, |b, l| {
+                        b.mutate(|d| {
+                            if !nodes(&d.data).iter().any(|n| n["kind"] == CORE) {
+                                add(&mut d.data, CORE, l);
+                            }
+                            connect(&mut d.data, &key);
+                        })
+                    })
+                },
+            ));
+        }
+        line = line.child(
+            ctl(
+                ("leaf-edit", i),
+                l.t("编辑", "Edit"),
+                false,
+                cx,
+                move |s, w, cx| fields::sheet::begin(s, &edit, w, cx),
+            )
+            .debug_selector(move || format!("leaf-edit-{key}")),
+        );
+        if can_remove(v, node) {
+            line = line.child(ctl(
+                ("leaf-remove", i),
+                l.t("移除", "Remove"),
+                false,
+                cx,
+                move |s, _, cx| {
+                    s.edit_behavior(cx, |b, _| {
+                        b.mutate(|d| {
+                            remove(&mut d.data, &remove_key);
+                            select_core(d);
+                        })
+                    })
+                },
+            ));
+        }
+        leaves = leaves.child(line);
+    }
+    {
         let kinds: Vec<_> = nodes(v)
             .iter()
             .filter(|n| n["kind"] == "behavior-leaf")
             .map(|n| kind(v, n))
             .collect();
-        list = list.child(
-            heading(format!(
-                "{}    {} / {}",
-                l.t("添加行为", "Add behavior"),
-                kinds.len(),
-                limit()
-            ))
-            .border_t_1()
-            .border_color(rgb(p.line))
-            .pt_3()
-            .mt_1(),
-        );
+        if kinds.is_empty() {
+            leaves = leaves.child(muted(p, l.t("尚未添加行为。", "No behaviors yet.")));
+        }
         if conflict(&kinds) {
-            list = list.child(warning(
+            leaves = leaves.child(warning(
                 p,
                 l.t(
                     "此组合可能存在冲突，请检查编译结果。",
@@ -149,11 +202,8 @@ fn selectors(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div
         let mut options = row().flex_wrap().gap_1().flex_none();
         let mut reasons = vec![];
         for (i, k) in LEAVES.into_iter().enumerate() {
-            if kinds.contains(&k) {
-                continue;
-            }
             if let Some(reason) = issue(v, k, l) {
-                if !reasons.contains(&reason) {
+                if !kinds.contains(&k) && !reasons.contains(&reason) {
                     reasons.push(reason)
                 }
                 options = options.child(muted(p, label(k, l)).h(px(28.)).px_2().pt_1().opacity(0.7))
@@ -164,18 +214,31 @@ fn selectors(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div
                         label(k, l),
                         false,
                         cx,
-                        move |s, _, cx| s.add_behavior(k, cx),
+                        move |s, _, cx| {
+                            s.add_behavior(k, cx);
+                            if let Some(b) = s.shell.flow.behavior.as_mut() {
+                                select_core(&mut b.draft);
+                            }
+                        },
                     )
                     .debug_selector(move || format!("logic-add-{k}")),
                 )
             }
         }
-        list = list.child(options);
+        leaves = leaves.child(options);
         for reason in reasons {
-            list = list.child(muted(p, reason))
+            leaves = leaves.child(muted(p, reason))
         }
     }
-    list
+    list.child(leaves)
+}
+fn select_core(d: &mut Draft) {
+    d.selected = nodes(&d.data)
+        .iter()
+        .find(|n| n["kind"] == CORE)
+        .map(id)
+        .unwrap_or_default()
+        .into();
 }
 pub(super) fn details(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
@@ -237,7 +300,7 @@ pub(super) fn details(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio
     }
     card = card.child(top);
     let help=match k{
-        INFO=>l.t("三档劳工全部填写时按档分配。八班排班用逗号分隔，0 表示关班。","Set all three wealth tiers to override the split. Enter eight comma-separated shift sizes. Zero closes a shift."),
+        INFO=>l.t("三档劳工全部填写时按档分配。拖动上班、交班时间调整排班，每班 3 小时。","Set all three wealth tiers to override the split. Drag the start and end handles to adjust the three-hour shifts."),
         CORE=>l.t("继承原有行为，或自定义每次消耗量与模拟间隔。","Keep inherited utility behavior or customize consumption per cycle and its interval."),
         "office"=>l.t("办公岗位受建筑信息中各收入档的劳工预算限制。","Office jobs are limited by the labor budget for each wealth tier."),
         "commercial"=>l.t("请核对商业岗位与建筑用工安排，避免购物者和商品配额失衡。","Review commercial jobs, building labor, goods and shopper quotas together."),
@@ -404,7 +467,13 @@ impl Studio {
         let outer = outer.child(top);
         use assets::Section;
         match section {
-            Section::Scene => return outer.child(assets::workspace::scene(self, b, p, cx)),
+            Section::Scene
+            | Section::Model
+            | Section::Material
+            | Section::Parts
+            | Section::Ground
+            | Section::Schema
+            | Section::Paths => return outer.child(assets::workspace::scene(self, b, p, cx)),
             Section::Summary | Section::Basic | Section::Advanced => {
                 return outer.child(assets::workspace::summary(self, b, p, cx, None));
             }
@@ -435,11 +504,25 @@ impl Studio {
                             ),
                     );
                 }
-                if !b.draft.selected.is_empty() {
+                if section == Section::Properties && !b.draft.selected.is_empty() {
                     body = body.child(details(b, busy, p, cx));
                 }
-                body = body.child(diagnostics(b, p, cx));
-                return outer.child(assets::workspace::summary(self, b, p, cx, Some(body)));
+                if b.report
+                    .as_ref()
+                    .is_some_and(|r| !r.errors.is_empty() || !r.warnings.is_empty())
+                    || !b.conflicts.is_empty()
+                {
+                    body = body.child(diagnostics(b, p, cx));
+                }
+                let editor =
+                    outer
+                        .relative()
+                        .child(assets::workspace::summary(self, b, p, cx, Some(body)));
+                return if let Some(sheet) = &b.assets.sheet {
+                    editor.child(fields::sheet::overlay(sheet, &b.draft.data, p, cx))
+                } else {
+                    editor
+                };
             }
             _ => {}
         }

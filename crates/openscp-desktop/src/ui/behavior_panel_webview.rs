@@ -30,13 +30,23 @@ use webview2_com::{
 
 const PAGE: &str = "https://preview.openscp.invalid/";
 const BRIDGE: &str = r#"<script>
-chrome.webview.addEventListener("message",event=>window.postMessage(event.data,"*"));
+// Keep layout and text measurement active, but paint only after all
+// images, fonts and the final viewport bounds agree. This avoids partial
+// gradient repaints from the previous selection during asynchronous decode.
+chrome.webview.addEventListener("message",event=>{
+  if(event.data?.type==="panel-present"){
+    document.documentElement.style.opacity="";
+    return;
+  }
+  document.documentElement.style.opacity="0";
+  window.postMessage(event.data,"*");
+});
 window.addEventListener("message",async event=>{
   const msg=event.data;
   if(event.source!==window || msg?.type!=="panel-report")return;
   await Promise.all(Array.from(document.images,img=>img.decode().catch(()=>{})));
   await document.fonts.ready;
-  setTimeout(()=>chrome.webview.postMessage(msg),48);
+  chrome.webview.postMessage(msg);
 });
 window.addEventListener("error",e=>chrome.webview.postMessage({type:"panel-fault",error:e.message}));
 window.addEventListener("load",()=>chrome.webview.postMessage({type:"panel-loaded"}));
@@ -297,6 +307,7 @@ fn render(
             right: (w + 48) as i32,
             bottom: (h + 48) as i32,
         })?;
+        view.PostWebMessageAsJson(&HSTRING::from(r#"{"type":"panel-present"}"#))?;
     }
     let start = Instant::now();
     while start.elapsed() < Duration::from_millis(55) {

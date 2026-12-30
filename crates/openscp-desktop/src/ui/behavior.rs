@@ -101,7 +101,13 @@ impl Behaviors {
         &self.base.authored
     }
     fn pending(&self, cx: &App) -> bool {
-        self.edit.as_ref().is_some_and(|e| e.changed(cx)) || self.assets.pending(cx)
+        self.edit.as_ref().is_some_and(|e| e.changed(cx))
+            || self.assets.pending(cx)
+            || self
+                .assets
+                .sheet
+                .as_ref()
+                .is_some_and(|v| v.dirty(&self.draft.data, cx))
     }
     pub(super) fn changed(&self, cx: &App) -> bool {
         self.pending(cx) || self.draft.data != self.base.authored
@@ -123,6 +129,14 @@ impl Behaviors {
         self.conflicts.clear()
     }
     fn flush(&mut self, cx: &App, l: Locale) -> Result<(), String> {
+        if self.assets.sheet.is_some() {
+            return Err(l
+                .t(
+                    "请先应用或取消行为编辑。",
+                    "Apply or cancel your behavior edits first.",
+                )
+                .into());
+        }
         if let Some(edit) = self.edit.as_ref()
             && edit.changed(cx)
         {
@@ -525,6 +539,7 @@ impl Studio {
                             }
                         }
                     }
+                    b.assets.refresh_units(&next);
                     b.base = next;
                     s.saved = true;
                     if let (Some(panel), Some(c)) = (panel, b.assets.panel.as_mut()) {

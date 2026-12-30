@@ -8,8 +8,12 @@ mod annex;
 mod headless;
 #[path = "behavior_import.rs"]
 mod imports;
+#[path = "behavior_inspector.rs"]
+mod inspector;
 #[path = "behavior_lod.rs"]
 mod lod;
+#[path = "behavior_lot.rs"]
+mod lot;
 #[path = "behavior_manifest.rs"]
 pub(super) mod manifest;
 #[path = "behavior_menu.rs"]
@@ -30,11 +34,21 @@ mod summary;
 mod tgi;
 #[path = "behavior_trial.rs"]
 mod trial;
+#[path = "behavior_viewport.rs"]
+mod viewport;
+#[cfg(all(feature = "shell-smoke", debug_assertions))]
+#[path = "behavior_visual.rs"]
+mod visual;
 #[path = "behavior_workspace.rs"]
 pub(super) mod workspace;
 use imports::Binding;
 use packages::studio_scene::{Source as StageSource, Stage, View};
 use std::collections::HashMap;
+fn asset_icon(name: &str, size: f32) -> gpui_component::Icon {
+    gpui_component::Icon::default()
+        .path(format!("lucide/{name}.svg"))
+        .size(px(size))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum Section {
@@ -59,6 +73,9 @@ pub(super) enum Section {
 #[derive(Default)]
 pub(super) struct Panel {
     pub(super) section: Section,
+    inspector: inspector::Inspector,
+    pub(super) sheet: Option<fields::sheet::Leaf>,
+    pub(super) shift_drag: Option<fields::schedule::Drag>,
     pub(super) tree: source::Tree,
     summary_toggles: [bool; 6],
     pub(super) child: bool,
@@ -73,6 +90,7 @@ pub(super) struct Panel {
     path: usize,
     stage: Stage,
     camera: View,
+    tools: viewport::Tools,
     night: bool,
     lod: usize,
     drag: Option<Point<Pixels>>,
@@ -88,6 +106,7 @@ enum Key {
     Menu(&'static str),
     Size(usize),
     Offset(usize),
+    Unit(inspector::Unit, inspector::Property),
     Path(usize, &'static str),
     Annex(usize, &'static str),
 }
@@ -96,6 +115,7 @@ impl Key {
         let v = match self {
             Self::Menu(k) => &data["menu"][k],
             Self::Size(i) => &data["lotSize"][i],
+            Self::Unit(unit, property) => unit.display(data, property),
             Self::Offset(i) => &data["modelTransform"][i + 9],
             Self::Path(i, k) => &data["paths"][i][k],
             Self::Annex(i, k) => &data["nearbyDraft"][i][k],
@@ -124,6 +144,7 @@ impl Key {
                     path[k] = json!(text);
                 }
             }
+            Self::Unit(unit, property) => unit.patch(data, property, text, l)?,
             Self::Offset(i) => {
                 let amount = text
                     .trim()
@@ -186,6 +207,7 @@ impl Panel {
     }
     pub(super) fn load(a: &Services, project: &str, base: &BehaviorSource) -> Self {
         let mut panel = Self::default();
+        panel.refresh_units(base);
         panel.tree.replace(source::read(a, project));
         if let Ok(doc) = manifest::read(a, project) {
             panel.manifest.accept(doc);
@@ -240,6 +262,20 @@ impl Panel {
         Ok(next)
     }
 }
+fn start_edit(s: &mut Studio, key: Key, w: &mut Window, cx: &mut Context<Studio>) {
+    let mut ready = false;
+    s.edit_behavior(cx, |_, _| ready = true);
+    if ready && let Some(b) = s.shell.flow.behavior.as_mut() {
+        let original = key.display(&b.draft.data);
+        let input = field(w, cx, original.clone());
+        input.update(cx, |v, cx| v.focus(w, cx));
+        b.assets.editing = Some(Text {
+            key,
+            original,
+            input,
+        });
+    }
+}
 fn text_field(
     b: &Behaviors,
     key: Key,
@@ -250,10 +286,17 @@ fn text_field(
     cx: &Context<Studio>,
 ) -> Div {
     let l = p.language;
-    let line = row()
-        .flex_none()
-        .min_h(px(36.))
-        .child(div().w(px(148.)).child(title));
+    let line = row().flex_none().min_h(px(36.)).child(
+        div()
+            .w(px(
+                if matches!(key, Key::Unit(..) | Key::Size(..) | Key::Offset(..)) {
+                    86.
+                } else {
+                    148.
+                },
+            ))
+            .child(title),
+    );
     if let Some(e) = b.assets.editing.as_ref().filter(|e| e.key == key) {
         return line
             .child(div().flex_1().min_w_0().child(Input::new(&e.input)))
@@ -286,18 +329,7 @@ fn text_field(
     let value = key.display(&b.draft.data);
     line.child(
         item(id, false, cx, move |s, w, cx| {
-            let mut ready = false;
-            s.edit_behavior(cx, |_, _| ready = true);
-            if ready && let Some(b) = s.shell.flow.behavior.as_mut() {
-                let original = key.display(&b.draft.data);
-                let input = field(w, cx, original.clone());
-                input.update(cx, |v, cx| v.focus(w, cx));
-                b.assets.editing = Some(Text {
-                    key,
-                    original,
-                    input,
-                });
-            }
+            start_edit(s, key, w, cx);
         })
         .debug_selector(move || id.into())
         .min_w_0()
@@ -423,7 +455,7 @@ pub(super) fn page(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Option<Di
             )),
         Section::Model => {
             let fresh = b.base.revision.is_empty();
-            let mut card=panel.child(heading(l.t("建筑模型","Building model")))
+            let mut card=panel.child(lot::view(b,p,cx)).child(heading(l.t("建筑模型","Building model")).mt_2())
                 .child(muted(p,l.t("导入 .blend、.lotm 或 .glb 文件。次级模型需从 LOD2 开始依次绑定，按相反顺序移除。","Import .blend, .lotm or .glb. Bind secondary models starting at LOD2 and remove them in reverse order.")));
             let levels = array(&data["lodModels"]).len();
             for level in 0..=3 {
@@ -464,38 +496,6 @@ pub(super) fn page(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Option<Di
                     card = card.child(text_field(b, Key::Offset(i), id, title, "0", p, cx));
                 }
             }
-            card = card.child(heading(l.t("地块", "Lot")));
-            if data["source"] != "native" {
-                for (i, id, title) in [
-                    (0, "asset-width", l.t("宽度（米）", "Width (m)")),
-                    (1, "asset-depth", l.t("深度（米）", "Depth (m)")),
-                ] {
-                    card = card.child(text_field(b, Key::Size(i), id, title, "—", p, cx))
-                }
-            }
-            let mut facing = row()
-                .flex_none()
-                .flex_wrap()
-                .child(div().w(px(148.)).child(l.t("临街边", "Street-facing edge")));
-            let current = data["streetFacingDegrees"]
-                .as_u64()
-                .or_else(|| data["menu"]["streetFacingDegrees"].as_u64())
-                .unwrap_or(0);
-            for (i, axis) in ["+Y", "−X", "−Y", "+X"].into_iter().enumerate() {
-                let degree = i as u64 * 90;
-                facing = facing.child(ctl(
-                    ("asset-facing", i),
-                    format!("{axis}  {degree}°"),
-                    degree == current,
-                    cx,
-                    move |s, _, cx| {
-                        s.edit_behavior(cx, |b, _| {
-                            b.mutate(|d| d.data["streetFacingDegrees"] = json!(degree))
-                        })
-                    },
-                ))
-            }
-            card = card.child(facing);
             if fresh {
                 card.child(muted(
                     p,
@@ -609,10 +609,8 @@ pub(super) fn page(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Option<Di
             card
         }
     };
-    if matches!(
-        b.assets.section,
-        Section::Model | Section::Material | Section::Parts | Section::Annex
-    ) && (data["assetPath"].is_string() || data["nativeLotm"].is_string())
+    if b.assets.section == Section::Annex
+        && (data["assetPath"].is_string() || data["nativeLotm"].is_string())
     {
         return Some(
             div()
@@ -620,7 +618,7 @@ pub(super) fn page(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Option<Di
                 .flex_wrap()
                 .w_full()
                 .gap_3()
-                .child(scene_preview(b, p, cx))
+                .child(scene_preview(b, p, cx).h(px(480.)))
                 .child(content.flex_1().min_w(px(432.))),
         );
     }
@@ -730,34 +728,20 @@ fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     } else if !snapshot["assetPath"].is_string() {
         snapshot["assetPath"] = data["nativeLotm"].clone();
     }
-    let mut tools = row().flex_wrap().child(heading(l.t("场景", "Scene")));
-    for i in 0..=lods.len().min(3) {
-        tools = tools.child(ctl(
-            ("preview-lod", i),
-            format!("LOD{}", i + 1),
-            i == level,
-            cx,
-            move |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.lod = i),
-        ));
-    }
     let source = if let Some((path, tgi)) = &a.native {
-        tools = tools.child(ctl(
-            "asset-close-native",
-            l.t("关闭游戏资源", "Close game asset"),
-            false,
-            cx,
-            |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.native = None),
-        ));
         StageSource::Property(path.clone(), *tgi, a.night)
     } else {
         StageSource::Building(
             b.base.path.parent().unwrap().to_path_buf(),
-            b.base.revision.clone(),
+            inspector::projection(b, &mut snapshot),
             snapshot,
             a.night,
         )
     };
-    let stage = a.stage.show(source, a.camera, p, cx);
+    let mut stage = a.stage.show(source, a.camera, p, cx);
+    if (a.child || a.editing_primary) && a.native.is_none() && !a.inspector.hide_dimensions {
+        stage = a.stage.building_dimensions(stage, p);
+    }
     let change = |s: &mut Studio, cx: &mut Context<Studio>, k: f32| {
         if let Some(b) = s.shell.flow.behavior.as_mut() {
             let v = &mut b.assets.camera;
@@ -782,7 +766,7 @@ fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         .id("asset-3d-preview")
         .debug_selector(|| "asset-3d-preview".into())
         .w_full()
-        .h(px(410.))
+        .h_full()
         .relative()
         .overflow_hidden()
         .child(stage)
@@ -791,6 +775,14 @@ fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             MouseButton::Left,
             cx.listener(|s, e: &MouseDownEvent, _, cx| {
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
+                    if b.assets.tools.mode != 0
+                        && let Err(message) = b.flush(cx, s.language)
+                    {
+                        s.failed = Some(message);
+                        cx.notify();
+                        return;
+                    }
+                    b.assets.tools.begin();
                     b.assets.drag = Some(e.position);
                     b.assets.tap = Some(e.position);
                     cx.notify();
@@ -807,6 +799,21 @@ fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             }
             if let Some(start) = b.assets.drag {
                 let delta = e.position - start;
+                match viewport::transform(b, Vec2::new(delta.x.into(), delta.y.into()), s.language)
+                {
+                    Ok(true) => {
+                        b.assets.drag = Some(e.position);
+                        cx.notify();
+                        return;
+                    }
+                    Err(message) => {
+                        b.assets.drag = None;
+                        s.failed = Some(message);
+                        cx.notify();
+                        return;
+                    }
+                    Ok(false) => (),
+                }
                 let camera = &mut b.assets.camera;
                 camera.yaw += f32::from(delta.x) * 0.01;
                 camera.pitch = (camera.pitch + f32::from(delta.y) * 0.01).clamp(-1.45, 1.45);
@@ -842,38 +849,34 @@ fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     if !a.child && !a.editing_primary && level > 0 {
         return stack().flex_1().child(canvas.flex_1().min_h_0());
     }
-    panel(p)
-        .min_w(px(320.))
+    let mut viewport = div()
+        .relative()
+        .flex()
         .flex_1()
-        .child(tools)
-        .child(canvas)
-        .child(
-            row()
-                .flex_wrap()
-                .child(
-                    Switch::new("asset-night")
-                        .checked(a.night)
-                        .label(l.t("夜景", "Night"))
-                        .on_click(cx.listener(|s, check: &bool, _, cx| {
-                            s.edit_behavior(cx, |b, _| b.assets.night = *check)
-                        })),
-                )
-                .child(ctl(
-                    "asset-zoom-minus",
-                    "−",
-                    false,
-                    cx,
-                    move |s, _, cx| change(s, cx, -0.25),
-                ))
-                .child(ctl("asset-zoom-plus", "+", false, cx, move |s, _, cx| {
-                    change(s, cx, 0.25)
-                }))
-                .child(ctl(
-                    "asset-zoom-reset",
-                    l.t("重置视角", "Reset camera"),
-                    false,
-                    cx,
-                    |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.camera = View::default()),
-                )),
-        )
+        .min_h_0()
+        .child(canvas.flex_1().min_h_0());
+    if a.native.is_none() && (data["assetPath"].is_string() || data["nativeLotm"].is_string()) {
+        viewport = viewport.child(inspector::layers(b, p, cx));
+    }
+    if a.native.is_some() {
+        viewport = viewport.child(
+            ctl(
+                "asset-close-native",
+                l.t("关闭游戏资源", "Close game asset"),
+                false,
+                cx,
+                |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.native = None),
+            )
+            .absolute()
+            .top(px(8.))
+            .left(px(8.)),
+        );
+    }
+    stack()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .h_full()
+        .child(viewport::controls(viewport, b, p, level, lods, cx))
+        .child(inspector::status(b, p))
 }

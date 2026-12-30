@@ -195,12 +195,38 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
         let data = &s.shell.flow.behavior.as_ref().unwrap().draft.data;
         assert_eq!(data["pendingScene"]["units"].as_array().unwrap().len(), 9);
     });
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            s.edit_behavior(cx, |b, l| {
+                let unit = super::inspector::Unit::Pending(0);
+                let before = b.draft.clone();
+                let previous = b.assets.inspector.selected;
+                b.assets.inspector.selected = Some(unit);
+                for mode in 1..=3 {
+                    let count = b.undo.len();
+                    b.assets.tools.mode = mode;
+                    b.assets.tools.begin();
+                    for _ in 0..2 {
+                        assert!(super::viewport::transform(b, glam::Vec2::new(3., 1.), l).unwrap());
+                    }
+                    assert_ne!(b.draft.data, before.data);
+                    assert_eq!(b.undo.len(), count + 1);
+                    b.draft = b.undo.pop().unwrap();
+                    assert_eq!(b.draft.data, before.data);
+                }
+                b.assets.inspector.selected = previous;
+                b.assets.tools = Default::default();
+            });
+        })
+    });
+    click(cx, "asset-package");
     click(cx, "asset-panels");
     assert!(cx.debug_bounds("panel-custom").is_some());
     super::panels::exercise_canvas(&view, cx);
     click(cx, "asset-parts");
     super::trial::check_coordinates(&view, cx);
     click(cx, "asset-material");
+    click(cx, "asset-package");
     click(cx, "asset-logic");
     cx.update(|_, cx| {
         view.update(cx, |s, cx| {
@@ -235,6 +261,55 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     click(cx, "asset-behavior");
     assert!(cx.debug_bounds("asset-scene").is_some());
     assert!(cx.debug_bounds("asset-ground").is_some());
+    click(cx, "asset-unit-0");
+    click(cx, "asset-unit-eye-0");
+    cx.update(|_, cx| {
+        let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+        let mut snapshot = json!({});
+        let rev = super::inspector::projection(b, &mut snapshot);
+        let projected: Value = serde_json::from_slice(&rev).unwrap();
+        assert_eq!(super::array(&projected["units"]).len(), 8);
+        assert!(!b.changed(cx));
+    });
+    click(cx, "asset-unit-eye-0");
+    click(cx, "asset-inspect-1");
+    click(cx, "asset-coordinate-x");
+    cx.update(|w, cx| {
+        let input = view
+            .read(cx)
+            .shell
+            .flow
+            .behavior
+            .as_ref()
+            .unwrap()
+            .assets
+            .editing
+            .as_ref()
+            .unwrap()
+            .input
+            .clone();
+        input.update(cx, |v, cx| v.set_value("3.25", w, cx));
+    });
+    cx.run_until_parked();
+    click(cx, "asset-field-apply");
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx)
+                .shell
+                .flow
+                .behavior
+                .as_ref()
+                .unwrap()
+                .draft
+                .data["lightUnits"][0]["transform"]["matrix"][9],
+            3.25
+        )
+    });
+    click(cx, "behavior-undo");
+    click(cx, "asset-inspect-2");
+    assert!(cx.debug_bounds("outerRadius").is_some());
+    click(cx, "asset-inspect-3");
+    click(cx, "asset-inspect-0");
     cx.update(|_, cx| {
         let s = view.read(cx);
         let data = &s.shell.flow.behavior.as_ref().unwrap().draft.data;

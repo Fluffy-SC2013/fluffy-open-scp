@@ -33,6 +33,7 @@ pub struct View {
     pub pitch: f32,
     pub zoom: f32,
     pub lens: Option<Lens>,
+    pub light: Option<[f32; 3]>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lens {
@@ -50,6 +51,7 @@ struct Request(Source, View, [u32; 2]);
 #[derive(Default)]
 struct State {
     last: Option<Request>,
+    logical: Vec2,
     scene: Option<Box<Renderer>>,
     native: Option<draft::Native>,
     running: bool,
@@ -59,6 +61,87 @@ struct State {
 #[derive(Default)]
 pub struct Stage(Arc<Mutex<State>>);
 impl Stage {
+    /// Actual target dimensions and completion state for the building inspector.
+    pub fn frame_metrics(&self) -> (Option<[u32; 2]>, bool) {
+        let state = self.0.lock().unwrap();
+        (
+            state.last.as_ref().map(|r| r.2),
+            state.frame.is_some() && state.error.is_none(),
+        )
+    }
+
+    pub fn model_info(&self) -> Option<(usize, usize, usize)> {
+        let state = self.0.lock().ok()?;
+        let doc = &state.scene.as_ref()?.scene.editor.doc;
+        let model = match &doc.content {
+            Content::Mesh(m) => m,
+            Content::Scene {
+                building: Some(m), ..
+            } => m.as_ref(),
+            _ => return None,
+        };
+        Some((
+            model.vertices.len() / 3,
+            model.parts.len(),
+            model.parts.iter().filter(|m| m.texture.is_some()).count(),
+        ))
+    }
+    /// The viewport and the package inspector share the same projection
+    /// and dimensions. Reuse the existing GPU target and model bounds.
+    pub fn building_dimensions(&self, root: Div, p: Palette) -> Div {
+        let state = self.0.lock().unwrap();
+        let Some(Request(Source::Building(_, _, fields, _), _, [width, height])) =
+            state.last.as_ref()
+        else {
+            return root;
+        };
+        let Some(renderer) = state.scene.as_ref() else {
+            return root;
+        };
+        let editor = &renderer.scene.editor;
+        let mut viewer = Viewer::default();
+        viewer.logical = state.logical;
+        viewer.visible[asset::Layer::Dimensions as usize] = true;
+        viewer.extent = editor.doc.extent;
+        viewer.bounds = renderer.building_bounds;
+        if let Content::Scene {
+            floor: Some(floor), ..
+        } = &editor.doc.content
+        {
+            viewer.floor_axes = Some(floor.axes.map(|v| Vec3::from_slice(&v)));
+        } else {
+            // ground.ts lotDimensionPlan uses the authored footprint even
+            // before a ground texture is bound. Only Z comes from the mesh.
+            viewer.floor_axes = draft_lot_axes(&fields["lotSize"]);
+        }
+        let camera = editor.camera;
+        let panel = Panel {
+            viewer,
+            camera,
+            home: camera,
+            engine: None,
+            frame: None,
+            requested: None,
+            white: false,
+            night: false,
+            origin: None,
+            serial: Arc::new(()),
+            drag: None,
+            pending: false,
+            name: String::new(),
+            road_status: None,
+            mesh_light: None,
+            vehicle_slots: None,
+        };
+        measures::overlay_style(
+            root,
+            &panel,
+            Vec2::new(*width as f32, *height as f32),
+            p,
+            true,
+        )
+    }
+
     pub fn reset(&mut self, cx: &mut Context<Studio>) {
         if let Some(frame) = self.0.lock().unwrap().frame.take() {
             resource_preview::release_image(frame, cx)
@@ -79,6 +162,7 @@ impl Stage {
                 if size[0] < 2 || size[1] < 2 {
                     return;
                 }
+                let logical = Vec2::new(b.size.width.into(), b.size.height.into());
                 let request = Request(source, view, size);
                 let Some(state) = handle.upgrade() else {
                     return;
@@ -108,6 +192,7 @@ impl Stage {
                         {
                             resource_preview::release_image(frame, cx);
                         }
+                        state.logical = logical;
                         state.last = Some(request.clone());
                         state.error = None;
                         let mut native = state.native.take();
@@ -188,6 +273,24 @@ impl Stage {
             })
     }
 }
+fn draft_lot_axes(size: &Value) -> Option<[Vec3; 3]> {
+    let [width, depth] = serde_json::from_value::<[f32; 2]>(size.clone()).ok()?;
+    (width.is_finite() && depth.is_finite() && width > 0. && depth > 0.).then_some([
+        Vec3::X * width,
+        Vec3::Y * depth,
+        Vec3::ZERO,
+    ])
+}
+#[cfg(test)]
+mod dimension_tests {
+    #[test]
+    fn studio_dimensions_follow_lot_before_ground_binding() {
+        let axes = super::draft_lot_axes(&serde_json::json!([73, 72])).unwrap();
+        assert_eq!([axes[0].length(), axes[1].length()], [73., 72.]);
+        assert!(super::draft_lot_axes(&serde_json::json!([0, 72])).is_none());
+        assert!(super::draft_lot_axes(&serde_json::Value::Null).is_none());
+    }
+}
 struct Renderer {
     scene: Scene,
     building_bounds: Option<[Vec3; 2]>,
@@ -211,6 +314,13 @@ impl Renderer {
             &source,
             Source::Building(_, _, _, true) | Source::Property(_, _, true)
         );
+        let hidden = match &source {
+            Source::Building(_, _, fields, _) => (
+                fields["previewHideModel"] == true,
+                fields["previewHideLot"] == true,
+            ),
+            _ => (false, false),
+        };
         let doc = match source {
             Source::Building(root, revision, data, _) => {
                 let path = app
@@ -351,6 +461,14 @@ impl Renderer {
             None
         };
         let mut scene = Scene::new(gpu, doc, bounds)?;
+        // Reuse the package viewer's ground grid for building workbenches.
+        scene.editor.asset_preview = building;
+        if hidden.0 {
+            scene.editor.show_building = false;
+        }
+        if hidden.1 {
+            scene.editor.show_ground = false;
+        }
         scene.editor.show_units = false;
         scene.editor.time_of_day = if night { 22. } else { 12. };
         scene.editor.relief = true;
@@ -367,6 +485,8 @@ impl Renderer {
     fn paint(&mut self, v: View, size: [u32; 2]) -> Result<Arc<RenderImage>> {
         let scene = &mut self.scene;
         let Some(lens) = v.lens else {
+            scene.editor.preview_light = v.light.map(|[a, e, _]| [a, e]);
+            scene.editor.preview_brightness = v.light.map_or(1., |v| v[2]);
             let c = &mut scene.editor.camera;
             *c = Camera::framed(&scene.editor.doc, true);
             if let Some(bounds) = self.building_bounds {
@@ -466,7 +586,23 @@ mod building_test {
                 serde_json::json!({"source":"lotm","assetPath":"preview.lotm","lotSize":[32,32]});
             let source = Source::Building(root.clone(), Arc::new(vec![]), data, night);
             let mut stage = Renderer::load(app.clone(), gpu.clone(), source, &mut None).unwrap();
+            assert!(
+                stage.scene.editor.asset_preview,
+                "studio building must use the package grid"
+            );
             let image = stage.paint(View::default(), [720, 660]).unwrap();
+            if !night {
+                let turned = stage
+                    .paint(
+                        View {
+                            light: Some([205., 60., 0.4]),
+                            ..Default::default()
+                        },
+                        [720, 660],
+                    )
+                    .unwrap();
+                assert!(image.as_bytes(0).unwrap() != turned.as_bytes(0).unwrap());
+            }
             let hit = (-4..=4).find_map(|i| {
                 stage.building_hit(
                     glam::Vec2::new(0., i as f32 * 0.1),

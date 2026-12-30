@@ -2,6 +2,10 @@
 //! Missing optional numbers are inherited. Opening the form never fills
 //! defaults into an existing project or replaces nested sibling properties.
 use super::*;
+#[path = "behavior_schedule.rs"]
+pub(super) mod schedule;
+#[path = "behavior_leaf.rs"]
+pub(super) mod sheet;
 #[path = "behavior_templates.rs"]
 mod templates;
 type Text = &'static str;
@@ -216,9 +220,12 @@ fn specs(k: &str, v: &Value, l: Locale) -> Vec<Spec> {
             level("wealth", l.t("收入档", "Wealth level")),
         ],
         "park" => vec![
-            n("residentCapacity", l.t("居民容量", "Resident capacity")),
-            n("childrenCapacity", l.t("儿童容量", "Children capacity")),
-            n("visitBudget", l.t("访问预算", "Visit budget")),
+            n("residentCapacity", l.t("居民接待容量", "Resident capacity")),
+            n("childrenCapacity", l.t("儿童接待容量", "Children capacity")),
+            n(
+                "visitBudget",
+                l.t("每日服务额度（含收入档）", "Daily visit budget"),
+            ),
         ],
         "landvalue" => vec![
             spec(
@@ -463,7 +470,85 @@ pub(super) fn form(b: &Behaviors, k: &str, busy: bool, p: Palette, cx: &Context<
     }
     for (i, spec) in specs(k, params, l).into_iter().enumerate() {
         let key = spec.key;
+        if k == CORE && key == "composition" && !params["composition"].is_string() {
+            continue;
+        }
+        if k == INFO && key == "schedule" {
+            result = result
+                .child(muted(p, l.t("上班时间排班", "Shift schedule")).mt_2())
+                .child(schedule::view(params, busy, p, cx));
+            continue;
+        }
+        if k == CORE
+            && key.starts_with("power.")
+            && nodes(&b.draft.data)
+                .iter()
+                .any(|n| kind(&b.draft.data, n) == "fusion-power")
+        {
+            if key == "power.mode" {
+                result = result.child(muted(
+                    p,
+                    l.t(
+                        "聚变发电自行管理电力。",
+                        "Fusion power manages its own electricity supply.",
+                    ),
+                ));
+            }
+            continue;
+        }
         let value = get(params, key);
+        if k == CORE && key.ends_with(".mode") {
+            use gpui_component::{
+                Sizable,
+                button::Button,
+                menu::{DropdownMenu, PopupMenuItem},
+            };
+            let explicit = value == "explicit";
+            let owner = cx.weak_entity();
+            let options = [
+                ("inherit", l.t("继承 donor", "Inherit donor")),
+                ("explicit", l.t("显式写入", "Write values")),
+            ];
+            let select = Button::new(("asset-utility", i))
+                .small()
+                .w_full()
+                .disabled(busy)
+                .label(options[usize::from(explicit)].1)
+                .dropdown_caret(true)
+                .dropdown_menu(move |mut menu, _, _| {
+                    for (mode, title) in options {
+                        let owner = owner.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(title)
+                                .checked((mode == "explicit") == explicit)
+                                .on_click(move |_, _, cx| {
+                                    let _ =
+                                        owner.update(cx, |s, cx| patch(s, cx, key, json!(mode)));
+                                }),
+                        );
+                    }
+                    menu
+                });
+            let hint = if key == "garbage.mode" {
+                l.t("继承使用原建筑的生成量。显式写入只覆盖生成量，仍按原版周期生产和回收。","Inherit the source building’s amount or enter a custom amount. The native generation and recycling schedule still applies.")
+            } else {
+                l.t("只调整基底的消费量和间隔；水电库存上限按单次量的三倍派生。消费间隔沿用原版模拟时钟。","Changes consumption on the base only. Utility storage is three times the amount per cycle. Intervals use the native simulation clock.")
+            };
+            result = result.child(
+                panel(p)
+                    .p_2()
+                    .gap_1()
+                    .flex_none()
+                    .child(heading(spec.title).text_size(px(12.)))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("asset-utility-{key}"))
+                            .child(select),
+                    )
+                    .child(muted(p, hint)),
+            );
+            continue;
+        }
         let line = row()
             .min_h(px(34.))
             .flex_none()

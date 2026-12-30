@@ -1264,6 +1264,11 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
         let (se, ce) = elevation.to_radians().sin_cos();
         params[80..83].copy_from_slice(&[ce * sa, se, ce * ca]);
         params[122] = 1.;
+        for light in params[84..100].chunks_exact_mut(4) {
+            for channel in &mut light[..3] {
+                *channel *= ed.preview_brightness;
+            }
+        }
     }
     params
 }

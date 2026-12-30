@@ -54,11 +54,30 @@ fn studio_behavior_form_automatic_links_undo_redo_save_and_reopen() {
         "asset-package",
         "asset-properties",
         "logic-add-building-info",
-        "asset-logic",
-        "logic-add-park",
     ] {
         click(cx, selector);
     }
+    let start = cx.debug_bounds("shift-start").unwrap().center();
+    let end = start
+        + gpui::point(
+            cx.debug_bounds("shift-track").unwrap().size.width * 0.25,
+            px(0.),
+        );
+    let btn = gpui::MouseButton::Left;
+    cx.simulate_mouse_down(start, btn, Default::default());
+    cx.simulate_mouse_move(end, btn, Default::default());
+    cx.simulate_mouse_up(end, btn, Default::default());
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+        assert_eq!(
+            b.draft.data["logic"]["params"][&b.draft.selected]["schedule"],
+            serde_json::json!([0, 0, 7, 7, 6, 6, 7, 6])
+        );
+    });
+    click(cx, "behavior-undo");
+    click(cx, "asset-logic");
+    click(cx, "logic-add-park");
     let snapshot = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             view.read(cx)
@@ -72,6 +91,9 @@ fn studio_behavior_form_automatic_links_undo_redo_save_and_reopen() {
                 .clone()
         })
     };
+    cx.simulate_resize(size(px(1360.), px(1440.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("asset-utility-power.mode").is_some());
     let with_park = snapshot(cx);
     assert!(
         nodes(&with_park)
@@ -84,6 +106,41 @@ fn studio_behavior_form_automatic_links_undo_redo_save_and_reopen() {
     assert!(!nodes(&snapshot(cx)).iter().any(|n| id(n) == "leaf-park-1"));
     click(cx, "behavior-redo");
     assert_eq!(snapshot(cx), with_park);
+    for (action, next) in [("asset-leaf-cancel", "98"), ("asset-leaf-apply", "99")] {
+        click(cx, "leaf-edit-leaf-park-1");
+        let bounds = cx
+            .debug_bounds("asset-leaf-sheet")
+            .expect("BehaviorLeafSheet");
+        assert_eq!(bounds.size.width, px(420.));
+        cx.update(|w, cx| {
+            let field = view
+                .read(cx)
+                .shell
+                .flow
+                .behavior
+                .as_ref()
+                .unwrap()
+                .assets
+                .sheet
+                .as_ref()
+                .unwrap()
+                .input("residentCapacity");
+            field.update(cx, |v, cx| v.set_value(next, w, cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(snapshot(cx), with_park);
+        click(cx, action);
+        if action == "asset-leaf-cancel" {
+            assert_eq!(snapshot(cx), with_park);
+        } else {
+            assert_eq!(
+                snapshot(cx)["logic"]["params"]["leaf-park-1"]["residentCapacity"],
+                99
+            );
+            click(cx, "behavior-undo");
+            assert_eq!(snapshot(cx), with_park);
+        }
+    }
     cx.update(|_, cx| view.update(cx, |s, cx| s.change_language(cx)));
     cx.run_until_parked();
     click(cx, "behavior-save");

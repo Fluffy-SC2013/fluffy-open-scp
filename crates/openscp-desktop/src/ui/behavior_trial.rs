@@ -549,7 +549,7 @@ pub(super) fn check_coordinates(view: &gpui::Entity<Studio>, cx: &mut gpui::Visu
         })
     });
     cx.run_until_parked();
-    click(cx, "asset-annex");
+    click(cx, "asset-attached-annex");
     click(cx, "trial-toggle");
     click(cx, "trial-edit");
     cx.update(|w, cx| {

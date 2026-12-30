@@ -91,10 +91,10 @@ fn icon(name: &str, folder: bool, open: bool, p: Palette) -> Div {
             .to_ascii_lowercase()
             .as_str()
         {
-            "glb" | "lotm" => body.child("◇"),
-            "package" => body.child("▣"),
-            "png" | "jpeg" | "jpg" | "dds" => body.child("◩"),
-            "json" => body.child("{ }"),
+            "glb" | "lotm" => body.child(asset_icon("Box", 13.)),
+            "package" => body.child(asset_icon("Package", 13.)),
+            "png" | "jpeg" | "jpg" | "dds" => body.child(asset_icon("Image", 13.)),
+            "json" => body.child(asset_icon("Braces", 13.)),
             _ => body.child(Icon::new(IconName::File).size(px(13.))),
         }
     }

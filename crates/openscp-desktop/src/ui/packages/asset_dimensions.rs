@@ -116,7 +116,10 @@ pub(super) fn projected(m: &Panel, view: Vec2) -> Vec<Measure> {
         })
         .collect()
 }
-pub(super) fn overlay(mut root: Div, m: &Panel, view: Vec2, p: Palette) -> Div {
+pub(super) fn overlay(root: Div, m: &Panel, view: Vec2, p: Palette) -> Div {
+    overlay_style(root, m, view, p, false)
+}
+pub(super) fn overlay_style(mut root: Div, m: &Panel, view: Vec2, p: Palette, studio: bool) -> Div {
     let measures = projected(m, view);
     if measures.is_empty() {
         return root;
@@ -172,8 +175,11 @@ pub(super) fn overlay(mut root: Div, m: &Panel, view: Vec2, p: Palette) -> Div {
                 .top(px(top))
                 .px_1()
                 .rounded(px(3.))
-                .bg(rgb(p.surface))
-                .text_color(rgb(p.ink))
+                .when(!studio, |d| d.bg(rgb(p.surface)).text_color(rgb(p.ink)))
+                .when(studio, |d| {
+                    d.text_color(rgb(0x0789ff))
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
                 .font_family("Consolas")
                 .text_size(px(12.))
                 .whitespace_nowrap(),

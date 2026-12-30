@@ -33,6 +33,18 @@ pub(in super::super) fn title(b: &Behaviors, p: Palette, cx: &Context<Studio>) -
                 .border_color(rgb(p.line)),
         )
         .child(heading(text.to_owned()).flex_1().truncate());
+    if !b.assets.child && !array(&data["nearbyDraft"]).is_empty() {
+        body = body.child(
+            ctl(
+                "asset-attached-annex",
+                l.t("附属建筑", "Annexes"),
+                false,
+                cx,
+                |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.section = Section::Annex),
+            )
+            .debug_selector(|| "asset-attached-annex".into()),
+        );
+    }
     if !b.assets.child
         && array(&data["lodModels"]).is_empty()
         && array(&data["nearbyDraft"]).is_empty()
@@ -88,6 +100,19 @@ fn button(
     } else {
         p.muted
     }))
+    .gap_2()
+    .child(match section {
+        Section::Summary => asset_icon("ListChecks", 13.),
+        Section::Basic => asset_icon("FileText", 13.),
+        Section::Menu => gpui_component::Icon::new(gpui_component::IconName::Menu).size(px(13.)),
+        Section::Panels => asset_icon("LayoutDashboard", 13.),
+        Section::Properties => asset_icon("CircleUserRound", 13.),
+        Section::Logic => asset_icon("Gauge", 13.),
+        Section::Dependencies => asset_icon("GitBranch", 13.),
+        Section::Advanced => asset_icon("Braces", 13.),
+        Section::Paths => asset_icon("Route", 13.),
+        _ => asset_icon("Map", 13.),
+    })
     .child(title)
 }
 use source::files;
@@ -155,6 +180,13 @@ fn empty(p: Palette, cx: &Context<Studio>) -> Div {
 }
 fn library(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
+    let active = match b.assets.section {
+        Section::Model | Section::Material | Section::Schema | Section::Ground | Section::Parts => {
+            b.assets.section
+        }
+        Section::Paths => Section::Parts,
+        _ => Section::Scene,
+    };
     let mut tabs = row()
         .id("asset-library-tabs")
         .flex_none()
@@ -192,8 +224,20 @@ fn library(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 .px_1()
                 .text_size(px(12.))
                 .cursor_pointer()
+                .gap_1()
+                .child(asset_icon(
+                    match section {
+                        Section::Scene => "List",
+                        Section::Parts => "Boxes",
+                        Section::Model => "Layers",
+                        Section::Ground => "Map",
+                        Section::Material => "Image",
+                        _ => "CodeXml",
+                    },
+                    12.,
+                ))
                 .child(label)
-                .when(section == Section::Scene, |d| {
+                .when(section == active, |d| {
                     d.border_b_2().border_color(rgb(p.primary))
                 })
                 .on_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
@@ -212,61 +256,96 @@ fn library(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         .gap_2()
         .border_t_1()
         .border_color(rgb(p.line));
-    if b.base.revision.is_empty() {
+    let loaded = !b.base.revision.is_empty()
+        || b.draft.data["pendingScene"].is_object()
+        || b.draft.data["assetPath"].is_string();
+    let subpage = matches!(
+        b.assets.section,
+        Section::Model
+            | Section::Material
+            | Section::Parts
+            | Section::Ground
+            | Section::Schema
+            | Section::Paths
+    );
+    if subpage {
+        if matches!(b.assets.section, Section::Parts | Section::Paths) {
+            outline = outline.child(
+                row()
+                    .flex_none()
+                    .child(ctl(
+                        "asset-components",
+                        l.t("组件库", "Library"),
+                        b.assets.section == Section::Parts,
+                        cx,
+                        |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.section = Section::Parts),
+                    ))
+                    .child(
+                        ctl(
+                            "asset-paths",
+                            l.t("路径规划", "Paths"),
+                            b.assets.section == Section::Paths,
+                            cx,
+                            |s, _, cx| {
+                                s.edit_behavior(cx, |b, _| b.assets.section = Section::Paths)
+                            },
+                        )
+                        .debug_selector(|| "asset-paths".into()),
+                    ),
+            );
+        }
+        if let Some(content) = page(b, p, cx) {
+            outline = outline.child(content.border_0().p_1().gap_2());
+        }
+    } else if !loaded {
         outline = outline.child(muted(p, hint).text_center().mt_2());
-        inspector = inspector.child(muted(p, hint).text_center().mt_2());
     } else {
-        outline = outline.child(
-            ctl(
-                "asset-scene",
-                l.t("编辑场景", "Edit scene"),
-                false,
-                cx,
-                |s, w, cx| {
-                    if !s.flow_guard(cx)
-                        && let Some(b) = s.shell.flow.behavior.as_ref()
-                    {
-                        let path = b.base.path.clone();
-                        s.confirm_view(w, cx, move |s, cx| {
-                            s.load(path, crate::document::Open::Auto, cx)
-                        })
-                    }
-                },
-            )
-            .debug_selector(|| "asset-scene".into()),
-        );
-        for (id, text, sec) in [
-            ("asset-paths", l.t("路径规划", "Paths"), Section::Paths),
-            (
-                "asset-ground",
-                l.t("绘制地面", "Paint ground"),
-                Section::Ground,
-            ),
-        ] {
-            outline = outline.child(button(id, text, sec, b, p, cx));
+        outline = outline.child(inspector::outline(b, p, cx));
+        if !b.base.revision.is_empty() {
+            outline = outline.child(
+                ctl(
+                    "asset-scene",
+                    l.t("编辑场景", "Edit scene"),
+                    false,
+                    cx,
+                    |s, w, cx| {
+                        if !s.flow_guard(cx)
+                            && let Some(b) = s.shell.flow.behavior.as_ref()
+                        {
+                            let path = b.base.path.clone();
+                            s.confirm_view(w, cx, move |s, cx| {
+                                s.load(path, crate::document::Open::Auto, cx)
+                            })
+                        }
+                    },
+                )
+                .debug_selector(|| "asset-scene".into()),
+            );
+            for (id, text, sec) in [
+                ("asset-paths", l.t("路径规划", "Paths"), Section::Paths),
+                (
+                    "asset-ground",
+                    l.t("绘制地面", "Paint ground"),
+                    Section::Ground,
+                ),
+            ] {
+                outline = outline.child(button(id, text, sec, b, p, cx));
+            }
         }
-        for (key, name) in [
-            ("lightUnits", l.t("灯光", "Lights")),
-            ("pathPointUnits", l.t("路径点", "Path points")),
-            ("paths", l.t("路径", "Paths")),
-        ] {
-            outline = outline.child(muted(
-                p,
-                format!("{name} · {}", array(&b.draft.data[key]).len()),
-            ));
-        }
-        inspector = inspector
-            .child(heading(l.t("地块", "Lot")))
-            .child(muted(p, b.draft.data["lotSize"].to_string()));
+    }
+    if loaded {
+        inspector = inspector::view(b, p, cx);
+    } else {
+        inspector = inspector.child(muted(p, hint).text_center().mt_2());
     }
     stack()
         .h_full()
-        .w(relative(0.26))
-        .min_w(px(220.))
+        .w(relative(if subpage { 0.33 } else { 0.26 }))
+        .min_w(px(if subpage { 300. } else { 220. }))
         .border_l_1()
         .border_color(rgb(p.line))
         .child(tabs)
-        .child(outline)
+        .child(outline.when(subpage, |d| d.flex_grow().flex_basis(relative(0.40))))
         .child(inspector)
 }
 pub(in super::super) fn scene(s: &Studio, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
