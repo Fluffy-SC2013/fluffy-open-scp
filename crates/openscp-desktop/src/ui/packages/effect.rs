@@ -43,6 +43,9 @@ pub(super) struct Directory {
     partial: bool,
     selected: Option<usize>,
     stage: Option<Stage>,
+    labels: Vec<(String, String)>,
+    pending: Option<Arc<()>>,
+    error: Option<String>,
 }
 fn read_visual(a: &Services, id: u64, tgi: Tgi, n: usize) -> Result<Stage, CommandError> {
     let DirectoryPreview::Selection(v) =
@@ -78,9 +81,26 @@ impl Directory {
             .iter()
             .find(|v| v.emitters > 0 && !v.names.is_empty())
             .or_else(|| items.iter().find(|v| v.emitters > 0))
-            .or_else(|| items.first())
-            .map(|v| v.index);
-        let stage = selected.and_then(|n| read_visual(a, id, tgi, n).ok());
+            .or_else(|| items.first());
+        let (stage, error) = match selected
+            .filter(|v| v.emitters > 0)
+            .map(|v| read_visual(a, id, tgi, v.index))
+        {
+            Some(Ok(v)) => (Some(v), None),
+            Some(Err(e)) => (None, Some(error_text(e))),
+            None => (None, None),
+        };
+        let selected = selected.map(|v| v.index);
+        // Animation redraws at ~30 Hz. Build and normalize directory labels
+        // once on the reader thread, not once per effect per frame.
+        let labels = items
+            .iter()
+            .map(|item| {
+                let label = item.label();
+                let searchable = label.to_ascii_lowercase();
+                (label, searchable)
+            })
+            .collect();
         Ok(Self {
             items,
             imports,
@@ -88,6 +108,9 @@ impl Directory {
             partial,
             selected,
             stage,
+            labels,
+            pending: None,
+            error,
         })
     }
     pub(super) fn display(
@@ -97,137 +120,182 @@ impl Directory {
         query: &Entity<InputState>,
     ) -> Div {
         let l = p.language;
-
-        let q = val(query, cx).to_lowercase();
-        let mut pane = stack().flex_1().child(
-            deck::toolbar(p)
-                .child(deck::title(
-                    p,
-                    format!("{} · {}", l.t("特效", "Effects"), self.items.len()),
-                ))
-                .child(muted(
-                    p,
-                    format!(
-                        "{} {} · {} {}",
-                        l.t("导入", "Imports"),
-                        self.imports,
-                        l.t("导出", "Exports"),
-                        self.exports
-                    ),
-                ))
-                .when(self.partial, |d| {
-                    d.child(muted(p, l.t("部分解析", "Partial index")))
-                }),
-        );
-
-        if let Some(stage) = self
+        let q = val(query, cx).trim().to_ascii_lowercase();
+        let mut pane = stack().flex_1().gap(px(8.)).p(px(8.)).child(deck::title(
+            p,
+            format!(
+                "{} {} · {} {} · {} {}",
+                self.items.len(),
+                l.t("个效果", "effects"),
+                self.exports,
+                l.t("个导出", "exports"),
+                self.imports,
+                l.t("个导入", "imports")
+            ),
+        ));
+        let ready = self
             .stage
             .as_ref()
-            .filter(|stage| !stage.effect.emitters.is_empty())
-        {
-            let effect = &stage.effect;
-            let paused = stage.paused;
-            pane = pane
-                .child(
-                    deck::toolbar(p)
-                        .child(ctl(
-                            "effect-pause",
-                            if paused {
-                                l.t("继续", "Resume")
-                            } else {
-                                l.t("暂停", "Pause")
-                            },
-                            false,
-                            cx,
-                            |s, _, cx| {
-                                if let Some(e) = active(s) {
-                                    e.paused = !e.paused;
-                                    cx.notify()
-                                }
-                            },
-                        ))
-                        .child(muted(
-                            p,
-                            format!("{} · {}", l.t("发射器", "Emitters"), effect.emitters.len()),
-                        ))
-                        .when(
-                            effect.unsupported_blocks > 0
-                                || effect.emitters.iter().any(|e| e.fallback),
-                            |d| {
-                                d.child(muted(p, l.t("部分特效不可用", "Some effects unavailable")))
-                            },
-                        ),
+            .filter(|stage| !stage.effect.emitters.is_empty());
+        let mut partial = self.partial;
+        let mut view = stack()
+            .relative()
+            .h(relative(0.35))
+            .min_h(px(180.))
+            .max_h(px(360.))
+            .flex_none()
+            .bg(rgb(p.surface))
+            .border_1()
+            .border_color(rgb(p.line))
+            .rounded(px(4.))
+            .overflow_hidden()
+            .items_center()
+            .justify_center();
+        if let Some(stage) = ready {
+            partial |= stage.effect.unsupported_blocks > 0
+                || stage.effect.emitters.iter().any(|e| e.fallback);
+            view = view.child(stage.display(p, cx)).child(
+                ctl(
+                    "effect-pause",
+                    if stage.paused {
+                        l.t("继续", "Resume")
+                    } else {
+                        l.t("暂停", "Pause")
+                    },
+                    false,
+                    cx,
+                    |s, _, cx| {
+                        if let Some(e) = active(s) {
+                            e.paused = !e.paused;
+                            cx.notify()
+                        }
+                    },
                 )
-                .child(stage.display(p, cx));
+                .absolute()
+                .bottom(px(8.))
+                .right(px(8.))
+                .occlude(),
+            );
+        } else if self.pending.is_some() {
+            view = view.child(muted(p, l.t("正在解析效果…", "Loading effect…")));
+        } else if let Some(error) = &self.error {
+            view = view
+                .child(
+                    muted(p, l.t("效果解析失败", "Failed to load effect"))
+                        .text_color(rgb(p.danger)),
+                )
+                .child(muted(p, error.clone()).px_2());
         } else {
-            pane = pane.child(muted(p, l.t("没有可预览的发射器", "No previewable emitters")).p_2())
+            view = view.child(muted(
+                p,
+                l.t(
+                    "该效果没有可预览的粒子组件",
+                    "This effect has no previewable particle components.",
+                ),
+            ));
+        }
+        pane = pane.child(view);
+        if partial {
+            pane=pane.child(muted(p,l.t("部分组件或纹理无法还原，仅预览可解析的粒子。","Some components or textures could not be restored. Only supported particles are shown.")));
         }
         if self.items.is_empty() {
             return pane;
         }
         let owner = cx.weak_entity();
-        let selected = self.selected;
-        let rows = self
-            .items
-            .iter()
-            .filter_map(|v| {
-                let name = v.label();
-                if !name.to_lowercase().contains(q.trim()) {
-                    return None;
-                }
-                Some((v.index, name, v.blocks, v.emitters))
-            })
-            .collect::<Vec<_>>();
+        let matches = (!q.is_empty()).then(|| {
+            self.labels
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (_, text))| text.contains(&q).then_some(i))
+                .collect::<Vec<_>>()
+        });
+        let count = matches.as_ref().map_or(self.items.len(), Vec::len);
+        pane = pane.child(
+            div()
+                .flex_none()
+                .child(
+                    Input::new(query)
+                        .cleanable(true)
+                        .prefix(Icon::new(IconName::Search))
+                        .small(),
+                )
+                .id("effect-search")
+                .tooltip(move |w, cx| {
+                    gpui_component::tooltip::Tooltip::new(
+                        l.t("搜索效果 ID 或序号", "Search by effect ID or index"),
+                    )
+                    .build(w, cx)
+                }),
+        );
+        if count == 0 {
+            return pane.child(muted(p, l.t("没有匹配的效果", "No matching effects")));
+        }
         pane.child(
-            div().px_2().py_1().child(
-                Input::new(query)
-                    .cleanable(true)
-                    .prefix(Icon::new(IconName::Search))
-                    .small(),
-            ),
-        )
-        .when(rows.is_empty(), |d| {
-            d.child(muted(p, l.t("没有匹配项", "No matches")).p_2())
-        })
-        .child(
-            uniform_list("effect-directory", rows.len(), move |range, _, _| {
+            uniform_list("effect-directory", count, move |range, _, cx| {
+                let Some(entity) = owner.upgrade() else {
+                    return vec![];
+                };
+                let Some(deck::ContentView::Effect(state)) =
+                    &entity.read(cx).shell.browser.deck.content
+                else {
+                    return vec![];
+                };
                 range
-                    .map(|i| {
-                        let (id, name, blocks, emitters) = rows[i].clone();
+                    .filter_map(|i| {
+                        let index = matches
+                            .as_ref()
+                            .map_or(Some(i), |rows| rows.get(i).copied())?;
+                        let visual = state.items.get(index)?;
+                        let name = state.labels.get(index)?.0.clone();
+                        let id = visual.index;
+                        let active = state.selected == Some(id);
                         let owner = owner.clone();
-                        row()
-                            .id(("effect", id))
-                            .px_2()
-                            .h(px(34.))
-                            .when(selected == Some(id), |d| d.bg(rgb(p.active)))
-                            .cursor_pointer()
-                            .hover(move |d| d.bg(rgb(p.hover)))
-                            .child(div().flex_1().min_w_0().truncate().child(name))
-                            .child(muted(p, format!("{emitters} / {blocks}")))
-                            .on_click(move |_, _, cx| {
-                                let _ = owner.update(cx, |s, cx| {
-                                    let Some((package_id, tgi)) = s.shell.browser.selected() else {
-                                        return;
-                                    };
-                                    let token = s.shell.browser.deck.generation;
-                                    s.service(
-                                        cx,
-                                        move |a| read_visual(a, package_id, tgi, id),
-                                        move |s, e, cx| {
-                                            if s.shell.browser.deck.generation != token {
-                                                return;
-                                            }
-                                            if let Some(deck::ContentView::Effect(d)) =
-                                                &mut s.shell.browser.deck.content
-                                            {
-                                                d.selected = Some(id);
-                                                d.release(cx);
-                                                d.stage = Some(e);
-                                            }
-                                        },
+                        Some(
+                            div().h(px(42.)).pb(px(4.)).w_full().child(
+                                row()
+                                    .id(("effect", id))
+                                    .w_full()
+                                    .h_full()
+                                    .px(px(8.))
+                                    .gap(px(6.))
+                                    .rounded(px(4.))
+                                    .border_1()
+                                    .border_color(rgb(if active { p.primary } else { p.line }))
+                                    .bg(rgb(if active { p.hover } else { p.surface }))
+                                    .cursor_pointer()
+                                    .hover(move |d| d.bg(rgb(p.hover)).border_color(rgb(p.primary)))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .font_family("Consolas")
+                                            .text_size(px(12.))
+                                            .child(name.clone()),
                                     )
-                                });
-                            })
+                                    .tooltip(move |w, cx| {
+                                        gpui_component::tooltip::Tooltip::new(name.clone())
+                                            .build(w, cx)
+                                    })
+                                    .child(
+                                        muted(
+                                            p,
+                                            format!(
+                                                "{} {} · {} {}",
+                                                visual.blocks,
+                                                l.t("个块", "blocks"),
+                                                visual.emitters,
+                                                l.t("个发射器", "emitters")
+                                            ),
+                                        )
+                                        .flex_none(),
+                                    )
+                                    .on_click(move |_, _, cx| {
+                                        let _ =
+                                            owner.update(cx, |s, cx| s.choose_effect(index, cx));
+                                    }),
+                            ),
+                        )
                     })
                     .collect()
             })
@@ -237,7 +305,63 @@ impl Directory {
         )
     }
 }
-
+impl Studio {
+    fn choose_effect(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some((package_id, tgi)) = self.shell.browser.selected() else {
+            return;
+        };
+        let Some(app) = self.shell.services.clone() else {
+            return;
+        };
+        let Some(deck::ContentView::Effect(d)) = &mut self.shell.browser.deck.content else {
+            return;
+        };
+        let Some(visual) = d.items.get(index) else {
+            return;
+        };
+        let (id, emitters) = (visual.index, visual.emitters);
+        d.release(cx);
+        d.selected = Some(id);
+        d.error = None;
+        d.pending = None;
+        cx.notify();
+        if emitters == 0 {
+            return;
+        }
+        let ticket = Arc::new(());
+        let guard = Arc::downgrade(&ticket);
+        d.pending = Some(ticket);
+        // A new choice or a resource switch drops the ticket. Don't hold the
+        // global mutation lock for a read-only emitter lookup.
+        let job = cx.background_executor().spawn(async move {
+            if guard.strong_count() == 0 {
+                return None;
+            }
+            let result = read_visual(&app, package_id, tgi, id);
+            Some((guard, result))
+        });
+        cx.spawn(async move |this, cx| {
+            let Some((guard, result)) = job.await else {
+                return;
+            };
+            let _ = this.update(cx, |s, cx| {
+                let Some(deck::ContentView::Effect(d)) = &mut s.shell.browser.deck.content else {
+                    return;
+                };
+                if guard.strong_count() == 0 {
+                    return;
+                }
+                d.pending = None;
+                match result {
+                    Ok(stage) => d.stage = Some(stage),
+                    Err(e) => d.error = Some(error_text(e)),
+                }
+                cx.notify()
+            });
+        })
+        .detach();
+    }
+}
 fn active(s: &mut Studio) -> Option<&mut Stage> {
     let deck::ContentView::Effect(dir) = s.shell.browser.deck.content.as_mut()? else {
         return None;
@@ -331,8 +455,15 @@ impl Stage {
         div()
             .id("pkg-effect-stage")
             .w_full()
-            .h(relative(0.35))
+            .h_full()
             .relative()
+            .tooltip(move |w, cx| {
+                gpui_component::tooltip::Tooltip::new(p.language.t(
+                    "粒子预览 · 拖动旋转，滚轮缩放",
+                    "Particle preview · Drag to rotate, scroll to zoom",
+                ))
+                .build(w, cx)
+            })
             .overflow_hidden()
             .bg(rgb(p.bg))
             .when_some(self.frame.clone(), |d, frame| {

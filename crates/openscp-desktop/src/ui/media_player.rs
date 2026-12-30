@@ -483,11 +483,20 @@ impl Player {
                 }
                 Kind::Video(v) => {
                     body = body.flex_1().child(
-                        div().flex_1().min_h_0().bg(rgb(p.bg)).child(
-                            img(v.image.clone())
-                                .size_full()
-                                .object_fit(ObjectFit::Contain),
-                        ),
+                        div()
+                            .id("media-video-viewport")
+                            .flex_1()
+                            .min_h_0()
+                            .bg(rgb(p.bg))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.control_media(cx, |v, cx| v.set_playing(!v.playing, cx))
+                            }))
+                            .child(
+                                img(v.image.clone())
+                                    .size_full()
+                                    .object_fit(ObjectFit::Contain),
+                            ),
                     );
                     (
                         format!(
@@ -554,7 +563,7 @@ impl Player {
     }
 }
 fn clock(ms: usize) -> String {
-    format!("{:02}:{:02}", ms / 60000, (ms / 1000) % 60)
+    format!("{}:{:02}", ms / 60000, (ms / 1000) % 60)
 }
 fn current(s: &mut Studio) -> Option<&mut Player> {
     s.shell.browser.media.as_mut()?.player.as_mut()

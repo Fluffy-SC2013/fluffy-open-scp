@@ -1,6 +1,7 @@
 //! Wwise source selection always travels with its storage package, TGI and
 //! optional DIDX id. Structure banks need not contain any media themselves.
 use super::*;
+use gpui_component::{Sizable, tooltip::Tooltip};
 use sc_audio::bank::{BANK_TYPE, Bank};
 use service::media_tools;
 use std::{fs, path::Path};
@@ -13,7 +14,7 @@ mod tests;
 mod write;
 const AUDIO: u32 = 0x0D9E_5710;
 const VIDEO: u32 = 0x3768_40D7;
-const PAGE: usize = 36;
+const PAGE: usize = 200;
 
 /// Captured while a media package is opened on a worker. Resolving the
 /// application directory and PATH during layout would block every hover.
@@ -87,6 +88,8 @@ impl Target {
 struct Sound {
     id: u32,
     object: u32,
+    kind: u8,
+    bank: Option<String>,
     references: u32,
     state: String,
     target: Option<Target>,
@@ -94,7 +97,50 @@ struct Sound {
     bytes: u64,
     candidates: usize,
 }
+// Same precision and binary cutoffs as AudioPreview.vue/audioSources.ts.
+fn source_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let kb = bytes as f64 / 1024.;
+    let (value, unit) = if kb < 1024. {
+        (kb, "KB")
+    } else {
+        (kb / 1024., "MB")
+    };
+    if value < 10. {
+        format!("{:.1} {unit}", (value * 10.).round() / 10.)
+    } else {
+        format!("{:.0} {unit}", value.round())
+    }
+}
 impl Sound {
+    fn matches(&self, needle: &str) -> bool {
+        let digits = needle.strip_prefix("0x").unwrap_or(needle);
+        needle.is_empty()
+            || self.file.to_lowercase().contains(needle)
+            || self
+                .bank
+                .as_ref()
+                .is_some_and(|n| n.to_lowercase().contains(needle))
+            || format!("0x{:08x}", self.id).contains(needle)
+            || (!digits.is_empty()
+                && format!("{:x} {:08x} {}", self.id, self.object, self.id).contains(digits))
+    }
+    fn kind(&self, l: Locale) -> &'static str {
+        match self.kind {
+            11 => l.t("音乐轨", "Music track"),
+            0 => l.t("媒体", "Media"),
+            _ => l.t("音效", "Sound"),
+        }
+    }
+    fn location(&self) -> String {
+        self.bank.as_ref().map_or_else(
+            || self.file.clone(),
+            |bank| format!("{bank} · {}", self.file),
+        )
+    }
+
     fn status(&self, l: Locale) -> &'static str {
         match self.state.as_str() {
             "generated" => l.t("合成音源", "Generated"),
@@ -114,7 +160,10 @@ pub(super) struct Panel {
     index: Option<usize>,
     page: usize,
     query: Option<Entity<InputState>>,
-    search: String,
+    bank: bool,
+    filtered: Vec<usize>,
+    pending: Option<Arc<()>>,
+    decode_error: Option<String>,
     player: Option<player::Player>,
     report: Option<String>,
 }
@@ -132,7 +181,8 @@ impl Panel {
         let mut notes = vec![];
         let mut player = None;
         let mut original = None;
-        if tgi.type_id == BANK_TYPE {
+        let bank = tgi.type_id == BANK_TYPE;
+        if bank {
             let pkg = a.package(id)?;
             original = write::Original::read(pkg.path()).ok();
             let report = a.block_on(package::read_wwise_bank(
@@ -148,6 +198,8 @@ impl Panel {
                 rows.push(Sound {
                     id: src.source_id,
                     object: src.object_id,
+                    kind: src.object_kind,
+                    bank: loc.and_then(|l| l.bank.clone()),
                     references: src.references,
                     state: serde_json::to_value(src.state)
                         .map_err(support::invalid)?
@@ -186,6 +238,8 @@ impl Panel {
                 rows.push(Sound {
                     id: source,
                     object: 0,
+                    kind: 0,
+                    bank: None,
                     references: 1,
                     state: "ready".into(),
                     file: package
@@ -204,58 +258,94 @@ impl Panel {
         Ok(Self {
             package_id: id,
             original,
+            bank,
+            filtered: (0..rows.len()).collect(),
             rows,
             index,
             notes,
             player,
             page: 0,
             query: None,
-            search: String::new(),
+            pending: None,
+            decode_error: None,
             report: None,
         })
     }
     pub(super) fn release(mut self, cx: &mut Context<Studio>) {
         self.stop(cx)
     }
-    fn filtered(&self) -> Vec<usize> {
-        let query = self.search.trim().to_ascii_lowercase();
-        self.rows
+    fn filter(&mut self, query: &str) {
+        let query = query.trim().to_lowercase();
+        self.page = 0;
+        self.filtered = self
+            .rows
             .iter()
             .enumerate()
-            .filter(|(_, r)| {
-                query.is_empty()
-                    || format!(
-                        "{:08x} {} {:08x} {}",
-                        r.id,
-                        r.id,
-                        r.object,
-                        r.file.to_ascii_lowercase()
-                    )
-                    .contains(query.trim_start_matches("0x"))
-            })
-            .map(|(i, _)| i)
-            .collect()
+            .filter_map(|(i, r)| r.matches(&query).then_some(i))
+            .collect();
     }
+
     pub(super) fn display(&self, p: Palette, codecs: Codecs, cx: &Context<Studio>) -> Div {
         let l = p.language;
-        let mut body = stack().flex_1().gap_2();
-        if let Some(v) = &self.player {
-            body = body.child(v.display(p, cx))
-        }
-        if self.rows.len() > 1 {
-            let filtered = self.filtered();
-            let pages = filtered.len().div_ceil(PAGE).max(1);
+        let video = !self.bank && self.rows.is_empty();
+        let available = if video { codecs.video } else { codecs.audio };
+        let tool = if !available {
+            l.t("工具未安装", "Tool missing")
+        } else if video {
+            "FFmpeg"
+        } else {
+            "vgmstream"
+        };
+        let mut body = stack().flex_1().gap(px(8.)).p(px(8.)).child(
+            row()
+                .flex_none()
+                .min_h(px(28.))
+                .px(px(9.))
+                .py(px(5.))
+                .bg(rgb(p.surface))
+                .rounded(px(3.))
+                .border_1()
+                .border_color(rgb(p.line))
+                .child(div().text_size(px(12.)).flex_1().child(if video {
+                    l.t("视频预览", "Video preview")
+                } else {
+                    l.t("音频预览", "Audio preview")
+                }))
+                .child(muted(p, tool).text_color(rgb(if available { p.brand } else { p.danger }))),
+        );
+        if self.bank {
+            let count = self.filtered.len();
+            let pages = count.div_ceil(PAGE).max(1);
             let at = self.page.min(pages - 1);
-            let mut top = row().flex_none().child(muted(
-                p,
-                format!(
-                    "{}  {}",
-                    l.t("按编号或文件筛选", "Filter ID or file"),
-                    filtered.len()
-                ),
-            ));
-            if let Some(query) = &self.query {
-                top = top.child(div().flex_1().min_w_0().child(Input::new(query)))
+            let mut top = row().flex_none().gap(px(6.)).child(
+                muted(
+                    p,
+                    format!("{} {}", self.rows.len(), l.t("个音源", "sources")),
+                )
+                .flex_none(),
+            );
+            if self.rows.len() > 8
+                && let Some(query) = &self.query
+            {
+                top = top.child(
+                    div()
+                        .id("audio-search")
+                        .flex_1()
+                        .min_w_0()
+                        .tooltip(move |w, cx| {
+                            Tooltip::new(l.t(
+                                "筛选音源（ID、Bank 或包名）",
+                                "Filter sources (ID, bank or package)",
+                            ))
+                            .build(w, cx)
+                        })
+                        .child(
+                            Input::new(query)
+                                .prefix(Icon::new(IconName::Search))
+                                .small()
+                                .cleanable(true),
+                        ),
+                );
             }
             if at > 0 {
                 top = top.child(ctl("source-prev", "‹", false, cx, move |s, _, cx| {
@@ -265,7 +355,9 @@ impl Panel {
                     }
                 }))
             }
-            top = top.child(muted(p, format!("{} / {pages}", at + 1)));
+            if pages > 1 {
+                top = top.child(muted(p, format!("{} / {pages}", at + 1)).flex_none())
+            }
             if at + 1 < pages {
                 top = top.child(ctl("source-next", "›", false, cx, move |s, _, cx| {
                     if let Some(m) = &mut s.shell.browser.media {
@@ -274,39 +366,109 @@ impl Panel {
                     }
                 }))
             }
-            let mut list = scroll("audio-sources");
-            for i in filtered.into_iter().skip(at * PAGE).take(PAGE) {
-                let sound = &self.rows[i];
-                list = list.child(
-                    item(
-                        ("wwise-source", i),
-                        self.index == Some(i),
-                        cx,
-                        move |s, _, cx| {
-                            if s.shell.working {
-                                return;
-                            }
-                            if let Some(m) = &mut s.shell.browser.media {
-                                if m.index != Some(i) {
-                                    m.stop(cx);
-                                    m.index = Some(i);
-                                    m.report = None
+            body = body.child(top);
+            if count == 0 {
+                let message = if self.rows.is_empty() {
+                    l.t(
+                        "此 SoundBank 中没有音源。",
+                        "This SoundBank contains no sources.",
+                    )
+                } else {
+                    l.t("没有匹配的音源", "No matching sources")
+                };
+                body = body.child(muted(p, message));
+            } else {
+                let owner = cx.weak_entity();
+                let list = uniform_list(
+                    ("audio-sources", at),
+                    count.saturating_sub(at * PAGE).min(PAGE),
+                    move |range, _, cx| {
+                        let Some(entity) = owner.upgrade() else {
+                            return vec![];
+                        };
+                        let Some(m) = entity.read(cx).shell.browser.media.as_ref() else {
+                            return vec![];
+                        };
+                        range
+                            .filter_map(|i| {
+                                let index = *m.filtered.get(i + at * PAGE)?;
+                                let sound = m.rows.get(index)?;
+                                let active = m.index == Some(index);
+                                let available = sound.target.is_some();
+                                let mut line = row()
+                                    .id(("wwise-source", index))
+                                    .h(px(44.))
+                                    .w_full()
+                                    .px(px(7.))
+                                    .gap(px(6.))
+                                    .text_size(px(12.))
+                                    .border_b_1()
+                                    .border_color(rgb(p.line))
+                                    .when(active, |d| d.bg(rgb(p.active)).text_color(rgb(p.brand)))
+                                    .child(
+                                        stack()
+                                            .flex_1()
+                                            .child(
+                                                row()
+                                                    .child(
+                                                        div()
+                                                            .font_family("Consolas")
+                                                            .flex_none()
+                                                            .child(format!("0x{:08x}", sound.id)),
+                                                    )
+                                                    .child(muted(p, sound.kind(l)).flex_none())
+                                                    .child(muted(p, sound.status(l)).truncate()),
+                                            )
+                                            .when(available, |d| {
+                                                d.child(muted(p, sound.location()).truncate())
+                                            }),
+                                    );
+                                if available {
+                                    let owner = owner.clone();
+                                    let hint = format!(
+                                        "{} · {} {} · {} {}",
+                                        sound.location(),
+                                        sound.references,
+                                        l.t("个引用", "references"),
+                                        sound.candidates,
+                                        l.t("份来源", "matches")
+                                    );
+                                    line = line
+                                        .cursor_pointer()
+                                        .hover(move |d| d.bg(rgb(p.hover)))
+                                        .child(muted(p, source_size(sound.bytes)).flex_none())
+                                        .tooltip(move |w, cx| {
+                                            Tooltip::new(hint.clone()).build(w, cx)
+                                        })
+                                        .on_click(move |_, _, cx| {
+                                            let _ =
+                                                owner.update(cx, |s, cx| s.choose_sound(index, cx));
+                                        });
                                 }
-                                cx.notify()
-                            }
-                        },
-                    )
-                    .child(
-                        div()
-                            .font_family("Consolas")
-                            .child(format!("{:08X}", sound.id)),
-                    )
-                    .child(muted(p, sound.status(l)))
-                    .child(muted(p, sound.file.clone()).flex_1().truncate())
-                    .child(muted(p, format!("{} B", sound.bytes))),
+                                Some(line)
+                            })
+                            .collect()
+                    },
                 )
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .max_h(px(320.))
+                .rounded(px(3.))
+                .border_1()
+                .border_color(rgb(p.line))
+                .bg(rgb(p.surface));
+                body = body.child(list);
             }
-            body = body.child(top).child(list)
+        }
+        if let Some(v) = &self.player {
+            body = body.child(v.display(p, cx))
+        }
+        if self.pending.is_some() {
+            body = body.child(muted(p, l.t("正在加载音源…", "Loading audio…")))
+        }
+        if let Some(error) = &self.decode_error {
+            body = body.child(muted(p, error.clone()).text_color(rgb(p.danger)))
         }
         if let Some(current) = self.current() {
             let mut actions = row().flex_wrap().flex_none();
@@ -324,7 +486,7 @@ impl Panel {
                     )
                     .truncate(),
                 );
-                if self.player.is_none() && codecs.audio {
+                if self.player.is_none() && self.pending.is_none() && codecs.audio {
                     actions = actions.child(ctl(
                         "audio-preview",
                         l.t("加载试听", "Load audio"),
@@ -414,41 +576,116 @@ impl Studio {
                     && let Some(m) = &mut s.shell.browser.media
                     && m.query.as_ref() == Some(&q)
                 {
-                    m.search = val(&q, cx);
-                    m.page = 0;
+                    m.filter(&val(&q, cx));
                     cx.notify()
                 }
             },
         )
         .detach();
-        self.service(
-            cx,
-            move |a| Panel::load(a, id, tgi),
-            move |s, mut panel, cx| {
+        let Some(app) = self.shell.services.clone() else {
+            return;
+        };
+        let b = &mut self.shell.browser;
+        let generation = b.deck.generation;
+        b.deck.busy = true;
+        b.deck.error = None;
+        cx.notify();
+        let job = cx
+            .background_executor()
+            .spawn(async move { Panel::load(&app, id, tgi) });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |s, cx| {
                 let b = &mut s.shell.browser;
-                b.clear(cx);
-                panel.query = Some(query);
-                b.media = Some(panel)
-            },
-        )
+                if b.deck.generation != generation {
+                    return;
+                }
+                b.deck.busy = false;
+                match result {
+                    Ok(mut panel) => {
+                        panel.query = Some(query);
+                        let load = b.workspace.codecs.audio && panel.index.is_some();
+                        b.media = Some(panel);
+                        if load {
+                            s.decode_sound(cx)
+                        }
+                    }
+                    Err(e) => b.deck.error = Some(error_text(e)),
+                }
+                cx.notify()
+            });
+        })
+        .detach()
     }
+
+    fn choose_sound(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.shell.working {
+            return;
+        }
+        let b = &mut self.shell.browser;
+        let Some(m) = b.media.as_mut() else { return };
+        if m.index == Some(index) || m.rows.get(index).is_none_or(|r| r.target.is_none()) {
+            return;
+        }
+        m.stop(cx);
+        m.index = Some(index);
+        m.pending = None;
+        m.decode_error = None;
+        m.report = None;
+        if b.workspace.codecs.audio {
+            self.decode_sound(cx)
+        }
+        cx.notify()
+    }
+
     fn decode_sound(&mut self, cx: &mut Context<Self>) {
+        let Some(app) = self.shell.services.clone() else {
+            return;
+        };
         let Some(target) = self.shell.browser.audio_target() else {
             return;
         };
-        self.service(
-            cx,
-            move |a| player::audio(a, &target),
-            |s, mut prepared, cx| {
-                if let Some(m) = &mut s.shell.browser.media {
-                    m.stop(cx);
-                    match prepared.open() {
-                        Ok(()) => m.player = Some(prepared),
-                        Err(e) => s.failed = Some(error_text(e)),
-                    }
+        let Some(m) = &mut self.shell.browser.media else {
+            return;
+        };
+        let ticket = Arc::new(());
+        let guard = Arc::downgrade(&ticket);
+        m.pending = Some(ticket);
+        m.decode_error = None;
+        cx.notify();
+        let job = cx.background_executor().spawn(async move {
+            if guard.strong_count() == 0 {
+                return None;
+            }
+            let result = player::audio(&app, &target);
+            Some((guard, result))
+        });
+        cx.spawn(async move |this, cx| {
+            let Some((guard, result)) = job.await else {
+                return;
+            };
+            let _ = this.update(cx, |s, cx| {
+                if guard.strong_count() == 0 {
+                    return;
                 }
-            },
-        )
+                let Some(m) = &mut s.shell.browser.media else {
+                    return;
+                };
+                m.pending = None;
+                match result.and_then(|mut prepared| {
+                    prepared.open()?;
+                    Ok(prepared)
+                }) {
+                    Ok(prepared) => {
+                        m.stop(cx);
+                        m.player = Some(prepared)
+                    }
+                    Err(e) => m.decode_error = Some(error_text(e)),
+                }
+                cx.notify()
+            });
+        })
+        .detach();
     }
 }
 /// A unique per-preview folder in application data. A decoder holds the last
@@ -479,5 +716,44 @@ impl Drop for Scratch {
             let _ = fs::remove_file(self.0.join(name));
         }
         let _ = fs::remove_dir(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod source_rows {
+    use super::{Sound, source_size};
+
+    #[test]
+    fn audio_source_filter_matches_unpadded_ids_companion_banks_and_package_names() {
+        let row = Sound {
+            id: 0x77,
+            object: 0x2234,
+            kind: 11,
+            bank: Some("Residential.bnk".into()),
+            references: 3,
+            state: "missing".into(),
+            target: None,
+            file: "SimCity_Audio_Streams.package".into(),
+            bytes: 0,
+            candidates: 0,
+        };
+        assert!(row.matches("0x77"));
+        assert!(row.matches("0x00000077"));
+        assert!(row.matches("residential"));
+        assert!(row.matches("streams.package"));
+        assert!(row.matches("0x2234"));
+        assert!(!row.matches("subway"));
+        assert_eq!(
+            row.location(),
+            "Residential.bnk · SimCity_Audio_Streams.package"
+        );
+        for (bytes, expected) in [
+            (1023, "1023 B"),
+            (1024, "1.0 KB"),
+            (10752, "11 KB"),
+            (1048576, "1.0 MB"),
+        ] {
+            assert_eq!(source_size(bytes), expected)
+        }
     }
 }
