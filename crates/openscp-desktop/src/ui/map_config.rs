@@ -318,6 +318,10 @@ impl Studio {
                                     Ok((path, result))
                                 },
                                 |s, (path, result), cx| {
+                                    if s.shell.page == Page::Editor {
+                                        s.navigate(Page::Develop, cx);
+                                        s.city_tab(Tab::Generation, false, cx);
+                                    }
                                     s.mutate_map(cx, |a| {
                                         imported(&mut a.draft, &path.to_string_lossy(), &result)
                                     })
@@ -662,50 +666,7 @@ pub(super) fn welcome(p: Palette, cx: &Context<Studio>) -> Div {
 }
 
 impl Studio {
-    pub(super) fn map_project_tree(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let l = p.language;
-        let mut files = scroll("map-project-files").gap_0();
-        let package = self
-            .shell
-            .project
-            .entries
-            .iter()
-            .find(|f| f.relative_path == "package.json");
-        files = files.child(
-            item("map-package-file", false, cx, |s, _, cx| {
-                s.city_tab(Tab::Package, false, cx)
-            })
-            .debug_selector(|| "studio-map-file-package".into())
-            .child(muted(p, "{}"))
-            .child(div().flex_1().child("package.json"))
-            .when_some(package.and_then(|f| f.size), |v, n| {
-                v.child(muted(p, format!("{}K", n.div_ceil(1024))))
-            }),
-        );
-        for (i, f) in self.shell.project.entries.iter().enumerate() {
-            if f.relative_path == "package.json" || f.kind == "folder" {
-                continue;
-            }
-            let path = f.relative_path.clone();
-            files = files.child(
-                item(("map-asset", i), false, cx, move |s, w, cx| {
-                    s.open_project_view(&path, w, cx)
-                })
-                .child(div().flex_1().truncate().child(f.relative_path.clone())),
-            );
-        }
-        stack()
-            .flex_none()
-            .w(px(236.))
-            .border_r_1()
-            .border_color(rgb(p.line))
-            .bg(rgb(p.surface))
-            .child(
-                muted(p, l.t("项目文件", "Project files"))
-                    .p_2()
-                    .border_b_1()
-                    .border_color(rgb(p.line)),
-            )
-            .child(files)
+    pub(super) fn import_graymap(&mut self, cx: &mut Context<Self>) {
+        self.choose_map_input(Choice::Height, cx)
     }
 }

@@ -62,30 +62,36 @@ mod platform {
             };
             Ok((child, surface))
         }
-        // GPUI paints into the parent HWND. Clip only the toast rectangle
+        // GPUI paints into the parent HWND. Clip the overlay rectangles
         // from the DX12 child so the overlay and its close target stay visible.
-        pub fn clip_overlay(&self, clip: Option<[i32; 6]>) -> bool {
+        pub fn clip_overlay(&self, clip: &[[i32; 6]]) -> bool {
             use windows::Win32::Graphics::Gdi::{
                 CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn,
             };
             // SAFETY: the child is owned by this UI thread. Windows takes
             // ownership of the final region only when SetWindowRgn succeeds.
             unsafe {
-                let Some([width, height, x0, y0, x1, y1]) = clip else {
+                let Some(&[width, height, ..]) = clip.first() else {
                     return SetWindowRgn(self.0, None, true) != 0;
                 };
                 let visible = CreateRectRgn(0, 0, width, height);
                 if visible.is_invalid() {
                     return false;
                 }
-                let toast = CreateRectRgn(x0, y0, x1, y1);
-                if toast.is_invalid() {
-                    let _ = DeleteObject(visible.into());
-                    return false;
+                for &[_, _, x0, y0, x1, y1] in clip {
+                    let toast = CreateRectRgn(x0, y0, x1, y1);
+                    if toast.is_invalid() {
+                        let _ = DeleteObject(visible.into());
+                        return false;
+                    }
+                    let ok = CombineRgn(Some(visible), Some(visible), Some(toast), RGN_DIFF).0 != 0;
+                    let _ = DeleteObject(toast.into());
+                    if !ok {
+                        let _ = DeleteObject(visible.into());
+                        return false;
+                    }
                 }
-                let ok = CombineRgn(Some(visible), Some(visible), Some(toast), RGN_DIFF).0 != 0;
-                let _ = DeleteObject(toast.into());
-                if !ok || SetWindowRgn(self.0, Some(visible), true) == 0 {
+                if SetWindowRgn(self.0, Some(visible), true) == 0 {
                     let _ = DeleteObject(visible.into());
                     return false;
                 }
@@ -138,7 +144,7 @@ pub struct Viewport {
     child: platform::Child,
     config: w::SurfaceConfiguration,
     rect: [i32; 4],
-    overlay: Option<[i32; 6]>,
+    overlays: Vec<Option<[i32; 6]>>,
     painter: Painter,
     gpu: Gpu,
 }
@@ -177,13 +183,18 @@ impl Viewport {
             presented: false,
             idle_sample: None,
             rect: [0; 4],
-            overlay: None,
+            overlays: Vec::new(),
             painter,
             gpu,
         })
     }
     /// Retain the document's uploaded textures and geometry when a tab is hidden.
     pub fn overlay(&mut self, bounds: Option<Bounds<Pixels>>, scale: f32) {
+        self.layer(0, bounds, scale)
+    }
+    // The controls live in the GPUI parent. Only their actual rectangles
+    // (not the space between them) are excluded from the child swap chain.
+    pub fn layer(&mut self, slot: usize, bounds: Option<Bounds<Pixels>>, scale: f32) {
         let clip = bounds.and_then(|r| {
             let [x, y, w, h] = self.rect;
             if x == i32::MIN {
@@ -194,8 +205,37 @@ impl Viewport {
             (left < x + w && top < y + h && right > x && bottom > y)
                 .then(|| [w, h, left - x, top - y, right - x, bottom - y])
         });
-        if clip != self.overlay && self.child.clip_overlay(clip) {
-            self.overlay = clip;
+        if self.overlays.len() <= slot {
+            self.overlays.resize(slot + 1, None);
+        }
+        if self.overlays[slot] == clip {
+            return;
+        }
+        let previous = self.overlays[slot];
+        self.overlays[slot] = clip;
+        let clips = self.overlays.iter().flatten().copied().collect::<Vec<_>>();
+        if !self.child.clip_overlay(&clips) {
+            self.overlays[slot] = previous;
+        }
+    }
+    pub fn labels(&mut self, labels: &[Bounds<Pixels>], scale: f32) {
+        let [x, y, w, h] = self.rect;
+        let new = labels
+            .iter()
+            .map(|r| {
+                let [x0, y0, x1, y1] = [r.left(), r.top(), r.right(), r.bottom()]
+                    .map(|p| (f32::from(p) * scale).round() as i32);
+                Some([w, h, x0 - x, y0 - y, x1 - x, y1 - y])
+            })
+            .collect::<Vec<_>>();
+        if self.overlays.get(5..) == Some(&new[..]) {
+            return;
+        }
+        self.overlays.resize(5, None);
+        self.overlays.extend(new);
+        let clips = self.overlays.iter().flatten().copied().collect::<Vec<_>>();
+        if !self.child.clip_overlay(&clips) {
+            self.overlays.truncate(5);
         }
     }
     pub fn hide(&mut self) {

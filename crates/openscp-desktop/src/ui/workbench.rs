@@ -15,6 +15,7 @@ pub(super) mod repo;
 mod stages;
 #[derive(Default)]
 pub(super) struct Project {
+    pub(super) map_scene: map_cities::scene::Workspace,
     section: repo::Tab,
     pub(super) source: Option<service::mod_project_repo::ModProjectRepoSummary>,
     pub(super) readme: Option<String>,

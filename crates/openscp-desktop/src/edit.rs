@@ -1,6 +1,8 @@
 use crate::document::{Content, Document};
 use glam::{Mat4, Vec2, Vec3};
 use std::collections::VecDeque;
+#[path = "map_settings.rs"]
+mod map_settings;
 #[path = "picking.rs"]
 mod picking;
 #[path = "projection.rs"]
@@ -10,6 +12,7 @@ mod routes;
 #[path = "terrain_tools.rs"]
 mod terrain_tools;
 pub use routes::RouteAction;
+pub(crate) use routes::map_axes;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -96,6 +99,7 @@ impl Tool {
 enum Change {
     Resource(openscp_project::FieldChange),
     Transport((bool, Option<bool>)),
+    MapSettings(Box<map_settings::Snapshot>),
     Style(serde_json::Value, bool),
     Routes(Vec<openscp_project::Route>, routes::Selection),
     Patch(Rect, Vec<u8>),
@@ -155,7 +159,9 @@ pub struct Editor {
     pub changed_units: std::collections::BTreeSet<usize>,
     pub cursor: Option<Vec2>,
     pub channel: u32,
+    pub map_preview: Option<usize>,
     pub map_tab: usize,
+    pub map_sidebar: crate::ui::map_palette::Sidebar,
     pub map_layers: [bool; 4],
     pub field_dirty: Option<Rect>,
     pub resource_limit: bool,
@@ -211,7 +217,9 @@ impl Editor {
             changed_units: Default::default(),
             cursor: None,
             channel: 0,
-            map_tab: 4,
+            map_preview: None,
+            map_tab: 0,
+            map_sidebar: Default::default(),
             map_layers: [true; 4],
             field_dirty: None,
             resource_limit: false,
@@ -230,6 +238,9 @@ impl Editor {
     }
     pub fn changed(&self) -> bool {
         self.flatten_pending() || self.revision != self.saved || !self.pending.changes.is_empty()
+    }
+    pub fn has_saved_edits(&self) -> bool {
+        self.saved != 0
     }
     pub fn mark_saved(&mut self) {
         self.finish();
@@ -378,6 +389,23 @@ impl Editor {
             None
         }
     }
+    pub fn sync_map_preview(&mut self) {
+        if self.map().is_none() || matches!(self.tool, Tool::Paint | Tool::Erase) {
+            return;
+        }
+        self.channel = if matches!(self.map_preview, Some(0..=8)) { 4 } else { 0 };
+        if let Some(i @ 0..=8) = self.map_preview
+            && let Content::Height {
+                project: Some(map), ..
+            } = &mut self.doc.content
+            && map.field_layer() != i
+        {
+            map.select_field(i);
+            if let Some((n, _)) = map.field_image() {
+                self.field_dirty = Some(Rect::full([n, n]));
+            }
+        }
+    }
     pub fn choose_resource(&mut self, index: Option<usize>) {
         let Content::Height {
             project: Some(p), ..
@@ -433,7 +461,26 @@ impl Editor {
         };
         let scale = p.meters() / p.side() as f64;
         let center = pt.to_array().map(|v| v as f64 * scale - p.meters() * 0.5);
-        let strength = (self.power as f64 * 65534. / 16.).round() as u16;
+        if self.map_sidebar.wind {
+            if self.pending.changes.is_empty() {
+                match p.paint_wind(center, self.map_sidebar.wind_direction) {
+                    Ok(Some(patch)) => {
+                        self.geometry_dirty = true;
+                        self.pending.bytes += patch.bytes();
+                        self.pending.changes.push(Change::Resource(patch));
+                    }
+                    Err(_) => self.resource_limit = true,
+                    Ok(None) => (),
+                }
+            }
+            return;
+        }
+        let strength = (self
+            .map_sidebar
+            .concentration
+            .map_or(self.power as f64 / 16., |v| v as f64 / 100.)
+            * 65534.)
+            .round() as u16;
         match p.paint_field(
             center,
             self.radius as f64 * scale,
@@ -559,7 +606,9 @@ impl Editor {
     }
     fn stamp(&mut self, p: Vec2) {
         let [w, h] = self.doc.size;
-        let rad = self.radius.clamp(1, 256) as f32;
+        let rad = self
+            .radius
+            .clamp(1, if self.map().is_some() { 512 } else { 256 }) as f32;
         if p.x < 0. || p.y < 0. || p.x >= w as f32 || p.y >= h as f32 {
             return;
         }
@@ -599,7 +648,7 @@ impl Editor {
         }
         self.capture(r, step);
 
-        let mut dx2 = [0f32; 514];
+        let mut dx2 = [0f32; 1026];
         for (k, d2) in dx2[..r.w as usize].iter_mut().enumerate() {
             let d = (x as usize + k) as f32 + 0.5 - p.x;
             *d2 = d * d
@@ -733,10 +782,15 @@ impl Editor {
                     } = &mut self.doc.content
                     {
                         p.swap_field(patch);
-                        self.touch_field(patch.rect);
+                        if patch.rect[2] > 0 {
+                            self.touch_field(patch.rect);
+                        } else {
+                            self.geometry_dirty = true;
+                        }
                         self.resource_limit = false;
                     }
                 }
+                Change::MapSettings(settings) => self.swap_map_settings(settings),
                 Change::Transport(flags) => {
                     if let Content::Height {
                         project: Some(p), ..

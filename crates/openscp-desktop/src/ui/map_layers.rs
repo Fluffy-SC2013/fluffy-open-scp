@@ -1,7 +1,7 @@
 //! Resource layer stack from mapGeneration.ts and MapResourceLayers.vue.
 use super::*;
 
-pub(super) const KINDS: [(&str, &str, &str, u32); 8] = [
+pub(in crate::ui) const KINDS: [(&str, &str, &str, u32); 8] = [
     ("forest", "森林", "Forest", 0x1d52be3e),
     ("waterTable", "地下水", "Water table", 0x0f92dc56),
     ("coal", "煤炭", "Coal", 0xd779c976),
@@ -28,7 +28,7 @@ fn layer(id: &str, kind: &str, seed: u32) -> Value {
 fn seed(d: &Value) -> u32 {
     d["generation"]["seed"].as_u64().unwrap_or_default() as u32
 }
-pub(super) fn preset(seed: u32) -> Value {
+pub(in crate::ui) fn preset(seed: u32) -> Value {
     let mut layers = vec![];
     for (id, kind, offset, freq, algorithm, octaves, warp, coverage, density, mask) in [
         (
@@ -107,7 +107,7 @@ pub(super) fn preset(seed: u32) -> Value {
     }
     Value::Array(layers)
 }
-pub(super) fn add(d: &mut Value, kind: &str) -> usize {
+pub(in crate::ui) fn add(d: &mut Value, kind: &str) -> usize {
     let old = list(d);
     if old.len() >= 16 {
         return 15;

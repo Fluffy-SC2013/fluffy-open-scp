@@ -32,7 +32,7 @@ mod forms;
 #[path = "library.rs"]
 mod library;
 #[path = "map_cities.rs"]
-mod map_cities;
+pub(in crate::ui) mod map_cities;
 #[path = "motion.rs"]
 mod motion;
 #[path = "navigation.rs"]
@@ -46,7 +46,7 @@ mod packages;
 #[path = "resources.rs"]
 mod resources;
 #[path = "slider.rs"]
-pub(super) mod slider;
+pub(crate) mod slider;
 #[path = "special.rs"]
 mod special;
 #[path = "startup.rs"]
@@ -263,6 +263,11 @@ impl Page {
             Self::Activity => l.t("活动记录", "Activity"),
             Self::Settings => l.t("设置", "Settings"),
         }
+    }
+}
+impl Shell {
+    pub(super) fn map_picker_open(&self) -> bool {
+        self.project.map_scene.picker
     }
 }
 pub(super) struct Shell {
@@ -559,6 +564,10 @@ impl Studio {
         if page != Page::Feedback {
             self.cancel_feedback_login();
         }
+        if self.project_terrain && !matches!(page, Page::Editor | Page::Develop) {
+            self.focus_view = false;
+        }
+        self.shell.project.map_scene.picker = false;
         self.shell.navigation.searching = false;
         self.shell.notices.open = false;
         if page != Page::Editor {
@@ -850,6 +859,10 @@ impl Render for Studio {
                         return;
                     }
                 }
+                if e.keystroke.key == "escape" && s.close_terrain_overlay(cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if e.keystroke.key == "escape" && s.close_map_fullscreen(cx) {
                     cx.stop_propagation();
                     w.prevent_default();
@@ -887,6 +900,24 @@ impl Render for Studio {
                 self.focus.focus(w)
             }
             frame.child(self.package_model(p, cx))
+        } else if self.project_terrain && self.shell.page == Page::Editor && self.focus_view {
+            frame.child(self.editor_view(cx))
+        } else if self.focus_view
+            && self.project_terrain
+            && self.shell.page == Page::Develop
+            && self.shell.project.kind_name == "map"
+        {
+            frame.child(self.flow_view(p, cx).on_key_down(cx.listener(
+                |s, e: &KeyDownEvent, _, cx| {
+                    if (e.keystroke.modifiers.control || e.keystroke.modifiers.platform)
+                        && e.keystroke.key == "s"
+                        && s.shell.flow.changed(cx)
+                    {
+                        s.save_flow(cx);
+                        cx.stop_propagation();
+                    }
+                },
+            )))
         } else if self.map_fullscreen() {
             frame.child(self.map_source(p, cx))
         } else {

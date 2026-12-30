@@ -68,15 +68,15 @@ impl Fields {
         cx: &Context<Studio>,
     ) -> Div {
         let l = p.language;
-        let mut card=panel(p).w(px(420.)).max_w_full().flex_none().gap_3()
-       .child(Icon::default().path("lucide/Map.svg").size(px(26.)).text_color(rgb(p.brand)))
-       .child(heading(l.t("选择地图资源来源","Select a map resource source")))
-       .child(muted(p,if self.choosing {l.t("更换来源会替换当前项目的资源笔划。","Replacing the source replaces the current resource strokes.")}else{l.t("打开城市 EGB 快照，或在高级选项中选择地区地形包与区域存档。","Open a city EGB snapshot or choose a terrain package and region save under Advanced.")}))
-       .child(row().child(ctl("resource-egb",l.t("选择 EGB 快照","Choose EGB snapshot"),true,cx,|s,_,cx|s.pick_field_path(2,cx))))
+        let mut card=panel(p).w(px(408.)).max_w_full().flex_none().gap(px(13.)).p(px(20.))
+       .child(Icon::default().path("lucide/Map.svg").size(px(26.)).text_color(rgb(p.primary)))
+       .child(heading(l.t("选择地图来源","Choose a map source")))
+       .child(muted(p,if self.choosing {l.t("更换来源会清空当前编辑。","Replacing the source replaces the current resource strokes.")}else{l.t("选择城市的 EGB 文件即可编辑资源，无需先导入地形包。保存编辑后，在 Actions 中构建 EGB 副本。","Choose a city EGB to edit resources without a terrain package. Save edits, then build an EGB copy in Actions.")}))
+       .child(row().child(ctl("resource-egb",l.t("导入 EGB 存档","Import EGB save"),true,cx,|s,_,cx|s.pick_field_path(2,cx)).flex_row_reverse().child(Icon::default().path("lucide/FolderOpen.svg").size(px(16.)))))
        .child(item("resource-advanced",false,cx,|s,_,cx|{
            let f=&mut s.shell.flow.fields;
            f.advanced=!f.advanced;cx.notify();
-       }).debug_selector(||"studio-resource-advanced".into()).child(if self.advanced{"⌄"}else{"›"}).child(l.t("高级来源","Advanced sources")));
+       }).debug_selector(||"studio-resource-advanced".into()).child(if self.advanced{"⌄"}else{"›"}).child(l.t("地形包与区域存档（原有入口）","Terrain package and region save (existing workflow)")));
         if self.advanced {
             if terrain_sources(packages).next().is_some() {
                 card = card
@@ -112,7 +112,7 @@ impl Fields {
                     .child(
                         ctl(
                             "terrain-open",
-                            l.t("选择地形包", "Choose package"),
+                            l.t("导入地形包", "Import terrain package"),
                             false,
                             cx,
                             |s, _, cx| s.pick_field_path(0, cx),
@@ -121,7 +121,7 @@ impl Fields {
                     )
                     .child(ctl(
                         "terrain-save",
-                        l.t("选择区域存档", "Choose region save"),
+                        l.t("导入区域存档", "Import region save"),
                         false,
                         cx,
                         |s, _, cx| s.pick_field_path(1, cx),
@@ -153,7 +153,7 @@ impl Fields {
             }
             if !self.regions.is_empty() {
                 card = card
-                    .child(muted(p, l.t("地区", "Region")))
+                    .child(muted(p, l.t("区域", "Region")))
                     .child(scope::menu(
                         "source-region",
                         self.regions
@@ -171,7 +171,7 @@ impl Fields {
                             })
                             .collect(),
                         self.selected_region,
-                        l.t("选择地区", "Select a region"),
+                        l.t("选择区域", "Select a region"),
                         cx,
                         |s, i, _, cx| {
                             let f = &mut s.shell.flow.fields;
@@ -202,7 +202,7 @@ impl Fields {
             ));
         }
         if self.package.is_some() {
-            actions=actions.child(ctl("open-region",l.t("打开地区","Open region"), self.selected_region.is_some(),cx,|s,_,cx|{
+            actions=actions.child(ctl("open-region",l.t("打开区域","Open region"), self.selected_region.is_some(),cx,|s,_,cx|{
                 let f=&s.shell.flow.fields;
                 let Some(region)=f.selected_region.and_then(|i|f.regions.get(i)) else{return;};
                 let source=json!({"packagePath":f.package,"group":format!("{:08X}",region.group),"saveDirectory":f.save_directory});
@@ -279,26 +279,41 @@ impl Summary {
         for (i, site) in doc.sites.iter().enumerate() {
             let changed = self.0[i].iter().flatten().any(|v| v.1);
             let mut card = panel(p)
-                .w(px(326.))
+                .min_w(px(315.))
+                .flex_grow()
+                .flex_basis(px(315.))
                 .max_w_full()
                 .gap_2()
-                .flex_none()
                 .child(
                     row()
                         .justify_between()
-                        .child(heading(city_name(site, terrain, l)).truncate())
                         .child(
-                            ctl(
-                                ("open-city", i),
-                                l.t("编辑", "Edit"),
-                                false,
-                                cx,
-                                move |s, _, cx| {
-                                    let f = &mut s.shell.flow.fields;
-                                    let layer = f.layer;
-                                    f.overview = None;
-                                    s.choose_grid(i, layer, Mode::Inspect, cx);
-                                },
+                            stack()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(muted(
+                                    p,
+                                    if snapshot {
+                                        l.t("EGB 存档", "EGB save").into()
+                                    } else {
+                                        format!("{} {}", l.t("槽位", "Slot"), site.uid)
+                                    },
+                                ))
+                                .child(heading(city_name(site, terrain, l)).truncate()),
+                        )
+                        .child(
+                            ctl(("open-city", i), "", false, cx, move |s, _, cx| {
+                                let f = &mut s.shell.flow.fields;
+                                let layer = f.layer;
+                                f.overview = None;
+                                s.choose_grid(i, layer, Mode::Inspect, cx);
+                            })
+                            .w(px(38.))
+                            .child(
+                                Icon::default()
+                                    .path("lucide/ArrowUpRight.svg")
+                                    .size(px(17.)),
                             )
                             .debug_selector(move || format!("studio-open-city-{i}").into()),
                         ),
@@ -310,7 +325,12 @@ impl Summary {
                             let [x0, y0, x1, y1] = site.bounds;
                             d.child(muted(
                                 p,
-                                format!("{:.0}, {:.0}", (x0 + x1) / 2., (y0 + y1) / 2.),
+                                format!(
+                                    "{} {:.0}, {:.0}",
+                                    l.t("城市中心", "City center"),
+                                    (x0 + x1) / 2.,
+                                    (y0 + y1) / 2.
+                                ),
                             ))
                         })
                         .child(muted(
@@ -330,11 +350,18 @@ impl Summary {
                 let report = self.0[i][j];
                 let label = report
                     .map(|v| format!("{:.1}%", v.0))
-                    .unwrap_or_else(|| l.t("不可用", "N/A").into());
+                    .unwrap_or_else(|| l.t("无数据", "No data").into());
                 card = card.child(
                     row()
                         .flex_none()
-                        .child(div().w(px(114.)).text_size(px(12.)).child(l.t(zh, en)))
+                        .child(
+                            row()
+                                .w(px(114.))
+                                .gap_1()
+                                .text_size(px(12.))
+                                .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
+                                .child(l.t(zh, en)),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -383,6 +410,7 @@ impl Summary {
         stack().flex_1().child(
             scroll("resource-summary")
                 .gap_3()
+                .p_5()
                 .child(back(p, cx))
                 .child(header)
                 .child(cards),

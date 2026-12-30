@@ -1,5 +1,7 @@
 //! Resource brush on the native 16 m grid. Keep compact display pixels separate
 //! from the authored stroke list, which the build and save paths replay.
+#[path = "map_sidebar.rs"]
+mod sidebar;
 use super::{MapProject, map_editor::Stroke, map_editor_terrain};
 
 pub const FIELD_NAMES: [&str; 9] = [
@@ -45,6 +47,45 @@ impl Grid {
 }
 
 impl MapProject {
+    pub fn city_names(&self) -> impl Iterator<Item = &str> {
+        self.draft.cities.iter().map(|c| c.name_zh.as_str())
+    }
+    pub fn city_names_en(&self) -> impl Iterator<Item = &str> {
+        self.draft.cities.iter().map(|c| c.name_en.as_str())
+    }
+    /// Wind is a CityBox-level direction. Erasing local resources never clears it.
+    pub fn city_wind(&self, index: usize) -> Option<u16> {
+        let city = self.draft.cities.get(index)?;
+        let (w, h) = city.extent();
+        self.draft
+            .strokes
+            .iter()
+            .rev()
+            .find(|s| {
+                s.kind == "wind"
+                    && (s.x - city.x).abs() <= w * 0.5
+                    && (s.y - city.y).abs() <= h * 0.5
+            })
+            .map(|s| (s.strength.round() as u16) % 360)
+    }
+    pub fn city_ids(&self) -> impl Iterator<Item = &str> {
+        self.draft.cities.iter().map(|c| c.uid.as_str())
+    }
+    pub fn biome(&self) -> &str {
+        &self.draft.biome
+    }
+    pub fn generation_mode(&self) -> &str {
+        &self.draft.generation.mode
+    }
+    pub fn terrain_offset(&self) -> f64 {
+        self.draft.generation.offset
+    }
+    pub fn generators(&self) -> impl Iterator<Item = (&str, &str, bool)> {
+        self.draft
+            .resource_layers
+            .iter()
+            .map(|l| (l.id.as_str(), l.kind.as_str(), l.enabled))
+    }
     pub fn load_fields(&mut self, heights: &[u16]) -> Result<(), String> {
         let side = (self.meters() / 16.).round() as usize;
         if !(1..=2048).contains(&side) || heights.len() != self.side() * self.side() {

@@ -1,3 +1,5 @@
+#[path = "map_ground.rs"]
+pub(crate) mod map_ground;
 use crate::{
     document::{Content, Document, Vertex},
     edit::{Editor, Rect},
@@ -250,7 +252,7 @@ impl Pipelines {
                 },
                 w::BindGroupLayoutEntry {
                     binding: 2,
-                    visibility: w::ShaderStages::FRAGMENT,
+                    visibility: w::ShaderStages::VERTEX_FRAGMENT,
                     ty: w::BindingType::Texture {
                         sample_type: w::TextureSampleType::Uint,
                         view_dimension: w::TextureViewDimension::D2,
@@ -469,6 +471,7 @@ pub struct Painter {
     uniform: w::Buffer,
     input: w::Texture,
     ecology: w::Texture,
+    map_ground: Option<map_ground::Ground>,
     bindings: w::BindGroup,
     targets: Option<Attachments>,
     geometry: Option<(w::Buffer, u32)>,
@@ -723,6 +726,7 @@ impl Painter {
                 }
                 _ => None,
             },
+            map_ground: map_ground::Ground::new(gpu, &pipelines, doc),
             pipelines,
             materials: None,
             last_uniform: None,
@@ -1021,6 +1025,13 @@ impl Painter {
                     ops: w::Operations {
                         load: w::LoadOp::Clear(if ed.asset_preview {
                             preview::BACKGROUND
+                        } else if self.map_ground.is_some() {
+                            w::Color {
+                                r: 0.003347,
+                                g: 0.004777,
+                                b: 0.008568,
+                                a: 1.,
+                            }
                         } else {
                             w::Color {
                                 r: 0.009,
@@ -1059,11 +1070,22 @@ impl Painter {
             if !matches!(ed.doc.content, Content::Mesh(_))
                 && (self.preview.is_none() || params[20] == 5.)
             {
-                pass.set_pipeline(&self.pipelines.grid);
+                if let Some(ground) = &self.map_ground {
+                    ground.bind(&mut pass)
+                } else {
+                    pass.set_pipeline(&self.pipelines.grid);
+                }
                 // Four additional strips read exactly the same live height
                 // texture as the surface, including partial brush uploads.
                 let rows = if cells > 1 { cells + 4 } else { cells };
                 pass.draw(0..2 * (cells + 1), 0..rows);
+                if let Some(ground) = &self.map_ground
+                    && ed.map_layers[2]
+                    && ed.channel == 0
+                    && ed.map_preview.is_none()
+                {
+                    ground.draw_canopy(&mut pass);
+                }
             }
             if let Some(scene) = &self.scene {
                 for mesh in &scene.draws {
@@ -1193,6 +1215,13 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
     if mode == 0. {
         // Slot reserved for Lot materials in the mutually exclusive scene pass.
         params[28..32].copy_from_slice(&ed.map_layers.map(|v| u8::from(v) as f32));
+        if let Some(map) = ed.map() {
+            let tint = [
+                0x2e9e4a, 0x2f86eb, 0x41414b, 0xf0b429, 0x6749ad, 0xb06d34, 0x9bcb29, 0xc04c45,
+                0x89c5f8,
+            ][map.field_layer()];
+            params[32..35].copy_from_slice(&map_ground::linear_color(tint));
+        }
     }
     if let Some(palette) = palette {
         params[28..44].copy_from_slice(palette.as_flattened());

@@ -129,7 +129,51 @@ impl Editor {
         if !pos.is_finite() {
             return Ok(());
         }
+        if self.map_sidebar.placing_exit {
+            if down {
+                self.add_exit_at(pos)?;
+            }
+            return Ok(());
+        }
         let sel = self.route;
+        if let Some(r) = project
+            .lanes()
+            .get(sel.lane)
+            .filter(|r| r.manual_elevation == Some(true))
+        {
+            // MapProjectWorkbench.vue::layRoad. Keep a single live endpoint
+            // while dragging, so a whole segment undoes in one step.
+            if down {
+                self.map_sidebar.drawing_from = Some(r.vertices.len());
+            }
+            let Some(start) = self.map_sidebar.drawing_from else {
+                return Ok(());
+            };
+            let mut lanes = project.lanes().to_vec();
+            let points = &mut lanes[sel.lane].vertices;
+            points.truncate(start.max(1));
+            let mut z = self
+                .map_sidebar
+                .road_lift
+                .unwrap_or_else(|| points.last().map_or(0., |p| p[2]));
+            if !z.is_finite() {
+                z = 0.;
+            }
+            let bound = Vec2::splat(self.doc.extent * 0.5);
+            let pt = pos.clamp(-bound, bound);
+            if points
+                .last()
+                .is_none_or(|v| pt.distance(Vec2::new(v[0], v[1])) >= 1.)
+            {
+                if points.len() >= 1024 {
+                    return Err("mapEditor.invalidRoute".into());
+                }
+                points.push([pt.x, pt.y, z]);
+            }
+            let mut selected = sel;
+            selected.point = points.len().checked_sub(1);
+            return self.apply_routes(lanes, selected);
+        }
         if down {
             let hit = project
                 .lanes()
@@ -168,6 +212,8 @@ impl Editor {
         if down {
             let z = if lane.manual_elevation == Some(true) {
                 0.
+            } else if matches!(lane.kind.as_str(), "shipping" | "shore") {
+                project.water() as f32 + 7.
             } else {
                 project.height_at(data, pos.x, pos.y)?
             };
@@ -194,11 +240,18 @@ impl Editor {
         if editing {
             out.extend(self.route_vertices());
         }
-        // Re-sample heights in the vertex pass so drags deform the overlay too.
-        let mut edge = |a: Vec2, b: Vec2, color: [f32; 3]| {
+        // MapViewer3D draws the plots on one plane, 10 m above the
+        // preview site's 24 m lift, independent of cliff height. Road
+        // vertices, in contrast, re-sample the current surface on every draw.
+        let span = self.doc.extent;
+        let mut edge = |a: Vec2, b: Vec2, color: [f32; 3], half: f32, lift: Option<f32>| {
             let dir = b - a;
-            let width = dir.normalize_or_zero().perp() * 0.0016 / self.camera.zoom;
-            let steps = (dir.length() * 128.).ceil().clamp(1., 128.) as usize;
+            let width = dir.normalize_or_zero().perp() * half / span;
+            let steps = if lift.is_some() {
+                1
+            } else {
+                (dir.length() * 256.).ceil().clamp(1., 256.) as usize
+            };
             for i in 0..steps {
                 let start = a.lerp(b, i as f32 / steps as f32);
                 let end = a.lerp(b, (i + 1) as f32 / steps as f32);
@@ -211,33 +264,102 @@ impl Editor {
                     end - width,
                 ] {
                     out.push(Vertex {
-                        pos: p.extend(-10.).into(),
-                        normal: [0., 0., 1.],
+                        pos: p.extend(if lift.is_some() { -11. } else { -10. }).into(),
+                        normal: [0., 0., lift.unwrap_or(0.) / span],
                         color,
                     })
                 }
             }
         };
         if self.map_layers[0] {
-            for [x, y, w, h] in map.city_boxes() {
-                let c = Vec2::new(x, y) / self.doc.extent;
-                let size = Vec2::new(w, h) / self.doc.extent * 0.5;
+            for (index, [x, y, w, h]) in map.city_boxes().enumerate() {
+                let c = Vec2::new(x, y) / span;
+                let size = Vec2::new(w, h) / span * 0.5;
                 let r = Vec2::new(size.x, -size.y);
+                let color = if self.map_sidebar.city == Some(index) {
+                    [0.051, 1., 1.]
+                } else {
+                    [0.913, 0.558, 0.009]
+                };
                 for pair in [c - size, c + r, c + size, c - r, c - size].windows(2) {
-                    edge(pair[0], pair[1], [1., 0.82, 0.075]);
+                    edge(
+                        pair[0],
+                        pair[1],
+                        color,
+                        span * 0.00095 / self.camera.zoom,
+                        Some(34.),
+                    );
                 }
             }
         }
         if self.map_layers[3] && !editing {
             for (kind, path) in map.routes() {
-                let color = if matches!(kind, "shipping" | "shore") {
-                    [0.2, 0.83, 1.]
-                } else {
-                    [0.91, 0.88, 0.78]
+                let (color, width) = match kind {
+                    "shipping" | "shore" => ([0.2, 0.83, 1.], 6.),
+                    "rail" => ([0.075, 0.074, 0.072], 7.),
+                    _ => ([0.046, 0.054, 0.059], 21.),
                 };
-                let pos = |p: [f32; 3]| Vec2::new(p[0], p[1]) / self.doc.extent;
+                let pos = |p: [f32; 3]| Vec2::new(p[0], p[1]) / span;
                 for pair in path.windows(2) {
-                    edge(pos(pair[0]), pos(pair[1]), color);
+                    edge(pos(pair[0]), pos(pair[1]), color, width, None);
+                }
+            }
+        }
+        // South and west scale rulers, with the same 1500 m offset, tick
+        // spacing and elevation used by MapViewer3D's two horizontal axes.
+        if self.camera.perspective {
+            let blue = [0.069, 0.342, 1.];
+            let width = span * 0.00051 / self.camera.zoom;
+            for (origin, axis, tick) in map_axes(span) {
+                edge(
+                    (origin + tick * 90.) / span,
+                    (origin + axis * span + tick * 90.) / span,
+                    blue,
+                    width,
+                    Some(20.),
+                );
+                for i in 0..=(span / 2048.).floor() as u32 {
+                    let base = origin + axis * (i as f32 * 2048.);
+                    edge(
+                        base / span,
+                        (base + tick * 150.) / span,
+                        blue,
+                        width,
+                        Some(20.),
+                    );
+                }
+            }
+        }
+        // src/components/map/wind-arrows.ts and region-map.ts::windArrowRotation.
+        if (self.map_preview == Some(9) || self.map_sidebar.wind)
+            && let Content::Height { data, .. } = &self.doc.content
+        {
+            for (i, [x, y, _, _]) in map.city_boxes().enumerate() {
+                let Some(direction) = map.city_wind(i) else {
+                    continue;
+                };
+                let angle = (direction as f32 - 90.).to_radians();
+                let axis = Vec2::from_angle(angle);
+                let water = map.water() as f32;
+                let lift =
+                    (map.height_at(data, x, y).unwrap_or(water).max(water) - water + 40.) / span;
+                for [along, across] in [
+                    [-210., -25.],
+                    [64., -25.],
+                    [64., 25.],
+                    [-210., -25.],
+                    [64., 25.],
+                    [-210., 25.],
+                    [64., -75.],
+                    [210., 0.],
+                    [64., 75.],
+                ] {
+                    let p = (Vec2::new(x, y) + axis * along + axis.perp() * across) / span;
+                    out.push(Vertex {
+                        pos: p.extend(-11.).into(),
+                        normal: [0., 0., lift],
+                        color: [0.138, 0.761, 1.],
+                    })
                 }
             }
         }
@@ -246,10 +368,14 @@ impl Editor {
     pub fn route_vertices(&self) -> Vec<Vertex> {
         let mut out = Vec::new();
         let mut triangle = |a: Vec2, b: Vec2, c: Vec2, color: [f32; 3], z: f32| {
-            out.extend([a, b, c].map(|p| Vertex {
-                pos: p.extend(z).into(),
-                normal: [0., 0., 1.],
-                color,
+            out.extend([a, b, c].map(|p| {
+                Vertex {
+                    pos: p
+                        .extend(if self.camera.perspective { -10. } else { z })
+                        .into(),
+                    normal: [0., 0., 1.],
+                    color,
+                }
             }))
         };
         let xy = |p: &[f32; 3]| Vec2::new(p[0], p[1]) / self.doc.extent;
@@ -287,4 +413,12 @@ impl Editor {
         }
         out
     }
+}
+
+pub(crate) fn map_axes(span: f32) -> [(Vec2, Vec2, Vec2); 2] {
+    let half = span * 0.5;
+    [
+        (Vec2::new(-half, half + 1500.), Vec2::X, Vec2::Y),
+        (Vec2::new(-half - 1500., -half), Vec2::Y, Vec2::NEG_X),
+    ]
 }

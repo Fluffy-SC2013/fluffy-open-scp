@@ -14,10 +14,10 @@ mod overview;
 mod tiles;
 use tiles::Tiles;
 const LAYERS: [(u32, &str, &str, u32); 7] = [
-    (0xd779c976, "煤炭", "Coal", 0xbba99a),
-    (0xd74af22b, "矿石", "Ore", 0xe9ba68),
-    (0x76d10ff2, "石油", "Oil", 0xa39ae3),
-    (0x0f92dc56, "地下水", "Water table", 0x69adeb),
+    (0xd779c976, "煤", "Coal", 0xbba99a),
+    (0xd74af22b, "原矿", "Ore", 0xe9ba68),
+    (0x76d10ff2, "原油", "Oil", 0xa39ae3),
+    (0x0f92dc56, "城市地下水", "Water table", 0x69adeb),
     (WIND, "风向", "Wind", 0x73cdd0),
     (0x1d716f2e, "辐射", "Radiation", 0x8fc377),
     (POLLUTION, "土地污染", "Ground pollution", 0xcc92ca),
@@ -231,7 +231,7 @@ impl Studio {
     }
     pub(super) fn source_fields(&mut self, source: Value, cx: &mut Context<Self>) {
         let f = &self.shell.flow.fields;
-        if f.modified || self.shell.working {
+        if (f.modified && !f.choosing) || self.shell.working {
             return;
         }
         let l = self.language;
@@ -269,7 +269,7 @@ impl Studio {
             {
                 let _ = this.update(cx, |s, cx| {
                     let f = &mut s.shell.flow.fields;
-                    if f.project != project || s.shell.working || f.modified {
+                    if f.project != project || s.shell.working || (f.modified && !f.choosing) {
                         return;
                     }
                     match pick {
@@ -614,7 +614,7 @@ impl Studio {
             top = top.child(
                 ctl(
                     "resource-overview",
-                    l.t("项目概览", "Project overview"),
+                    l.t("区域概览", "Region overview"),
                     false,
                     cx,
                     |s, _, cx| {
@@ -629,17 +629,45 @@ impl Studio {
                 )
                 .debug_selector(|| "studio-resource-overview".into()),
             );
-            if !f.modified {
+            {
                 top = top.child(ctl(
                     "resource-switch",
                     l.t("更换来源", "Change source"),
                     false,
                     cx,
-                    |s, _, cx| {
-                        if !s.shell.working {
-                            s.shell.flow.fields.choosing = true;
-                            cx.notify();
+                    move |s, w, cx| {
+                        if s.shell.working {
+                            return;
                         }
+                        let f = &mut s.shell.flow.fields;
+                        if !f.modified || f.doc.as_ref().is_none_or(|d| d.count() == 0) {
+                            f.choosing = true;
+                            cx.notify();
+                            return;
+                        }
+                        let project = f.project.clone();
+                        let q = w.prompt(
+                            PromptLevel::Warning,
+                            l.t(
+                                "更换来源会清空当前编辑。",
+                                "Changing the source clears the current edits.",
+                            ),
+                            None,
+                            &[l.t("取消", "Cancel"), l.t("更换来源", "Change source")],
+                            cx,
+                        );
+                        cx.spawn(async move |owner, cx| {
+                            if let Ok(1) = q.await {
+                                let _ = owner.update(cx, |s, cx| {
+                                    let f = &mut s.shell.flow.fields;
+                                    if f.project == project && !s.shell.working {
+                                        f.choosing = true;
+                                        cx.notify();
+                                    }
+                                });
+                            }
+                        })
+                        .detach();
                     },
                 ));
             }
@@ -669,11 +697,13 @@ impl Studio {
             top = top.child(
                 ctl(
                     "save-grid",
-                    l.t("保存", "Save"),
+                    l.t("保存编辑", "Save edits"),
                     f.modified,
                     cx,
                     |s, _, cx| s.save_fields(cx),
                 )
+                .flex_row_reverse()
+                .child(Icon::default().path("lucide/Save.svg").size(px(13.)))
                 .when(!f.modified || busy, |d| d.opacity(0.48).cursor_default()),
             );
             out = out.child(top);
@@ -686,8 +716,10 @@ impl Studio {
             .filter(|i| f.available(city_index, *i))
             .collect();
         let mut right = scroll("brush-controls")
-            .gap_2()
-            .child(heading(l.t("资源图层", "Resource layers")))
+            .gap_3()
+            .p_4()
+            .text_size(px(12.))
+            .child(heading(l.t("资源图层", "Resource layer")).text_size(px(13.)))
             .child(studio_tools::scope::menu(
                 "resource-layer",
                 layers
@@ -707,41 +739,57 @@ impl Studio {
                 },
             ));
         let (id, zh, en, _) = LAYERS[f.layer];
-        let mut actions = row().flex_wrap();
+        let mut actions = row().flex_wrap().gap_1().flex_none();
         for (i, (caption, mode)) in [
-            (l.t("查看", "Inspect"), Mode::Inspect),
+            (l.t("选槽", "Select slot"), Mode::Inspect),
             (
                 if id == WIND {
-                    l.t("放置风向", "Place wind")
+                    l.t("放置箭头", "Place arrow")
                 } else {
-                    l.t("绘制", "Paint")
+                    l.t("喷涂", "Paint")
                 },
                 Mode::Paint,
             ),
-            (l.t("擦除", "Erase"), Mode::Erase),
+            (l.t("橡皮", "Eraser"), Mode::Erase),
         ]
         .into_iter()
         .enumerate()
         {
-            if (mode == Mode::Erase && id == WIND) || (mode == Mode::Paint && id == POLLUTION) {
+            if mode == Mode::Erase && id == WIND {
                 continue;
             }
+            let disabled = busy || layers.is_empty() || (mode == Mode::Paint && id == POLLUTION);
+            let icon = match mode {
+                Mode::Inspect => "lucide/MousePointer2.svg",
+                Mode::Paint if id == WIND => "lucide/ArrowRight.svg",
+                Mode::Paint => "lucide/Paintbrush.svg",
+                Mode::Erase => "lucide/Eraser.svg",
+            };
             actions = actions.child(
                 ctl(
                     ("resource-mode", i),
                     caption,
                     f.mode == mode,
                     cx,
-                    move |s, _, cx| s.choose_grid(city_index, layer, mode, cx),
+                    move |s, _, cx| {
+                        if !disabled {
+                            s.choose_grid(city_index, layer, mode, cx)
+                        }
+                    },
                 )
+                .flex_row_reverse()
+                .gap_1()
+                .px(px(7.))
+                .child(Icon::default().path(icon).size(px(13.)))
+                .when(disabled, |d| d.opacity(0.48).cursor_default())
                 .debug_selector(move || format!("studio-grid-mode-{i}").into()),
             )
         }
         right = right.child(actions);
         for (i, caption) in [
-            l.t("半径（米）", "Radius (m)"),
-            l.t("资源量", "Amount"),
-            l.t("风向（度）", "Wind (°)"),
+            l.t("半径", "Radius"),
+            l.t("中心浓度", "Peak concentration"),
+            l.t("方向角", "Direction"),
         ]
         .into_iter()
         .enumerate()
@@ -756,7 +804,15 @@ impl Studio {
                         .child(div().child(caption))
                         .child(muted(
                             p,
-                            format!("{:.0}", f.control(i, cx).unwrap_or_default()),
+                            format!(
+                                "{:.0}{}",
+                                f.control(i, cx).unwrap_or_default(),
+                                match i {
+                                    0 => l.t(" 米", " m"),
+                                    2 => "°",
+                                    _ => "",
+                                }
+                            ),
                         )),
                 )
                 .child(Slider::new(&f.controls[i]).disabled(busy));
@@ -766,12 +822,12 @@ impl Studio {
                 p,
                 if id == WIND {
                     l.t(
-                        "在城市范围内单击，放置设定角度的风向。",
+                        "设置方向角，点击「放置箭头」，再在所选城市内点击。风向对全城生效。",
                         "Click in the city to place wind at the selected angle.",
                     )
                 } else {
                     l.t(
-                        "在城市范围内单击或拖动以绘制资源。",
+                        "在选中的城市内点击或拖动笔刷。",
                         "Click or drag inside the city to paint resources.",
                     )
                 },
@@ -784,11 +840,14 @@ impl Studio {
                     .child(
                         ctl(
                             "undo-field",
-                            l.t("撤销", "Undo"),
+                            l.t("撤销最后一笔", "Undo last stroke"),
                             false,
                             cx,
                             |s, _, cx| s.field_history(false, cx),
                         )
+                        .flex_row_reverse()
+                        .gap_1()
+                        .child(Icon::default().path("lucide/Undo2.svg").size(px(13.)))
                         .when(doc.count() == 0 || busy, |d| {
                             d.opacity(0.48).cursor_default()
                         }),
@@ -801,11 +860,10 @@ impl Studio {
                             cx,
                             |s, _, cx| s.field_history(true, cx),
                         ))
-                    })
-                    .child(muted(p, format!("{} / 4096", doc.count()))),
+                    }),
             )
             .child(
-                heading(l.t("城市信息", "City details"))
+                heading(l.t("城市槽位", "City slot"))
                     .mt_2()
                     .pt_3()
                     .border_t_1()
@@ -818,34 +876,35 @@ impl Studio {
                     .map(|site| overview::city_name(site, f.terrain.as_deref(), l))
                     .collect(),
                 Some(city_index),
-                l.t("选择城市", "Select city"),
+                l.t("选择城市槽位", "Select a city slot"),
                 cx,
                 |s, i, _, cx| {
                     s.choose_grid(i, s.shell.flow.fields.layer, Mode::Inspect, cx);
                 },
             ))
-            .child(muted(
+            .child(resource_fact(
                 p,
-                format!("{}  {:08X}", l.t("环境", "Environment"), city.environment),
+                l.t("环境编号", "Environment ID"),
+                format!("{:08X}", city.environment),
             ));
         if doc.source["egbFile"].is_null() {
             let [x0, y0, x1, y1] = city.bounds;
             right = right
-                .child(muted(p, format!("{}  {}", l.t("城市", "City"), city.uid)))
-                .child(muted(
+                .child(resource_fact(
                     p,
-                    format!(
-                        "{}  {:.0}, {:.0}",
-                        l.t("坐标", "Coordinates"),
-                        (x0 + x1) * 0.5,
-                        (y0 + y1) * 0.5
-                    ),
+                    l.t("城市槽位", "City slot"),
+                    city.uid.to_string(),
+                ))
+                .child(resource_fact(
+                    p,
+                    l.t("城市中心", "City center"),
+                    format!("{:.0}, {:.0}", (x0 + x1) * 0.5, (y0 + y1) * 0.5),
                 ));
         }
         right = right.child(muted(
             p,
             if f.modified {
-                l.t("更改尚未保存", "Unsaved changes")
+                l.t("未保存", "Unsaved")
             } else {
                 l.t("已保存", "Saved")
             },
@@ -877,13 +936,15 @@ impl Studio {
             })
             .child(muted(p, stats));
         out.child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .gap_2()
-                .child(stage)
-                .child(panel(p).w(px(240.)).flex_none().child(right)),
+            div().flex_1().min_h_0().flex().child(stage).child(
+                stack()
+                    .w(px(258.))
+                    .bg(rgb(p.surface))
+                    .border_l_1()
+                    .border_color(rgb(p.line))
+                    .flex_none()
+                    .child(right),
+            ),
         )
         .on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| {
             let key = e.keystroke.key.as_str();
@@ -903,4 +964,12 @@ impl Studio {
             cx.stop_propagation()
         }))
     }
+}
+
+fn resource_fact(p: Palette, key: &'static str, value: String) -> Div {
+    row()
+        .flex_none()
+        .justify_between()
+        .child(muted(p, key))
+        .child(muted(p, value).text_right())
 }

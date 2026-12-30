@@ -164,6 +164,13 @@ impl MapProject {
         &self.root
     }
 
+    /// App package selected by the saved recipe, independent of global settings.
+    pub fn terrain_app(&self) -> Option<&str> {
+        self.schemas.iter().find(|s| s.kind == "map-recipe")?.config["sources"]["app"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+    }
+
     pub fn side(&self) -> usize {
         (self.draft.side_meters / 8.).round() as usize
     }
@@ -242,6 +249,63 @@ impl MapProject {
         }
         Ok(())
     }
+    // Mirror the single-city label update in mod_flow_map_editor::save.
+    // Keep untouched translations and independently customized recipe labels.
+    fn save_city_names(
+        &self,
+        manifest: &mut Value,
+        schemas: &mut [Schema],
+        revisions: &mut [(String, String)],
+    ) -> Result<(), String> {
+        let [city] = self.draft.cities.as_slice() else {
+            return Ok(());
+        };
+        let Some((idx, recipe)) = schemas
+            .iter_mut()
+            .enumerate()
+            .find(|(_, s)| s.kind == "map-recipe")
+        else {
+            return Ok(());
+        };
+        let previous = map_editor::load(&self.root, &self.manifest, self.draft.generation.seed)?;
+        let old = previous.cities.iter().find(|c| c.uid == city.uid);
+        let mut changed = false;
+        for (lang, name, original) in [
+            ("zh-CN", &city.name_zh, old.map(|c| &c.name_zh)),
+            ("en-US", &city.name_en, old.map(|c| &c.name_en)),
+        ] {
+            if name.trim().is_empty() || original == Some(name) {
+                continue;
+            }
+            let label = recipe
+                .config
+                .get_mut("labels")
+                .and_then(|v| v.get_mut(lang))
+                .and_then(|v| v.get_mut(2))
+                .ok_or("mapEditor.invalidDraft")?;
+            if label.as_str() != Some(name.as_str()) {
+                *label = json!(name);
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        let value = json!(recipe);
+        let hash = digest(&serde_json::to_vec(&value).map_err(|e| e.to_string())?);
+        let relative = format!("schemas/map/map-recipe-{}.json", &hash[..16]);
+        let path = safe_path(&self.root, &relative)?;
+        if !path.exists() {
+            save_json(&self.root, &relative, &value, false)?;
+        }
+        let bytes = serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?;
+        if fs::read(&path).map_err(|e| e.to_string())? != bytes {
+            return Err("mapEditor.projectChanged".into());
+        }
+        manifest["nodes"][idx]["schema"] = json!(relative);
+        revisions[idx] = (relative, digest(&bytes));
+        Ok(())
+    }
     /// Commit immutable assets first. Only the final atomic package.json
     /// replacement makes a new document visible to Actions.
     pub fn save(&mut self, heights: &[u16]) -> Result<(), String> {
@@ -282,10 +346,14 @@ impl MapProject {
         }
         let mut manifest = self.manifest.clone();
         manifest["map_editor"] = json!({"version":1,"schema":relative,"grayscale":null});
-        map_project::register(&mut manifest, &self.schemas);
+        let mut schemas = self.schemas.clone();
+        let mut revisions = self.revisions[..schemas.len()].to_vec();
+        self.save_city_names(&mut manifest, &mut schemas, &mut revisions)?;
+        map_project::register(&mut manifest, &schemas);
         self.unchanged()?;
         save_json(&self.root, "package.json", &manifest, true)?;
-        self.revisions.truncate(self.schemas.len());
+        self.schemas = schemas;
+        self.revisions = revisions;
         self.revisions.push((relative, digest(&encoded)));
         self.revisions.push((asset, asset_hash));
         self.draft = draft;

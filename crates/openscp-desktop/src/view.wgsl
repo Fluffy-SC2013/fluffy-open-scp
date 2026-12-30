@@ -87,6 +87,11 @@ fn altitude(p:vec2<i32>)->f32{
 }
 @vertex fn mesh(@location(0) pos:vec3f,@location(1) normal:vec3f,@location(2) color:vec3f,
                 @builtin(instance_index) instance:u32)->Vary{
+    if c.settings.x==0. && pos.z< -10.5 {
+        var projected=c.vp*vec4f(pos.xy,normal.z,1.);
+        projected.z=projected.w*.001;
+        return Vary(projected,vec2f(-1.),color,-2,vec3f(pos.xy,normal.z));
+    }
     if c.settings.x==0. && pos.z< -9. {
         var height=0.;
         if c.settings.y>1. {

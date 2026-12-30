@@ -28,8 +28,7 @@ fn studio_live_terrain_resource_brush_frames() {
     };
     let mut ed = open();
     let gpu = pollster::block_on(Gpu::new()).unwrap();
-    ed.camera.pitch = 0.8;
-    ed.camera.zoom = 0.92;
+    ed.camera.frame_map(&ed.doc);
     ed.radius = 16;
     ed.power = 14;
     let format = w::TextureFormat::Bgra8UnormSrgb;

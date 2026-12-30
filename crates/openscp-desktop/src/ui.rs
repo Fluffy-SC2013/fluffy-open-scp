@@ -14,7 +14,7 @@ mod shell;
 
 pub(crate) use opening::Opening;
 #[path = "ui/map_palette.rs"]
-mod map_palette;
+pub(crate) mod map_palette;
 #[path = "ui/terrain_controls.rs"]
 mod terrain_controls;
 use super::{
@@ -364,6 +364,10 @@ impl Studio {
                                     ed.geometry_dirty = false
                                 }
                                 if ed.map().is_some() {
+                                    if s.project_terrain {
+                                        ed.camera.frame_map(&ed.doc);
+                                        ed.tool = Tool::Orbit;
+                                    }
                                     ed.map_layers = s.map_visibility;
                                     ed.geometry_dirty = true;
                                 }
@@ -524,7 +528,12 @@ impl Studio {
                             ed.geometry_dirty = true
                         }
                         ed.camera = Camera::framed(&ed.doc, ed.camera.perspective);
-                        ed.tool = Tool::Pan;
+                        if self.project_terrain && ed.map().is_some() {
+                            ed.camera.frame_map(&ed.doc);
+                            ed.tool = Tool::Orbit;
+                        } else {
+                            ed.tool = Tool::Pan;
+                        }
                         ed.cursor = None
                     }
                     Action::Route(cmd) => {
@@ -540,11 +549,17 @@ impl Studio {
                     Action::Transport(air, on) => ed.transport(air, on),
                     Action::MapTab(tab) => ed.map_tab = tab,
                     Action::MapBrush(layer) => {
+                        ed.map_sidebar.wind = false;
+                        ed.map_sidebar.placing_exit = false;
+                        ed.geometry_dirty |= ed.map_sidebar.city.take().is_some();
                         ed.switch_flatten(Tool::Paint);
                         ed.map_tab = 4;
                         ed.choose_resource(layer);
                     }
                     Action::Select(t) => {
+                        ed.map_sidebar.wind = false;
+                        ed.map_sidebar.placing_exit = false;
+                        ed.geometry_dirty |= ed.map_sidebar.city.take().is_some();
                         if ed.map().is_some() {
                             if !matches!(t, Tool::Pan | Tool::Orbit) {
                                 ed.channel = 0;
@@ -559,7 +574,8 @@ impl Studio {
                         if ed.tool == Tool::Route || t == Tool::Route {
                             ed.geometry_dirty = true
                         }
-                        if t == Tool::Route {
+                        if t == Tool::Route && !self.project_terrain {
+                            ed.camera.perspective = false;
                             ed.camera.pitch = 0.;
                             ed.camera.yaw = 0.
                         }
@@ -571,6 +587,7 @@ impl Studio {
                             ed.show_units = true;
                         }
                         ed.tool = t;
+                        ed.sync_map_preview();
                     }
                     Action::Radius(v) if ed.tool == Tool::Flatten => {
                         let (radius, amount, _) = ed.flatten_controls();
@@ -723,7 +740,7 @@ impl Studio {
             && (!matches!(
                 ed.doc.content,
                 Content::Mesh(_) | Content::Scene { .. } | Content::Height { .. }
-            ) || ed.tool == Tool::Route)
+            ) || (ed.tool == Tool::Route && !self.project_terrain))
         {
             return;
         }
@@ -792,6 +809,9 @@ impl Studio {
         }
         let viewport = self.viewport.as_mut().unwrap();
         viewport.draw(bounds, window, ed)?;
+        if self.project_terrain && !self.shell.map_picker_open() {
+            viewport.layer(3, None, window.scale_factor())
+        }
         if viewport.presented
             && let Some(start) = self.loading_since.take()
         {
@@ -1286,9 +1306,7 @@ impl Studio {
                 }
             );
             let this = cx.weak_entity();
-            body = body
-                .child(
-                    div()
+            let viewport = div()
                         .id("viewport")
                         .flex_1()
                         .min_w_0()
@@ -1396,8 +1414,11 @@ impl Studio {
                                 },
                             )
                             .size_full(),
-                        ),
-                )
+                        );
+            if self.project_terrain && ed.map().is_some() {
+                return self.terrain_workbench(ed, viewport, p, cx)
+            }
+            body = body.child(viewport)
                 .when(!self.focus_view, |body| {
                     body.child(
                         div()
@@ -1642,6 +1663,14 @@ impl Studio {
         if !e.keystroke.modifiers.control && !e.keystroke.modifiers.platform {
             if let Some(ed) = self.editor.as_ref() {
                 let key = e.keystroke.key.as_str();
+                if matches!(key, "m" | "n") && ed.tool == Tool::Route && ed.map().is_some() {
+                    if let Some(ed) = self.editor.as_mut() {
+                        map_palette::adjust_lift(ed, if key == "m" { 6. } else { -6. });
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                    return;
+                }
                 let command = match key {
                     "p" if ed.doc.has_models() => Action::Perspective(!ed.camera.perspective),
                     "w" if ed.doc.has_models() => Action::Display(!ed.white_model),

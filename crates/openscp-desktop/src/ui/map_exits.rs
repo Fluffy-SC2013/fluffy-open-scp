@@ -40,7 +40,7 @@ fn path(d: &Value, e: &Exits) -> Vec<Vec2> {
 fn distance(vertices: &[Vec2]) -> f32 {
     vertices.windows(2).map(|v| v[1].distance(v[0])).sum()
 }
-pub(super) fn nearest(vertices: &[Vec2], p: Vec2) -> Option<f32> {
+pub(crate) fn nearest(vertices: &[Vec2], p: Vec2) -> Option<f32> {
     let mut start = 0.;
     let mut min = f32::INFINITY;
     let mut fraction = None;

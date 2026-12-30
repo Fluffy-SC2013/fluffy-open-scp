@@ -9,6 +9,18 @@ pub(super) fn distance() -> f32 {
     0.5 / (BASE_ZOOM * std::f32::consts::FRAC_PI_8.tan())
 }
 impl Camera {
+    /// MapViewer3D.vue builds its camera in game metres and aims 24 m above sea level.
+    pub fn frame_map(&mut self, doc: &super::Document) {
+        let span = doc.extent;
+        let eye = Vec3::new(0.28 * span, 1.3 * span, 1.05 * span - doc.sea - 24.);
+        self.pivot = Vec3::Z * (24. / span);
+        self.perspective = true;
+        self.orbit_distance = eye.length() / span;
+        self.yaw = -eye.x.atan2(-eye.y);
+        self.pitch = (eye.z / eye.length()).acos();
+        self.zoom = BASE_ZOOM;
+        self.pan = Vec2::ZERO;
+    }
     pub fn framed(doc: &super::Document, perspective: bool) -> Self {
         if !doc.has_models() {
             return Self::default();

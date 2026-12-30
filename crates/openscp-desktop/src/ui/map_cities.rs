@@ -6,9 +6,11 @@ mod components;
 #[path = "map_config.rs"]
 mod config;
 #[path = "map_exits.rs"]
-mod exits;
+pub(in crate::ui) mod exits;
 #[path = "map_layers.rs"]
-mod layers;
+pub(in crate::ui) mod layers;
+#[path = "map_scene.rs"]
+pub(in crate::ui) mod scene;
 #[path = "map_paint.rs"]
 mod paint;
 #[path = "map_city_plan.rs"]
@@ -547,6 +549,7 @@ impl Studio {
         )
     }
     fn open_editor_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.shell.project.map_scene.preview = None;
         if self.changed() {
             self.failed = Some(
                 self.language
@@ -577,8 +580,19 @@ impl Studio {
         if self.shell.project.kind_name != "map" || PathBuf::from(root) != map.root() {
             return;
         }
+        let reuse = self.project_terrain
+            && self.editor.as_ref().is_some_and(|e| !e.has_saved_edits())
+            && self.shell.flow.cities.as_ref().is_some_and(|a|
+                self.shell.project.selected.as_ref().is_some_and(|p| a.project == p.rel_path));
         self.navigate(Page::Develop, cx);
-        self.read_map_layout(tab, false, cx);
+        // Opening an unchanged scene retained the same layout and its
+        // revision. Reopening the project here blocks every tab until a
+        // second terrain generation finishes. Save still rechecks the files.
+        if reuse && !self.shell.flow.changed(cx) {
+            self.city_tab(tab, false, cx);
+        } else {
+            self.read_map_layout(tab, false, cx);
+        }
     }
     pub(in crate::ui) fn map_settings_link(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
         let Content::Height {
@@ -600,7 +614,8 @@ impl Studio {
                 cx,
                 |s, _, cx| s.open_editor_tab(Tab::Package, cx),
             )
-            .debug_selector(|| "studio-map-settings".into()),
+            .debug_selector(|| "studio-map-settings".into())
+            .h(px(28.)).px_2().text_size(px(12.)).font_weight(FontWeight::NORMAL),
         )
     }
     pub(super) fn save_cities(&mut self, cx: &mut Context<Self>) {
@@ -743,7 +758,7 @@ impl Studio {
                         if a.changed(cx) {
                             l.t("保存并进入 3D 地形与路网", "Save and edit in 3D")
                         } else {
-                            l.t("3D 地形与路网", "3D terrain and routes")
+                            l.t("返回地图", "Back to map")
                         },
                         false,
                         cx,
@@ -770,6 +785,9 @@ impl Studio {
             .gap_2()
             .child(self.editor_packages_bar(p, cx))
             .child(top);
+        if let Some(file) = self.map_file_panel(p, cx) {
+            return stack().size_full().child(top).child(div().flex().flex_1().min_h_0().child(self.map_project_tree(p, cx)).child(file))
+        }
         if a.welcome && a.draft["generation"]["mode"] == "empty" {
             let warnings = issues(&a.draft, &a.recipe, &a.metadata, l);
             if self.editor_packages().is_empty()
@@ -948,7 +966,7 @@ impl Studio {
             }
         }
         let nav = panel(p).w(px(186.)).flex_none().child(nav);
-        let body = div().flex().gap_2().flex_1().min_h_0().child(nav);
+        let body = div().flex().gap_2().flex_1().min_h_0().child(self.map_project_tree(p, cx)).child(nav);
         let outer = stack().size_full().gap_3().child(top);
         if matches!(a.tab, Tab::Sources | Tab::Advanced | Tab::Overview) {
             return outer.child(body.child(config::details(a, p, cx)));

@@ -25,8 +25,10 @@ impl Editor {
             return Some(self.pick(ndc, view));
         }
         let inv = self.camera.matrix(view).inverse();
-        let near = inv.transform_point3(ndc.extend(0.));
-        let far = inv.transform_point3(ndc.extend(1.));
+        // Perspective picks require a homogeneous divide. This also preserves
+        // the orthographic path (w == 1) used for imported rasters.
+        let near = inv.project_point3(ndc.extend(0.));
+        let far = inv.project_point3(ndc.extend(1.));
         self.intersect_grid(near, far, n)
     }
 

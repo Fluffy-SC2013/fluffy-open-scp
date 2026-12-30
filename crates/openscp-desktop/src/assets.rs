@@ -6,6 +6,58 @@ use std::borrow::Cow;
 pub struct Assets;
 const ICONS: &[(&str, &[u8])] = &[
     (
+        "lucide/Lightbulb.svg",
+        include_bytes!("../assets/lucide/Lightbulb.svg"),
+    ),
+    (
+        "lucide/Move.svg",
+        include_bytes!("../assets/lucide/Move.svg"),
+    ),
+    (
+        "lucide/ArrowUpRight.svg",
+        include_bytes!("../assets/lucide/ArrowUpRight.svg"),
+    ),
+    (
+        "lucide/Paintbrush.svg",
+        include_bytes!("../assets/lucide/Paintbrush.svg"),
+    ),
+    (
+        "lucide/MousePointer2.svg",
+        include_bytes!("../assets/lucide/MousePointer2.svg"),
+    ),
+    (
+        "lucide/Factory.svg",
+        include_bytes!("../assets/lucide/Factory.svg"),
+    ),
+    (
+        "lucide/Radiation.svg",
+        include_bytes!("../assets/lucide/Radiation.svg"),
+    ),
+    (
+        "lucide/Gauge.svg",
+        include_bytes!("../assets/lucide/Gauge.svg"),
+    ),
+    (
+        "lucide/Wind.svg",
+        include_bytes!("../assets/lucide/Wind.svg"),
+    ),
+    (
+        "lucide/Trees.svg",
+        include_bytes!("../assets/lucide/Trees.svg"),
+    ),
+    (
+        "lucide/Mountain.svg",
+        include_bytes!("../assets/lucide/Mountain.svg"),
+    ),
+    (
+        "lucide/Waves.svg",
+        include_bytes!("../assets/lucide/Waves.svg"),
+    ),
+    (
+        "lucide/Route.svg",
+        include_bytes!("../assets/lucide/Route.svg"),
+    ),
+    (
         "lucide/Download.svg",
         include_bytes!("../assets/lucide/Download.svg"),
     ),

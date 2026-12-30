@@ -443,3 +443,6 @@ fn studio_saved_map_opens_3d_and_returns_to_project_settings() {
 
 #[path = "map_live.rs"]
 mod live;
+
+#[path = "map_palette_tests.rs"]
+mod palette_tests;
