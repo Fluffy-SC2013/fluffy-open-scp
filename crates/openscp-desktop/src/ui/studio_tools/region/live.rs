@@ -97,19 +97,25 @@ pub(super) fn species(
 }
 
 impl Scene {
+    pub(crate) fn project_assets(
+        map: &MapProject,
+        dir: Option<&Path>,
+    ) -> openscp_app::map_panel::Region3DDto {
+        authored::assets_with_game_data(map, dir)
+    }
     pub(crate) fn project(
         gpu: &Gpu,
         map: &MapProject,
         input: &w::Texture,
         eco: &w::Texture,
         format: w::TextureFormat,
-        game_data: Option<&Path>,
+        assets: Option<openscp_app::map_panel::Region3DDto>,
         cancel: &AtomicBool,
     ) -> Result<Self> {
         let dto = if map.field_image().is_none() {
             authored::bare(map)
-        } else if game_data.is_some() {
-            authored::assets_with_game_data(map, game_data)
+        } else if let Some(assets) = assets {
+            assets
         } else {
             authored::assets(map)
         };

@@ -136,25 +136,60 @@ impl Studio {
             self.scan_map_sources(None, cx)
         }
     }
-    fn leave_map_package(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.shell.working || self.shell.flow.cropping_map() {
+    // MapProjectWorkbench.vue @close="file = null". Closing configuration
+    // never publishes a project or waits for build-input validation.
+    pub(in crate::ui::shell) fn leave_map_package(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shell.reading && self.shell.flow.cities.is_some() {
+            self.leave_map_workspace();
+        }
+        if self.shell.working || self.shell.flow.cropping_map() || self.shell.flow.cities.is_none()
+        {
             return;
         }
         if self.shell.flow.show_images {
             self.show_artwork(cx);
         }
-        self.city_tab(Tab::Generation, false, cx);
-        if self.failed.is_some() {
+        let l = self.language;
+        let a = active(self);
+        if let Err(error) = a.flush(cx, l) {
+            self.failed = Some(error);
+            cx.notify();
             return;
         }
-        let a = active(self);
-        if a.draft["generation"]["mode"] == "empty" {
-            a.welcome = true;
-            a.configuring = false;
-        } else if a.changed(cx) {
-            self.save_map_layout(true, cx)
+        a.preview.cancel();
+        a.configuring = false;
+        a.welcome = a.draft["generation"]["mode"] == "empty";
+        a.tab = Tab::Generation;
+        a.form = Form::new(form_value(a.tab, &a.draft, &a.recipe, &a.metadata));
+        let empty = a.welcome;
+        let same = a
+            .scene_source
+            .as_ref()
+            .is_some_and(|input| input.0 == a.draft && input.1 == a.recipe);
+        self.failed = None;
+        self.focus.focus(w);
+        if empty {
+            cx.notify();
+        } else if same
+            && self.project_terrain
+            && self.editor.as_ref().is_some_and(|ed| {
+                ed.map().is_some_and(|map| {
+                    self.shell
+                        .project
+                        .selected
+                        .as_ref()
+                        .and_then(|p| p.folder_path.as_deref())
+                        .is_some_and(|root| map.root() == std::path::Path::new(root))
+                })
+            })
+        {
+            self.navigate(Page::Editor, cx);
         } else {
-            self.open_project_view("package.json", w, cx)
+            self.open_saved_terrain(cx);
         }
     }
     pub(super) fn draft_controls(&self, p: Palette, cx: &Context<Self>) -> Div {
@@ -189,7 +224,13 @@ impl Studio {
             p.language.t("保存并进入场景", "Save and open scene"),
             true,
             cx,
-            |s, w, cx| s.leave_map_package(w, cx),
+            |s, w, cx| {
+                if active(s).changed(cx) {
+                    s.save_map_layout(true, cx)
+                } else {
+                    s.leave_map_package(w, cx)
+                }
+            },
         ))
     }
     pub(super) fn map_package(&self, p: Palette, cx: &Context<Self>) -> Div {

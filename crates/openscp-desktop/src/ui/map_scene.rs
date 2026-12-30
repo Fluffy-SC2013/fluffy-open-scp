@@ -371,7 +371,7 @@ impl Studio {
             .or_else(|| ed.map(|e| e.doc.name.as_str()))
             .unwrap_or(l.t("地图编辑器", "Map editor"));
         let enabled = ed.is_some() && !self.busy && !self.shell.working;
-        let dirty = ed.is_some_and(|e| e.changed());
+        let dirty = ed.is_some() && (self.changed() || self.shell.flow.changed(cx));
         row()
             .flex_none()
             .h(px(38.))
@@ -424,7 +424,7 @@ impl Studio {
                     dirty,
                     cx,
                     move |s, w, cx| {
-                        if enabled && s.changed() {
+                        if enabled && dirty {
                             s.action(Action::Save(false), w, cx)
                         }
                     },

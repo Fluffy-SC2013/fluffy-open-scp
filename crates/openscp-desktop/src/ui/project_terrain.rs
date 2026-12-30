@@ -29,6 +29,12 @@ impl Studio {
             return;
         }
         let started = Instant::now();
+        let input_draft = self.capture_map_scene(cx);
+        let camera = self
+            .editor
+            .as_ref()
+            .filter(|ed| ed.map().is_some_and(|map| map.root() == root))
+            .map(|ed| (ed.camera, ed.doc.extent));
         self.project_terrain = true;
         self.navigate(Page::Editor, cx);
         self.busy = true;
@@ -49,11 +55,50 @@ impl Studio {
         let cancel = Arc::new(AtomicBool::new(false));
         self.map_load = Some(cancel.clone());
         let stop = cancel.clone();
+        let executor = cx.background_executor().clone();
         let early = cx.background_executor().spawn(async move {
             anyhow::ensure!(!stop.load(Ordering::Acquire));
-            let doc = document::open_project(&root, false)?;
+            let doc = if let Some(input) = input_draft {
+                let (project, data) =
+                    openscp_project::MapProject::open_draft(&root, &input.0, &input.1)
+                        .map_err(anyhow::Error::msg)?;
+                document::map_document(&root, project, data)
+            } else {
+                document::open_project(&root, false)?
+            };
             let heights_ready = started.elapsed();
             anyhow::ensure!(!stop.load(Ordering::Acquire));
+            // Compute independent inputs concurrently. Neither ecology nor
+            // the game package reads are on the first-present critical path.
+            let Content::Height {
+                project: Some(project),
+                data,
+                ..
+            } = &doc.content
+            else {
+                anyhow::bail!("mapEditor.notMap")
+            };
+            let appearance = project.clone();
+            let mut project = project.clone();
+            let values = data.clone();
+            let abort = stop.clone();
+            let fields = executor.spawn(async move {
+                anyhow::ensure!(!abort.load(Ordering::Acquire));
+                project.load_fields(&values).map_err(anyhow::Error::msg)?;
+                Ok::<_, anyhow::Error>((project, values))
+            });
+            let abort = stop.clone();
+            let assets = executor.spawn(async move {
+                anyhow::ensure!(!abort.load(Ordering::Acquire));
+                let game_data = app
+                    .and_then(|a| {
+                        a.block_on(openscp_app::settings::settings_get(&a.state))
+                            .ok()?
+                            .game_data_path
+                    })
+                    .map(PathBuf::from);
+                Ok::<_, anyhow::Error>(MapScene::project_assets(&appearance, game_data.as_deref()))
+            });
             let gpu = if let Some(t) = graphics {
                 t.await?
             } else {
@@ -61,20 +106,16 @@ impl Studio {
             };
             let device_ready = started.elapsed();
             let mut ed = Editor::new(doc);
-            ed.camera.frame_map(&ed.doc);
+            if let Some((saved, _)) = camera.filter(|(_, extent)| *extent == ed.doc.extent) {
+                ed.camera = saved;
+            } else {
+                ed.camera.frame_map(&ed.doc);
+            }
             ed.tool = Tool::Orbit;
             ed.dirty = None;
             ed.geometry_dirty = true;
             let painter = Painter::new(&gpu, wgpu::TextureFormat::Bgra8UnormSrgb, &ed)?;
-            let Content::Height {
-                project: Some(project),
-                data,
-                ..
-            } = &ed.doc.content
-            else {
-                anyhow::bail!("mapEditor.notMap")
-            };
-            let input = (project.clone(), data.clone(), painter.map_inputs());
+            let input = (fields, assets, painter.map_inputs());
             Ok::<_, anyhow::Error>((ed, painter, gpu, input, heights_ready, device_ready))
         });
         cx.notify();
@@ -90,7 +131,7 @@ impl Studio {
                     return;
                 }
             };
-            let (mut project, values, (input, eco)) = input;
+            let (fields, assets, (input, eco)) = input;
             let installed = this.update(cx, |s, cx| {
                 if !s.map_load.as_ref().is_some_and(|v| Arc::ptr_eq(v, &cancel)) {
                     return false;
@@ -118,14 +159,8 @@ impl Studio {
             let complete = cx
                 .background_executor()
                 .spawn(async move {
-                    let game_data = app
-                        .and_then(|a| {
-                            a.block_on(openscp_app::settings::settings_get(&a.state))
-                                .ok()?
-                                .game_data_path
-                        })
-                        .map(PathBuf::from);
-                    project.load_fields(&values).map_err(anyhow::Error::msg)?;
+                    let (project, values) = fields.await?;
+                    let dto = assets.await?;
                     anyhow::ensure!(!stop.load(Ordering::Acquire));
                     let mut scene = MapScene::project(
                         &gpu,
@@ -133,7 +168,7 @@ impl Studio {
                         &input,
                         &eco,
                         wgpu::TextureFormat::Bgra8UnormSrgb,
-                        game_data.as_deref(),
+                        Some(dto),
                         &stop,
                     )?;
                     upload_fields(&gpu, &project, &eco, &stop)?;

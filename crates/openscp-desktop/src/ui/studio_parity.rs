@@ -4,6 +4,175 @@
 use super::*;
 use serde_json::{Value, json};
 
+// Exercise the real project configuration/scene handlers against a disposable
+// copy. In particular, an in-memory preview is not a save.
+struct MapReturn {
+    root: PathBuf,
+    original: (Vec<u8>, Vec<u8>),
+    camera: crate::edit::Camera,
+    water: f64,
+    modified: f64,
+    started: std::time::Instant,
+}
+impl MapReturn {
+    fn files(root: &std::path::Path) -> (Vec<u8>, Vec<u8>) {
+        let manifest =
+            std::fs::read(openscp_project::safe_path(root, "package.json").unwrap()).unwrap();
+        let json: Value = serde_json::from_slice(&manifest).unwrap();
+        let path = openscp_project::safe_path(root, json["map_editor"]["schema"].as_str().unwrap())
+            .unwrap();
+        (manifest, std::fs::read(path).unwrap())
+    }
+    fn start(s: &mut Studio) -> Self {
+        let tmp = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp")
+            .canonicalize()
+            .unwrap();
+        let root = PathBuf::from(
+            s.shell
+                .project
+                .selected
+                .as_ref()
+                .unwrap()
+                .folder_path
+                .as_ref()
+                .unwrap(),
+        )
+        .canonicalize()
+        .unwrap();
+        assert!(
+            root.strip_prefix(tmp)
+                .unwrap()
+                .components()
+                .next()
+                .unwrap()
+                .as_os_str()
+                .to_string_lossy()
+                .starts_with("shell-smoke-")
+        );
+        let ed = s.editor.as_mut().unwrap();
+        let map = ed.map().unwrap();
+        assert_eq!(map.root().canonicalize().unwrap(), root);
+        let water = map.water();
+        let modified = if water < 0. { water + 1. } else { water - 1. };
+        // A default camera cannot detect a silent reset from frame_map().
+        ed.camera.zoom_at(glam::Vec2::new(0.13, -0.08), 42.);
+        ed.camera.yaw += 0.17;
+        eprintln!(
+            "Studio map return start sea={water} -> {modified}, isolated={}",
+            root.display()
+        );
+        Self {
+            original: Self::files(&root),
+            root,
+            camera: ed.camera,
+            water,
+            modified,
+            started: std::time::Instant::now(),
+        }
+    }
+    fn scene(&self, s: &Studio, cx: &App, water: f64, dirty: bool) {
+        assert_eq!(s.shell.page, Page::Editor);
+        assert!(s.project_terrain && !s.loading && !s.busy && !s.shell.working);
+        let ed = s.editor.as_ref().unwrap();
+        let map = ed.map().unwrap();
+        assert_eq!(map.root().canonicalize().unwrap(), self.root);
+        assert_eq!(map.water(), water, "scene project water");
+        assert_eq!(ed.doc.sea, water as f32, "viewport water");
+        assert_eq!(s.shell.flow.changed(cx), dirty, "configuration dirty flag");
+        assert!(!s.changed() || dirty, "clean return changed editor");
+        assert_eq!(ed.camera.zoom, self.camera.zoom, "zoom reset");
+        assert_eq!(ed.camera.pan, self.camera.pan, "pan reset");
+        assert_eq!(ed.camera.pivot, self.camera.pivot, "pivot reset");
+        assert_eq!(ed.camera.eye(), self.camera.eye(), "orbit reset");
+    }
+    fn settings(&self, s: &Studio, cx: &App, water: f64, dirty: bool) {
+        assert_eq!(s.shell.page, Page::Develop);
+        let layout = s.shell.flow.cities.as_ref().unwrap();
+        assert_eq!(layout.draft["seaLevel"].as_f64(), Some(water));
+        assert_eq!(s.shell.flow.changed(cx), dirty);
+    }
+    fn unchanged(&self) {
+        let disk = Self::files(&self.root);
+        assert!(disk.0 == self.original.0, "preview wrote package.json");
+        assert!(disk.1 == self.original.1, "preview wrote the map schema");
+    }
+    fn step(&self, step: usize, s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>) {
+        let started = std::time::Instant::now();
+        let label = match step {
+            3 => "open generation",
+            4 => "return unchanged",
+            5 => "reopen generation",
+            6 => "edit sea level",
+            7 => "return preview",
+            8 => "check unsaved preview",
+            9 => "explicit Save",
+            10 => "verify disk and reopen",
+            11 => "return saved",
+            12 => "verify saved scene",
+            _ => unreachable!(),
+        };
+        eprintln!(
+            "Studio map return {step} {label} begin +{:?}",
+            self.started.elapsed()
+        );
+        match step {
+            3 | 5 => {
+                self.scene(s, cx, self.water, false);
+                self.unchanged();
+                s.map_config_tab(true, cx);
+            }
+            4 | 11 => {
+                let water = if step == 4 { self.water } else { self.modified };
+                self.settings(s, cx, water, false);
+                s.leave_map_package(w, cx);
+                // A clean return must have reused the existing scene in this
+                // event, not scheduled another asynchronous map open.
+                self.scene(s, cx, water, false);
+            }
+            6 => {
+                self.settings(s, cx, self.water, false);
+                s.mutate_map(cx, |a| a.draft["seaLevel"] = json!(self.modified));
+                self.settings(s, cx, self.modified, true);
+            }
+            7 => {
+                self.settings(s, cx, self.modified, true);
+                self.unchanged();
+                s.leave_map_package(w, cx);
+            }
+            8 | 9 => {
+                self.scene(s, cx, self.modified, true);
+                self.unchanged();
+                if step == 9 {
+                    s.action(crate::ui::Action::Save(false), w, cx);
+                }
+            }
+            10 | 12 => {
+                self.scene(s, cx, self.modified, false);
+                let (_, schema) = Self::files(&self.root);
+                let draft: Value = serde_json::from_slice(&schema).unwrap();
+                assert_eq!(
+                    draft["seaLevel"].as_f64(),
+                    Some(self.modified),
+                    "explicit Save readback"
+                );
+                if step == 10 {
+                    s.map_config_tab(true, cx);
+                }
+            }
+            _ => unreachable!(),
+        }
+        eprintln!(
+            "Studio map return {step} {label} event={:?} elapsed={:?} busy={} loading={} dirty={}",
+            started.elapsed(),
+            self.started.elapsed(),
+            s.busy,
+            s.loading,
+            s.shell.flow.changed(cx)
+        );
+    }
+}
+
 // Feed the old Vue component the same native responses in a local test
 // harness. Keep these fixtures beside the isolated project, never in it.
 fn reference(
@@ -176,6 +345,11 @@ impl Studio {
             let history=task=="picture_filter" && std::env::var_os("OPENSCP_STUDIO_HISTORY").is_some();
             let mut fail_first=history;
             let mut running=false;
+            let mut map_return = None;
+            let check_return = task == "map" && std::env::var_os("OPENSCP_STUDIO_MAP_RETURN").is_some();
+            if check_return {
+                assert!(!empty && fixture.is_some(), "Map return smoke requires a copied fixture");
+            }
 
             for _ in 0..3000 {
                 cx.background_executor().timer(Duration::from_millis(160)).await;
@@ -273,6 +447,9 @@ impl Studio {
                             "map" if std::env::var_os("OPENSCP_STUDIO_MAP_FIXTURE").is_some() => {
                                 assert_eq!(s.shell.page,Page::Editor);
                                 assert!(s.editor.as_ref().is_some_and(|e| e.map().is_some()));
+                                if check_return {
+                                    map_return = Some(MapReturn::start(s));
+                                }
                                 if std::env::var_os("OPENSCP_STUDIO_EXCLUSIVE").is_some(){
                                     s.focus_view = true;
                                 }
@@ -284,6 +461,7 @@ impl Studio {
                             }
                             _ => unreachable!(),
                         },
+                        3..=12 if check_return => map_return.as_ref().unwrap().step(step,s,w,cx),
                         3..=7 if task=="assets" && std::env::var_os("OPENSCP_STUDIO_DECALS").is_some() => {
                             match step{
                                 3=>s.smoke_decals(w,cx),

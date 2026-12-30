@@ -147,8 +147,11 @@ pub(crate) fn open_project(root: &Path, fields: bool) -> Result<Document> {
     if fields {
         project.load_fields(&data).map_err(|e| anyhow!(e))?;
     }
+    Ok(map_document(root, project, data))
+}
+pub(crate) fn map_document(root: &Path, project: MapProject, data: Vec<u16>) -> Document {
     let n = project.side() as u32;
-    Ok(Document {
+    Document {
         name: root
             .file_name()
             .unwrap_or_default()
@@ -167,7 +170,7 @@ pub(crate) fn open_project(root: &Path, fields: bool) -> Result<Document> {
             project: Some(Box::new(project)),
             ground: None,
         },
-    })
+    }
 }
 pub fn open(path: &Path, mode: Open) -> Result<Loaded> {
     open_with_game_data(path, mode, None)

@@ -242,6 +242,11 @@ impl Studio {
                 })
             },
             move |s, (entries, truncated, (kind, origin), evidence, jobs, events, source), cx| {
+                // Prepare DX12 while the overview is visible. The task is
+                // shared by subsequent opens and never delays this page.
+                if kind == "map" && details {
+                    s.prepare_graphics(false, cx);
+                }
                 let pr = &mut s.shell.project;
                 pr.map = kind == "map";
                 pr.camera = kind == "camera";

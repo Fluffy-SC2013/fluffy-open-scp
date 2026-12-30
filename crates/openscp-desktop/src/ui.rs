@@ -493,6 +493,9 @@ impl Studio {
                 cx,
             ),
             Action::Save(export) => {
+                if !export && self.map_scene_has_draft(cx) {
+                    return self.save_map_scene_draft(cx);
+                }
                 let Some(ed) = &self.editor else { return };
                 if matches!(ed.doc.content, Content::Mesh(_)) {
                     return;

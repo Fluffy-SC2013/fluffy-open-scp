@@ -103,7 +103,8 @@ pub(super) struct Layout {
     drawing: Option<components::Route>,
     exits: exits::Exits,
     state: Value,
-    draft: Value,
+    pub(super) draft: Value,
+    scene_source: Option<Arc<(Value, Value)>>,
     pub(super) recipe: Value,
     metadata: Value,
     tab: Tab,
@@ -341,6 +342,7 @@ impl Layout {
             drawing: None,
             exits: Default::default(),
             modified: false,
+            scene_source: None,
             project,
             state,
             draft,
@@ -417,20 +419,6 @@ fn persist(
             .to_string(),
         )
     };
-    // Inspect first: map-editor-open would initialize a replaced manifest.
-    if service::workflow::load(a, project)
-        .map_err(support::invalid)?
-        .graph
-        .revision
-        != old["revision"]
-    {
-        return Err(stale());
-    }
-    // The workflow revision does not include external edits to editor-*.json.
-    let fresh = command(a, project, "map-editor-open", json!({}), l)?;
-    if fresh["draft"] != old["draft"] || fresh["revision"] != old["revision"] {
-        return Err(stale());
-    }
     let expected_cities = payload["draft"]["cities"].clone();
     let lang = payload["recipe"]["language"].clone();
     let meta = payload["metadata"].clone();
@@ -451,7 +439,17 @@ fn persist(
             }
         }
     }
-    let state = command(a, project, "map-editor-save", payload, l)?;
+    let state = service::workflow::save_map_layout(a, project, old, payload).map_err(|err| {
+        if err == "flow.stale" {
+            stale()
+        } else {
+            support::invalid(format!(
+                "{} · {}",
+                l.t("无法保存地图项目", "Could not save the map project"),
+                err
+            ))
+        }
+    })?;
     if state["draft"]["cities"] != expected_cities
         || state["recipe"]["language"] != lang
         || state["recipe"]["labels"] != labels
@@ -497,6 +495,14 @@ impl Studio {
     pub(super) fn studio_map_landscape(&mut self, cx: &mut Context<Self>) {
         self.mutate_map(cx, |a| config::set_mode(&mut a.draft, "landscape"));
     }
+    // Keep the exact inputs of the most recently mounted viewport. Metadata
+    // does not affect the terrain, so renaming the project keeps its camera.
+    pub(in crate::ui) fn capture_map_scene(&mut self, cx: &App) -> Option<Arc<(Value, Value)>> {
+        let layout = self.shell.flow.cities.as_mut()?;
+        let source = Arc::new((layout.draft.clone(), layout.recipe.clone()));
+        layout.scene_source = Some(source.clone());
+        layout.changed(cx).then_some(source)
+    }
     pub(super) fn open_cities(&mut self, cx: &mut Context<Self>) {
         self.read_map_layout(Tab::City(0), false, cx)
     }
@@ -533,12 +539,11 @@ impl Studio {
         self.service(
             cx,
             move |a| {
-                let state = match service::workflow::map_layout(a, &project)
-                    .map_err(support::invalid)?
-                {
-                    Some(state) => state,
-                    None => command(a, &project, "map-editor-open", json!({}), l)?,
-                };
+                let state =
+                    match service::workflow::map_layout(a, &project).map_err(support::invalid)? {
+                        Some(state) => state,
+                        None => command(a, &project, "map-editor-open", json!({}), l)?,
+                    };
                 if !state["recipe"].is_object()
                     || !(state["recipe"]["labels"].is_object()
                         || state["recipe"]["labels"].is_null())
@@ -681,9 +686,9 @@ impl Studio {
         // Opening an unchanged scene retained the same layout and its
         // revision. Reopening the project here blocks every tab until a
         // second terrain generation finishes. Save still rechecks the files.
-        if reuse && !self.shell.flow.changed(cx) {
-            self.city_tab(tab, false, cx);
+        if reuse || self.shell.flow.changed(cx) {
             active(self).configuring = true;
+            self.city_tab(tab, false, cx);
         } else {
             self.read_map_layout(tab, false, cx);
         }
@@ -720,6 +725,81 @@ impl Studio {
         .px_2()
         .text_size(px(12.))
         .font_weight(FontWeight::NORMAL)
+    }
+    pub(in crate::ui) fn map_scene_has_draft(&self, cx: &App) -> bool {
+        self.project_terrain && self.shell.page == Page::Editor
+            && self.shell.flow.cities.as_ref().is_some_and(|a| a.changed(cx))
+    }
+    // A viewport opened from a config draft can also have new brush or
+    // route edits. Commit both through one package.json replacement, only
+    // on explicit Save. Retain the live viewport and its undo history.
+    pub(in crate::ui) fn save_map_scene_draft(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.shell.working {
+            return;
+        }
+        let Some(app) = self.shell.services.clone() else {
+            return;
+        };
+        let Some(layout) = self.shell.flow.cities.as_ref() else {
+            return;
+        };
+        let Some(ed) = self.editor.as_mut() else {
+            return;
+        };
+        ed.finish();
+        let Content::Height {
+            project: Some(map),
+            data,
+            ..
+        } = &ed.doc.content
+        else {
+            return;
+        };
+        let changed = ed.changed();
+        let mut map = map.clone();
+        let heights = if changed { data.clone() } else { Vec::new() };
+        let project = layout.project.clone();
+        let old = layout.state.clone();
+        let mut payload = json!({"revision":old["revision"],"recipe":layout.recipe});
+        if layout.metadata != metadata(&old["manifest"]) {
+            payload["metadata"] = layout.metadata.clone();
+        }
+        let l = self.language;
+        self.busy = true;
+        self.failed = None;
+        let task = cx.background_executor().spawn(async move {
+            payload["draft"] = map
+                .editor_draft(&heights, changed)
+                .map_err(support::invalid)?;
+            let state = persist(&app, &project, &old, payload, l)?;
+            map.rebind_saved(&state["manifest"])
+                .map_err(support::invalid)?;
+            Ok::<_, CommandError>((map, PreparedLayout::new(project, state, Tab::Generation)))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                s.busy = false;
+                match result {
+                    Ok((map, data)) => {
+                        if let Some(ed) = s.editor.as_mut()
+                            && let Content::Height { project, .. } = &mut ed.doc.content
+                            && project.as_ref().is_some_and(|p| p.root() == map.root())
+                        {
+                            *project = Some(map);
+                            ed.mark_saved();
+                            s.mount_map_layout(data, cx);
+                            s.capture_map_scene(cx);
+                            s.saved = true;
+                        }
+                    }
+                    Err(err) => s.failed = Some(error_text(err)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
     pub(super) fn save_cities(&mut self, cx: &mut Context<Self>) {
         self.save_map_layout(false, cx)

@@ -278,7 +278,11 @@ pub(super) fn update(d: &mut Value, f: &Value) {
     }
 }
 impl Studio {
-    pub(super) fn mutate_map(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Layout)) {
+    pub(in crate::ui::shell) fn mutate_map(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Layout),
+    ) {
         if self.shell.working || self.shell.flow.cities.is_none() {
             return;
         }
@@ -325,6 +329,7 @@ impl Studio {
                 a.discovery = Some(result);
             },
         );
+        self.shell.reading = self.shell.working;
     }
     fn choose_map_input(&mut self, choice: Choice, cx: &mut Context<Self>) {
         let l = self.language;
