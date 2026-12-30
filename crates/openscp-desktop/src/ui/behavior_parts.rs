@@ -28,11 +28,11 @@ pub(super) struct Library {
     pub(super) effects: Vec<sc_store::EffectAnnotation>,
     query: Option<Entity<InputState>>,
     props: Vec<Value>,
-    decals: Vec<Value>,
+    prop_collapsed: [bool; 4],
+    loaded_directory: Option<String>,
     loaded: bool,
     selected: Option<Value>,
     pub(super) dragging: Option<Value>,
-    page: usize,
     z: i32,
     mode: layout::Placement,
     auto: prop_layout::Layout,
@@ -57,17 +57,44 @@ impl Library {
             .when_some(self.query.as_ref(), |d, q| d.child(Input::new(q)))
     }
 }
+/// Keep placeholders in sync with the active locale without replacing the
+/// field entity or losing text when the user switches languages.
+pub(super) fn translated_input(
+    w: &mut Window,
+    cx: &mut Context<Studio>,
+    zh: &'static str,
+    en: &'static str,
+    rows: usize,
+) -> Entity<InputState> {
+    cx.new(|cx| {
+        cx.observe_global_in::<Palette>(w, move |state: &mut InputState, w, cx| {
+            let hint = cx.global::<Palette>().language.t(zh, en);
+            state.set_placeholder(hint, w, cx);
+        })
+        .detach();
+        let hint = cx.global::<Palette>().language.t(zh, en);
+        let input = InputState::new(w, cx).placeholder(hint);
+        if rows > 1 {
+            input.multi_line(true).rows(rows)
+        } else {
+            // A single-line GPUI Input propagates Enter after PressEnter.
+            // Reject the resulting text event, just like a browser input.
+            input.validate(|value, _| !value.contains(['\r', '\n']))
+        }
+    })
+}
 pub(super) fn activate(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>, n: usize) {
     let selected = s.editor_directory();
     if n == 1 {
         prop_layout::init(s, w, cx);
     }
-    let query = field(w, cx, "");
-    cx.subscribe(&query, |s, _, e: &gpui_component::input::InputEvent, cx| {
-        if matches!(e, gpui_component::input::InputEvent::Change)
-            && let Some(b) = s.shell.flow.behavior.as_mut()
-        {
-            b.assets.parts.page = 0;
+    let query = if n == 1 {
+        translated_input(w, cx, "搜索模型…", "Search models…", 1)
+    } else {
+        field(w, cx, "")
+    };
+    cx.subscribe(&query, |_, _, e: &gpui_component::input::InputEvent, cx| {
+        if matches!(e, gpui_component::input::InputEvent::Change) {
             cx.notify();
         }
     })
@@ -80,7 +107,6 @@ pub(super) fn activate(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>,
         };
         let lib = &mut b.assets.parts;
         lib.kind = n;
-        lib.page = 0;
         lib.selected = None;
         lib.query = Some(query);
     });
@@ -104,25 +130,43 @@ pub(super) fn activate(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>,
             .flow
             .behavior
             .as_ref()
-            .is_some_and(|b| !b.assets.parts.loaded)
+            .is_some_and(|b| !b.assets.parts.loaded || b.assets.parts.loaded_directory != selected)
     {
         load(s, cx, selected);
     }
 }
 fn load(s: &mut Studio, cx: &mut Context<Studio>, selected: Option<String>) {
+    if let Some(b) = s.shell.flow.behavior.as_mut() {
+        b.assets.parts.loaded = false;
+        b.assets.parts.loaded_directory = selected.clone();
+    }
+    let dir = selected.clone();
     s.service(
         cx,
-        move |a| catalog(a, selected),
-        |s, (props, decals), cx| {
+        move |a| {
+            let dir = dir
+                .or(a
+                    .block_on(service::settings::settings_get(&a.state))?
+                    .game_data_path)
+                .unwrap_or_default();
+            studio_tools::scope::acquire(a, dir, false, |_| {
+                let props = a.block_on(package_service::list_prop_bin_catalog(&a.state))?;
+                Ok(array(&serde_json::to_value(props).map_err(support::invalid)?).to_vec())
+            })
+        },
+        move |s, props, cx| {
             s.edit_behavior(cx, |b, _| {
                 let lib = &mut b.assets.parts;
-                lib.props = props;
-                lib.decals = decals;
-                lib.loaded = true;
+                if lib.loaded_directory == selected {
+                    lib.props = props;
+                    lib.loaded = true;
+                }
             });
         },
     );
 }
+#[path = "behavior_prop_groups.rs"]
+mod prop_groups;
 fn effect_cards(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let lib = &b.assets.parts;
     let l = p.language;
@@ -182,6 +226,7 @@ fn effect_cards(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     }
     d
 }
+#[cfg(test)]
 fn catalog(
     a: &Services,
     selected: Option<String>,
@@ -544,90 +589,16 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             |s, _, cx| load(s, cx, s.editor_directory()),
         ));
     } else {
-        let decals = lib.kind == 2;
-        if !decals {
-            card = card.child(prop_layout::view(lib, p, cx));
-        }
-        let q = lib.query(cx);
-        if !decals {
-            card = card
-                .child(lib.search_field(p, l.t("搜索道具名称或编号", "Search prop name or ID")));
-        }
-        let rows = if decals { &lib.decals } else { &lib.props }
-            .iter()
-            .filter(|entry| {
-                decals
-                    || q.is_empty()
-                    || format!(
-                        "{} {:08x}",
-                        entry["name"],
-                        entry["resourceId"].as_u64().unwrap_or_default()
-                    )
-                    .to_lowercase()
-                    .contains(&q)
+        card = card
+            .when_some(lib.query.as_ref(), |d, q| {
+                d.child(
+                    div()
+                        .debug_selector(|| "parts-prop-search".into())
+                        .child(Input::new(q)),
+                )
             })
-            .collect::<Vec<_>>();
-        let mut list = row().flex_wrap();
-        for (i, entry) in rows.iter().enumerate().skip(lib.page * 8).take(8) {
-            let id = if decals {
-                &entry["id"]["instance"]
-            } else {
-                &entry["resourceId"]
-            };
-            let title = entry["name"]
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("{:08X}", id.as_u64().unwrap_or(0)));
-            let entry = (*entry).clone();
-            let active = lib.selected.as_ref().is_some_and(|s| {
-                if decals {
-                    s["decalId"] == entry["id"]
-                } else {
-                    s["resourceId"] == entry["resourceId"]
-                }
-            });
-            let payload = if decals {
-                json!({"_decal":entry})
-            } else {
-                prop(&entry)
-            };
-            list = list.child(drag_source(
-                ctl(("parts-item", i), title, active, cx, move |s, _, cx| {
-                    if !decals {
-                        return choose(s, cx, prop(&entry));
-                    }
-                    let pick = entry.clone();
-                    let selected = s.editor_directory();
-                    s.service(
-                        cx,
-                        move |a| decal(a, pick, l, selected),
-                        |s, template, cx| choose(s, cx, template),
-                    );
-                }),
-                payload,
-                cx,
-            ));
-        }
-        let mut pages = row().child(muted(
-            p,
-            format!(
-                "{} / {} · {}",
-                lib.page + 1,
-                rows.len().div_ceil(8).max(1),
-                rows.len()
-            ),
-        ));
-        if lib.page > 0 {
-            pages = pages.child(ctl("parts-prev", "←", false, cx, |s, _, cx| {
-                s.edit_behavior(cx, |b, _| b.assets.parts.page -= 1)
-            }));
-        }
-        if (lib.page + 1) * 8 < rows.len() {
-            pages = pages.child(ctl("parts-next", "→", false, cx, |s, _, cx| {
-                s.edit_behavior(cx, |b, _| b.assets.parts.page += 1)
-            }));
-        }
-        card = card.child(list).child(pages);
+            .child(prop_layout::view(lib, p, cx))
+            .child(prop_groups::view(b, p, cx));
     }
     if lib.selected.is_none() {
         if lib.kind == 0 {
@@ -728,6 +699,46 @@ mod tests {
         click(cx, "asset-behavior");
 
         click(cx, "asset-parts");
+        let count = cx.update(|_, cx| {
+            view.read(cx)
+                .shell
+                .flow
+                .behavior
+                .as_ref()
+                .unwrap()
+                .assets
+                .parts
+                .props
+                .len()
+        });
+        assert!(count > 8);
+        let first = cx.debug_bounds("parts-prop-0").unwrap();
+        let second = cx.debug_bounds("parts-prop-1").unwrap();
+        let third = cx.debug_bounds("parts-prop-2").unwrap();
+        assert_eq!(first.origin.y, third.origin.y);
+        assert!(
+            first.right() < second.origin.x
+                && second.right() < third.origin.x
+                && first.size.height >= px(58.)
+        );
+        eprintln!("Prop catalog: {count}, first three cells: {first:?}, {second:?}, {third:?}");
+        for expect in [true, false] {
+            click(cx, "parts-prop-group-0");
+            cx.update(|_, cx| {
+                assert_eq!(
+                    view.read(cx)
+                        .shell
+                        .flow
+                        .behavior
+                        .as_ref()
+                        .unwrap()
+                        .assets
+                        .parts
+                        .prop_collapsed[0],
+                    expect
+                )
+            });
+        }
         click(cx, "parts-tab-2");
         let scroll = |cx: &mut VisualTestContext, expanded: bool| {
             cx.update(|_, cx| {

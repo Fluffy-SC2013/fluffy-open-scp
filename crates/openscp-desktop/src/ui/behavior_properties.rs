@@ -247,6 +247,7 @@ struct Data {
 pub(super) struct Notes {
     key: [u32; 3],
     tag: Entity<InputState>,
+    tag_open: bool,
     note: Entity<InputState>,
     values: Option<Result<Data, String>>,
     detail: Option<Result<Value, String>>,
@@ -298,11 +299,37 @@ fn init(s: &mut Studio, key: [u32; 3], w: &mut Window, cx: &mut Context<Studio>)
     {
         return;
     }
-    let tag = field(w, cx, "");
-    let note = field(w, cx, "");
+    let tag = parts::translated_input(w, cx, "输入或选择标签", "Type or pick a tag", 1);
+    let note = parts::translated_input(
+        w,
+        cx,
+        "这个效果的用途、参数备忘…（可留空）",
+        "What this effect does, parameter remarks… (optional)",
+        2,
+    );
+    cx.subscribe(
+        &tag,
+        move |s, _, event: &gpui_component::input::InputEvent, cx| {
+            if let Some(n) = s
+                .shell
+                .flow
+                .behavior
+                .as_mut()
+                .and_then(|b| b.assets.inspector.notes.as_mut())
+                .filter(|n| n.key == key)
+            {
+                if matches!(event, gpui_component::input::InputEvent::PressEnter { .. }) {
+                    n.tag_open = false;
+                }
+                cx.notify();
+            }
+        },
+    )
+    .detach();
     b.assets.inspector.notes = Some(Notes {
         key,
         tag,
+        tag_open: false,
         note,
         values: None,
         detail: None,
@@ -420,6 +447,142 @@ fn update(s: &mut Studio, key: [u32; 3], delete: Option<i64>, cx: &mut Context<S
         },
     );
 }
+// EffectTagSection.vue:149–188. One controlled dropdown owns the edit
+// field and the existing vocabulary. Closing retains unsubmitted text.
+fn tag_picker(notes: &Notes, known: &[String], p: Palette, cx: &Context<Studio>) -> Div {
+    use gpui::Focusable;
+    use gpui_component::popover::Popover;
+    let key = notes.key;
+    let l = p.language;
+    let value = val(&notes.tag, cx);
+    let title = if value.is_empty() {
+        l.t(
+            "如：烟雾 / 火焰 / 路灯（可复用已有标签）",
+            "e.g. Smoke / Fire / Streetlight (reuse existing tags)",
+        )
+        .to_string()
+    } else {
+        value.clone()
+    };
+    let mut options = stack()
+        .id("asset-tag-items")
+        .max_h(px(184.))
+        .overflow_y_scroll()
+        .gap(px(2.));
+    if known.is_empty() {
+        options = options.child(
+            muted(
+                p,
+                l.t(
+                    "还没有已有标签，直接输入即可新建",
+                    "No tags yet — just type one to create it",
+                ),
+            )
+            .py_1(),
+        );
+    }
+    for (i, item) in known.iter().enumerate() {
+        let text = item.clone();
+        let selected = item == &value;
+        options = options.child(
+            row()
+                .id(("asset-tag-option", i))
+                .debug_selector(move || format!("asset-tag-option-{i}"))
+                .cursor_pointer()
+                .gap_2()
+                .px_2()
+                .h(px(27.))
+                .w_full()
+                .flex_none()
+                .rounded(px(3.))
+                .when(selected, |d| d.bg(rgb(p.active)).text_color(rgb(p.primary)))
+                .hover(move |d| d.bg(rgb(p.hover)))
+                .child(asset_icon(
+                    if selected { "Check" } else { "CircleDot" },
+                    14.,
+                ))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .flex_1()
+                        .truncate()
+                        .child(item.clone()),
+                )
+                .on_click(cx.listener(move |s, _: &ClickEvent, w, cx| {
+                    if let Some(n) = s
+                        .shell
+                        .flow
+                        .behavior
+                        .as_mut()
+                        .and_then(|b| b.assets.inspector.notes.as_mut())
+                        .filter(|n| n.key == key)
+                    {
+                        n.tag_open = false;
+                        n.tag.update(cx, |v, cx| v.set_value(text.clone(), w, cx));
+                        cx.notify();
+                    }
+                })),
+        );
+    }
+    let trigger = Button::new("asset-tags")
+        .small()
+        .outline()
+        .w_full()
+        .dropdown_caret(true)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.))
+                .text_color(rgb(if value.is_empty() { p.muted } else { p.ink }))
+                .child(title),
+        );
+    let picker = Popover::new("asset-tag-picker")
+        .open(notes.tag_open)
+        .w(px(240.))
+        .h_auto()
+        .p_2()
+        .track_focus(&notes.tag.read(cx).focus_handle(cx))
+        .on_open_change(cx.listener(move |s, open: &bool, _, cx| {
+            if let Some(n) = s
+                .shell
+                .flow
+                .behavior
+                .as_mut()
+                .and_then(|b| b.assets.inspector.notes.as_mut())
+                .filter(|n| n.key == key)
+            {
+                n.tag_open = *open;
+                cx.notify();
+            }
+        }))
+        .trigger(trigger)
+        .child(
+            stack()
+                .gap_1()
+                .child(
+                    div()
+                        .debug_selector(|| "asset-tag-input".into())
+                        .child(Input::new(&notes.tag).small()),
+                )
+                .child(options),
+        );
+    stack()
+        .gap_1()
+        .flex_none()
+        .child(muted(p, l.t("语义标签", "Semantic tag")))
+        .child(
+            div()
+                .w_full()
+                .bg(rgb(p.surface))
+                .border_1()
+                .border_color(rgb(p.line))
+                .rounded(px(4.))
+                .debug_selector(|| "asset-tag-trigger".into())
+                .child(picker),
+        )
+}
 fn tags(b: &Behaviors, key: [u32; 3], p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
     let owner = cx.weak_entity();
@@ -441,7 +604,7 @@ fn tags(b: &Behaviors, key: [u32; 3], p: Palette, cx: &Context<Studio>) -> Div {
         if data.items.is_empty() {
             d = d.child(muted(
                 p,
-                l.t("该效果暂无标签。", "No tags for this effect."),
+                l.t("这个效果还没有语义标签——先选或建一个，方便在资产编辑器里按语义筛选","No tags on this effect yet — add one to filter it semantically in the asset editor"),
             ));
         }
         for n in &data.items {
@@ -466,49 +629,41 @@ fn tags(b: &Behaviors, key: [u32; 3], p: Palette, cx: &Context<Studio>) -> Div {
                 d = d.child(muted(p, n.note.clone()));
             }
         }
-        let options = data.known.clone();
-        let tag = notes.tag.clone();
-        d = d
-            .child(
-                row()
-                    .gap_1()
-                    .child(Input::new(&notes.tag))
-                    .when(!options.is_empty(), |d| {
-                        d.child(
-                            Button::new("asset-tags")
-                                .small()
-                                .label(l.t("已有标签", "Known tags"))
-                                .dropdown_caret(true)
-                                .dropdown_menu(move |mut menu, _, _| {
-                                    for title in &options {
-                                        let text = title.clone();
-                                        let tag = tag.clone();
-                                        menu =
-                                            menu.item(PopupMenuItem::new(title.clone()).on_click(
-                                                move |_, w, cx| {
-                                                    tag.update(cx, |v, cx| {
-                                                        v.set_value(text.clone(), w, cx)
-                                                    });
-                                                },
-                                            ));
-                                    }
-                                    menu
-                                }),
-                        )
-                    }),
-            )
-            .child(muted(p, l.t("批注", "Note")))
-            .child(Input::new(&notes.note))
-            .child(
-                ctl(
-                    "asset-tag-create",
-                    l.t("添加标签", "Add tag"),
-                    true,
-                    cx,
-                    move |s, _, cx| update(s, key, None, cx),
+        d = d.child(
+            stack()
+                .flex_none()
+                .gap_2()
+                .p_2()
+                .border_1()
+                .border_color(rgb(p.line))
+                .rounded(px(6.))
+                .child(tag_picker(notes, &data.known, p, cx))
+                .child(
+                    stack()
+                        .gap_1()
+                        .child(muted(p, l.t("批注", "Note")))
+                        .child(Input::new(&notes.note)),
                 )
-                .debug_selector(|| "asset-tag-create".into()),
-            );
+                .child(
+                    row()
+                        .id("asset-tag-create")
+                        .debug_selector(|| "asset-tag-create".into())
+                        .min_h(px(26.))
+                        .w_full()
+                        .justify_center()
+                        .gap_1()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(rgb(p.hover)))
+                        .child(Icon::new(IconName::Plus).size(px(13.)))
+                        .child(div().text_size(px(12.)).child(l.t("添加标签", "Add tag")))
+                        .on_click(
+                            cx.listener(move |s, _: &ClickEvent, _, cx| update(s, key, None, cx)),
+                        ),
+                ),
+        );
     } else if let Some(Err(e)) = &notes.values {
         d = d.child(muted(p, e.clone()).text_color(rgb(p.danger)));
     }
@@ -667,5 +822,119 @@ mod tests {
             prop_category(&json!({"displayName":"oak_tree"}), Locale(false)),
             "树木 / 植被"
         );
+    }
+    #[test]
+    fn studio_effect_dropdown_enter_reuse_and_close() {
+        use super::{Arc, Page, Palette, Studio, Unit, apply_controls, mod_project_list, val};
+        use gpui::{AppContext, TestAppContext, VisualTestContext, px};
+        fn click(cx: &mut VisualTestContext, id: &'static str) {
+            let bounds = cx.debug_bounds(id).expect(id);
+            cx.simulate_click(bounds.center(), Default::default());
+            cx.run_until_parked();
+        }
+        let (_root, services, project) = super::super::super::super::tests::isolated();
+        services
+            .block_on(effect_annotation_create(
+                &services.state,
+                EffectAnnotationInput {
+                    type_id: 1,
+                    group_id: 2,
+                    instance: 3,
+                    tag: "Smoke".into(),
+                    note: "".into(),
+                    source_type_id: None,
+                    source_group_id: None,
+                    source_instance: None,
+                },
+            ))
+            .unwrap();
+        let selected = services
+            .block_on(mod_project_list(&services.state))
+            .unwrap()
+            .into_iter()
+            .find(|p| p.rel_path == project)
+            .unwrap();
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            gpui_component::init(cx);
+            apply_controls(Palette::new(Locale(false), true), cx);
+        });
+        let mut handle = None;
+        let (_, cx) = app.add_window_view(|w, cx| {
+            let view = cx.new(|cx| {
+                let mut s = Studio::new(w, cx);
+                s.smoke = true;
+                s.shell.services = Some(Arc::new(services));
+                s.shell.compact = true;
+                s
+            });
+            handle = Some(view.clone());
+            gpui_component::Root::new(view, w, cx)
+        });
+        let view = handle.unwrap();
+        cx.simulate_resize(gpui::size(px(1350.), px(1150.)));
+        cx.update(|w, cx| view.update(cx, |s, cx| s.go(Page::Projects, w, cx)));
+        cx.run_until_parked();
+        cx.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                s.choose_project(selected, cx);
+                s.focus.focus(w);
+            })
+        });
+        cx.run_until_parked();
+        click(cx, "repo-develop");
+        cx.update(|_, cx| {
+            let s = view.read(cx);
+            assert_eq!(s.shell.page, Page::Develop, "{:?}", s.failed);
+            assert_eq!(s.shell.project.kind_name, "assets");
+            assert!(s.failed.is_none(), "{:?}", s.failed);
+            assert!(s.shell.flow.doc.is_some());
+        });
+
+        click(cx, "asset-behavior");
+        cx.simulate_resize(gpui::size(px(1410.), px(1850.)));
+        cx.update(|_,cx|view.update(cx,|s,cx|{
+            let b=s.shell.flow.behavior.as_mut().unwrap();
+            b.draft.data["pendingScene"]=json!({"units":[
+                {"kind":"effect","enabled":true,"effectId":{"typeId":1,"group":2,"instance":4},"transform":{"matrix":[1,0,0,0,1,0,0,0,1,0,0,0]}}
+            ]});
+            b.assets.inspector.selected=Some(Unit::Pending(0));
+            cx.notify();
+        }));
+        cx.run_until_parked();
+        let check = |cx: &mut VisualTestContext, expected: bool, title: &str| {
+            cx.update(|_, cx| {
+                let notes = view
+                    .read(cx)
+                    .shell
+                    .flow
+                    .behavior
+                    .as_ref()
+                    .unwrap()
+                    .assets
+                    .inspector
+                    .notes
+                    .as_ref()
+                    .unwrap();
+                assert_eq!(notes.tag_open, expected);
+                assert_eq!(val(&notes.tag, cx), title);
+            });
+        };
+        check(cx, false, "");
+        click(cx, "asset-tag-trigger");
+        check(cx, true, "");
+        click(cx, "asset-tag-input");
+        cx.simulate_keystrokes("f o g enter");
+        cx.run_until_parked();
+        check(cx, false, "fog");
+        click(cx, "asset-tag-trigger");
+        click(cx, "asset-tag-option-0");
+        check(cx, false, "Smoke");
+        click(cx, "asset-tag-create");
+        cx.update(|_, cx| {
+            let s = view.read(cx);
+            let app = s.shell.services.as_ref().unwrap();
+            assert_eq!(read(app, [1, 2, 4]).unwrap().items[0].tag, "Smoke");
+        });
     }
 }
