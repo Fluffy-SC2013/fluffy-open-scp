@@ -173,6 +173,14 @@ fn studio_blank_map_generation_layers_brush_save_and_reopen() {
             assert_eq!(a.tab, expected, "{id}");
         });
     }
+    for expected in [true, false] {
+        click(cx, "studio-terrain-advanced");
+        cx.update(|_, cx| {
+            let a = view.read(cx).shell.flow.cities.as_ref().unwrap();
+            assert_eq!(a.advanced_terrain, Some(expected));
+            assert_eq!(a.tab, Tab::Generation);
+        });
+    }
     click(cx, "studio-map-return");
     click(cx, "studio-landscape");
     click(cx, "studio-map-layers");

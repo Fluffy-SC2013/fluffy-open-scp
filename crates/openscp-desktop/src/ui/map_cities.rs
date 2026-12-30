@@ -112,7 +112,7 @@ pub(super) struct Layout {
     preview: plan::Preview,
     welcome: bool,
     configuring: bool,
-    advanced_terrain: bool,
+    advanced_terrain: Option<bool>,
     next_layer_kind: usize,
     advanced_sources: bool,
     collapsed_sections: [bool; 5],
@@ -289,7 +289,7 @@ impl Layout {
         Self {
             plan: plan::Plan::new(&draft),
             configuring: false,
-            advanced_terrain: false,
+            advanced_terrain: None,
             next_layer_kind: 0,
             advanced_sources: false,
             collapsed_sections: [false; 5],

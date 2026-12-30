@@ -501,6 +501,13 @@ impl Studio {
                 }
                 Tab::Generation => {
                     let g = &a.draft["generation"];
+                    let mode = g["mode"].as_str().unwrap_or_default();
+                    let legacy = g["realistic"] != true && matches!(mode, "noise" | "coastal");
+                    let advanced = a.advanced_terrain.unwrap_or(legacy);
+                    let reuse = !matches!(mode, "grayscale" | "baked")
+                        && g["asset"]
+                            .as_str()
+                            .is_some_and(|v| !v.is_empty() && v != "—");
                     fields = fields
                         .child(heading(l.t("生成方式", "Generation method")))
                         .child(
@@ -523,18 +530,56 @@ impl Studio {
                                 .child(
                                     ctl(
                                         "terrain-import",
-                                        l.t("导入灰度图", "Import heightmap"),
+                                        if reuse {
+                                            l.t("灰度图", "Grayscale")
+                                        } else {
+                                            l.t("导入灰度图", "Import heightmap")
+                                        },
                                         g["mode"] == "grayscale",
                                         cx,
-                                        |s, _, cx| s.import_graymap(cx),
+                                        move |s, _, cx| {
+                                            if reuse {
+                                                s.mutate_map(cx, |a| {
+                                                    config::set_mode(&mut a.draft, "grayscale")
+                                                })
+                                            } else {
+                                                s.import_graymap(cx)
+                                            }
+                                        },
                                     )
                                     .flex_1(),
                                 ),
                         );
+                    if mode == "empty" {
+                        fields = fields.child(muted(p, l.t("选择真实地形生成连片平原与山地，或导入灰度图。", "Generate plains and mountains using natural terrain, or import a heightmap.")));
+                    }
+                    if legacy {
+                        fields = fields.child(muted(
+                            p,
+                            format!(
+                                "{} · {}",
+                                l.t("噪声算法", "Noise algorithm"),
+                                terrain_label(g, l)
+                            ),
+                        ));
+                    }
                     if g["mode"] == "baked" {
                         fields=fields.child(muted(p,l.t("当前高程已包含手绘和自动处理。调节强度会在此基础上继续处理。","This heightmap includes previous processing and brush edits. Adjustments apply on top.")));
                     }
-                    if let Some(asset) = g["asset"].as_str().filter(|x| !x.is_empty() && *x != "—")
+                    if mode == "grayscale" && g["nativeHeights"] == true {
+                        fields = self.config_fields(
+                            fields,
+                            p,
+                            cx,
+                            a,
+                            "",
+                            &json!({"grayView":a.form.value["grayView"]}),
+                        );
+                        fields = config::gray_controls(fields, a, p, cx);
+                    }
+                    if matches!(mode, "grayscale" | "baked")
+                        && let Some(asset) =
+                            g["asset"].as_str().filter(|x| !x.is_empty() && *x != "—")
                     {
                         fields = fields
                             .child(muted(p, l.t("灰度图依赖", "Heightmap source")))
@@ -555,10 +600,17 @@ impl Studio {
                                     ),
                             );
                     }
-                    fields = fields.child(biome_select(a, p, cx));
-                    if g["mode"] == "noise" || g["mode"] == "coastal" {
-                        fields = fields.child(row().flex_none().child(one("seed")));
+                    let mut source = row()
+                        .flex_none()
+                        .items_start()
+                        .child(biome_select(a, p, cx).flex_1().min_w_0());
+                    if matches!(mode, "noise" | "coastal") {
+                        source = source.child(one("seed"));
                     }
+                    if g["realistic"] == true {
+                        source = source.child(one("amplitude"));
+                    }
+                    fields = fields.child(source);
                     let process = &a.form.value["processing"];
                     fields = fields.child(heading(l.t("自动地形处理", "Terrain processing")));
                     for (key, zh, en) in [
@@ -589,32 +641,50 @@ impl Studio {
                             ),
                         ))
                         .child(
-                            item("terrain-advanced", false, cx, |s, _, cx| {
+                            item("terrain-advanced", false, cx, move |s, _, cx| {
                                 let a = active(s);
-                                a.advanced_terrain = !a.advanced_terrain;
+                                a.advanced_terrain = Some(!advanced);
                                 cx.notify()
                             })
-                            .child(if a.advanced_terrain { "▾" } else { "▸" })
+                            .debug_selector(|| "studio-terrain-advanced".into())
+                            .child(if advanced { "▾" } else { "▸" })
                             .child(l.t(
                                 "高级参数与旧版算法",
                                 "Advanced settings and legacy algorithms",
                             )),
                         );
-                    if a.advanced_terrain || g["mode"] == "grayscale" {
-                        fields = fields.child(
-                            div()
-                                .h(px(236.))
-                                .flex_none()
-                                .flex()
-                                .flex_col()
-                                .child(config::controls(a, p, cx)),
-                        );
-                        let mut extra = a.form.value.clone();
-                        if let Some(obj) = extra.as_object_mut() {
-                            obj.remove("processing");
-                            obj.remove("seed");
+                    if advanced {
+                        let mut settings = row()
+                            .flex_none()
+                            .items_start()
+                            .child(terrain_select(g, p, cx).flex_1().min_w_0());
+                        if g["realistic"] == true {
+                            settings = settings.child(one("base"));
                         }
-                        fields = self.config_fields(fields, p, cx, a, "", &extra);
+                        if process["coast"].as_f64() == Some(0.) {
+                            settings = settings.child(one("reliefScale"));
+                        }
+                        if legacy && mode == "noise" {
+                            settings = settings.child(one("frequency"));
+                        }
+                        fields = config::height_controls(fields.child(settings), a, p, cx);
+                        if g["nativeHeights"] == true
+                            && matches!(mode, "empty" | "noise" | "grayscale")
+                            && (mode != "grayscale" || g["grayView"]["coast"].is_null())
+                            && a.form.value["maxElevation"].is_number()
+                        {
+                            fields = fields.child(one("maxElevation"));
+                        }
+                        if mode == "noise" && a.form.value["noise"].is_object() {
+                            fields = self.config_fields(
+                                fields,
+                                p,
+                                cx,
+                                a,
+                                "/noise",
+                                &a.form.value["noise"],
+                            );
+                        }
                     }
                 }
                 _ => fields = self.config_fields(fields, p, cx, a, "", &a.form.value),
@@ -824,7 +894,9 @@ impl RenderOnce for ConfigInput {
                             else {
                                 return;
                             };
-                            if percent {
+                            if path == "/amplitude" && tab == Tab::Generation {
+                                json!(number.clamp(1., 512.))
+                            } else if percent {
                                 json!(number / 100.)
                             } else {
                                 serde_json::from_str::<Value>(text.trim())
@@ -946,6 +1018,52 @@ fn config_select(id: &'static str, text: impl Into<SharedString>, p: Palette) ->
                 .child(text.into()),
         )
         .dropdown_caret(true)
+}
+// MapGenerationPanel.vue uses a single select for the legacy algorithms.
+fn terrain_options(l: Locale) -> impl Iterator<Item = (&'static str, &'static str)> {
+    [
+        ("coastal", "半水湾已验证配方", "Verified Half Coast recipe"),
+        ("legacy", "旧版值噪声（兼容）", "Legacy value noise"),
+    ]
+    .into_iter()
+    .chain(config::ALGORITHMS)
+    .map(move |(key, zh, en)| (key, l.t(zh, en)))
+}
+fn terrain_label(g: &Value, l: Locale) -> &'static str {
+    let key = match g["mode"].as_str() {
+        Some("coastal") => "coastal",
+        Some("noise") if g["realistic"] != true => {
+            g["noise"]["algorithm"].as_str().unwrap_or("legacy")
+        }
+        _ => "",
+    };
+    terrain_options(l)
+        .find(|v| v.0 == key)
+        .map_or(l.t("噪声算法", "Noise algorithm"), |v| v.1)
+}
+fn terrain_select(g: &Value, p: Palette, cx: &Context<Studio>) -> Div {
+    let l = p.language;
+    let label = terrain_label(g, l);
+    let owner = cx.weak_entity();
+    stack()
+        .flex_none()
+        .gap_1()
+        .child(muted(p, l.t("噪声算法", "Noise algorithm")))
+        .child(
+            config_select("terrain-algorithm", label, p).dropdown_menu(move |mut menu, _, _| {
+                for (key, name) in terrain_options(l) {
+                    let owner = owner.clone();
+                    menu = menu.item(PopupMenuItem::new(name).checked(name == label).on_click(
+                        move |_, _, cx| {
+                            let _ = owner.update(cx, |s, cx| {
+                                s.mutate_map(cx, |a| config::set_mode(&mut a.draft, key))
+                            });
+                        },
+                    ));
+                }
+                menu
+            }),
+        )
 }
 fn biome_select(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;

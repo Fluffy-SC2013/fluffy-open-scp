@@ -36,13 +36,25 @@ pub(in crate::ui::shell) fn field_name(key: &str, l: Locale) -> Option<&'static 
 }
 
 pub(super) const ALGORITHMS: [(&str, &str, &str); 7] = [
-    ("value", "值噪声", "Value"),
-    ("perlin", "柏林噪声", "Perlin"),
-    ("fbm", "分形", "fBm"),
-    ("ridged", "山脊", "Ridged"),
-    ("cellular", "细胞", "Cellular"),
-    ("eroded", "侵蚀", "Eroded"),
-    ("coastal_eroded", "海岸侵蚀", "Coastal erosion"),
+    ("value", "值噪声", "Value noise"),
+    ("perlin", "Perlin 梯度噪声", "Perlin gradient noise"),
+    (
+        "fbm",
+        "分形布朗运动（fBm）",
+        "Fractional Brownian motion (fBm)",
+    ),
+    ("ridged", "山脊分形", "Ridged fractal"),
+    ("cellular", "细胞噪声（Worley）", "Cellular noise (Worley)"),
+    (
+        "eroded",
+        "水力侵蚀山脉（World Machine）",
+        "Hydraulic eroded mountains (World Machine)",
+    ),
+    (
+        "coastal_eroded",
+        "海湾水系侵蚀（World Machine）",
+        "Bay & valley erosion (World Machine)",
+    ),
 ];
 fn processing() -> Value {
     json!({"coast":100,"leveling":85,"erosion":40})
@@ -153,10 +165,16 @@ pub(super) fn fields(d: &Value) -> Value {
             f[key] = g[key].clone();
         }
     }
+    if f["processing"].is_null() && g["mode"] == "empty" {
+        f["processing"] = processing();
+    }
     if f["processing"].is_null() {
         f["processing"] = json!({"coast":if g["autoWaterDepth"]==false{0}else{100},
       "leveling":if g["flattenPlains"]==true || g["mode"]=="noise" || g["mode"]=="grayscale" {100}else{0},
-      "erosion":if matches!(g["noise"]["algorithm"].as_str(),Some("eroded"|"coastal_eroded")) {100}else{0}});
+      "erosion":if g["mode"]=="noise" && matches!(g["noise"]["algorithm"].as_str(),Some("eroded"|"coastal_eroded")) {100}else{0}});
+    }
+    if f["reliefScale"].is_null() {
+        f["reliefScale"] = json!(1.);
     }
     if let Some(settings) = f.get_mut("noise") {
         strip(settings, &["algorithm"]);
@@ -432,30 +450,51 @@ pub(super) fn controls(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
         .child(import)
         .child(options);
     if mode == "grayscale" {
-        content = content
-            .child(muted(p, g["asset"].as_str().unwrap_or_default().to_owned()).truncate())
-            .child(
-                Switch::new("map-protect")
-                    .label(l.t("保护沿海低地", "Protect coastal lowlands"))
-                    .checked(!g["grayView"]["coast"].is_null())
-                    .on_click(cx.listener(|s, on: &bool, _, cx| {
-                        s.mutate_map(cx, |a| {
-                            if *on {
-                                let relief = a.draft["generation"]["maxElevation"]
-                                    .as_f64()
-                                    .map(|cap| {
-                                        (cap - a.draft["seaLevel"].as_f64().unwrap_or_default())
-                                            .max(1.)
-                                    })
-                                    .unwrap_or(500.);
-                                calibrate(&mut a.draft, relief, None);
-                            } else {
-                                strip(&mut a.draft["generation"]["grayView"], &["coast"]);
-                            }
-                        })
-                    })),
-            );
+        content =
+            content.child(muted(p, g["asset"].as_str().unwrap_or_default().to_owned()).truncate());
+        content = gray_controls(content, a, p, cx);
+    }
+    let content = height_controls(content, a, p, cx);
+    stack().flex_1().child(content)
+}
+
+pub(super) fn gray_controls(
+    mut content: Stateful<Div>,
+    a: &Layout,
+    p: Palette,
+    cx: &Context<Studio>,
+) -> Stateful<Div> {
+    let l = p.language;
+    let g = &a.draft["generation"];
+    if g["mode"] == "grayscale" {
+        content = content.child(
+            Switch::new("map-protect")
+                .label(l.t("保护沿海低地", "Protect coastal lowlands"))
+                .checked(!g["grayView"]["coast"].is_null())
+                .on_click(cx.listener(|s, on: &bool, _, cx| {
+                    s.mutate_map(cx, |a| {
+                        if *on {
+                            let relief = a.draft["generation"]["maxElevation"]
+                                .as_f64()
+                                .map(|cap| {
+                                    (cap - a.draft["seaLevel"].as_f64().unwrap_or_default()).max(1.)
+                                })
+                                .unwrap_or(500.);
+                            calibrate(&mut a.draft, relief, None);
+                        } else {
+                            strip(&mut a.draft["generation"]["grayView"], &["coast"]);
+                        }
+                    })
+                })),
+        );
         if g["grayView"]["lake"].is_object() && g["grayView"]["coast"].is_object() {
+            if let Some(level) = g["grayView"]["lake"]["threshold"].as_f64() {
+                content = content.child(muted(p, if l.0 {
+                    format!("Estimated lake level in the source image is {level} m. Raise the cutoff to expand the water or lower it to expose land.")
+                } else {
+                    format!("估算湖面在原图高程 {level} 米。调高分界会扩大水域，调低会露出更多陆地。")
+                }));
+            }
             content = content.child(ctl(
                 "restore-lake",
                 l.t("恢复估算值", "Restore estimate"),
@@ -472,8 +511,20 @@ pub(super) fn controls(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
             ));
         }
     }
+    content
+}
+
+pub(super) fn height_controls(
+    mut content: Stateful<Div>,
+    a: &Layout,
+    p: Palette,
+    cx: &Context<Studio>,
+) -> Stateful<Div> {
+    let l = p.language;
+    let g = &a.draft["generation"];
+    let mode = g["mode"].as_str().unwrap_or_default();
     if g["nativeHeights"] == true
-        && !matches!(mode, "coastal" | "baked")
+        && matches!(mode, "grayscale" | "noise" | "empty")
         && (mode != "grayscale" || g["grayView"]["coast"].is_null())
     {
         content = content.child(
@@ -511,7 +562,18 @@ pub(super) fn controls(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
             "Uses the inverse game formula to scale terrain samples smoothly to this peak. Brushes respect the same ceiling. Preview and package share the adjusted samples."
         )).flex_none());
     }
-    stack().flex_1().child(content)
+    if mode != "coastal" && (mode != "grayscale" || g["grayView"]["coast"].is_null()) {
+        if g["nativeHeights"] == true {
+            content = content.child(muted(p, l.t("按游戏原生规则自动计算高程（归一化样本 × 2048 − 1024 米）。海平面只改变水位，预览和打包使用同一高度场。", "Elevation follows the native game rule (normalized sample × 2048 − 1024 m). Sea level changes water only. Preview and package share one height field.")));
+        } else {
+            content = content.child(muted(p, l.t("此项目保留此前保存的高度映射。可按游戏原生规则重新计算，无需手动设置黑白高度。", "This project retains its saved height mapping. Recalculate with the native game rule without entering black or white heights.")))
+            .child(ctl("map-native-heights", l.t("按游戏规则重新计算高程","Recalculate native elevations"), false,cx,|s,_,cx|s.mutate_map(cx,|a| a.draft["generation"]["nativeHeights"] = json!(true))));
+        }
+    }
+    if mode == "grayscale" {
+        content = content.child(muted(p,l.t("导入低起伏灰度图时自动把地形峰值抬到 +200 米、海平面同步上移，并把水下深度设为 6 倍，使新图默认具备原版的岩体厚度和足够水深。高度足够的灰度图不会被压低。导入后仍可在地图尺寸页微调。","A low-relief import is lifted so its peak reaches +200 m, the sea level moves with it and the underwater depth defaults to 6x, giving a new map stock-like slab thickness and water depth. Taller imports are left alone. Both stay adjustable on the Map size tab.")));
+    }
+    content
 }
 pub(super) fn source_label(key: &str, l: Locale) -> &'static str {
     match key {
