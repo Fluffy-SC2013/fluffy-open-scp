@@ -404,6 +404,10 @@ impl Studio {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
+                    // Keep the shell's focus handler from cancelling Windows'
+                    // native caption drag and double-click in WM_NCLBUTTONDOWN.
+                    .occlude()
+                    .debug_selector(|| "title-drag".into())
                     .window_control_area(WindowControlArea::Drag)
                     .when(!narrow, |d| {
                         d.child(

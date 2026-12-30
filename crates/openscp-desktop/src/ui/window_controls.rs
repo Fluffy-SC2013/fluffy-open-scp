@@ -93,3 +93,57 @@ pub(super) fn controls(p: Palette, w: &Window, cx: &Context<Studio>) -> Div {
     }
     buttons
 }
+
+#[cfg(all(
+    test,
+    feature = "overview-tests",
+    feature = "shell-smoke",
+    debug_assertions
+))]
+#[core::prelude::v1::test]
+fn title_drag_preserves_native_mouse_down() {
+    use gpui::{AppContext, TestAppContext};
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        gpui_component::init(cx);
+        apply_controls(Palette::new(Locale(false), true), cx);
+    });
+    let (_, cx) = app.add_window_view(|w, cx| {
+        let view = cx.new(|cx| {
+            let mut s = Studio::new(w, cx);
+            s.smoke = true;
+            s.shell.startup.dismiss();
+            s.shell.page = Page::Packages;
+            s.shell.working = true;
+            s
+        });
+        gpui_component::Root::new(view, w, cx)
+    });
+    for width in [1280., 960.] {
+        cx.simulate_resize(gpui::size(px(width), px(800.)));
+        cx.run_until_parked();
+        let drag = cx.debug_bounds("title-drag").unwrap();
+        assert!(drag.size.width > px(100.) && drag.size.height >= px(32.));
+        // Exercise both the page title and the empty part of the caption.
+        for position in [
+            gpui::point(drag.left() + px(30.), drag.center().y),
+            drag.center(),
+        ] {
+            cx.simulate_mouse_move(position, None, Default::default());
+            for click_count in [1, 2] {
+                cx.simulate_event(gpui::MouseDownEvent {
+                    position,
+                    button: MouseButton::Left,
+                    click_count,
+                    first_mouse: false,
+                    modifiers: Default::default(),
+                });
+                assert!(
+                    !cx.update(|w, _| w.default_prevented()),
+                    "native caption action cancelled at {position:?}, clicks={click_count}"
+                );
+                cx.simulate_mouse_up(position, MouseButton::Left, Default::default());
+            }
+        }
+    }
+}
