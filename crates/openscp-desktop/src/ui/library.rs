@@ -40,14 +40,12 @@ pub(super) struct Desk {
 #[derive(Clone)]
 pub(super) enum File {
     Markdown,
-    Readme(String),
     Note(ResourceAnnotation),
 }
 impl File {
     fn page(&self) -> Page {
         match self {
             Self::Markdown => Page::Docs,
-            Self::Readme(_) => Page::Files,
             Self::Note(_) => Page::Notes,
         }
     }
@@ -66,14 +64,6 @@ impl Draft {
             text: n.content.clone(),
             revision: String::new(),
             file: File::Note(n),
-        }
-    }
-    fn readme(project: String, d: CodeTextDocument) -> Self {
-        Self {
-            path: d.relative_path,
-            text: d.content,
-            revision: d.revision,
-            file: File::Readme(project),
         }
     }
     fn doc(d: MarkdownDocument) -> Self {
@@ -194,7 +184,7 @@ impl Studio {
                             Err(e) => errors.push(error_text(e)),
                         }
                     }
-                    if matches!(page, Page::Activity | Page::Runtime) {
+                    if matches!(page, Page::Activity) {
                         fetch!(events, activity_list_events(s, Some(500)));
                         fetch!(recent, activity_list_packages(s, Some(50)));
                     }
@@ -241,7 +231,7 @@ impl Studio {
                     d.annotations.effects = desk.annotations.effects;
                     d.annotations.reindex(&d.notes, cx);
                 }
-                if matches!(page, Page::Activity | Page::Runtime) {
+                if matches!(page, Page::Activity) {
                     s.shell.analysis.set_saved_events(&desk.events, cx);
                     d.events = desk.events;
                     d.recent = desk.recent
@@ -448,17 +438,6 @@ impl Studio {
                 Ok(a.block_on(async {
                     let s = &a.state;
                     match file {
-                        File::Readme(project) => code_write_text(
-                            s,
-                            CodeWriteTextRequest {
-                                project: project.clone(),
-                                relative_path: "README.md".into(),
-                                content,
-                                expected_revision,
-                            },
-                        )
-                        .await
-                        .map(|d| Draft::readme(project, d)),
                         File::Markdown => workspace_write_markdown(
                             s,
                             WriteMarkdownRequest {
@@ -522,11 +501,6 @@ impl Studio {
                     {
                         b.original = d
                     }
-                } else if matches!(d.file, File::Readme(_)) {
-                    s.shell.buffer = None;
-                    if s.shell.page == Page::Files {
-                        s.fetch_files(cx);
-                    }
                 } else if let Some(b) = &mut s.shell.buffer {
                     b.original = d
                 }
@@ -577,13 +551,6 @@ impl Studio {
         }
         if page == Page::Notes {
             return self.notes_view(p, w, cx);
-        }
-        // README creation is the only text draft owned by the source tab.
-        if self.shell.buffer.as_ref().is_some_and(|b| {
-            matches!(&b.original.file, File::Readme(root)
-                if self.shell.project.selected.as_ref().is_some_and(|pr| &pr.rel_path == root))
-        }) {
-            return self.text_panel(p, w, cx);
         }
         let entries = &self.shell.project.entries;
         let files = entries.iter().filter(|entry| entry.kind == "file").count();
@@ -768,20 +735,6 @@ impl Studio {
                 bar = bar.child(heading(b.original.path.clone()).flex_1().truncate())
             }
             let preview = self.shell.desk.preview;
-            if page == Page::Files {
-                bar = bar.child(ctl(
-                    "close-code",
-                    l.t("返回文件列表", "Back to files"),
-                    false,
-                    cx,
-                    |s, w, cx| {
-                        s.guard(w, cx, |s, _, cx| {
-                            s.shell.buffer = None;
-                            s.refresh(cx)
-                        })
-                    },
-                ));
-            }
             bar = bar.child(ctl(
                 "preview",
                 if preview {
@@ -799,7 +752,6 @@ impl Studio {
             let content = if preview {
                 let key = match &b.original.file {
                     File::Note(n) => format!("note-{}", n.id),
-                    File::Readme(project) => format!("project-{project}/{}", b.original.path),
                     File::Markdown => b.original.path.clone(),
                 };
                 preview::render(p, &key, b.input.read(cx).value(), w, cx).into_any_element()
@@ -816,7 +768,7 @@ impl Studio {
                         ctl("save-text", l.t("保存", "Save"), true, cx, |s, _, cx| {
                             s.save_text(cx)
                         })
-                        .debug_selector(|| "save-project-text".into()),
+                        .debug_selector(|| "save-note-text".into()),
                     ),
                 )
                 .child(stack().flex_1().child(content))
@@ -830,14 +782,10 @@ impl Studio {
         } else {
             right = right.justify_center().items_center().child(muted(
                 p,
-                if page == Page::Notes {
-                    l.t(
-                        "点击笔记，或在资源包中选择一个资源添加笔记",
-                        "Select a note or annotate a resource in Packages",
-                    )
-                } else {
-                    l.t("选择要编辑的文件", "Choose a file to edit")
-                },
+                l.t(
+                    "点击笔记，或在资源包中选择一个资源添加笔记",
+                    "Select a note or annotate a resource in Packages",
+                ),
             ))
         }
         right

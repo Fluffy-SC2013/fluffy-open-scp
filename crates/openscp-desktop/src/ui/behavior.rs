@@ -7,6 +7,7 @@ use serde_json::Value;
 use workflow::{BehaviorReport, BehaviorSource};
 #[path = "behavior_assets.rs"]
 mod assets;
+pub(in crate::ui::shell) use assets::parts::performance;
 #[path = "behavior_graph.rs"]
 mod graph;
 #[cfg(test)]
@@ -267,6 +268,7 @@ impl Studio {
                     report: Some(report),
                     conflicts,
                 });
+                assets::issues::focus_after_load(s, cx);
             },
         )
     }
@@ -419,6 +421,12 @@ impl Studio {
             None
         };
         let source = b.base.clone();
+        let removals = if save && b.draft.data["source"] == "none" {
+            std::mem::take(&mut b.assets.to_remove)
+        } else {
+            vec![]
+        };
+        let removed = !removals.is_empty();
         let mut data = b.draft.data.clone();
         if let Some((levels, _)) = lod.as_ref() {
             data["lodModels"] = levels.clone()
@@ -434,6 +442,24 @@ impl Studio {
                 let (mut next, mut report) =
                     workflow::check_behavior(a, &project, &source, data, save)
                         .map_err(|e| support::invalid(message(e, l)))?;
+                for relative_path in removals {
+                    if let Err(error) = a.block_on(service::workspace::code_delete_file(
+                        &a.state,
+                        service::workspace::CodeDeleteFileRequest {
+                            project: project.clone(),
+                            relative_path,
+                        },
+                    )) {
+                        report.warnings.push(format!(
+                            "{}  {}",
+                            l.t(
+                                "场景已保存，移除模型文件失败。",
+                                "The scene was saved but model removal failed."
+                            ),
+                            error_text(error)
+                        ));
+                    }
+                }
                 if save && let Some(lot) = ground {
                     match assets::save_ground(&next, &lot)
                         .and_then(|()| workflow::load_behavior(a, &project))
@@ -487,6 +513,7 @@ impl Studio {
                                 "paths",
                                 "pathPointUnits",
                                 "lightUnits",
+                                "savedUnits",
                                 "materialSlots",
                                 "lotSize",
                                 "assetPath",
@@ -538,6 +565,10 @@ impl Studio {
                                 state.metadata = value;
                             }
                         }
+                    }
+                    if removed {
+                        b.undo.clear();
+                        b.redo.clear();
                     }
                     b.assets.refresh_units(&next);
                     b.base = next;

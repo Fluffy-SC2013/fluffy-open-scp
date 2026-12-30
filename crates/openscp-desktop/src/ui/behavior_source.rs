@@ -178,10 +178,9 @@ pub(super) fn files(_s: &Studio, b: &Behaviors, p: Palette, cx: &Context<Studio>
     }
     stack()
         .h_full()
-        .w(relative(0.17))
-        .min_w(px(150.))
-        .border_r_1()
-        .border_color(rgb(p.line))
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
         .child(
             row()
                 .flex_none()

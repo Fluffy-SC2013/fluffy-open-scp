@@ -845,6 +845,8 @@ impl Render for Studio {
         self.mount_camera(w, cx);
         self.mount_editor_packages(cx);
         self.mount_filters(w, cx);
+        self.mount_project_metadata(w,cx);
+        self.mount_project_shelf(w,cx);
         if self.shell.project.kind_name == "picture_filter"
             && self.repo_active()
             && self.repo_tab() == workbench::repo::Tab::Settings
@@ -904,6 +906,14 @@ impl Render for Studio {
                 }
                 if s.rw4_section_key(e, w, cx) {
                     return;
+                }
+                if s.project_drawing_open() {
+                    s.project_drawing_key(e,w,cx);
+                    return
+                }
+                if s.source_sheet_open(){
+                    if e.keystroke.key=="escape"{s.close_source_sheet(w,cx);cx.stop_propagation()}
+                    return
                 }
                 if s.project_dialog_open() {
                     s.project_form_key(e, w, cx);
@@ -1026,6 +1036,8 @@ impl Render for Studio {
             )
         };
         frame
+            .when(self.project_drawing_open(),|d|d.child(self.project_drawing(p,w,cx)))
+            .when(self.source_sheet_open(),|d|d.child(self.source_sheet(p,cx)))
             .when(self.project_dialog_open(), |d| {
                 d.child(self.project_form(p, cx))
             })

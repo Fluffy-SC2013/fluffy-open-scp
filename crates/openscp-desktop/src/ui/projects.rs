@@ -42,8 +42,7 @@ pub(super) struct Catalog {
     form_locale: Option<bool>,
     installed: Option<usize>,
     pub(super) jobs: Vec<BuildJob>,
-    pub(super) detail: Option<String>,
-    pub(super) stage: Option<String>,
+    pub(super) actions: actions::Panel,
     generation: u64,
     build_target: Option<i64>,
     pub(super) build_kind: String,
@@ -613,6 +612,7 @@ impl Studio {
                             return false;
                         }
                         c.build_kind.clone_from(&kind);
+                        c.actions.retain(&jobs);
                         c.jobs = jobs;
                         cx.notify();
                         true
@@ -637,8 +637,7 @@ impl Studio {
         let c = &mut self.shell.project.catalog;
         c.build_target = Some(id);
         c.jobs = jobs;
-        c.detail = None;
-        c.stage = None;
+        c.actions = Default::default();
         if self.shell.page == Page::Projects {
             self.load_catalog_history(cx)
         }
@@ -723,8 +722,7 @@ impl Studio {
                         let c = &mut s.shell.project.catalog;
                         c.build_target = Some(project.id);
                         c.jobs.clear();
-                        c.detail = None;
-                        c.stage = None;
+                        c.actions = Default::default();
                         s.load_catalog_history(cx);
                         cx.notify()
                     },

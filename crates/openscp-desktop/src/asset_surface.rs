@@ -414,18 +414,29 @@ fn params(
     rows
 }
 fn decals(session: &LotEditorSession, vertices: &[Vertex], extent: f32) -> Vec<Decal> {
+    project_decals(
+        &session.units,
+        &session.decal_textures,
+        session.decal_light,
+        vertices,
+        extent,
+    )
+}
+pub(crate) fn project_decals(
+    units: &[sc_properties::LotUnit],
+    tex: &[DecalUnitTextureDto],
+    light: Option<[f32; 2]>,
+    vertices: &[Vertex],
+    extent: f32,
+) -> Vec<Decal> {
     let mut output = Vec::new();
-    if session.decal_textures.is_empty() {
+    if tex.is_empty() {
         return output;
     }
-    let textures: HashMap<_, _> = session
-        .decal_textures
-        .iter()
-        .map(|t| ((t.category, t.index), t))
-        .collect();
+    let textures: HashMap<_, _> = tex.iter().map(|t| ((t.category, t.index), t)).collect();
     let mut images: HashMap<&str, Arc<image::RgbaImage>> = HashMap::new();
     let mut receiver = None;
-    for unit in &session.units {
+    for unit in units {
         let sc_properties::LotUnit::Decal {
             category,
             index,
@@ -482,7 +493,7 @@ fn decals(session: &LotEditorSession, vertices: &[Vertex], extent: f32) -> Vec<D
                 category: tex.category,
                 index: tex.index,
                 plane: kind == 1,
-                material: params(tex, frame, *material_data, session.decal_light, kind),
+                material: params(tex, frame, *material_data, light, kind),
             })
         };
         if family == 1 {

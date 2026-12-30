@@ -118,7 +118,7 @@ fn detail(b: &Behaviors, p: Palette, cx: &Context<Studio>, index: usize, last: b
     stack()
         .flex_1()
         .child(header)
-        .child(scene_preview(b, p, cx))
+        .child(scene_preview(b, None, p, cx))
 }
 
 pub(in super::super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>, busy: bool) -> Div {

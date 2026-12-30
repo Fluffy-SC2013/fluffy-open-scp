@@ -21,6 +21,7 @@ mod model;
 mod model_loading;
 #[path = "packages/properties.rs"]
 mod properties;
+pub(super) use properties::ProjectGallery;
 #[path = "packages/sections.rs"]
 mod sections;
 pub(super) use model::studio_scene;

@@ -101,7 +101,7 @@ pub fn schema(art: &Art, mips: bool) -> Value {
     }
     out
 }
-fn unpack(mut v: Value, l: Locale) -> Result<Art, CommandError> {
+pub(super) fn unpack(mut v: Value, l: Locale) -> Result<Art, CommandError> {
     require(
         v["format"] == "openscp.raster"
             && v["schema_version"] == 1

@@ -3,6 +3,10 @@
 use super::*;
 #[path = "behavior_annex.rs"]
 mod annex;
+#[path = "behavior_display.rs"]
+pub(super) mod display;
+#[path = "behavior_export.rs"]
+pub(super) mod export;
 #[cfg(all(test, feature = "overview-tests"))]
 #[path = "behavior_headless.rs"]
 mod headless;
@@ -10,6 +14,8 @@ mod headless;
 mod imports;
 #[path = "behavior_inspector.rs"]
 mod inspector;
+#[path = "behavior_issues.rs"]
+pub(super) mod issues;
 #[path = "behavior_lod.rs"]
 mod lod;
 #[path = "behavior_lot.rs"]
@@ -23,7 +29,7 @@ pub(super) mod overview;
 #[path = "behavior_panel.rs"]
 pub(super) mod panels;
 #[path = "behavior_parts.rs"]
-mod parts;
+pub(super) mod parts;
 #[path = "behavior_paths.rs"]
 mod paths;
 #[path = "behavior_source.rs"]
@@ -91,7 +97,13 @@ pub(super) struct Panel {
     stage: Stage,
     camera: View,
     tools: viewport::Tools,
-    night: bool,
+    split: workspace::Split,
+    locked: bool,
+    model_selected: bool,
+    pub(super) to_remove: Vec<String>,
+    panning: Option<Point<Pixels>>,
+    drawing_path: bool,
+    render: packages::studio_scene::BuildingDisplay,
     lod: usize,
     drag: Option<Point<Pixels>>,
     tap: Option<Point<Pixels>>,
@@ -193,6 +205,15 @@ struct Text {
     input: Entity<InputState>,
 }
 impl Panel {
+    pub(super) fn render_available(&self, b: &Behaviors) -> bool {
+        self.native.is_some()
+            || (!b.base.revision.is_empty()
+                && (b.draft.data["source"] != "none" || b.draft.data["modelRemoved"] == true))
+            || ["assetPath", "nativeLotm"]
+                .iter()
+                .any(|&k| b.draft.data[k].is_string())
+            || b.draft.data["pendingScene"].is_object()
+    }
     pub(super) fn show_level(&mut self, index: usize) {
         self.show_overview();
         self.lod = index;
@@ -208,6 +229,7 @@ impl Panel {
     pub(super) fn load(a: &Services, project: &str, base: &BehaviorSource) -> Self {
         let mut panel = Self::default();
         panel.refresh_units(base);
+        panel.parts.project_art(base);
         panel.tree.replace(source::read(a, project));
         if let Ok(doc) = manifest::read(a, project) {
             panel.manifest.accept(doc);
@@ -425,34 +447,8 @@ pub(super) fn page(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Option<Di
         | Section::Basic
         | Section::Advanced
         | Section::Properties => return None,
-        Section::Schema => {
-            let scene = serde_json::from_slice::<Value>(&b.base.revision).unwrap_or_default();
-            panel.child(heading("Schema")).child(muted(
-                p,
-                serde_json::to_string_pretty(&scene).unwrap_or_default(),
-            ))
-        }
-        Section::Ground => panel
-            .child(heading(l.t("Lot 绘制素材", "Lot library")))
-            .child(ctl(
-                "asset-lot-open",
-                l.t("绘制地面", "Paint ground"),
-                true,
-                cx,
-                |s, w, cx| {
-                    if !s.flow_guard(cx)
-                        && let Some(root) = s
-                            .shell
-                            .flow
-                            .behavior
-                            .as_ref()
-                            .and_then(|b| b.base.path.parent())
-                            .map(PathBuf::from)
-                    {
-                        s.open_lot_at(root, w, cx)
-                    }
-                },
-            )),
+        Section::Schema => export::schema(panel, b, p, cx),
+        Section::Ground => panel.child(lot::shelves::view(b, p, cx)),
         Section::Model => {
             let fresh = b.base.revision.is_empty();
             let mut card=panel.child(lot::view(b,p,cx)).child(heading(l.t("建筑模型","Building model")).mt_2())
@@ -538,19 +534,8 @@ pub(super) fn page(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Option<Di
                                 l.t("绘制地面", "Paint ground"),
                                 false,
                                 cx,
-                                |s, w, cx| {
-                                    if !s.flow_guard(cx) {
-                                        if let Some(root) = s
-                                            .shell
-                                            .flow
-                                            .behavior
-                                            .as_ref()
-                                            .and_then(|b| b.base.path.parent())
-                                            .map(PathBuf::from)
-                                        {
-                                            s.open_lot_at(root, w, cx);
-                                        }
-                                    }
+                                |s, _, cx| {
+                                    s.edit_behavior(cx, |b, _| b.assets.section = Section::Ground);
                                 },
                             )
                             .debug_selector(|| "asset-ground".into()),
@@ -618,7 +603,7 @@ pub(super) fn page(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Option<Di
                 .flex_wrap()
                 .w_full()
                 .gap_3()
-                .child(scene_preview(b, p, cx).h(px(480.)))
+                .child(scene_preview(b, None, p, cx).h(px(480.)))
                 .child(content.flex_1().min_w(px(432.))),
         );
     }
@@ -703,10 +688,10 @@ pub(super) fn save_ground(base: &BehaviorSource, lot: &Value) -> Result<(), Stri
     g.save(&pixels)
 }
 
-fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
+fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<Studio>) -> Div {
     let a = &b.assets;
     let l = p.language;
-    let mut snapshot = json!({});
+    let mut snapshot = json!({"gameDirectory":game});
     let data = &b.draft.data;
     let lods = array(&data["lodModels"]);
     let level = a.lod.min(lods.len());
@@ -729,16 +714,18 @@ fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         snapshot["assetPath"] = data["nativeLotm"].clone();
     }
     let source = if let Some((path, tgi)) = &a.native {
-        StageSource::Property(path.clone(), *tgi, a.night)
+        StageSource::Property(path.clone(), *tgi, false)
     } else {
         StageSource::Building(
             b.base.path.parent().unwrap().to_path_buf(),
             inspector::projection(b, &mut snapshot),
             snapshot,
-            a.night,
+            false,
         )
     };
-    let mut stage = a.stage.show(source, a.camera, p, cx);
+    let mut stage = a
+        .stage
+        .show_with_display(source, a.camera, Some(a.render), p, cx);
     if (a.child || a.editing_primary) && a.native.is_none() && !a.inspector.hide_dimensions {
         stage = a.stage.building_dimensions(stage, p);
     }
@@ -751,6 +738,7 @@ fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     };
     let dims = std::rc::Rc::new(std::cell::Cell::new((Vec2::ZERO, Vec2::ZERO)));
     let read = dims.clone();
+    let pan_bounds = dims.clone();
     let measure = canvas(
         |_, _, _| (),
         move |area, _, _, _| {
@@ -789,10 +777,46 @@ fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 }
             }),
         )
-        .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|s, e: &MouseDownEvent, _, _| {
+                if let Some(b) = s.shell.flow.behavior.as_mut() {
+                    b.assets.panning = Some(e.position);
+                    b.assets.tap = None;
+                    b.assets.drag = None;
+                }
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Right,
+            cx.listener(|s, _, _, _| {
+                if let Some(b) = s.shell.flow.behavior.as_mut() {
+                    b.assets.panning = None;
+                }
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Right,
+            cx.listener(|s, _, _, _| {
+                if let Some(b) = s.shell.flow.behavior.as_mut() {
+                    b.assets.panning = None;
+                }
+            }),
+        )
+        .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
             let Some(b) = s.shell.flow.behavior.as_mut() else {
                 return;
             };
+            if let Some(start) = b.assets.panning
+                && e.pressed_button == Some(MouseButton::Right)
+            {
+                let delta = e.position - start;
+                b.assets.camera.pan += 2. * Vec2::new(f32::from(delta.x), -f32::from(delta.y))
+                    / pan_bounds.get().1.max(Vec2::ONE);
+                b.assets.panning = Some(e.position);
+                cx.notify();
+                return;
+            }
             if !e.dragging() {
                 b.assets.drag = None;
                 return;
@@ -830,17 +854,23 @@ fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 let (origin, wh) = read.get();
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
                     b.assets.drag = None;
-                    if let Some(start) = b.assets.tap.take()
-                        && f32::from(e.position.x - start.x).abs() < 3.
-                        && f32::from(e.position.y - start.y).abs() < 3.
-                        && wh.min_element() > 0.
-                        && b.assets.section == Section::Parts
+                    let tap = b.assets.tap.take();
+                    if wh.min_element() <= 0. {
+                        return;
+                    }
+                    let at = (Vec2::new(e.position.x.into(), e.position.y.into()) - origin) / wh;
+                    let ndc = Vec2::new(at.x * 2. - 1., 1. - at.y * 2.);
+                    if let Some(payload) = b.assets.parts.dragging.take() {
+                        parts::drop_component(s, payload, ndc, e.modifiers.shift, cx);
+                    } else if let Some(start) = tap
+                        && Vec2::new(
+                            f32::from(e.position.x - start.x),
+                            f32::from(e.position.y - start.y),
+                        )
+                        .length()
+                            <= 6.
                     {
-                        let at =
-                            (Vec2::new(e.position.x.into(), e.position.y.into()) - origin) / wh;
-                        s.edit_behavior(cx, |b, _| {
-                            parts::surface_click(b, Vec2::new(at.x * 2. - 1., 1. - at.y * 2.))
-                        });
+                        s.edit_behavior(cx, |b, _| viewport::click(b, ndc, wh, e.modifiers.shift));
                     }
                 }
             }),

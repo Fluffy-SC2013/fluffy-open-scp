@@ -641,7 +641,7 @@ impl Studio {
         .detach()
     }
 }
-fn png(frame: &RenderImage, labels: &[measures::Measure]) -> anyhow::Result<Vec<u8>> {
+pub(super) fn png(frame: &RenderImage, labels: &[measures::Measure]) -> anyhow::Result<Vec<u8>> {
     let dims = frame.size(0);
     let mut data = frame.as_bytes(0).context("image.frame")?.to_vec();
     for pixel in data.chunks_exact_mut(4) {

@@ -37,6 +37,7 @@ pub(super) struct State {
 #[path = "decal.rs"]
 mod decal_gallery;
 use decal_gallery::Gallery;
+pub(in crate::ui::shell) use decal_gallery::ProjectGallery;
 impl State {
     pub(super) fn release(&mut self, cx: &mut Context<Studio>) {
         if let Some(v) = self.atlas.take() {

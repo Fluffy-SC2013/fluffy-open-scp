@@ -3,7 +3,7 @@
 //! renumbers a Unit or rebuilds a model. See ThreeViewer.frameContent and
 //! render/exec/three/overlays.ts.
 use super::*;
-use glam::{Mat3, Vec4};
+use glam::{Mat3, Mat4, Vec4};
 use std::ops::Range;
 
 pub(super) const BACKGROUND: w::Color = w::Color {
@@ -217,6 +217,13 @@ impl Plan {
         self.lines.extend([a, b].map(|v| [v.to_array(), color]));
     }
     fn build(doc: &Document, bounds: Option<[Vec3; 2]>) -> Self {
+        Self::with_symbols(doc, bounds, |_, _, _, _| {})
+    }
+    fn with_symbols(
+        doc: &Document,
+        bounds: Option<[Vec3; 2]>,
+        mut emit: impl FnMut(usize, u32, bool, Mat4),
+    ) -> Self {
         let mut plan = Self::default();
         let [lo, hi] = preview_bounds(doc, bounds).unwrap_or([Vec3::splat(-0.3), Vec3::splat(0.3)]);
         let radius = ((hi - lo).length() * 0.5).max(0.001);
@@ -318,6 +325,12 @@ impl Plan {
                 }
                 _ => continue,
             };
+            emit(
+                u.index,
+                kind.marker().0 as u32,
+                matches!(kind, Kind::ResolvedProp | Kind::Light | Kind::Line),
+                Mat4::from_mat3_translation(basis, p),
+            );
             buckets[kind as usize].push([
                 p.extend(kind.marker().0).to_array(),
                 basis.x_axis.extend(color[0]).to_array(),
@@ -330,6 +343,12 @@ impl Plan {
         for u in units.iter().filter(|unit| unit.family == "decals") {
             let size = (json["units"][u.index]["scale"].as_f64().unwrap_or(1.) as f32).max(0.025);
             let basis = Mat3::from_cols_array(&u.basis) * (size * inv);
+            emit(
+                u.index,
+                4,
+                true,
+                Mat4::from_mat3_translation(basis, u.position * inv),
+            );
             for [a, b] in [
                 [-1., -1.],
                 [1., -1.],
@@ -364,6 +383,10 @@ impl Plan {
     }
 }
 
+/// Return the actual symbol transforms before GPU batching drops row ownership.
+pub(crate) fn preview_symbols(doc: &Document, emit: impl FnMut(usize, u32, bool, Mat4)) {
+    Plan::with_symbols(doc, None, emit);
+}
 pub(super) struct Layers {
     pipes: Arc<Pipelines>,
     lines: w::Buffer,

@@ -244,12 +244,31 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                             let mut n = 0;
                             b.mutate(|d| n = create(&mut d.data, "pedestrian"));
                             b.assets.path = n;
+                            b.assets.drawing_path = true;
                         })
                     },
                 )
                 .debug_selector(|| "asset-add-path".into()),
             ),
     );
+    if !paths.is_empty() {
+        let drawing = b.assets.drawing_path;
+        card = card.child(ctl(
+            "asset-path-finish",
+            if drawing {
+                l.t("完成绘制", "Finish drawing")
+            } else {
+                l.t("继续绘制", "Continue drawing")
+            },
+            drawing,
+            cx,
+            |s, _, cx| {
+                s.edit_behavior(cx, |b, _| {
+                    b.assets.drawing_path = !b.assets.drawing_path;
+                });
+            },
+        ));
+    }
     let mut strip = row().flex_wrap();
     for (i, path) in paths.iter().enumerate() {
         strip = strip.child(ctl(
@@ -269,7 +288,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             ),
         ));
     };
-    card = card.child(strip);
+    card = card.child(strip).child(board(b, index, p, cx));
     let mut kinds = row()
         .flex_wrap()
         .child(muted(p, l.t("路径类型", "Path type")));
@@ -354,7 +373,6 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         );
     }
     card.child(muted(p,l.t("点击地块依次添加路径点，保存后可在场景中精确调整坐标。","Click the Lot to add points in order. Save, then edit precise coordinates in the scene.")))
-        .child(board(b,index,p,cx))
         .child(row().flex_wrap()
             .child(ctl("asset-path-pop",l.t("删除末点","Remove last point"),false,cx,move|s,_,cx|s.edit_behavior(cx,|b,_|b.mutate(|d|remove(&mut d.data,index,false)))))
             .child(ctl("asset-path-tangent",l.t("重算切线","Recalculate tangents"),false,cx,move|s,_,cx|s.edit_behavior(cx,|b,_|b.mutate(|d|tangents(&mut d.data,index)))))

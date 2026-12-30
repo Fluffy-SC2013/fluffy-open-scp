@@ -1,6 +1,8 @@
 //! AssetLotPanel.vue and streetFacing.ts. The mounting edge is independent of
 //! the scene transform; switching it must never rotate paths, lights or ground.
 use super::*;
+#[path="behavior_shelves.rs"]
+pub(super) mod shelves;
 
 pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;

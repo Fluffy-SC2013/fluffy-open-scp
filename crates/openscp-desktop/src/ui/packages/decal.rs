@@ -6,6 +6,9 @@ use package::{DecalDictionaryData as Dictionary, DecalEntryMeta as Entry};
 use std::collections::HashMap;
 use std::time::Duration;
 
+#[path = "studio_gallery.rs"]
+mod studio;
+pub(in crate::ui::shell) use studio::ProjectGallery;
 const BATCH: usize = 8;
 const CACHE: usize = 64;
 fn columns(width: f32) -> usize {
@@ -496,6 +499,9 @@ impl Studio {
         .detach();
     }
     fn decal_open(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
+        if self.project_decal_viewer().is_some() {
+            return self.studio_decal_open(index, cx);
+        }
         let deck = &mut self.shell.browser.deck;
         let Some(g) = &mut deck.prop.atlas else {
             return;
@@ -515,18 +521,14 @@ impl Studio {
         e: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.shell.page != Page::Packages {
+        let b = if self.shell.page == Page::Packages {
+            &self.shell.browser
+        } else if let Some(b) = self.project_decal_viewer() {
+            b
+        } else {
             return false;
-        }
-        let Some(index) = self
-            .shell
-            .browser
-            .deck
-            .prop
-            .atlas
-            .as_ref()
-            .and_then(|g| g.selected)
-        else {
+        };
+        let Some(index) = b.deck.prop.atlas.as_ref().and_then(|g| g.selected) else {
             return false;
         };
         match e.keystroke.key.as_str() {
@@ -544,10 +546,11 @@ impl Studio {
         cx: &Context<Self>,
     ) -> Option<Div> {
         use gpui::{Animation, AnimationExt};
-        let b = &self.shell.browser;
-        if self.shell.page != Page::Packages {
-            return None;
-        }
+        let b = if self.shell.page == Page::Packages {
+            &self.shell.browser
+        } else {
+            self.project_decal_viewer()?
+        };
         let g = b.deck.prop.atlas.as_ref()?;
         let index = g.selected?;
         let e = g.data.entries.get(*g.filtered.get(index)?)?;
@@ -567,6 +570,15 @@ impl Studio {
                     .truncate()
                     .child(hex(e.id.as_ref().map(|k| k.instance))),
             )
+            .when(index == 0 && self.project_decal_viewer().is_some(), |d| {
+                d.child(
+                    row()
+                        .size(px(24.))
+                        .justify_center()
+                        .opacity(0.35)
+                        .child(Icon::new(IconName::ChevronLeft).size(px(14.))),
+                )
+            })
             .when(index > 0, |d| {
                 d.child(explorer::small_button(
                     "decal-back",
@@ -578,6 +590,18 @@ impl Studio {
                 ))
             })
             .child(muted(p, format!("{} / {}", index + 1, g.filtered.len())))
+            .when(
+                index + 1 == g.filtered.len() && self.project_decal_viewer().is_some(),
+                |d| {
+                    d.child(
+                        row()
+                            .size(px(24.))
+                            .justify_center()
+                            .opacity(0.35)
+                            .child(Icon::new(IconName::ChevronRight).size(px(14.))),
+                    )
+                },
+            )
             .when(index + 1 < g.filtered.len(), |d| {
                 d.child(
                     explorer::small_button(
@@ -631,6 +655,9 @@ impl Studio {
                 .justify_center()
                 .child(muted(p, l.t("贴花预览不可用", "Decal preview unavailable")))
                 .child(muted(p, msg.clone())),
+            None if !e.raster_status.decodable && self.project_decal_viewer().is_some() => {
+                explorer::blank(p, l.t("贴花预览不可用", "Decal preview unavailable"), "")
+            }
             None => explorer::blank(p, "", l.t("正在解码…", "Decoding…")),
         };
         let sheet = stack()

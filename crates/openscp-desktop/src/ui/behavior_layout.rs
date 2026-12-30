@@ -13,7 +13,7 @@ pub(super) struct Placement {
     spacing: u32,
     extra: u32,
 }
-fn snap(unit: &mut Value, [point, inward]: [Vec3; 2], z: f32) -> [f32; 3] {
+pub(super) fn snap(unit: &mut Value, [point, inward]: [Vec3; 2], z: f32) -> [f32; 3] {
     if unit["kind"] != "decal" {
         return (point - inward * z).to_array();
     }
@@ -39,21 +39,50 @@ fn snap(unit: &mut Value, [point, inward]: [Vec3; 2], z: f32) -> [f32; 3] {
         };
     (point - inward * offset).to_array()
 }
-pub(in super::super) fn surface_click(b: &mut Behaviors, pointer: Vec2) {
-    let lib = &b.assets.parts;
-    if b.assets.section != Section::Parts || !lib.mode.surface {
+pub(in super::super) fn surface_click(b: &mut Behaviors, pointer: Vec2, shift: bool) -> bool {
+    if b.assets.section != Section::Parts || !b.assets.parts.mode.surface || b.assets.locked {
+        return false;
+    }
+    let Some(unit) = b.assets.parts.selected.clone() else {
+        return false;
+    };
+    place_at(b, unit, pointer, shift);
+    true
+}
+pub(super) fn place_at(b: &mut Behaviors, mut source: Value, pointer: Vec2, shift: bool) {
+    if b.assets.locked || b.assets.native.is_some() {
         return;
     }
-    let Some(mut source) = lib.selected.clone() else {
-        return;
+    let decal = source["kind"] == "decal";
+    let lib = &b.assets.parts;
+    let z = lib.z as f32;
+    let at = if !shift && (decal || lib.mode.surface) {
+        let Some(hit) = b.assets.stage.building_hit(pointer) else {
+            b.assets.parts.missed = true;
+            return;
+        };
+        snap(&mut source, hit, z)
+    } else {
+        let Some(point) = viewport::ground(&b.assets.stage, pointer) else {
+            return;
+        };
+        if decal && source["decalSource"]["artwork"].is_object() {
+            snap(&mut source, [point, -Vec3::Z], 0.)
+        } else {
+            (point + Vec3::Z * z).to_array()
+        }
     };
-    let Some(hit) = b.assets.stage.building_hit(pointer) else {
-        b.assets.parts.missed = true;
-        return;
-    };
-    let at = snap(&mut source, hit, lib.z as f32);
     b.assets.parts.missed = false;
+    if decal {
+        b.assets.render.refined = true;
+    }
+    let first = array(&b.draft.data["pendingScene"]["units"]).len();
     b.mutate(|d| place(&mut d.data, source, at));
+    if array(&b.draft.data["pendingScene"]["units"]).len() > first {
+        b.assets.inspector.selected = Some(inspector::Unit::Pending(first));
+        b.assets.model_selected = false;
+        b.assets.inspector.tab = 0;
+    }
 }
 impl Placement {
     fn positions(&self, origin: Vec2, size: Vec2) -> Vec<Vec2> {
@@ -133,15 +162,15 @@ pub(super) fn tools(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                     "Click the 3D model to place a component. Drag to rotate.",
                 ),
             ));
-            if b.assets.parts.missed {
-                card = card.child(
-                    muted(
-                        p,
-                        l.t("未命中模型表面。", "No model surface at this point."),
-                    )
-                    .text_color(rgb(p.danger)),
-                );
-            }
+        }
+        if b.assets.parts.missed {
+            card = card.child(
+                muted(
+                    p,
+                    l.t("未命中模型表面。", "No model surface at this point."),
+                )
+                .text_color(rgb(p.danger)),
+            );
         }
     }
     if mode.axis != 0 {

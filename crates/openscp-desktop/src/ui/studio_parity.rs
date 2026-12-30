@@ -173,6 +173,9 @@ impl Studio {
             let mut visit = 0;
             let mut ready = false;
             let mut hold = 0;
+            let history=task=="picture_filter" && std::env::var_os("OPENSCP_STUDIO_HISTORY").is_some();
+            let mut fail_first=history;
+            let mut running=false;
 
             for _ in 0..3000 {
                 cx.background_executor().timer(Duration::from_millis(160)).await;
@@ -242,6 +245,23 @@ impl Studio {
                             },|s,pr,cx|s.choose_project(pr,cx));
                             return false;
                         }
+                        1 if fail_first=>{
+                            // Record a real preflight failure on the empty smoke project.
+                            fail_first=false;
+                            let root=s.shell.project.selected.as_ref().unwrap().folder_path.clone().unwrap();
+                            assert!(PathBuf::from(&root).ancestors().any(|a|a.file_name().is_some_and(|v|v.to_string_lossy().starts_with("shell-smoke-"))));
+                            s.service(cx,move|app|{
+                                let path=PathBuf::from(&root).join("package.json");
+                                let bytes=std::fs::read(&path).unwrap();
+                                std::fs::write(&path,b"{").unwrap();
+                                let failed=app.enqueue(root.clone(),None);
+                                std::fs::write(&path,bytes).unwrap();
+                                assert!(failed.is_err());
+                                assert!(app.queue().list(&root).iter().any(|j|matches!(j.status,BuildJobStatus::Failed)));
+                                Ok(())
+                            },|_,_,_|{});
+                            return false;
+                        }
                         1 => s.develop_project(w, cx),
                         2 if !empty => match task {
                             "assets" => s.studio_asset_visual(w,cx),
@@ -264,8 +284,44 @@ impl Studio {
                             }
                             _ => unreachable!(),
                         },
+                        3..=7 if task=="assets" && std::env::var_os("OPENSCP_STUDIO_DECALS").is_some() => {
+                            match step{
+                                3=>s.smoke_decals(w,cx),
+                                4|5=>{s.smoke_decal_step(step,w,cx);hold=8;}
+                                6=>{eprintln!("Studio gallery ready");hold=18;}
+                                _=>{if !s.smoke_decal_step(step,w,cx){return false}}
+                            }
+                        }
                         3 if !empty && task == "picture_filter" => {
                             s.filter_command(filters::Operation::Add, cx)
+                        }
+                        4 if history=>s.save_flow(cx),
+                        5 if history=>s.show_tab(Tab::Actions,w,cx),
+                        6 | 8 if history=>s.build_project(cx),
+                        7 | 9 if history=>{
+                            let jobs=&s.shell.project.jobs;
+                            if jobs.iter().any(|job|matches!(job.status,BuildJobStatus::Queued|BuildJobStatus::Running)){
+                                if !running && jobs.iter().any(|job|matches!(job.status,BuildJobStatus::Running)){
+                                    eprintln!("Studio history running ready");
+                                    running=true;
+                                }
+                                return false;
+                            }
+                            assert!(jobs.iter().any(|j|matches!(j.status,BuildJobStatus::Finished)));
+                        }
+                        10 if history=>{
+                            s.studio_expand_run(0);
+                            hold=17;
+                            eprintln!("Studio history failed ready");
+                        }
+                        11 if history=>{
+                            s.studio_expand_run(0);
+                            hold=14;
+                            eprintln!("Studio history collapsed ready");
+                        }
+                        12 if history=>{
+                            s.studio_expand_run(1);
+                            eprintln!("Studio history finished ready");
                         }
                         3 | 4 if !empty && matches!(task,"road"|"camera"|"picture_filter") && std::env::var_os("OPENSCP_STUDIO_STATE").is_some() => {
                             s.studio_effect_state(&std::env::var("OPENSCP_STUDIO_STATE").unwrap(),w,cx);

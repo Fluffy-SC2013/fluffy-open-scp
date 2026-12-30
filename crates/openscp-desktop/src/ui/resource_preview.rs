@@ -291,6 +291,11 @@ pub(super) struct Rotation {
 }
 
 impl deck::Deck {
+    #[cfg(test)]
+    pub(super) fn is_rotated(&self) -> bool {
+        self.rotation.output.is_some()
+    }
+
     pub(super) fn reset_image(&mut self, cx: &mut Context<Studio>) {
         self.zoom = None;
         self.clear_rotation(cx);
@@ -380,7 +385,7 @@ impl Studio {
         true
     }
     fn zoom_package_image(&mut self, step: f32, cx: &mut Context<Self>) {
-        let deck = &mut self.shell.browser.deck;
+        let deck = &mut self.active_image_browser().deck;
         let from = deck.zoom.unwrap_or(1.);
         let to = zoom_step(from, step);
         if to == from {
@@ -391,7 +396,7 @@ impl Studio {
         cx.notify()
     }
     fn rotate_package_image(&mut self, cx: &mut Context<Self>) {
-        let b = &mut self.shell.browser;
+        let b = self.active_image_browser();
         let Some(Preview::Image { image, .. }) = b.visible_image() else {
             return;
         };
@@ -409,7 +414,8 @@ impl Studio {
         self.rotate_preview_to(source, turns, cx)
     }
     fn rotate_preview_to(&mut self, source: Arc<RenderImage>, turns: u8, cx: &mut Context<Self>) {
-        let b = &mut self.shell.browser;
+        let studio = self.project_decal_viewer().is_some();
+        let b = self.active_image_browser();
         b.deck.clear_rotation(cx);
         if turns == 0 {
             cx.notify();
@@ -420,6 +426,7 @@ impl Studio {
         rotation.turns = turns;
         let serial = rotation.serial;
         let generation = b.deck.generation;
+        let request = source.clone();
         let work = cx.background_executor().spawn(async move {
             let mut image = source;
             for _ in 0..turns {
@@ -430,11 +437,15 @@ impl Studio {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |s, cx| {
-                if s.shell.browser.deck.generation != generation {
+                if s.project_decal_viewer().is_some() != studio
+                    || s.active_image_browser().deck.generation != generation
+                {
                     return;
                 }
-                let r = &mut s.shell.browser.deck.rotation;
-                if r.serial != serial || r.source.is_none() {
+                let r = &mut s.active_image_browser().deck.rotation;
+                if r.serial != serial
+                    || !r.source.as_ref().is_some_and(|v| Arc::ptr_eq(v, &request))
+                {
                     return;
                 }
                 match result {
@@ -660,6 +671,7 @@ impl Preview {
                 };
                 let frame = turned.unwrap_or(image);
                 let actual = zoom.unwrap_or(1.);
+                let project_decal = browser.current.is_none() && browser.deck.prop.atlas.is_some();
                 let zoom_button = |inc: bool| {
                     image_button(
                         explorer::small_button(
@@ -715,37 +727,42 @@ impl Preview {
                         .debug_selector(|| "pkg-rotate".into()),
                     )
                     .when(
-                        (!rotation.actual_size || zoom != Some(1.)) && (h > 330 || w > 330),
+                        !project_decal
+                            && (!rotation.actual_size || zoom != Some(1.))
+                            && (h > 330 || w > 330),
                         |d| {
                             d.child(image_button(
                                 ctl("pkg-zoom-actual", "1:1", false, cx, |s, _, cx| {
-                                    s.shell.browser.deck.zoom = Some(1.);
-                                    s.shell.browser.deck.rotation.actual_size = true;
-                                    s.shell.browser.deck.rotation.from_zoom = None;
+                                    s.active_image_browser().deck.zoom = Some(1.);
+                                    s.active_image_browser().deck.rotation.actual_size = true;
+                                    s.active_image_browser().deck.rotation.from_zoom = None;
                                     cx.notify()
                                 }),
                                 p,
                             ))
                         },
                     )
-                    .when(zoom.is_some() || rotation.source.is_some(), |d| {
-                        d.child(
-                            image_button(
-                                ctl(
-                                    "pkg-zoom-fit",
-                                    l.t("复位", "Reset"),
-                                    false,
-                                    cx,
-                                    |s, _, cx| {
-                                        s.shell.browser.deck.reset_image(cx);
-                                        cx.notify()
-                                    },
-                                ),
-                                p,
+                    .when(
+                        project_decal || zoom.is_some() || rotation.source.is_some(),
+                        |d| {
+                            d.child(
+                                image_button(
+                                    ctl(
+                                        "pkg-zoom-fit",
+                                        l.t("复位", "Reset"),
+                                        false,
+                                        cx,
+                                        |s, _, cx| {
+                                            s.active_image_browser().deck.reset_image(cx);
+                                            cx.notify()
+                                        },
+                                    ),
+                                    p,
+                                )
+                                .debug_selector(|| "pkg-zoom-reset".into()),
                             )
-                            .debug_selector(|| "pkg-zoom-reset".into()),
-                        )
-                    });
+                        },
+                    );
                 let checker = checker(p);
                 let grid = canvas(
                     |_, _, _| (),

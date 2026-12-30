@@ -27,7 +27,6 @@ impl Studio {
         let Some(project) = &pr.selected else {
             return stack();
         };
-        let edit = project.clone();
         let mut about = stack()
             .id("project-about")
             .overflow_y_scroll()
@@ -63,10 +62,7 @@ impl Studio {
                             l.t("编辑", "Edit"),
                             false,
                             cx,
-                            move |s, w, cx| {
-                                s.navigate(Page::Projects, cx);
-                                s.start_project_form(Some(edit.clone()), w, cx)
-                            },
+                            |s, w, cx| s.open_source_sheet(false, w, cx),
                         )),
                 )
                 .child(desc.to_owned())
@@ -183,21 +179,6 @@ impl Studio {
                 }));
             }
         }
-        about = about.child(
-            row()
-                .gap_2()
-                .flex_wrap()
-                .child(
-                    ctl(
-                        "remove-project",
-                        l.t("删除项目", "Delete project"),
-                        false,
-                        cx,
-                        |s, w, cx| s.remove_selected_project(w, cx),
-                    )
-                    .text_color(rgb(p.danger)),
-                ),
-        );
         let mut docs = panel(p).flex_1().p_0().rounded(px(4.)).child(
             row()
                 .debug_selector(|| "readme-header".into())
@@ -219,8 +200,6 @@ impl Studio {
                 cx,
             ));
         } else {
-            let path = project.rel_path.clone();
-            let text = format!("# {}\n\n", project.name);
             let empty = stack()
                 .flex_1()
                 .items_center()
@@ -240,18 +219,7 @@ impl Studio {
                         l.t("添加 README", "Add README"),
                         true,
                         cx,
-                        move |s, w, cx| {
-                            let (project, content) = (path.clone(), text.clone());
-                            s.guard(w, cx, move |s, _, cx| {
-                                s.shell.desk.pending = Some(Draft {
-                                    file: File::Readme(project),
-                                    text: content,
-                                    path: "README.md".into(),
-                                    revision: String::new(),
-                                });
-                                cx.notify()
-                            })
-                        },
+                        |s, w, cx| s.open_source_sheet(true, w, cx),
                     )
                     .debug_selector(|| "add-readme".into()),
                 );

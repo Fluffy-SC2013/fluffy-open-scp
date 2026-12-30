@@ -31,6 +31,9 @@ pub(super) fn vehicle_glb(lotm: &[u8], png: &[u8]) -> Result<Vec<u8>> {
     assemble(lotm, Some(png))
 }
 
+#[path="studio_mesh_export.rs"]
+mod studio;
+pub(super) use studio::textured_glb;
 fn assemble(mut lotm: &[u8], paint: Option<&[u8]>) -> Result<Vec<u8>> {
     ensure!(
         take(&mut lotm, 4)? == b"LOTM" && matches!(word(&mut lotm)?, 8..=10),
@@ -149,6 +152,9 @@ fn assemble(mut lotm: &[u8], paint: Option<&[u8]>) -> Result<Vec<u8>> {
             "baseColorTexture":{"index":0}, "roughnessFactor":0.55,"metallicFactor":0.12
         });
     }
+    write_glb(&root,&bin)
+}
+fn write_glb(root:&Value,bin:&[u8])->Result<Vec<u8>> {
     let mut desc = serde_json::to_vec(&root)?;
     desc.resize(desc.len().next_multiple_of(4), b' ');
     let length = 28 + desc.len() + bin.len();
@@ -156,7 +162,7 @@ fn assemble(mut lotm: &[u8], paint: Option<&[u8]>) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(length);
     out.extend_from_slice(b"glTF\x02\0\0\0");
     out.extend_from_slice(&(length as u32).to_le_bytes());
-    for (tag, bytes) in [(b"JSON", desc), (b"BIN\0", bin)] {
+    for (tag, bytes) in [(b"JSON", desc.as_slice()), (b"BIN\0", bin)] {
         out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
         out.extend_from_slice(tag);
         out.extend_from_slice(&bytes);

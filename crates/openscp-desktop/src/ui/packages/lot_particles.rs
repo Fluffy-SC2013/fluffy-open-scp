@@ -24,7 +24,7 @@ struct Placement {
 pub(in crate::ui::shell::packages) struct Effects {
     sources: Vec<Source>,
     placements: Vec<Placement>,
-    resolved: Vec<bool>,
+    pub(in crate::ui::shell::packages) resolved: Vec<bool>,
     textures: Vec<image::RgbaImage>,
     capacity: usize,
     last: Option<Instant>,
@@ -37,9 +37,16 @@ impl Effects {
         package_id: u64,
         session: &package::LotEditorSession,
     ) -> Option<Self> {
+        Self::load_units(app, package_id, &session.units)
+    }
+    pub(in crate::ui::shell::packages) fn load_units(
+        app: &Arc<Services>,
+        package_id: u64,
+        units: &[LotUnit],
+    ) -> Option<Self> {
         let mut requested = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        for unit in &session.units {
+        for unit in units {
             if let LotUnit::Effect {
                 effect_id: Some(id),
                 ..
@@ -78,7 +85,7 @@ impl Effects {
             limited |= !response.diagnostics.is_empty() || response.effects.len() < ids.len();
             all.extend(response.effects);
         }
-        Self::assemble(&session.units, all, limited)
+        Self::assemble(units, all, limited)
     }
     fn assemble(
         units: &[LotUnit],

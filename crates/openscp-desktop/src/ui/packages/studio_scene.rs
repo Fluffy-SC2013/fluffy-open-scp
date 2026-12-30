@@ -4,12 +4,18 @@ use super::*;
 use glam::Mat4;
 use serde_json::Value;
 use std::sync::Mutex;
+#[path = "studio_building.rs"]
+mod building;
+pub use building::BuildingDisplay;
+#[path = "studio_asset_export.rs"]
+mod asset_export;
 #[path = "studio_draft.rs"]
 mod draft;
 #[path = "studio_lens.rs"]
 mod effects;
 #[path = "studio_hit.rs"]
 mod hit;
+pub use asset_export::AssetExport;
 #[cfg(all(
     test,
     feature = "shell-smoke",
@@ -47,7 +53,7 @@ pub struct Lens {
     pub auto: Option<[f32; 11]>,
 }
 #[derive(Clone, Debug, PartialEq)]
-struct Request(Source, View, [u32; 2]);
+struct Request(Source, View, [u32; 2], Option<BuildingDisplay>);
 #[derive(Default)]
 struct State {
     last: Option<Request>,
@@ -55,6 +61,22 @@ struct State {
     scene: Option<Box<Renderer>>,
     native: Option<draft::Native>,
     running: bool,
+    animated: bool,
+    playback: building::Playback,
+    frames: u64,
+    elapsed_ms: f64,
+    native_schema: Option<Arc<Value>>,
+    camera: Option<(Mat4, f32)>,
+    animated_mesh: Option<Vec<[Vec3; 3]>>,
+    picks: Option<hit::Picking>,
+    painted_white: bool,
+    painted_effects: Vec<bool>,
+    samples: std::collections::VecDeque<(f64, f64)>,
+    painted: Option<std::time::Instant>,
+    load_times: std::collections::VecDeque<f64>,
+    gpu_name: String,
+    model_counts: Option<(usize, usize, usize)>,
+    span: Option<[f64; 2]>,
     frame: Option<Arc<RenderImage>>,
     error: Option<String>,
 }
@@ -62,6 +84,9 @@ struct State {
 pub struct Stage(Arc<Mutex<State>>);
 impl Stage {
     /// Actual target dimensions and completion state for the building inspector.
+    pub fn model_span(&self) -> Option<[f64; 2]> {
+        self.0.lock().ok()?.span
+    }
     pub fn frame_metrics(&self) -> (Option<[u32; 2]>, bool) {
         let state = self.0.lock().unwrap();
         (
@@ -72,6 +97,9 @@ impl Stage {
 
     pub fn model_info(&self) -> Option<(usize, usize, usize)> {
         let state = self.0.lock().ok()?;
+        if let Some(stats) = state.model_counts {
+            return Some(stats);
+        }
         let doc = &state.scene.as_ref()?.scene.editor.doc;
         let model = match &doc.content {
             Content::Mesh(m) => m,
@@ -90,7 +118,7 @@ impl Stage {
     /// and dimensions. Reuse the existing GPU target and model bounds.
     pub fn building_dimensions(&self, root: Div, p: Palette) -> Div {
         let state = self.0.lock().unwrap();
-        let Some(Request(Source::Building(_, _, fields, _), _, [width, height])) =
+        let Some(Request(Source::Building(_, _, fields, _), _, [width, height], _)) =
             state.last.as_ref()
         else {
             return root;
@@ -150,6 +178,16 @@ impl Stage {
     }
 
     pub fn show(&self, source: Source, view: View, p: Palette, cx: &Context<Studio>) -> Div {
+        self.show_with_display(source, view, None, p, cx)
+    }
+    pub fn show_with_display(
+        &self,
+        source: Source,
+        view: View,
+        display: Option<BuildingDisplay>,
+        p: Palette,
+        cx: &Context<Studio>,
+    ) -> Div {
         let owner = cx.weak_entity();
         let handle = Arc::downgrade(&self.0);
         let measure = canvas(
@@ -163,12 +201,12 @@ impl Stage {
                     return;
                 }
                 let logical = Vec2::new(b.size.width.into(), b.size.height.into());
-                let request = Request(source, view, size);
+                let request = Request(source, view, size, display);
                 let Some(state) = handle.upgrade() else {
                     return;
                 };
                 let state = state.lock().unwrap();
-                if state.running || state.last.as_ref() == Some(&request) {
+                if state.running || (!state.animated && state.last.as_ref() == Some(&request)) {
                     return;
                 }
                 cx.defer(move |cx| {
@@ -179,24 +217,38 @@ impl Stage {
                         };
                         let gpu = s.gpu.clone();
                         let mut state = slot.lock().unwrap();
-                        if state.running || state.last.as_ref() == Some(&request) {
+                        if state.running
+                            || (!state.animated && state.last.as_ref() == Some(&request))
+                        {
                             return;
                         }
                         state.running = true;
+                        state.animated = false;
+                        if request.3.is_some_and(|d| d.refined && d.particles)
+                            && state.playback == building::Playback::Off
+                        {
+                            state.playback = building::Playback::Loading;
+                        }
                         let scene = state
                             .scene
                             .take()
                             .filter(|_| state.last.as_ref().is_some_and(|r| r.0 == request.0));
-                        if scene.is_none()
-                            && let Some(frame) = state.frame.take()
-                        {
-                            resource_preview::release_image(frame, cx);
+                        if scene.is_none() {
+                            state.native_schema = None;
+                            state.camera = None;
+                            state.animated_mesh = None;
+                            state.picks = None;
+                            state.model_counts = None;
+                            if let Some(frame) = state.frame.take() {
+                                resource_preview::release_image(frame, cx);
+                            }
                         }
                         state.logical = logical;
                         state.last = Some(request.clone());
                         state.error = None;
                         let mut native = state.native.take();
                         let task = cx.background_executor().spawn(async move {
+                            let start = scene.is_none().then(std::time::Instant::now);
                             let mut scene = match scene {
                                 Some(v) => v,
                                 None => {
@@ -204,11 +256,25 @@ impl Stage {
                                         Some(gpu) => gpu,
                                         None => Gpu::new().await?,
                                     };
-                                    Box::new(Renderer::load(app, gpu, request.0, &mut native)?)
+                                    Box::new(Renderer::load(
+                                        app.clone(),
+                                        gpu,
+                                        request.0,
+                                        &mut native,
+                                    )?)
                                 }
                             };
+                            if let Some(display) = request.3 {
+                                scene.apply_display(&app, display);
+                            }
+                            let picks = start
+                                .filter(|_| scene.scene.editor.asset_preview)
+                                .and_then(|_| hit::Picking::collect(&scene.scene.editor.doc));
+                            let load_ms = start.map(|start| start.elapsed().as_secs_f64() * 1000.);
+                            let started = std::time::Instant::now();
                             let rendered = scene.paint(request.1, request.2)?;
-                            Ok::<_, anyhow::Error>((scene, rendered, native))
+                            let ms = started.elapsed().as_secs_f64() * 1000.;
+                            Ok::<_, anyhow::Error>((scene, rendered, native, ms, load_ms, picks))
                         });
                         cx.spawn(async move |this, cx| {
                             let result = task.await;
@@ -217,7 +283,73 @@ impl Stage {
                                 let mut state = slot.lock().unwrap();
                                 state.running = false;
                                 match result {
-                                    Ok((scene, image, native)) => {
+                                    Ok((scene, image, native, ms, load_ms, picks)) => {
+                                        if load_ms.is_some() {
+                                            state.picks = picks;
+                                        }
+                                        state.painted_white = scene.scene.editor.white_model;
+                                        state.painted_effects.clear();
+                                        if scene.scene.editor.effect_playback
+                                            && let Some(e) = &scene.scene.effects
+                                        {
+                                            state.painted_effects.extend_from_slice(&e.resolved);
+                                        }
+                                        state.animated = scene.scene.editor.neon_anim
+                                            || scene.scene.editor.effect_playback;
+                                        if state.animated_mesh.is_none()
+                                            && matches!(
+                                                &state.last,
+                                                Some(Request(Source::Building(..), _, _, _))
+                                            )
+                                        {
+                                            state.animated_mesh = scene.pick_mesh();
+                                        }
+                                        state.playback = scene.playback;
+                                        state.frames += 1;
+                                        state.elapsed_ms = ms;
+                                        if state.samples.len() >= 120 {
+                                            state.samples.pop_front();
+                                        }
+                                        let now = std::time::Instant::now();
+                                        let gap = state
+                                            .painted
+                                            .replace(now)
+                                            .map_or(0., |prev| (now - prev).as_secs_f64() * 1000.);
+                                        state.samples.push_back((ms, gap));
+                                        if let Some(load) = load_ms {
+                                            if state.load_times.len() >= 24 {
+                                                state.load_times.pop_front();
+                                            }
+                                            state.load_times.push_back(load);
+                                            state.gpu_name =
+                                                scene.scene.gpu.adapter.get_info().name;
+                                            let doc = &scene.scene.editor.doc;
+                                            if let Content::Scene {
+                                                building: Some(model),
+                                                ..
+                                            } = &doc.content
+                                            {
+                                                state.model_counts = Some((
+                                                    model.vertices.len() / 3,
+                                                    model.parts.len(),
+                                                    model
+                                                        .parts
+                                                        .iter()
+                                                        .filter(|m| m.texture.is_some())
+                                                        .count(),
+                                                ));
+                                            }
+                                        }
+                                        state.native_schema = scene.native_schema.clone();
+                                        let edit = &scene.scene.editor;
+                                        let dims = image.size(0);
+                                        let viewport = Vec2::new(
+                                            u32::from(dims.width) as f32,
+                                            u32::from(dims.height) as f32,
+                                        );
+                                        state.camera =
+                                            Some((edit.camera.matrix(viewport), edit.doc.extent));
+                                        state.span = scene.span;
                                         state.native = native;
                                         s.gpu.get_or_insert_with(|| scene.scene.gpu.clone());
                                         state.scene = Some(scene);
@@ -225,7 +357,10 @@ impl Stage {
                                             resource_preview::release_image(old, cx)
                                         }
                                     }
-                                    Err(e) => state.error = Some(e.to_string()),
+                                    Err(e) => {
+                                        state.playback = building::Playback::Unavailable;
+                                        state.error = Some(e.to_string());
+                                    }
                                 }
                                 cx.notify();
                             });
@@ -298,6 +433,10 @@ struct Renderer {
     ground: f32,
     previous: Option<Mat4>,
     effects: Option<effects::Effects>,
+    playback: building::Playback,
+    package_dir: Option<String>,
+    native_schema: Option<Arc<Value>>,
+    span: Option<[f64; 2]>,
 }
 fn service_error(e: CommandError) -> anyhow::Error {
     anyhow::anyhow!(error_text(e))
@@ -321,12 +460,19 @@ impl Renderer {
             ),
             _ => (false, false),
         };
+        let mut package_dir = None;
+        let mut native_schema = None;
         let doc = match source {
             Source::Building(root, revision, data, _) => {
-                let path = app
-                    .block_on(service::settings::settings_get(&app.state))
-                    .ok()
-                    .and_then(|s| s.game_data_path);
+                let path = data["gameDirectory"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        app.block_on(service::settings::settings_get(&app.state))
+                            .ok()
+                            .and_then(|s| s.game_data_path)
+                    });
+                package_dir = path.clone();
                 let mut doc = crate::document::Document::workbench_preview(
                     &root,
                     &revision,
@@ -340,9 +486,11 @@ impl Renderer {
                     path.as_deref().unwrap_or_default(),
                     &Default::default(),
                 );
+                building::attach_decals(&app, &mut doc);
                 doc
             }
             Source::Property(path, [type_id, group, instance], _) => {
+                package_dir = path.parent().map(|p| p.display().to_string());
                 // A fresh editor handle keeps the user's open package tabs independent.
                 let opened = app
                     .block_on(package::open_package(
@@ -366,6 +514,7 @@ impl Renderer {
                     )
                     .map_err(service_error)?;
                     let session = &prepared.session;
+                    native_schema = asset_export::schema(session).ok().map(Arc::new);
                     asset_scene::load(&app, handle, session, asset_scene::first_lod(session))
                 })();
                 app.block_on(package::close_package(&app.state, handle))
@@ -448,6 +597,14 @@ impl Renderer {
             }
         };
         let bounds = Viewer::from_document(&doc).bounds;
+        let span = if building {
+            bounds.map(|[lo, hi]| {
+                let dims = (hi - lo) * doc.extent;
+                [dims.x as f64, dims.y as f64]
+            })
+        } else {
+            None
+        };
         let center = bounds.map_or(Vec3::ZERO, |[a, b]| (a + b) * 0.5);
         let ground = match &doc.content {
             Content::Scene {
@@ -469,7 +626,7 @@ impl Renderer {
         if hidden.1 {
             scene.editor.show_ground = false;
         }
-        scene.editor.show_units = false;
+        scene.editor.show_units = building;
         scene.editor.time_of_day = if night { 22. } else { 12. };
         scene.editor.relief = true;
         Ok(Self {
@@ -479,6 +636,10 @@ impl Renderer {
             ground,
             previous: None,
             effects: None,
+            playback: building::Playback::Off,
+            package_dir,
+            native_schema,
+            span,
         })
     }
 

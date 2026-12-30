@@ -29,7 +29,8 @@ pub(super) async fn targets(a: &Services, project: &str, jobs: &[BuildJob]) -> T
     }
     if let Some(path) = jobs
         .iter()
-        .find(|j| j.status == BuildJobStatus::Finished)
+        .filter(|j| j.status == BuildJobStatus::Finished)
+        .max_by_key(|j| j.submitted_at_ms)
         .and_then(|j| j.result.as_ref())
         .and_then(|v| v["path"].as_str())
         .and_then(stages::artifact)

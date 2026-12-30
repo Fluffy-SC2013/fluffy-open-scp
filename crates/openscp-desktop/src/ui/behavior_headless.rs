@@ -186,6 +186,7 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
         cx.run_until_parked();
     }
     click(cx, "asset-parts");
+    click(cx, "parts-tab-0");
     assert!(cx.debug_bounds("auto-place").is_some());
     click(cx, "parts-light-1");
     click(cx, "parts-mode-3");
@@ -218,6 +219,31 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
                 b.assets.tools = Default::default();
             });
         })
+    });
+    click(cx, "asset-schema");
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        let b = s.shell.flow.behavior.as_ref().unwrap();
+        assert!(
+            b.assets.section == super::Section::Schema,
+            "Schema tab did not select"
+        );
+        assert!(
+            super::export::snapshot(b, s.language).is_ok(),
+            "{:?}",
+            super::export::snapshot(b, s.language).err()
+        );
+    });
+    assert!(cx.debug_bounds("asset-schema-copy").is_some());
+    assert!(cx.debug_bounds("asset-export").is_some());
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        let b = s.shell.flow.behavior.as_ref().unwrap();
+        let doc = super::export::snapshot(b, s.language).unwrap();
+        let old = serde_json::from_slice::<serde_json::Value>(&b.base.revision).unwrap_or_default();
+        assert_ne!(doc["units"], old["units"]);
+        assert!(doc["units"].as_array().unwrap().len() >= 9);
+        assert!(b.changed(cx));
     });
     click(cx, "asset-package");
     click(cx, "asset-panels");
@@ -261,6 +287,31 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     click(cx, "asset-behavior");
     assert!(cx.debug_bounds("asset-scene").is_some());
     assert!(cx.debug_bounds("asset-ground").is_some());
+    for (i, id) in [
+        "asset-resize-tree",
+        "asset-resize-library",
+        "asset-resize-inspector",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let from = cx.debug_bounds(id).unwrap().center();
+        let delta = if i == 2 {
+            gpui::point(px(0.), px(23.))
+        } else {
+            gpui::point(px(19.), px(0.))
+        };
+        let left = gpui::MouseButton::Left;
+        cx.simulate_mouse_down(from, left, Default::default());
+        cx.simulate_mouse_move(from + delta, left, Default::default());
+        cx.simulate_mouse_up(from + delta, left, Default::default());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+            assert_ne!(b.assets.split.sizes[i], [0.17, 0.26, 0.52][i], "{id}");
+            assert!(!b.changed(cx));
+        });
+    }
     let center = cx.debug_bounds("asset-3d-preview").unwrap().center();
     let below = center + gpui::point(px(0.), px(18.));
     let left = gpui::MouseButton::Left;
@@ -278,6 +329,70 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
             assert!(!b.changed(cx));
         });
     }
+    assert!(cx.debug_bounds("asset-time-slider").is_none());
+    click(cx, "asset-refined");
+    assert!(cx.debug_bounds("asset-time-slider").is_some());
+    for label in [
+        "asset-power",
+        "asset-relief",
+        "asset-neon",
+        "asset-particles",
+    ] {
+        click(cx, label);
+    }
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        let r = s.shell.flow.behavior.as_ref().unwrap().assets.render;
+        assert!(r.refined && !r.powered && r.relief && r.neon && r.particles);
+        assert!(!s.shell.flow.changed(cx));
+    });
+    let track = cx.debug_bounds("asset-time-slider").unwrap();
+    cx.simulate_click(
+        track.center() + gpui::point(px(18.), px(0.)),
+        Default::default(),
+    );
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        let display = s.shell.flow.behavior.as_ref().unwrap().assets.render;
+        assert!(
+            display.hour > 12. && (display.hour * 2.).fract() == 0.,
+            "time={}",
+            display.hour
+        );
+        assert!(!s.shell.flow.changed(cx));
+    });
+    click(cx, "asset-default");
+    click(cx, "asset-edit-lock");
+    cx.update(|_, cx| {
+        let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+        assert!(b.assets.locked && !b.changed(cx));
+    });
+    click(cx, "asset-edit-lock");
+    click(cx, "asset-inspect-3");
+    click(cx, "asset-telemetry-reload");
+    cx.update(|_, cx| {
+        let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+        assert!(!b.assets.locked && !b.changed(cx));
+        assert!(matches!(b.assets.inspector.summary, Some(Ok(_))));
+    });
+    click(cx, "asset-inspect-0");
+    cx.update(|_, cx| {
+        assert!(
+            !view
+                .read(cx)
+                .shell
+                .flow
+                .behavior
+                .as_ref()
+                .unwrap()
+                .assets
+                .render
+                .refined
+        );
+    });
+    // Frame::clear retains debug_bounds for previously painted controls.
+    // The live render mode above determines whether the clock is mounted.
     click(cx, "asset-unit-0");
     click(cx, "asset-unit-eye-0");
     cx.update(|_, cx| {
@@ -337,6 +452,7 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
         );
     });
     click(cx, "asset-parts");
+    click(cx, "parts-tab-0");
     assert!(cx.debug_bounds("auto-place").is_some());
     cx.update(|_, cx| {
         view.update(cx, |s, cx| {
@@ -345,6 +461,8 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
                     let lights = d.data["lightUnits"].as_array_mut().unwrap();
                     assert_eq!(lights.len(), 9);
                     lights[0]["diffuse"] = json!(1.125);
+                    lights[0]["transform"]["matrix"][9] = json!(3.25);
+                    lights[0]["color"] = json!([0.25, 0.5, 1.0]);
                     lights[0]["cullDistance"] = json!("Max");
                 })
             })
@@ -385,6 +503,8 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     assert_eq!(light["volumetricStrength"], 1);
     assert_eq!(light["length"], 12);
     assert_eq!(light["diffuse"], 1.125);
+    assert_eq!(light["transform"]["matrix"][9], 3.25);
+    assert_eq!(light["color"], json!([0.25, 0.5, 1.0]));
     assert_eq!(light["cullDistance"], "Max");
     assert!(scene["editor"]["workbench"].get("lightUnits").is_none());
     let manifest: Value =

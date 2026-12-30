@@ -1,8 +1,16 @@
 //! PropertyEditorOutliner.vue and UnitInspector.vue. Visibility is local to
 //! this viewport, never persisted as an authored unit edit.
 use super::*;
-use gpui_component::{Icon, IconName};
+use gpui_component::{
+    Icon, IconName, Sizable,
+    button::Button,
+    menu::{DropdownMenu, PopupMenuItem},
+};
 use std::collections::HashSet;
+#[path = "behavior_properties.rs"]
+mod properties;
+#[path = "behavior_telemetry.rs"]
+pub(super) mod telemetry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Unit {
@@ -14,6 +22,8 @@ pub(super) enum Unit {
 #[derive(Default)]
 pub(super) struct Inspector {
     pub(super) tab: usize,
+    notes: Option<properties::Notes>,
+    pub(super) summary: Option<Result<sc_store::RenderTelemetrySummary, String>>,
     pub(super) selected: Option<Unit>,
     scene: Value,
     hidden: HashSet<Unit>,
@@ -48,12 +58,12 @@ fn group(u: &Value) -> Option<usize> {
 fn units(b: &Behaviors) -> Vec<(Unit, &Value)> {
     let v = &b.draft.data;
     let mut all = vec![];
-    for (i, u) in array(&b.assets.inspector.scene["units"]).iter().enumerate() {
-        if (u["kind"] == "light" && v["lightUnits"].is_array()) || u["kind"] == "pathPoint" {
-            continue;
-        }
-        all.push((Unit::Saved(i), u));
-    }
+    all.extend(
+        array(&v["savedUnits"])
+            .iter()
+            .enumerate()
+            .map(|(i, u)| (Unit::Saved(i), u)),
+    );
     all.extend(
         array(&v["lightUnits"])
             .iter()
@@ -86,6 +96,7 @@ pub(super) fn projection(b: &Behaviors, fields: &mut Value) -> Arc<Vec<u8>> {
         && state.hidden.is_empty()
         && array(&b.draft.data["pendingScene"]["units"]).is_empty()
         && b.draft.data["lightUnits"] == b.base.authored["lightUnits"]
+        && b.draft.data["savedUnits"] == b.base.authored["savedUnits"]
     {
         return b.base.revision.clone();
     }
@@ -119,6 +130,7 @@ pub(super) fn projection(b: &Behaviors, fields: &mut Value) -> Arc<Vec<u8>> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Property {
     Position(usize),
+    Anchor,
     Number(&'static str),
     Channel(usize),
 }
@@ -128,12 +140,13 @@ impl Unit {
             Self::Light(i) => format!("/lightUnits/{i}"),
             Self::Path(i) => format!("/pathPointUnits/{i}"),
             Self::Pending(i) => format!("/pendingScene/units/{i}"),
-            Self::Saved(_) => String::new(),
+            Self::Saved(i) => format!("/savedUnits/{i}"),
         }
     }
     fn pointer(self, field: Property) -> String {
         let path = self.path();
         match field {
+            Property::Anchor => format!("{path}/anchorName"),
             Property::Position(i) if matches!(self, Self::Path(_)) => format!("{path}/point/{i}"),
             Property::Position(i) => format!("{path}/transform/matrix/{}", i + 9),
             Property::Number(key) => format!("{path}/{key}"),
@@ -150,6 +163,9 @@ impl Unit {
         text: &str,
         l: Locale,
     ) -> Result<(), String> {
+        if field == Property::Anchor {
+            return parts::performance::rename(data, self, text, l);
+        }
         let v = text
             .trim()
             .parse::<f32>()
@@ -158,6 +174,8 @@ impl Unit {
                 v.is_finite()
                     && match field {
                         Property::Position(_) => true,
+                        Property::Anchor => false,
+                        Property::Number("scale") => *v > 0.,
                         Property::Number(_) => *v >= 0.,
                         Property::Channel(_) => (0.0..=1.0).contains(v),
                     }
@@ -166,6 +184,12 @@ impl Unit {
                 l.t("请输入有效的数值。", "Enter a valid number.")
                     .to_owned()
             })?;
+        if let Property::Number(k) = field
+            && let Some(unit) = data.pointer_mut(&self.path()).filter(|u| u.is_object())
+        {
+            unit[k] = json!(v);
+            return Ok(());
+        }
         let slot = data.pointer_mut(&self.pointer(field)).ok_or_else(|| {
             l.t(
                 "组件已变化，请重新选择。",
@@ -203,29 +227,33 @@ fn names(l: Locale) -> [&'static str; 7] {
         l.t("贴花", "Decals"),
         l.t("道具", "Props"),
         l.t("效果", "Effects"),
-        l.t("演出", "Spawners"),
+        l.t("演出", "Performances"),
         l.t("路径", "Paths"),
     ]
 }
-fn title(u: &Value, l: Locale, index: usize) -> String {
-    let name = match u["lightType"].as_str() {
-        Some("Spot") => l.t("聚光灯", "Spot light"),
-        Some("Point") => l.t("点光源", "Point light"),
-        Some("Line") => l.t("线光源", "Line light"),
-        _ => names(l)[group(u).unwrap_or_default()],
-    };
-    format!(
-        "{}  {}",
-        u["debugName"]
+/// usePropertyEditorSession.ts::unitLabel. The global outliner row is
+/// not a unit index. Pending objects have no index until they are committed.
+fn title(u: &Value, l: Locale, family_index: usize) -> String {
+    let index = u["index"].as_u64().unwrap_or(family_index as u64);
+    let n = index.saturating_add(1);
+    let kind = group(u).unwrap_or_default();
+    let name = names(l)[kind];
+    match kind {
+        1 => u["debugName"]
             .as_str()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(name),
-        if id(u).is_empty() {
-            format!("#{}", index + 1)
-        } else {
-            id(u).to_string()
-        }
-    )
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{name} #{n}")),
+        2 => format!(
+            "{name} {}·{n}",
+            u["category"].as_u64().unwrap_or_default().saturating_add(1)
+        ),
+        3 => u["displayName"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{name} {}·{n}", u["bin"].as_u64().unwrap_or_default())),
+        6 => format!("{name} #{}", u["pointIndex"].as_u64().unwrap_or(index)),
+        _ => format!("{name} #{n}"),
+    }
 }
 pub(super) fn outline(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
@@ -295,13 +323,13 @@ pub(super) fn outline(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             _ => 3,
         };
         let mut grouped = Vec::new();
-        for (index, &(key, u)) in list {
+        for (ordinal, (index, &(key, u))) in list.into_iter().enumerate() {
             let k = if i == 1 { light_kind(u) } else { 0 };
-            grouped.push((k, index, key, u));
+            grouped.push((k, index, key, u, ordinal));
         }
         grouped.sort_by_key(|r| r.0);
         let mut previous = None;
-        for &(k, index, key, u) in &grouped {
+        for &(k, index, key, u, ordinal) in &grouped {
             if i == 1 {
                 if previous != Some(k) {
                     let caption = [
@@ -373,7 +401,10 @@ pub(super) fn outline(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                             state.selected == Some(key),
                             cx,
                             move |s, _, cx| {
-                                s.edit_behavior(cx, |b, _| b.assets.inspector.selected = Some(key))
+                                s.edit_behavior(cx, |b, _| {
+                                    b.assets.inspector.selected = Some(key);
+                                    b.assets.model_selected = false;
+                                })
                             },
                         )
                         .debug_selector(move || format!("asset-unit-{index}"))
@@ -386,11 +417,7 @@ pub(super) fn outline(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                         } else {
                             p.primary
                         })))
-                        .child(div().truncate().child(if i == 1 {
-                            format!("{} #{}", names(l)[1], index + 1)
-                        } else {
-                            title(u, l, index)
-                        }))
+                        .child(div().truncate().child(title(u, l, ordinal)))
                         .when(!visible, |line| line.opacity(0.55)),
                     ),
             );
@@ -406,12 +433,55 @@ fn line(p: Palette, key: &'static str, value: impl Into<String>) -> Div {
         .child(muted(p, key).w(relative(0.40)))
         .child(div().flex_1().text_size(px(12.)).child(value.into()))
 }
+fn picker(
+    key: Unit,
+    u: &Value,
+    name: &'static str,
+    label: &'static str,
+    options: &'static [&'static str],
+    p: Palette,
+    cx: &Context<Studio>,
+) -> Div {
+    let current = u[name].as_str().unwrap_or("—").to_owned();
+    let owner = cx.weak_entity();
+    let choice = Button::new(name)
+        .small()
+        .w_full()
+        .label(current.clone())
+        .dropdown_caret(true)
+        .dropdown_menu(move |mut menu, _, _| {
+            for &option in options {
+                let owner = owner.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(option)
+                        .checked(current == option)
+                        .on_click(move |_, _, cx| {
+                            let _ = owner.update(cx, |s, cx| {
+                                s.edit_behavior(cx, |b, _| {
+                                    b.mutate(|d| {
+                                        if let Some(row) = d.data.pointer_mut(&key.path()) {
+                                            row[name] = json!(option);
+                                        }
+                                    })
+                                })
+                            });
+                        }),
+                );
+            }
+            menu
+        });
+    row()
+        .gap_1()
+        .child(muted(p, label).w(px(86.)))
+        .child(div().flex_1().child(choice))
+}
 pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let state = &b.assets.inspector;
     let l = p.language;
     let mut nav = row()
+        .id("asset-inspector-tabs")
         .flex_none()
-        .flex_wrap()
+        .overflow_x_scroll()
         .border_b_1()
         .border_color(rgb(p.line));
     for (i, name) in [
@@ -430,14 +500,14 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 .cursor_pointer()
                 .h(px(32.))
                 .flex_none()
-                .px_2()
+                .px_1()
                 .justify_center()
                 .when(state.tab == i, |d| {
                     d.border_b_2()
                         .border_color(rgb(p.primary))
                         .text_color(rgb(p.primary))
                 })
-                .text_size(px(12.))
+                .text_size(px(11.))
                 .gap_1()
                 .child(asset_icon(
                     ["List", "CircleDot", "SlidersHorizontal", "Activity"][i],
@@ -445,13 +515,17 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 ))
                 .child(name)
                 .on_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
-                    s.edit_behavior(cx, |b, _| b.assets.inspector.tab = i)
+                    s.edit_behavior(cx, |b, _| b.assets.inspector.tab = i);
+                    if i == 3 {
+                        telemetry::load(s, cx);
+                    }
                 })),
         );
     }
     let mut body = scroll("asset-inspector-body").p_2().gap_1();
     let rows = units(b);
     if state.tab == 3 {
+        body = telemetry::view(body, b, p, cx);
         let (size, ready) = b.assets.stage.frame_metrics();
         if let Some([w, h]) = size {
             body = body.child(line(
@@ -459,6 +533,20 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 l.t("预览分辨率", "Preview resolution"),
                 format!("{w} × {h}"),
             ));
+        }
+        let (frames, ms) = b.assets.stage.render_stats();
+        if frames != 0 {
+            body = body
+                .child(line(
+                    p,
+                    l.t("已渲染帧数", "Rendered frames"),
+                    frames.to_string(),
+                ))
+                .child(line(
+                    p,
+                    l.t("最近一帧", "Last frame"),
+                    format!("{ms:.2} ms"),
+                ));
         }
         body = body
             .child(line(
@@ -478,19 +566,53 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             .child(line(
                 p,
                 l.t("光照", "Lighting"),
-                if b.assets.night {
+                if !(6.0..18.0).contains(&b.assets.render.hour) {
                     l.t("夜间", "Night")
                 } else {
                     l.t("白天", "Day")
                 },
             ));
+    } else if b.assets.model_selected && state.selected.is_none() {
+        let path = b.draft.data["assetPath"]
+            .as_str()
+            .or_else(|| b.draft.data["nativeLotm"].as_str())
+            .unwrap_or("");
+        body = body
+            .child(heading(l.t("模型", "Model")))
+            .child(muted(p, path.to_string()));
+        if state.tab == 1 && !b.assets.locked {
+            for (i, label) in ["X", "Y", "Z"].into_iter().enumerate() {
+                body = body.child(text_field(
+                    b,
+                    Key::Offset(i),
+                    ["asset-model-x", "asset-model-y", "asset-model-z"][i],
+                    label,
+                    "0",
+                    p,
+                    cx,
+                ));
+            }
+        } else if let Some((triangles, meshes, textured)) = b.assets.stage.model_info() {
+            body = body
+                .child(line(p, l.t("三角形", "Triangles"), triangles.to_string()))
+                .child(line(p, l.t("模型部件", "Meshes"), meshes.to_string()))
+                .child(line(
+                    p,
+                    l.t("贴图部件", "Textured parts"),
+                    textured.to_string(),
+                ));
+        }
     } else if let Some((index, &(key, u))) = rows
         .iter()
         .enumerate()
         .find(|(_, (k, _))| Some(*k) == state.selected)
     {
-        body = body.child(heading(title(u, l, index)));
-        let editable = !matches!(key, Unit::Saved(_));
+        let ordinal = rows[..index]
+            .iter()
+            .filter(|(_, v)| v["kind"] == u["kind"])
+            .count();
+        body = body.child(heading(title(u, l, ordinal)));
+        let editable = b.assets.native.is_none() && !b.assets.locked;
         match state.tab {
             1 => {
                 body = body.child(muted(p, l.t("位置（米）", "Position (m)")));
@@ -530,17 +652,38 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             }
             2 => {
                 if editable && u["kind"] == "light" {
+                    body = body
+                        .child(picker(
+                            key,
+                            u,
+                            "lightType",
+                            l.t("灯光类型", "Light type"),
+                            &["Point", "Spot", "Line"],
+                            p,
+                            cx,
+                        ))
+                        .child(picker(
+                            key,
+                            u,
+                            "cullDistance",
+                            l.t("剔除距离", "Cull distance"),
+                            &["Near", "Mid", "Far", "Max"],
+                            p,
+                            cx,
+                        ));
                     for (name, title) in [
                         ("outerRadius", l.t("外半径", "Outer radius")),
                         ("innerRadius", l.t("内半径", "Inner radius")),
                         ("diffuse", l.t("漫反射", "Diffuse")),
+                        ("specular", l.t("高光", "Specular")),
+                        ("falloffStart", l.t("衰减起点", "Falloff start")),
                         ("length", l.t("长度", "Length")),
                         (
                             "volumetricStrength",
                             l.t("体积光强度", "Volumetric strength"),
                         ),
                     ] {
-                        if u.get(name).is_some() {
+                        if name != "length" || u["lightType"] != "Point" {
                             body = body.child(text_field(
                                 b,
                                 Key::Unit(key, Property::Number(name)),
@@ -582,6 +725,17 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                         );
                     }
                 } else {
+                    if editable && u["kind"] == "prop" {
+                        body = body.child(text_field(
+                            b,
+                            Key::Unit(key, Property::Number("scale")),
+                            "prop-scale",
+                            l.t("缩放倍率", "Scale"),
+                            "1",
+                            p,
+                            cx,
+                        ));
+                    }
                     for (k, label) in [
                         ("resourceId", l.t("资源编号", "Resource ID")),
                         ("bin", l.t("资源分组", "Resource bin")),
@@ -608,26 +762,73 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                     l.t("组件类型", "Type"),
                     names(l)[group(u).unwrap_or_default()],
                 ));
+                if editable && u["kind"] == "decal" {
+                    body = body.child(text_field(
+                        b,
+                        Key::Unit(key, Property::Number("scale")),
+                        "decal-scale",
+                        l.t("贴花缩放", "Decal scale"),
+                        "1",
+                        p,
+                        cx,
+                    ));
+                    let mut presets = row().gap_1().flex_wrap();
+                    for (id, label, factor) in [
+                        ("decal-half", "×0.5", 0.5),
+                        ("decal-double", "×2", 2.),
+                        ("decal-reset", l.t("重置为 1", "Reset to 1"), 0.),
+                    ] {
+                        let Some(scale) = u["scale"]
+                            .as_f64()
+                            .filter(|_| factor > 0.)
+                            .map(|n| n * factor)
+                            .or_else(|| (factor == 0.).then_some(1.))
+                        else {
+                            continue;
+                        };
+                        if !((scale as f32).is_finite() && scale > 0.) {
+                            continue;
+                        }
+                        presets = presets.child(ctl(id, label, false, cx, move |s, _, cx| {
+                            s.edit_behavior(cx, |b, _| {
+                                b.mutate(|d| {
+                                    if let Some(row) = d.data.pointer_mut(&key.path()) {
+                                        row["scale"] = json!(scale);
+                                    }
+                                })
+                            })
+                        }));
+                    }
+                    body = body.child(presets);
+                }
+                if editable && u["kind"] == "spawner" {
+                    body = body.child(parts::performance::inspector(b, key, u, p, cx));
+                }
+                if editable && u["kind"] == "effect" {
+                    let effect = u["effectId"]["instance"]
+                        .as_u64()
+                        .map_or("—".to_string(), |x| format!("0x{x:08X}"));
+                    body = body
+                        .child(line(p, l.t("效果 ID", "Effect ID"), effect))
+                        .child(
+                            Switch::new("asset-effect-enabled")
+                                .checked(u["enabled"] != false)
+                                .label(l.t("启用", "Enabled"))
+                                .on_click(cx.listener(move |s, on: &bool, _, cx| {
+                                    s.edit_behavior(cx, |b, _| {
+                                        b.mutate(|d| {
+                                            if let Some(row) = d.data.pointer_mut(&key.path()) {
+                                                row["enabled"] = json!(*on);
+                                            }
+                                        })
+                                    });
+                                })),
+                        );
+                }
                 if !id(u).is_empty() {
                     body = body.child(line(p, l.t("组件编号", "Component ID"), id(u).to_owned()));
                 }
-                for (k, label) in [
-                    ("lightType", l.t("灯光类型", "Light type")),
-                    ("cullDistance", l.t("剔除距离", "Cull distance")),
-                    ("outerRadius", l.t("外半径", "Outer radius")),
-                    ("resourceId", l.t("资源编号", "Resource ID")),
-                    ("pointIndex", l.t("路径序号", "Path index")),
-                ] {
-                    if let Some(v) = u.get(k).filter(|v| v.is_number() || v.is_string()) {
-                        body = body.child(line(
-                            p,
-                            label,
-                            v.as_str()
-                                .map(str::to_owned)
-                                .unwrap_or_else(|| v.to_string()),
-                        ));
-                    }
-                }
+                body = body.child(properties::view(b, u, p, cx));
             }
         }
     } else {
@@ -715,12 +916,13 @@ pub(super) fn status(b: &Behaviors, p: Palette) -> Div {
     let l = p.language;
     let mut counts = [0u32; 7];
     let mut selected = l.t("未选中", "No selection").to_owned();
-    for (i, (key, u)) in units(b).into_iter().enumerate() {
+    for (key, u) in units(b) {
         if let Some(g) = group(u) {
             counts[g] += 1;
         }
         if b.assets.inspector.selected == Some(key) {
-            selected = title(u, l, i)
+            let ordinal = group(u).map_or(0, |g| counts[g].saturating_sub(1) as usize);
+            selected = title(u, l, ordinal)
         }
     }
     let mut bar = row()
@@ -739,6 +941,12 @@ pub(super) fn status(b: &Behaviors, p: Palette) -> Div {
                     .whitespace_nowrap(),
             )
         });
+    if b.assets.render.refined
+        && b.assets.render.particles
+        && let Some(status) = b.assets.stage.particle_status(l)
+    {
+        bar = bar.child(muted(p, status).text_size(px(11.)).whitespace_nowrap());
+    }
     for (i, name) in names(l).into_iter().enumerate().skip(1) {
         bar = bar.child(
             muted(p, format!("{name} {}", counts[i]))
@@ -747,4 +955,88 @@ pub(super) fn status(b: &Behaviors, p: Palette) -> Div {
         );
     }
     bar
+}
+
+/// useEditorViewport.ts: resolve intersections, then the nearest visible anchor.
+pub(super) fn pick(b: &Behaviors, ndc: Vec2, wh: Vec2) -> (Option<Unit>, bool) {
+    let state = &b.assets.inspector;
+    let Some((camera, extent)) = b.assets.stage.camera_matrix() else {
+        return (None, false);
+    };
+    let rows = units(b);
+    if let Some((kind, ordinal)) = b
+        .assets
+        .stage
+        .scene_hit(ndc, !b.assets.locked && !state.hide_model)
+    {
+        if kind == "model" {
+            return (None, true);
+        }
+        if let Some((key, _)) = rows
+            .iter()
+            .filter(|(key, u)| {
+                u["kind"] == kind
+                    && !state.hidden.contains(key)
+                    && !group(u).is_some_and(|i| state.groups[i])
+            })
+            .nth(ordinal)
+        {
+            return (Some(*key), false);
+        }
+    }
+    let nearby = rows
+        .into_iter()
+        .filter_map(|(key, u)| {
+            if state.hidden.contains(&key) || state.groups[group(u)?] {
+                return None;
+            }
+            let pos = |i| {
+                key.display(&b.draft.data, Property::Position(i))
+                    .as_f64()
+                    .map(|v| v as f32)
+            };
+            let at = camera.project_point3(glam::Vec3::new(pos(0)?, pos(1)?, pos(2)?) / extent);
+            if !(0.0..=1.0).contains(&at.z) {
+                return None;
+            }
+            let distance = ((at.truncate() - ndc) * wh * 0.5).length();
+            (distance < 14.).then_some((key, distance))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|v| v.0);
+    (nearby, false)
+}
+
+#[cfg(test)]
+mod labels {
+    use super::{Locale, title};
+    use serde_json::json;
+    #[test]
+    fn studio_unit_labels_preserve_per_kind_index_and_debug_name() {
+        let l = Locale(false);
+        assert_eq!(title(&json!({"kind":"light","index":0}), l, 5), "灯光 #1");
+        assert_eq!(title(&json!({"kind":"light","index":1}), l, 5), "灯光 #2");
+        assert_eq!(
+            title(&json!({"kind":"light","debugName":"Facade"}), l, 2),
+            "Facade"
+        );
+        assert_eq!(
+            title(&json!({"kind":"prop","bin":8,"index":2}), l, 9),
+            "道具 8·3"
+        );
+        assert_eq!(
+            title(&json!({"kind":"prop","displayName":"Bench"}), l, 9),
+            "Bench"
+        );
+        assert_eq!(
+            title(&json!({"kind":"decal","category":1}), l, 3),
+            "贴花 2·4"
+        );
+        assert_eq!(
+            title(&json!({"kind":"pathPoint","pointIndex":0}), l, 3),
+            "路径 #0"
+        );
+        assert_eq!(title(&json!({"kind":"effect","index":0}), l, 4), "效果 #1");
+        assert_eq!(title(&json!({"kind":"spawner","index":1}), l, 8), "演出 #2");
+    }
 }

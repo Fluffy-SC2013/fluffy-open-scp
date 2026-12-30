@@ -83,6 +83,8 @@ impl Studio {
                 }
                 if s.shell.page == Page::Camera && !map && requested.is_some() {
                     s.camera_packages_changed(cx);
+                } else if s.shell.page == Page::Develop && !map && requested.is_some() {
+                    s.refresh_project_decals(cx);
                 }
                 cx.notify();
             });

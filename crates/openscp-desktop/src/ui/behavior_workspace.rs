@@ -13,7 +13,7 @@ pub(in super::super) fn title(b: &Behaviors, p: Palette, cx: &Context<Studio>) -
     } else if path.is_empty() {
         l.t("未加载资产", "No asset loaded")
     } else {
-        "GLB / LOTM"
+        l.t("外部模型", "External model")
     };
     let text = if path.is_empty() {
         l.t("资产 Mod 工作台", "Asset Mod workbench")
@@ -22,17 +22,19 @@ pub(in super::super) fn title(b: &Behaviors, p: Palette, cx: &Context<Studio>) -
     };
     let mut body = row()
         .flex_1()
-        .min_w_0()
-        .gap_2()
+        .min_w(px(if l.0 { 216. } else { 159. }))
+        .gap_1()
         .child(
             muted(p, key)
-                .px_2()
+                .flex_none()
+                .whitespace_nowrap()
+                .px_1()
                 .py_1()
                 .rounded(px(12.))
                 .border_1()
                 .border_color(rgb(p.line)),
         )
-        .child(heading(text.to_owned()).flex_1().truncate());
+        .child(heading(text.to_owned()).flex_1().min_w_0().truncate());
     if !b.assets.child && !array(&data["nearbyDraft"]).is_empty() {
         body = body.child(
             ctl(
@@ -178,7 +180,7 @@ fn empty(p: Palette, cx: &Context<Studio>) -> Div {
                 .child(tgi("tgi-empty", p, cx)),
         )
 }
-fn library(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
+fn library(_s: &Studio, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
     let active = match b.assets.section {
         Section::Model | Section::Material | Section::Schema | Section::Ground | Section::Parts => {
@@ -201,13 +203,9 @@ fn library(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         (
             Section::Ground,
             "asset-lotlib",
-            l.t("Lot 绘制素材", "Lot library"),
+            l.t("Lot 绘制素材", "Lot drawings"),
         ),
-        (
-            Section::Material,
-            "asset-material",
-            l.t("材质槽", "Material slots"),
-        ),
+        (Section::Material, "asset-material", l.t("材质槽", "Slots")),
         (Section::Schema, "asset-schema", "Schema"),
     ] {
         if section == Section::Material && b.draft.data["nativeBlender"] == true {
@@ -220,11 +218,12 @@ fn library(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 .flex_none()
                 .h(px(30.))
                 .flex()
+                .justify_center()
                 .items_center()
-                .px_1()
-                .text_size(px(12.))
+                .px(px(2.))
+                .text_size(px(10.5))
                 .cursor_pointer()
-                .gap_1()
+                .gap(px(3.))
                 .child(asset_icon(
                     match section {
                         Section::Scene => "List",
@@ -234,18 +233,28 @@ fn library(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                         Section::Material => "Image",
                         _ => "CodeXml",
                     },
-                    12.,
+                    11.,
                 ))
                 .child(label)
                 .when(section == active, |d| {
                     d.border_b_2().border_color(rgb(p.primary))
                 })
-                .on_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
-                    s.edit_behavior(cx, |b, _| b.assets.section = section)
+                .on_click(cx.listener(move |s, _: &ClickEvent, w, cx| {
+                    if section == Section::Parts {
+                        parts::activate(s, w, cx, 1);
+                    } else {
+                        s.edit_behavior(cx, |b, _| b.assets.section = section)
+                    }
                 })),
         );
     }
     let mut outline = scroll("asset-outliner").p_2().gap_1();
+    #[cfg(any(test, all(feature = "shell-smoke", debug_assertions)))]
+    if _s.smoke && b.assets.section == Section::Parts && b.assets.parts.kind == 2 {
+        outline = outline
+            .track_scroll(&_s.shell.tools.decal_scroll)
+            .debug_selector(|| "studio-library-scroll".into());
+    }
     let hint = l.t(
         "加载资产后这里显示组件与属性。",
         "Load an asset to see components and properties here.",
@@ -269,32 +278,9 @@ fn library(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             | Section::Paths
     );
     if subpage {
-        if matches!(b.assets.section, Section::Parts | Section::Paths) {
-            outline = outline.child(
-                row()
-                    .flex_none()
-                    .child(ctl(
-                        "asset-components",
-                        l.t("组件库", "Library"),
-                        b.assets.section == Section::Parts,
-                        cx,
-                        |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.section = Section::Parts),
-                    ))
-                    .child(
-                        ctl(
-                            "asset-paths",
-                            l.t("路径规划", "Paths"),
-                            b.assets.section == Section::Paths,
-                            cx,
-                            |s, _, cx| {
-                                s.edit_behavior(cx, |b, _| b.assets.section = Section::Paths)
-                            },
-                        )
-                        .debug_selector(|| "asset-paths".into()),
-                    ),
-            );
-        }
-        if let Some(content) = page(b, p, cx) {
+        if b.assets.section == Section::Paths {
+            outline = outline.child(parts::view(b, p, cx).border_0().p_1().gap_2());
+        } else if let Some(content) = page(b, p, cx) {
             outline = outline.child(content.border_0().p_1().gap_2());
         }
     } else if !loaded {
@@ -340,32 +326,35 @@ fn library(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     }
     stack()
         .h_full()
-        .w(relative(if subpage { 0.33 } else { 0.26 }))
-        .min_w(px(if subpage { 300. } else { 220. }))
-        .border_l_1()
-        .border_color(rgb(p.line))
-        .child(tabs)
-        .child(outline.when(subpage, |d| d.flex_grow().flex_basis(relative(0.40))))
-        .child(inspector)
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
+        .child(
+            stack()
+                .h(relative(b.assets.split.sizes[2]))
+                .flex_none()
+                .overflow_hidden()
+                .child(tabs)
+                .child(outline),
+        )
+        .child(divider(2, b, p, cx))
+        .child(
+            stack()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .child(inspector),
+        )
 }
 pub(in super::super) fn scene(s: &Studio, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let body = if let Some(sheet) = b.assets.tgi.as_ref() {
         tgi::view(sheet, p, cx)
-    } else if b.assets.native.is_none()
-        && b.base.revision.is_empty()
-        && !b.draft.data["assetPath"].is_string()
-    {
+    } else if !b.assets.render_available(b) {
         empty(p, cx)
     } else {
-        scene_preview(b, p, cx)
+        scene_preview(b, s.editor_directory(), p, cx)
     };
-    div()
-        .flex()
-        .flex_1()
-        .min_h_0()
-        .child(files(s, b, p, cx))
-        .child(body)
-        .child(library(b, p, cx))
+    layout(s, b, body, p, cx)
 }
 pub(in super::super) fn summary(
     s: &Studio,
@@ -452,16 +441,178 @@ pub(in super::super) fn summary(
             )
             .debug_selector(|| "asset-save-config".into()),
         );
+    let body = stack()
+        .flex_1()
+        .min_w_0()
+        .child(heading)
+        .child(div().flex().flex_1().min_h_0().child(tabs).child(center));
+    layout(s, b, body, p, cx)
+}
+
+/// SceneWorkbenchLayout.vue with hide-lower. Keep percentages when the window is resized.
+pub(super) struct Split {
+    pub(super) sizes: [f32; 3],
+    bounds: std::sync::Arc<std::sync::Mutex<Bounds<Pixels>>>,
+    dragging: Option<(usize, Point<Pixels>, f32)>,
+    adjusted: bool,
+}
+impl Default for Split {
+    fn default() -> Self {
+        Self {
+            sizes: [0.17, 0.26, 0.52],
+            bounds: Default::default(),
+            dragging: None,
+            adjusted: false,
+        }
+    }
+}
+impl Split {
+    fn resize(&mut self, pos: Point<Pixels>) {
+        let Some((i, start, frac)) = self.dragging else {
+            return;
+        };
+        let b = self.bounds.lock().unwrap().size;
+        let d = pos - start;
+        let (delta, span, max) = if i == 2 {
+            (f32::from(d.y), f32::from(b.height) - 5., 1.)
+        } else {
+            (
+                f32::from(d.x) * if i == 0 { 1. } else { -1. },
+                f32::from(b.width) - 10.,
+                1. - self.sizes[1 - i],
+            )
+        };
+        self.sizes[i] = (frac + delta / span.max(1.)).clamp(0., max.max(0.));
+    }
+}
+fn divider(i: usize, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Stateful<Div> {
+    let vertical = i == 2;
+    let id = [
+        "asset-resize-tree",
+        "asset-resize-library",
+        "asset-resize-inspector",
+    ][i];
+    let l = p.language;
+    let tip = [
+        l.t("调整文件树宽度", "Resize the file tree"),
+        l.t("调整右侧栏宽度", "Resize the right sidebar"),
+        l.t("调整检查器高度", "Resize the inspector"),
+    ][i];
+    row()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex_none()
+        .justify_center()
+        .map(|d| {
+            if vertical {
+                d.h(px(5.)).w_full().cursor(CursorStyle::ResizeUpDown)
+            } else {
+                d.w(px(5.)).h_full().cursor(CursorStyle::ResizeLeftRight)
+            }
+        })
+        .hover(move |d| d.bg(rgb(p.active)))
+        .child(
+            div()
+                .map(|d| {
+                    if vertical {
+                        d.w_full().h(px(1.))
+                    } else {
+                        d.h_full().w(px(1.))
+                    }
+                })
+                .bg(rgb(if b.assets.split.dragging.is_some_and(|v| v.0 == i) {
+                    p.primary
+                } else {
+                    p.line
+                })),
+        )
+        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).build(w, cx))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                if let Some(b) = s.shell.flow.behavior.as_mut() {
+                    let split = &mut b.assets.split;
+                    if i == 1 && !split.adjusted {
+                        let w = f32::from(split.bounds.lock().unwrap().size.width).max(1.);
+                        split.sizes[1] = split.sizes[1]
+                            .max(if l.0 { 438. / w } else { 362. / w })
+                            .min(1. - split.sizes[0]);
+                        split.adjusted = true;
+                    }
+                    split.dragging = Some((i, e.position, split.sizes[i]));
+                    b.assets.drag = None;
+                    b.assets.tap = None;
+                    cx.notify();
+                }
+            }),
+        )
+}
+fn layout(s: &Studio, b: &Behaviors, body: Div, p: Palette, cx: &Context<Studio>) -> Div {
+    let bounds = b.assets.split.bounds.clone();
+    let [left, right, _] = b.assets.split.sizes;
+    let finish = |s: &mut Studio, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Studio>| {
+        if let Some(b) = s.shell.flow.behavior.as_mut() {
+            b.assets.parts.dragging = None;
+            b.assets.drag = None;
+            b.assets.tap = None;
+            if b.assets.split.dragging.take().is_some() {
+                cx.notify();
+            }
+        }
+    };
+    let pane = |w: f32| {
+        stack()
+            .flex_none()
+            .w(relative(w))
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+    };
     div()
+        .relative()
         .flex()
         .flex_1()
         .min_h_0()
-        .child(files(s, b, p, cx))
+        .min_w_0()
+        .overflow_hidden()
+        .child(
+            canvas(
+                move |area, _, _| *bounds.lock().unwrap() = area,
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+        .child(pane(left).child(files(s, b, p, cx)))
+        .child(divider(0, b, p, cx))
         .child(
             stack()
                 .flex_1()
-                .child(heading)
-                .child(div().flex().flex_1().min_h_0().child(tabs).child(center)),
+                .h_full()
+                .min_w_0()
+                .overflow_hidden()
+                .child(body),
         )
-        .child(library(b, p, cx))
+        .child(divider(1, b, p, cx))
+        .child(
+            pane(right)
+                .when(!b.assets.split.adjusted, |d| {
+                    d.min_w(px(if p.language.0 { 438. } else { 362. }))
+                })
+                .child(library(s, b, p, cx)),
+        )
+        .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+            if let Some(b) = s.shell.flow.behavior.as_mut()
+                && b.assets.split.dragging.is_some()
+            {
+                if e.dragging() {
+                    b.assets.split.resize(e.position);
+                } else {
+                    b.assets.split.dragging = None;
+                }
+                cx.notify()
+            }
+        }))
+        .on_mouse_up(MouseButton::Left, cx.listener(finish))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(finish))
 }

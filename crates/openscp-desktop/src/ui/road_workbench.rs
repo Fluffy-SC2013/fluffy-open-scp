@@ -395,12 +395,18 @@ impl Desk {
                 };
                 tile = tile
                     .when(!text(&schema["gamePackage"]).is_empty(), |v| {
-                        v.child(div().w_full().h(px(118.)).child(self.road.cards[i].show(
-                            preview_source(&self.project, schema, "ground", false),
-                            View::default(),
-                            p,
-                            cx,
-                        )))
+                        v.child(
+                            div()
+                                .id(("road-card-preview", i))
+                                .w_full()
+                                .h(px(118.))
+                                .child(self.road.cards[i].show(
+                                    preview_source(&self.project, schema, "ground", false),
+                                    View::default(),
+                                    p,
+                                    cx,
+                                )),
+                        )
                     })
                     .child(heading(text(&schema["title"]).to_owned()).truncate())
                     .child(muted(p, l.t(zh, en)))

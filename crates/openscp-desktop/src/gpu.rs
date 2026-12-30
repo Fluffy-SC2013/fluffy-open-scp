@@ -192,7 +192,7 @@ pub(crate) use particles::ParticleDraw;
 mod preview;
 #[path = "refine.rs"]
 mod refine;
-pub(crate) use preview::preview_bounds;
+pub(crate) use preview::{preview_bounds,preview_symbols};
 struct Pipelines {
     overlays: OnceLock<preview::OverlayPipelines>,
     resolve: OnceLock<w::RenderPipeline>,

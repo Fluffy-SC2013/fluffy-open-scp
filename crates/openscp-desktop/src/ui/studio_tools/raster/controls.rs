@@ -365,7 +365,9 @@ impl Studio {
                 }
             }
         }
-        if d.art.is_some() {
+        if let Some(trial)=self.decal_trial(p,cx) {
+            rail=rail.child(trial);
+        } else if d.art.is_some() {
             rail = rail
                 .child(heading(if graffiti {
                     l.t("墙面预览", "Wall preview")
@@ -967,6 +969,7 @@ impl Studio {
                 .child(glyph("SlidersHorizontal")),
             )
         }
+        let header=if self.project_drawing_open() {self.drawing_header(p,cx)} else {header};
         let top = stack().flex_1().overflow_hidden().child(header);
         if r.profile.is_none() {
             return top.child(

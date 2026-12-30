@@ -391,6 +391,8 @@ mod ground;
 pub(in crate::ui) mod lettering;
 #[path = "raster/paint.rs"]
 mod paint;
+#[path="raster/project.rs"]
+pub(in crate::ui::shell) mod project;
 #[path = "raster/plan.rs"]
 mod plan;
 #[path = "raster/planner.rs"]

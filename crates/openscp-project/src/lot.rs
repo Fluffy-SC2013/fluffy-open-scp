@@ -414,3 +414,104 @@ pub fn edges(data: &[u8], w: usize, meta: &Value) -> Vec<u8> {
     }
     result
 }
+
+// LotDrawingShelf.vue. Library entries are independent copies. Only editing
+// the current drawing (Ground::save) may update the bound scene.
+pub mod drawings {
+    use super::*;
+    const LIB: &str = "assets/lot/library";
+    fn paths(root: &Path, id: &str) -> Result<[PathBuf; 2]> {
+        if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            return Err("lot.invalid".into());
+        }
+        Ok([
+            safe_path(root, &format!("{LIB}/{id}.json"))?,
+            safe_path(root, &format!("{LIB}/{id}.rgba"))?,
+        ])
+    }
+    fn metadata(path: &Path) -> Result<Value> {
+        let doc = serde_json::from_slice(&read(path, 4 * 1024 * 1024)?.ok_or("lot.incomplete")?)
+            .map_err(|_| "lot.invalid")?;
+        validate(&doc)?;
+        Ok(doc)
+    }
+    pub fn list(root: &Path) -> Result<Vec<(String, Value)>> {
+        let path = safe_path(root, LIB)?;
+        if !path.exists() {
+            return Ok(vec![]);
+        }
+        let mut rows = vec![];
+        for f in fs::read_dir(path).map_err(|e| e.to_string())?.flatten() {
+            let name = f.file_name();
+            let Some(id) = name.to_str().and_then(|s| s.strip_suffix(".json")) else {
+                continue;
+            };
+            let Ok([path, _]) = paths(root, id) else {
+                continue;
+            };
+            if let Ok(meta) = metadata(&path)
+                && meta["thumb"]
+                    .as_str()
+                    .is_some_and(|v| v.starts_with("data:image/png;base64,"))
+            {
+                rows.push((id.to_owned(), meta));
+            }
+        }
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(rows)
+    }
+    pub fn store(root: &Path, id: &str, meta: &Value, mask: &[u8]) -> Result<()> {
+        let [w, h] = validate(meta)?;
+        if mask.len() != w as usize * h as usize * 4 {
+            return Err("lot.mask".into());
+        }
+        let [doc, rgba] = paths(root, id)?;
+        let bytes = serde_json::to_vec(meta).map_err(|e| e.to_string())?;
+        if bytes.len() > 4 * 1024 * 1024 {
+            return Err("lot.invalid".into());
+        }
+        fs::create_dir_all(doc.parent().ok_or("lot.project")?).map_err(|e| e.to_string())?;
+        write_atomic(&rgba, mask, false).map_err(|e| e.to_string())?;
+        if let Err(e) = write_atomic(&doc, &bytes, false) {
+            if read(&rgba, 90 * 1024 * 1024)?.as_deref() == Some(mask) {
+                let _ = fs::remove_file(&rgba);
+            }
+            return Err(e.to_string());
+        }
+        Ok(())
+    }
+    pub fn open(root: &Path, id: &str) -> Result<(Value, Vec<u8>)> {
+        let [doc, rgba] = paths(root, id)?;
+        let mut meta = metadata(&doc)?;
+        let [w, h] = validate(&meta)?;
+        let bytes = read(&rgba, 90 * 1024 * 1024)?.ok_or("lot.incomplete")?;
+        if bytes.len() != w as usize * h as usize * 4 {
+            return Err("lot.mask".into());
+        }
+        meta.as_object_mut().unwrap().remove("thumb");
+        Ok((meta, bytes))
+    }
+    pub fn fit(size: [f64; 2], drawing: Option<(Value, Vec<u8>)>) -> Result<(Value, Vec<u8>)> {
+        if !size.iter().all(|n| n.is_finite() && *n > 0.) {
+            return Err("lot.invalid".into());
+        }
+        let Some((mut meta, mut bytes)) = drawing else {
+            let meta = blank(size);
+            let [w, h] = validate(&meta)?;
+            return Ok((meta, vec![0; w as usize * h as usize * 4]));
+        };
+        let dims = validate(&meta)?;
+        if bytes.len() != dims[0] as usize * dims[1] as usize * 4 {
+            return Err("lot.mask".into());
+        }
+        let (next, density) = grid(size, meta["metersPerPixel"].as_f64().ok_or("lot.invalid")?);
+        if dims != next {
+            bytes = resample(&bytes, dims, next)
+        }
+        meta["width"] = json!(next[0]);
+        meta["height"] = json!(next[1]);
+        meta["size"] = json!(size);
+        meta["metersPerPixel"] = json!(density);
+        Ok((meta, bytes))
+    }
+}

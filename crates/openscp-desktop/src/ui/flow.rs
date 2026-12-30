@@ -4,7 +4,7 @@ use service::workflow::{self, Snapshot};
 #[path = "flow_art.rs"]
 mod art;
 #[path = "behavior.rs"]
-mod behavior;
+pub(super) mod behavior;
 
 #[derive(Default)]
 pub(super) struct Flow {

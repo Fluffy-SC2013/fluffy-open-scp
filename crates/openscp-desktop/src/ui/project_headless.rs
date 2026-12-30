@@ -214,7 +214,14 @@ fn exercise(index: usize) {
         ] {
             click(cx, id);
             assert!(cx.debug_bounds("project-file-list").is_some());
-            cx.update(|_, cx| assert!(view.read(cx).shell.buffer.is_none()));
+            // GPUI 0.2.2 retains old debug bounds when reusing a frame.
+            // Inspect the current state after clicking each source file.
+            cx.update(|_, cx| {
+                let s = view.read(cx);
+                assert!(s.shell.project.sheet.is_none(), "{:?}", s.failed);
+                assert_eq!(s.shell.page, Page::Files);
+                assert!(!s.busy);
+            });
         }
         cx.update(|_, cx| {
             view.update(cx, |s, cx| {
@@ -244,11 +251,27 @@ fn exercise(index: usize) {
         if !readme.exists() {
             check_readme_layout(cx);
             click(cx, "add-readme");
+            assert!(cx.debug_bounds("studio-source-sheet").is_some());
             cx.simulate_resize(size(px(1360.), px(1000.)));
             cx.run_until_parked();
-            click(cx, "save-project-text");
+            let save = cx.debug_bounds("studio-source-save").unwrap();
+            assert!(
+                save.bottom() <= px(1000.) && save.right() <= px(1360.),
+                "{save:?}"
+            );
+            click(cx, "studio-source-save");
+            cx.update(|_, cx| {
+                let s = view.read(cx);
+                assert!(
+                    s.failed.is_none() && !s.source_sheet_open(),
+                    "{save:?}, busy={}, error={:?}",
+                    s.shell.working,
+                    s.failed
+                );
+            });
             assert!(cx.debug_bounds("project-file-list").is_some());
-            cx.update(|_, cx| assert!(view.read(cx).shell.buffer.is_none()));
+            // GPUI 0.2.2 retains old debug bounds after a drawer closes.
+            cx.update(|_, cx| assert!(view.read(cx).shell.project.sheet.is_none()));
             assert!(
                 fs::read_to_string(readme)
                     .unwrap()
@@ -321,8 +344,22 @@ fn exercise(index: usize) {
                     .any(|ev| matches!(ev.kind, super::StageEventKind::Failed))
             );
         });
+        // Preflight failures select their recorded phase. A run and its
+        // optional raw step log may be collapsed independently.
+        assert!(cx.debug_bounds("studio-job-detail-0").is_some());
+        click(cx, "studio-job-0");
+        cx.update(|_, cx| assert!(view.read(cx).shell.project.actions.selected.is_none()));
+        click(cx, "studio-job-0");
+        cx.update(|_, cx| {
+            let project = &view.read(cx).shell.project;
+            assert_eq!(project.actions.selected.as_ref(), Some(&project.jobs[0].id));
+        });
         click(cx, "studio-step-0");
-        cx.update(|_, cx| assert!(view.read(cx).shell.project.stage.is_some()));
+        cx.update(|_, cx| assert!(view.read(cx).shell.project.actions.stage.is_some()));
+        click(cx, "studio-step-0");
+        cx.update(|_, cx| assert!(view.read(cx).shell.project.actions.stage.is_none()));
+        click(cx, "studio-job-0");
+        cx.update(|_, cx| assert!(view.read(cx).shell.project.actions.selected.is_none()));
         click(cx, "repo-back");
         assert!(cx.debug_bounds("studio-build").is_some());
         cx.update(|_, cx| {

@@ -123,7 +123,7 @@ pub(super) fn controls(
         top = top.child(icon(i, captions[i], glyph, a.tools.panel == Some(i), p, cx))
     }
     stage = stage.child(top);
-    if a.native.is_none() {
+    if a.native.is_none() && !a.locked {
         let mut rail = stack()
             .absolute()
             .top(relative(0.5))
@@ -234,14 +234,6 @@ pub(super) fn controls(
                             )),
                     );
                 }
-                card = card.child(
-                    Switch::new("asset-night")
-                        .checked(a.night)
-                        .label(l.t("夜景", "Night"))
-                        .on_click(cx.listener(|s, check: &bool, _, cx| {
-                            s.edit_behavior(cx, |b, _| b.assets.night = *check)
-                        })),
-                );
             }
             _ => {
                 if let Some((triangles, parts, textures)) = a.stage.model_info() {
@@ -300,26 +292,31 @@ impl Tools {
 /// draft once for Undo, irrespective of the number of mouse-move events.
 pub(super) fn transform(b: &mut Behaviors, delta: Vec2, l: Locale) -> Result<bool, String> {
     let mode = b.assets.tools.mode;
-    if mode == 0 || b.assets.native.is_some() {
+    if mode == 0 || b.assets.native.is_some() || b.assets.locked {
         return Ok(false);
     }
-    let Some(unit) = b.assets.inspector.selected else {
+    let selected = b.assets.inspector.selected;
+    let model = b.assets.model_selected && selected.is_none();
+    if !model && selected.is_none() {
         return Ok(false);
-    };
-    if matches!(unit, Unit::Saved(_)) {
-        return Err(l
-            .t(
-                "请在场景编辑器中变换已保存的组件。",
-                "Transform saved units in the scene editor.",
-            )
-            .into());
     }
     if delta.length_squared() < 0.01 {
         return Ok(true);
     }
     let mut next = b.draft.data.clone();
+    if model && next["modelTransform"].is_null() {
+        next["modelTransform"] = json!([1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0.]);
+    }
     if mode == 1 {
         for (i, d) in [delta.x, -delta.y].into_iter().enumerate() {
+            if model {
+                let value = next["modelTransform"][9 + i].as_f64().unwrap_or(0.);
+                Key::Offset(i).patch(&mut next, &(value + f64::from(d) * 0.1).to_string(), l)?;
+                continue;
+            }
+            let Some(unit) = selected else {
+                return Ok(false);
+            };
             let key = inspector::Property::Position(i);
             let Some(x) = unit.display(&next, key).as_f64() else {
                 return Ok(false);
@@ -327,7 +324,7 @@ pub(super) fn transform(b: &mut Behaviors, delta: Vec2, l: Locale) -> Result<boo
             unit.patch(&mut next, key, &(x + f64::from(d) * 0.1).to_string(), l)?;
         }
     } else {
-        if matches!(unit, Unit::Path(_)) {
+        if matches!(selected, Some(Unit::Path(_))) {
             return Err(l
                 .t(
                     "路径点仅支持移动。",
@@ -335,8 +332,12 @@ pub(super) fn transform(b: &mut Behaviors, delta: Vec2, l: Locale) -> Result<boo
                 )
                 .into());
         }
+        let path = selected.map_or_else(
+            || "/modelTransform".to_string(),
+            |unit| format!("{}/transform/matrix", unit.path()),
+        );
         let Some(values) = next
-            .pointer_mut(&format!("{}/transform/matrix", unit.path()))
+            .pointer_mut(&path)
             .and_then(Value::as_array_mut)
             .filter(|v| v.len() == 12)
         else {
@@ -370,4 +371,60 @@ pub(super) fn transform(b: &mut Behaviors, delta: Vec2, l: Locale) -> Result<boo
         b.assets.tools.dragging = true;
     }
     Ok(true)
+}
+
+pub(super) fn ground(stage: &Stage, ndc: Vec2) -> Option<glam::Vec3> {
+    let (camera, extent) = stage.camera_matrix()?;
+    intersect_ground(camera, extent, ndc)
+}
+fn intersect_ground(camera: glam::Mat4, extent: f32, ndc: Vec2) -> Option<glam::Vec3> {
+    let inv = camera.inverse();
+    let a = inv.project_point3(ndc.extend(0.));
+    let d = inv.project_point3(ndc.extend(1.)) - a;
+    let t = -a.z / d.z;
+    let point = (a + d * t) * extent;
+    (t >= 0. && t <= 1. && point.is_finite()).then_some(point)
+}
+pub(super) fn click(b: &mut Behaviors, ndc: Vec2, wh: Vec2, shift: bool) {
+    if b.assets.native.is_some() {
+        return;
+    }
+    if !b.assets.locked
+        && b.assets.section == Section::Paths
+        && b.assets.drawing_path
+        && let Some(at) = ground(&b.assets.stage, ndc)
+    {
+        let index = b.assets.path;
+        if index < array(&b.draft.data["paths"]).len() {
+            b.mutate(|d| paths::append(&mut d.data, index, at.to_array()));
+        }
+        return;
+    }
+    if parts::surface_click(b, ndc, shift) {
+        return;
+    }
+    let (unit, model) = inspector::pick(b, ndc, wh);
+    b.assets.inspector.selected = unit;
+    b.assets.model_selected = model;
+    b.assets.tools.panel = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::{Mat4, Vec2, Vec3};
+    #[test]
+    fn studio_ground_unprojection_respects_camera_pose() {
+        let camera = Mat4::perspective_rh(0.9, 1.3, 0.1, 200.)
+            * Mat4::look_at_rh(Vec3::new(2., -3., 2.), Vec3::ZERO, Vec3::Z);
+        for point in [
+            Vec3::ZERO,
+            Vec3::new(-0.5, 0.25, 0.),
+            Vec3::new(0.2, 0.7, 0.),
+        ] {
+            let ndc = camera.project_point3(point).truncate();
+            let actual = super::intersect_ground(camera, 72., ndc).unwrap();
+            assert!(actual.distance(point * 72.) < 0.002);
+        }
+        assert!(super::intersect_ground(Mat4::ZERO, 1., Vec2::ZERO).is_none());
+    }
 }

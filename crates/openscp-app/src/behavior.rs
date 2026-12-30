@@ -61,7 +61,8 @@ fn parse(bytes: &[u8]) -> Result<Value, String> {
     }
     Ok(scene)
 }
-const KEYS: [&str; 15] = [
+const KEYS: [&str; 16] = [
+    "decalLibrary",
     "logic",
     "megaTower",
     "menu",
@@ -99,7 +100,88 @@ fn authored(scene: &Value) -> Value {
             data[key] = Value::Array(units);
         }
     }
+    // The non-light scene objects stay in their original interleaved slots.
+    // savedUnits is a transient edit projection, never a workbench schema key.
+    let saved = scene["units"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|v| scene_family(v).is_some())
+        .cloned()
+        .collect::<Vec<_>>();
+    if !saved.is_empty() {
+        data["savedUnits"] = Value::Array(saved);
+    }
     data
+}
+fn scene_family(unit: &Value) -> Option<String> {
+    match unit["kind"].as_str()? {
+        "effect" => Some("effects".to_owned()),
+        "spawner" => Some("spawners".to_owned()),
+        "decal" => Some("decals".to_owned()),
+        "prop" => Some(format!(
+            "props:{}",
+            unit["bin"].as_u64().unwrap_or_default()
+        )),
+        _ => None,
+    }
+}
+fn update_saved_units(scene: &mut Value, after: &Value) -> Result<(), String> {
+    let mut edits = after["savedUnits"]
+        .as_array()
+        .ok_or("behavior.invalid")?
+        .iter();
+    let mut families = Vec::new();
+    for row in scene["units"].as_array_mut().ok_or("behavior.invalid")? {
+        let Some(family) = scene_family(row) else {
+            continue;
+        };
+        let edit = edits.next().ok_or("behavior.invalid")?;
+        if row == edit {
+            continue;
+        }
+        let mut updated = row.clone();
+        // Authoritative ids, source TGI, raw fields and array ordering remain
+        // immutable. Only the inspector's actual edits can change a Unit.
+        let extra: &[&str] = match row["kind"].as_str() {
+            Some("prop") => &["slot", "scale", "randomizeSlot", "percentFill"],
+            Some("decal") => &["scale", "depth", "materialData"],
+            Some("effect") => &["enabled"],
+            Some("spawner") => &["performancePresets", "spawnerId"],
+            _ => return Err("behavior.invalid".into()),
+        };
+        for k in std::iter::once("transform").chain(extra.iter().copied()) {
+            if let Some(v) = edit.get(k) {
+                updated[k] = v.clone();
+            }
+        }
+        if updated != *edit {
+            return Err("behavior.invalid".into());
+        }
+        if row["transform"] != edit["transform"] {
+            let matrix: [f32; 12] = serde_json::from_value(edit["transform"]["matrix"].clone())
+                .map_err(|_| "behavior.invalid")?;
+            if !matrix.iter().all(|v| v.is_finite()) {
+                return Err("behavior.invalid".into());
+            }
+        }
+        *row = updated;
+        families.push(json!(family));
+    }
+    if edits.next().is_some() {
+        return Err("behavior.invalid".into());
+    }
+    let writes = &mut scene["editor"]["workbench"]["writes"];
+    if writes.is_null() {
+        *writes = json!([]);
+    }
+    let writes = writes.as_array_mut().ok_or("behavior.invalid")?;
+    for name in families {
+        if !writes.contains(&name) {
+            writes.push(name);
+        }
+    }
+    Ok(())
 }
 /// Also used to bring a clean scene viewport to the same revision without
 /// reloading models, resetting the camera or replacing unrelated JSON.
@@ -112,6 +194,11 @@ pub fn merge_behavior(scene: &mut Value, before: &Value, after: &Value) -> Resul
             .any(|v| !v.is_null() && !v.is_object())
     {
         return Err("flow.stale".into());
+    }
+    // Older workbench drafts omit savedUnits and intentionally preserve all
+    // geometry. Never interpret absence as a deletion or mask a stale revision.
+    if after.get("savedUnits").is_some() && before["savedUnits"] != after["savedUnits"] {
+        update_saved_units(scene, after)?;
     }
     // Existing lamps stay interleaved with paths, props and decals. Apply only
     // the photometric changes before appending newly placed lamps.
@@ -131,6 +218,12 @@ pub fn merge_behavior(scene: &mut Value, before: &Value, after: &Value) -> Resul
                 return Err("behavior.invalid".into());
             }
             for k in [
+                "transform",
+                "lightType",
+                "color",
+                "isVolumetric",
+                "volumetricStrength",
+                "falloffStart",
                 "outerRadius",
                 "innerRadius",
                 "diffuse",
@@ -343,6 +436,19 @@ pub fn model_footprint(a: &Application, project: &str, relative: &str) -> Result
         Ok(std::array::from_fn(|i| (max[i] - min[i]).ceil().max(4.)))
     })
 }
+impl BehaviorSource {
+    /// The Schema tab, export menu and validation all project the same draft.
+    /// This does not read, write or advance the source revision.
+    pub fn scene_snapshot(&self, project: &str, changes: &Value) -> Result<Value, String> {
+        let mut scene = if self.revision.is_empty() {
+            blank(project)?
+        } else {
+            parse(&self.revision)?
+        };
+        merge_behavior(&mut scene, &self.authored, changes)?;
+        Ok(scene)
+    }
+}
 pub fn check_behavior(
     a: &Application,
     project: &str,
@@ -352,12 +458,7 @@ pub fn check_behavior(
 ) -> Result<(BehaviorSource, BehaviorReport), String> {
     in_project(a, project, |root| {
         let fresh = base.revision.is_empty();
-        let mut scene = if fresh {
-            blank(project)?
-        } else {
-            parse(&base.revision)?
-        };
-        merge_behavior(&mut scene, &base.authored, &changes)?;
+        let scene = base.scene_snapshot(project, &changes)?;
         let mut report = inspect(root, &scene);
         let next = if save && (fresh || changes != base.authored) {
             let bytes = serde_json::to_vec_pretty(&scene).map_err(|e| e.to_string())?;
@@ -482,6 +583,16 @@ fn register_blend_scene(scene: &mut Value, incoming: &Value) -> Result<(), Strin
             for key in ["specular", "falloffStart", "volumetricStrength"] {
                 if let Some(v) = input.get(key) {
                     row[key] = v.clone();
+                }
+            }
+        }
+        if input["kind"] == "spawner" && input["performancePresets"].is_array() {
+            row["performancePresets"] = input["performancePresets"].clone();
+        }
+        if input["kind"] == "prop" {
+            for key in ["modelPackagePath", "randomizeSlot", "percentFill"] {
+                if let Some(value) = input.get(key) {
+                    row[key] = value.clone();
                 }
             }
         }

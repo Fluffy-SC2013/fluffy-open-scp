@@ -843,8 +843,7 @@ impl Studio {
                         })),
                 ),
             );
-        let mut form=scroll("dist-settings").gap_4()
-          .when(self.shell.project.kind_name == "picture_filter", |v| v.child(self.filter_settings_view(p, cx)))
+        let mut form=panel(p).flex_none().gap_4()
           .child(header).child(toggle)
           .child(stack().gap_1().flex_none().child(largetext(l.t("安装位置（随目标游戏实例解析）","Install location (target game instance)")))
             .child(muted(p,l.t("资源包安装到所选实例的 SimCityData，存档导入该实例指定的存档根目录。安装器根据包内的目标声明定位，无需沿用作者的磁盘路径。","Packages go into the selected instance’s SimCityData folder. Saves go into its configured save folder. The installer resolves the destinations without using the author’s local paths."))))
@@ -939,7 +938,8 @@ impl Studio {
                 |s, w, cx| s.install_project_copy(w, cx),
             ));
         }
-        panel(p).flex_1().p_4().child(form.child(footer))
+        stack().flex_1().child(scroll("dist-settings").gap_4().child(form.child(footer)).child(self.project_metadata_view(p,cx))
+            .when(self.shell.project.kind_name=="picture_filter",|v|v.child(self.filter_settings_view(p,cx))))
     }
 }
 

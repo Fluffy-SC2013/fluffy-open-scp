@@ -473,10 +473,13 @@ impl Studio {
             Code => self.library_view(p, w, cx),
             Capture => {
                 let mut view = stack().flex_1().gap_2();
-                if let Some(job) = project.jobs.first() {
+                if let Some(job) = project.jobs.iter().max_by_key(|j| j.submitted_at_ms) {
                     view = view.child(failure(job, p))
                 }
-                if let Some(job) = project.jobs.iter().find(|j| j.result.is_some()) {
+                if let Some(job) = project.jobs.iter()
+                    .filter(|j| j.result.is_some())
+                    .max_by_key(|j| j.submitted_at_ms)
+                {
                     let result = job.result.as_ref().unwrap();
                     let path = result["path"].as_str().unwrap_or_default().to_owned();
                     view = view.child(

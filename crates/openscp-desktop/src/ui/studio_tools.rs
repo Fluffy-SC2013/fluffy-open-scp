@@ -3,7 +3,7 @@ use std::path::Path;
 #[path = "studio_tools/editor_packages.rs"]
 mod editor_packages;
 #[path = "studio_tools/raster.rs"]
-mod raster;
+pub(super) mod raster;
 pub(in crate::ui) use raster::lettering::mask as text_mask;
 #[path = "studio_tools/region.rs"]
 pub(super) mod region;
@@ -13,9 +13,13 @@ use gpui_component::switch::Switch;
 use service::raster_edit::{RasterOverlay, save_raster_pixels};
 pub(super) const RASTER: u32 = 0x2f4e681c;
 pub(super) struct Tools {
+    #[cfg(any(test, all(feature = "shell-smoke", debug_assertions)))]
+    pub(super) decal_scroll: ScrollHandle,
+    pub(super) studio_viewer: Option<Box<packages::Browser>>,
     project_packages: editor_packages::Packages,
     map: region::Panel,
     raster: raster::Panel,
+    drawing: Option<raster::project::Sheet>,
     pub group: Entity<InputState>,
     pub instance: Entity<InputState>,
     mips: bool,
@@ -23,9 +27,13 @@ pub(super) struct Tools {
 impl Tools {
     pub fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
         Self {
+            #[cfg(any(test, all(feature = "shell-smoke", debug_assertions)))]
+            decal_scroll: ScrollHandle::new(),
+            studio_viewer: None,
             project_packages: Default::default(),
             map: region::Panel::new(cx),
             raster: raster::Panel::new(w, cx),
+            drawing: None,
             group: field(w, cx, "00000000"),
             instance: field(w, cx, ""),
             mips: true,

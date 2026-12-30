@@ -382,7 +382,7 @@ impl Studio {
                 .child(source)
                 .child(assets::overview::view(b, p, cx, self.shell.working));
         }
-        let mut top = row().flex_none().gap_2().flex_wrap().child(
+        let mut top = row().flex_none().gap_1().flex_wrap().child(
             ctl(
                 "behavior-back",
                 if b.assets.child {
@@ -402,34 +402,14 @@ impl Studio {
             .border_b_1()
             .border_color(rgb(p.line))
             .child(assets::workspace::title(b, p, cx));
+        if b.assets.render_available(b) {
+            top = top.child(assets::display::toolbar(b, p, cx));
+        }
         let section = b.assets.section;
         let outer = stack().size_full().bg(rgb(p.surface)).child(source);
         let fresh = b.base.revision.is_empty() && !b.changed(cx);
-        if !b.undo.is_empty() || b.pending(cx) {
-            top = top.child(
-                ctl(
-                    "behavior-undo",
-                    l.t("撤销", "Undo"),
-                    false,
-                    cx,
-                    |s, _, cx| s.edit_behavior(cx, |b, _| b.history(false)),
-                )
-                .debug_selector(|| "behavior-undo".into()),
-            )
-        }
-        if !b.redo.is_empty() {
-            top = top.child(
-                ctl(
-                    "behavior-redo",
-                    l.t("重做", "Redo"),
-                    false,
-                    cx,
-                    |s, _, cx| s.edit_behavior(cx, |b, _| b.history(true)),
-                )
-                .debug_selector(|| "behavior-redo".into()),
-            )
-        }
-        if !fresh
+        if b.assets.render_available(b)
+            || !fresh
             || !matches!(
                 section,
                 assets::Section::Scene
@@ -440,31 +420,10 @@ impl Studio {
                     | assets::Section::Logic
             )
         {
-            top = top
-                .child(ctl(
-                    "behavior-check",
-                    l.t("检查", "Check"),
-                    false,
-                    cx,
-                    |s, _, cx| s.review_behavior(false, cx),
-                ))
-                .child(
-                    ctl(
-                        "behavior-save",
-                        if b.changed(cx) {
-                            l.t("保存草稿 •", "Save draft •")
-                        } else {
-                            l.t("保存草稿", "Save draft")
-                        },
-                        true,
-                        cx,
-                        |s, _, cx| s.save_flow(cx),
-                    )
-                    .debug_selector(|| "behavior-save".into()),
-                );
+            top = top.child(assets::export::controls(b, p, cx, self.shell.working));
         }
         let busy = self.shell.working;
-        let outer = outer.child(top);
+        let outer = outer.child(top).child(assets::issues::view(b, p, cx));
         use assets::Section;
         match section {
             Section::Scene

@@ -107,6 +107,11 @@ pub struct WorkbenchDecal {
     placement: Option<DecalPlacement>,
 }
 
+impl WorkbenchDecal {
+    /// Pass the resolved PNG and native material directly to the desktop GPU.
+    pub fn into_texture(self)->DecalUnitTextureDto { self.texture }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DecalPlacement {
