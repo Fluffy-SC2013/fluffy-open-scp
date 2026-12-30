@@ -164,7 +164,6 @@ impl Studio {
             Page::Workflow => self.shell.flow.changed(cx),
             Page::Raster => self.shell.tools.raster_dirty(),
             Page::Editor => self.changed(),
-            Page::Packages => self.shell.browser.property_changed(cx),
             Page::Camera => self.shell.camera.changed(cx),
             _ => false,
         }

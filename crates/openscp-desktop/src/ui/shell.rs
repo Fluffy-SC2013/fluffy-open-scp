@@ -45,6 +45,8 @@ mod packages;
 mod resources;
 #[path = "special.rs"]
 mod special;
+#[path = "slider.rs"]
+pub(super) mod slider;
 #[path = "startup.rs"]
 mod startup;
 use startup::startup_loading;
@@ -774,7 +776,8 @@ impl Render for Studio {
                 if s.shell.startup.dismiss() {
                     cx.notify();
                 }
-                if s.property_edit_key(e, w, cx) {
+                if e.keystroke.key == "escape" && s.close_resource_notes(cx) {
+                    cx.stop_propagation();
                     return;
                 }
                 if s.decal_viewer_key(e, cx) {
@@ -881,7 +884,6 @@ impl Render for Studio {
             .when(self.shell.navigation.searching, |d| {
                 d.child(self.command_overlay(p, w, cx))
             })
-            .when_some(self.property_overlay(p, cx), |d, sheet| d.child(sheet))
             .when_some(self.decal_overlay(p, cx), |d, sheet| d.child(sheet))
             .when_some(self.rw4_section_overlay(p, w, cx), |d, sheet| d.child(sheet))
             .when_some(mark, |d, mark| {

@@ -11,6 +11,8 @@ use workspace::number;
 mod actors;
 #[path = "road.rs"]
 mod road;
+#[path = "semantic_card.rs"]
+mod semantic_card;
 #[path = "slots.rs"]
 pub(super) mod slots;
 #[path = "vehicle_card.rs"]
@@ -27,6 +29,7 @@ pub(super) struct State {
     pub(super) probing: Vec<package::LodModelRef>,
     pub(super) atlas: Option<Gallery>,
     icon: Option<Arc<RenderImage>>,
+    parent_name: Option<String>,
     note: Option<String>,
     selected: Option<usize>,
     scroll: UniformListScrollHandle,
@@ -58,15 +61,13 @@ fn key_ref(k: &SemanticKeyRef) -> Tgi {
         instance: k.instance_id,
     }
 }
+fn text_of(t: &SemanticTextRef) -> String {
+    t.text
+        .clone()
+        .unwrap_or_else(|| format!("#{:X}:{:X}", t.table_id, t.instance_id))
+}
 fn text_ref(v: &[SemanticTextRef]) -> String {
-    v.iter()
-        .map(|t| {
-            t.text
-                .clone()
-                .unwrap_or_else(|| format!("0x{:08X} · 0x{:08X}", t.table_id, t.instance_id))
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    v.iter().map(text_of).collect::<Vec<_>>().join("\n")
 }
 fn linked_models(v: &Props, id: u64) -> Vec<(String, package::LodModelRef)> {
     let mut targets = Vec::new();
@@ -160,8 +161,9 @@ impl Studio {
         let linked = b.deck.prop.models.clone();
         b.deck.prop.probe = viewer;
         let icon = icon_ref(&v);
+        let parent = v.card.as_ref().and_then(semantic_card::parent).map(key_ref);
         b.props = Some(v);
-        if !viewer && !decal(t.group) && icon.is_none() {
+        if !viewer && !decal(t.group) && icon.is_none() && parent.is_none() {
             return;
         }
         let Some(app) = self.shell.services.clone() else {
@@ -183,11 +185,24 @@ impl Studio {
                 };
                 Some(image)
             });
+            let parent_name = parent.and_then(|k| {
+                app.block_on(package::resolve_names(
+                    &app.state,
+                    package::ResolveNamesRequest {
+                        package_id: id,
+                        tgis: vec![k],
+                    },
+                ))
+                .ok()?
+                .into_iter()
+                .next()?
+                .display_name
+            });
             let scene = viewer.then(|| asset_scene::read(app, id, t, &linked));
-            (atlas, icon, scene)
+            (atlas, icon, scene, parent_name)
         });
         cx.spawn(async move |this, cx| {
-            let (gallery, icon, scene) = task.await;
+            let (gallery, icon, scene, parent_name) = task.await;
             let _ = this.update(cx, |s, cx| {
                 let d = &mut s.shell.browser.deck;
                 if token != d.generation {
@@ -213,6 +228,7 @@ impl Studio {
                     None => {}
                 }
                 state.icon = icon;
+                state.parent_name = parent_name;
                 match gallery {
                     Some(Ok(v)) => state.atlas = Some(Gallery::from_data(v)),
                     Some(Err(e)) => {
@@ -256,19 +272,6 @@ impl Studio {
         let table = state.specialized;
         let mut tools = toolbar(p)
             .when(
-                v.entries
-                    .iter()
-                    .any(|e| !e.value.is_empty() || e.array_len.is_some_and(|n| n > 0)),
-                |d| {
-                    d.child(
-                        ctl("pkg-edit", l.t("编辑", "Edit"), false, cx, |s, w, cx| {
-                            s.edit_properties(w, cx)
-                        })
-                        .debug_selector(|| "pkg-edit".into()),
-                    )
-                },
-            )
-            .when(
                 v.semantic.as_ref().is_some_and(|tag| has_viewer(&tag.id)),
                 |d| {
                     d.child(
@@ -283,7 +286,7 @@ impl Studio {
                         .tab_index(0)
                         .focus(|d| d.border_color(rgb(p.brand)))
                         .flex_row_reverse()
-                        .child(Icon::default().path("lucide/SquarePen.svg").size(px(13.))),
+                        .child(Icon::default().path("lucide/Box.svg").size(px(13.))),
                     )
                 },
             )
@@ -392,7 +395,7 @@ impl Studio {
                 });
             }
             if let Some(card) = &v.card {
-                return panel.child(card_body(self, card, p, state.icon.clone(), cx));
+                return panel.child(semantic_card::view(self, card, p, state.icon.clone(), cx));
             }
         }
         if let Some(i) = state.selected
@@ -556,159 +559,6 @@ fn entry_labels(e: &package::PropertyPreviewEntry) -> (String, String) {
         e.type_name.clone()
     };
     (name, ty)
-}
-fn card_body(
-    studio: &Studio,
-    card: &Card,
-    p: Palette,
-    icon: Option<Arc<RenderImage>>,
-    cx: &Context<Studio>,
-) -> Div {
-    let l = p.language;
-    let flag = |v: bool| {
-        if v {
-            l.t("是", "Yes")
-        } else {
-            l.t("否", "No")
-        }
-    };
-    let mut body = scroll("semantic-card")
-        .px_3()
-        .py_2()
-        .gap_2()
-        .when_some(icon, |d, icon| {
-            d.child(img(icon).size(px(56.)).object_fit(ObjectFit::Contain))
-        });
-    macro_rules! refs {
-        ($name:expr,$v:expr) => {
-            if let Some(k) = $v {
-                body = body.child(pair(p, $name, key(&key_ref(k))))
-            }
-        };
-    }
-    macro_rules! texts {
-        ($name:expr,$v:expr) => {
-            if !$v.is_empty() {
-                body = body.child(pair(p, $name, text_ref($v)))
-            }
-        };
-    }
-    let parent_label = l.t("父资源", "Parent");
-    match card {
-        Card::Alert {
-            parent,
-            icon,
-            texts,
-            duration_seconds,
-        } => {
-            texts!(l.t("警报", "Alert"), texts);
-            if let Some(sec) = duration_seconds {
-                body = body.child(pair(p, l.t("持续时间", "Duration"), format!("{sec} s")))
-            }
-            refs!(l.t("图标", "Icon"), icon);
-            refs!(parent_label, parent);
-        }
-        Card::SimAction {
-            parent,
-            titles,
-            failed_titles,
-        } => {
-            texts!(l.t("行动", "Action"), titles);
-            texts!(l.t("失败提示", "Failure"), failed_titles);
-            refs!(parent_label, parent);
-        }
-        Card::MapLayer {
-            name,
-            icon,
-            bar_colors,
-            legend,
-        } => {
-            texts!(l.t("图层", "Layer"), name);
-            if !bar_colors.is_empty() {
-                body = body.child(row().gap_0().h(px(20.)).flex_none().children(
-                    bar_colors.iter().map(|color| {
-                        let rgba = color.iter().fold(0u32, |a, &v| {
-                            (a << 8) | (v.clamp(0., 1.) * 255.).round() as u32
-                        });
-                        div().flex_1().h_full().bg(gpui::rgba(rgba))
-                    }),
-                ))
-            }
-            refs!(l.t("图标", "Icon"), icon);
-            refs!(l.t("图例", "Legend"), legend);
-        }
-        Card::Vehicle { .. } => return vehicle_card::view(studio, card, p, cx),
-        Card::Road {
-            path_title,
-            appearance,
-            ghost_appearance,
-            flatten_terrain,
-            path_width,
-        } => {
-            texts!(l.t("道路", "Road"), path_title);
-            if let Some(v) = path_width {
-                body = body.child(pair(p, l.t("宽度", "Width"), format!("{v} m")))
-            }
-            if let Some(v) = flatten_terrain {
-                body = body.child(pair(p, l.t("压平地形", "Flatten terrain"), flag(*v)))
-            }
-            refs!(l.t("外观", "Appearance"), appearance);
-            refs!(l.t("幽灵外观", "Ghost appearance"), ghost_appearance);
-        }
-        Card::Menu {
-            title,
-            description,
-            icon,
-            parent_menu,
-            order,
-        } => {
-            texts!(l.t("标题", "Title"), title);
-            texts!(l.t("描述", "Description"), description);
-            if let Some(v) = order {
-                body = body.child(pair(p, l.t("排序", "Order"), v))
-            }
-            refs!(l.t("图标", "Icon"), icon);
-            refs!(l.t("所属菜单", "Parent menu"), parent_menu);
-        }
-        Card::ResourceDef {
-            parent,
-            resource_name,
-        } => {
-            texts!(l.t("资源", "Resource"), resource_name);
-            refs!(parent_label, parent);
-        }
-        Card::ResourceEntry {
-            parent,
-            slots,
-            scene,
-            float_a,
-            float_b,
-            enabled,
-        } => {
-            refs!(parent_label, parent);
-            if let Some(v) = enabled {
-                body = body.child(pair(p, l.t("已启用", "Enabled"), flag(*v)))
-            }
-            for (k, v) in [("A", float_a), ("B", float_b)] {
-                if let Some(v) = v {
-                    body = body.child(pair(p, k, v))
-                }
-            }
-            for slot in slots {
-                let values = slot
-                    .values
-                    .iter()
-                    .map(|v| v.map(|n| n.to_string()).unwrap_or_else(|| "—".into()))
-                    .collect::<Vec<_>>()
-                    .join("  ·  ");
-                body = body
-                    .child(title(p, key(&key_ref(&slot.resource))))
-                    .child(muted(p, values))
-            }
-            body = body.child(actors::scene(studio, scene, p, cx));
-        }
-    }
-    stack().flex_1().child(body)
 }
 #[cfg(test)]
 mod tests {

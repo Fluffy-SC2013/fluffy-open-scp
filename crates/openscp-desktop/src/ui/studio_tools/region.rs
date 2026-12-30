@@ -2,11 +2,11 @@
 //! sheet share one GPU scene and the last completed frame.
 use super::scope::Sources;
 use super::*;
+use crate::ui::shell::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::{
     Disableable, Sizable,
     button::Button,
     menu::{DropdownMenu, PopupMenuItem},
-    slider::{Slider, SliderEvent, SliderState},
 };
 use sc_properties::{region_3d::Region3DPlot, region_state::StateSource};
 use service::map_panel::{

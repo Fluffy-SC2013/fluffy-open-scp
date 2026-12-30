@@ -7,18 +7,18 @@
 #[path = "packages/headless.rs"]
 mod headless;
 use super::*;
+#[path = "packages/asset_scene.rs"]
+mod asset_scene;
 #[path = "packages/deck.rs"]
 mod deck;
 #[path = "packages/effect.rs"]
 mod effect;
 #[path = "packages/font.rs"]
 mod font;
-#[path = "packages/asset_scene.rs"]
-mod asset_scene;
-#[path = "packages/model_loading.rs"]
-mod model_loading;
 #[path = "packages/model.rs"]
 mod model;
+#[path = "packages/model_loading.rs"]
+mod model_loading;
 #[path = "packages/properties.rs"]
 mod properties;
 #[path = "packages/sections.rs"]
@@ -30,10 +30,10 @@ mod source;
 mod details;
 #[path = "packages/explorer.rs"]
 mod explorer;
-#[path = "packages/mesh.rs"]
-mod mesh;
 #[path = "packages/exports.rs"]
 mod exports;
+#[path = "packages/mesh.rs"]
+mod mesh;
 #[path = "packages/notes.rs"]
 mod notes;
 #[path = "packages/rows.rs"]
@@ -43,18 +43,22 @@ mod workspace;
 use workspace::Workspace;
 #[path = "media.rs"]
 mod media;
-#[path = "property.rs"]
-mod property;
+#[cfg(all(
+    test,
+    feature = "overview-tests",
+    feature = "shell-smoke",
+    debug_assertions
+))]
+#[path = "property_headless.rs"]
+mod readonly_tests;
 #[path = "resource_preview.rs"]
 mod resource_preview;
 use package::{ExportFormat as Format, TgiDto as Tgi};
 pub(super) struct Browser {
     notes: Option<notes::Sheet>,
-    edit: Option<property::PropertyDraft>,
     deck: deck::Deck,
     preview: Option<resource_preview::Preview>,
     media: Option<media::Panel>,
-    regions: Vec<sc_properties::region_map::RegionSummary>,
     workspace: Workspace,
     pub(super) current: Option<package::OpenPackageResponse>,
     code_focus: FocusHandle,
@@ -89,11 +93,9 @@ impl Browser {
             code_focus: cx.focus_handle(),
             effect_query,
             notes: None,
-            edit: None,
             deck: Default::default(),
             preview: None,
             media: None,
-            regions: vec![],
             workspace: Workspace::new(),
             current: None,
             query,
@@ -114,6 +116,7 @@ impl Browser {
         }
         self.deck.release(cx);
         self.hex = None;
+        self.notes = None;
         self.props = None;
         self.stats = None;
     }
@@ -123,6 +126,43 @@ impl Browser {
             self.selected.clone()?,
         ))
     }
+}
+fn read_hex_page(
+    a: &Services,
+    id: u64,
+    t: Tgi,
+    offset: u64,
+) -> Result<package::ResourceBytes, CommandError> {
+    let file = a.package(id)?;
+    let entry = file
+        .entry(t.clone().into())
+        .ok_or_else(|| support::invalid("resource.notFound"))?;
+    let size = if entry.compressed {
+        u64::from(entry.decompressed_size)
+    } else {
+        entry.stored_len()
+    };
+    if size == 0 {
+        return Ok(package::ResourceBytes {
+            package_id: id,
+            tgi: t,
+            offset: 0,
+            total_length: 0,
+            bytes: Vec::new(),
+        });
+    }
+    let length = size
+        .saturating_sub(offset)
+        .min(package::RESOURCE_BYTES_MAX as u64) as usize;
+    a.block_on(package::read_resource_bytes(
+        &a.state,
+        package::ReadResourceBytesRequest {
+            package_id: id,
+            tgi: t,
+            offset,
+            length,
+        },
+    ))
 }
 fn key(t: &Tgi) -> String {
     format!("{:08X} · {:08X} · {:08X}", t.type_id, t.group, t.instance)
@@ -148,20 +188,6 @@ impl Studio {
         if self.shell.working {
             return;
         }
-        if self.shell.browser.property_changed(cx) {
-            self.navigate(Page::Packages, cx);
-            self.failed = Some(
-                self.language
-                    .t(
-                        "请先导出或放弃当前属性修改。",
-                        "Export or discard the current property edits first.",
-                    )
-                    .into(),
-            );
-            cx.notify();
-            return;
-        }
-        self.shell.browser.edit = None;
         let raster = self.shell.page == Page::Raster;
         self.navigate(Page::Packages, cx);
         if let Some(id) = self.shell.browser.workspace.handle(&path) {
@@ -192,25 +218,20 @@ impl Studio {
                         other => other?,
                     };
                     let file = a.package(opened.package.package_id)?;
-                    let regions = if file.entries().iter().any(|v| v.id.type_id == 0x03e4_21f0) {
-                        sc_properties::region_map::list_regions(&file)
-                    } else {
-                        vec![]
-                    };
                     let codecs = file
                         .entries()
                         .iter()
                         .any(|v| media::supported(v.id.type_id))
                         .then(media::Codecs::detect);
-                    Ok((opened, regions, codecs))
+                    Ok((opened, codecs))
                 })
             },
-            move |s, (v, regions, codecs), cx| {
+            move |s, (v, codecs), cx| {
                 if let Some(codecs) = codecs {
                     s.shell.browser.workspace.codecs = codecs;
                 }
                 let id = v.package.package_id;
-                s.shell.browser.workspace.remember(v, regions);
+                s.shell.browser.workspace.remember(v);
                 s.activate_browser(id, raster, cx)
             },
         )
@@ -284,39 +305,7 @@ impl Studio {
         } else {
             self.service(
                 cx,
-                move |a| {
-                    let file = a.package(id)?;
-                    let entry = file
-                        .entry(t.clone().into())
-                        .ok_or_else(|| support::invalid("resource.notFound"))?;
-                    let size = if entry.compressed {
-                        u64::from(entry.decompressed_size)
-                    } else {
-                        entry.stored_len()
-                    };
-                    if size == 0 {
-                        return Ok(package::ResourceBytes {
-                            package_id: id,
-                            tgi: t,
-                            offset: 0,
-                            total_length: 0,
-                            bytes: Vec::new(),
-                        });
-                    }
-                    let length = size
-                        .saturating_sub(offset)
-                        .min(package::RESOURCE_BYTES_MAX as u64)
-                        as usize;
-                    a.block_on(package::read_resource_bytes(
-                        &a.state,
-                        package::ReadResourceBytesRequest {
-                            package_id: id,
-                            tgi: t,
-                            offset,
-                            length,
-                        },
-                    ))
-                },
+                move |a| read_hex_page(&a, id, t, offset),
                 |s, v, cx| {
                     let empty = v.total_length == 0;
                     s.shell.browser.hex = Some(v);
@@ -350,29 +339,10 @@ impl Studio {
             },
         )
     }
-    pub(super) fn note(&mut self, cx: &mut Context<Self>) {
-        let b = &self.shell.browser;
-        let (Some(v), Some(t)) = (&b.current, &b.selected) else {
-            return;
-        };
-        self.browser_note(v.package.path.clone(), t.clone(), cx)
-    }
-    fn browser_note(&mut self, path: String, t: Tgi, cx: &mut Context<Self>) {
-        self.open_note(
-            service::ResourceAnnotation {
-                id: 0,
-                package_path: path,
-                type_id: t.type_id,
-                group_id: t.group,
-                instance: t.instance,
-                title: key(&t),
-                topic: self.language.t("资源", "Resource").into(),
-                content: String::new(),
-                created_at: 0,
-                updated_at: 0,
-            },
-            cx,
-        )
+    pub(super) fn view_resource_notes(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, tgi)) = self.shell.browser.selected() {
+            self.package_notes(tgi, cx);
+        }
     }
     fn export_file(&mut self, format: Format, ext: &str, cx: &mut Context<Self>) {
         let Some(media::Target {
@@ -412,9 +382,7 @@ impl Studio {
                     s.service(
                         cx,
                         move |a| a.block_on(package::export(&a.state, req)),
-                        |s, v, cx| {
-                            s.watch_export(v.job_id, cx)
-                        },
+                        |s, v, cx| s.watch_export(v.job_id, cx),
                     )
                 });
             }

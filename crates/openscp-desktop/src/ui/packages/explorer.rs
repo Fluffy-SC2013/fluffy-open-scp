@@ -470,7 +470,6 @@ impl Studio {
             .child(small_button("package-statistics",IconName::ChartPie,l.t("统计","Statistics"),p,cx,|s,_,cx|s.stats(cx)))
             .child(row().gap_1().flex_none().child(div().size(px(6.)).rounded_full().bg(rgb(if self.shell.working{p.brand}else{0x35b876})))
                 .child(muted(p,if self.shell.working{l.t("正在读取…","Loading…")}else{l.t("就绪","Ready")}))))
-            .when(!b.regions.is_empty(),|d|d.child(self.region_links(p,cx)))
             .child(strip("package-types",&b.workspace.categories,types,p,cx))
             .child(div().px_3().py_2().flex_none().child(row().relative().border_1().border_color(rgb(p.line))
                 .bg(rgb(p.bg)).rounded(px(4.)).h(px(30.)).overflow_hidden()

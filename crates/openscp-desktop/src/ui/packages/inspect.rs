@@ -1,57 +1,5 @@
 use super::*;
 impl Studio {
-    pub(super) fn region_links(&self, p: Palette, cx: &Context<Self>) -> AnyElement {
-        let l = self.language;
-        let b = &self.shell.browser;
-        let Some(v) = &b.current else {
-            return div().into_any_element();
-        };
-        if !b.regions.is_empty() {
-            let id = v.package.package_id;
-            let mut regions = row()
-                .id("regions")
-                .flex_wrap()
-                .flex_none()
-                .max_h(px(104.))
-                .overflow_y_scroll()
-                .child(muted(p, l.t("地区", "Regions")));
-            for (i, region) in b.regions.iter().enumerate() {
-                let group = region.group;
-                let label = if l.0 {
-                    &region.display_name_en
-                } else {
-                    &region.display_name
-                };
-                let name = label.clone().unwrap_or_else(|| region.numeric_id.clone());
-                regions = regions.child(ctl(
-                    ("region", i),
-                    name.clone(),
-                    false,
-                    cx,
-                    move |s, w, cx| {
-                        let name = name.clone();
-                        s.confirm_view(w, cx, move |s, cx| {
-                            let Some(app) = s.shell.services.clone() else {
-                                return;
-                            };
-                            s.request(
-                                false,
-                                move || {
-                                    let file = app
-                                        .package(id)
-                                        .map_err(|e| anyhow::anyhow!(error_text(e)))?;
-                                    document::Document::region(&file, group, name).map(Loaded::Doc)
-                                },
-                                cx,
-                            )
-                        })
-                    },
-                ))
-            }
-            return regions.into_any_element();
-        }
-        div().into_any_element()
-    }
     pub(super) fn export_links(&self, mut right: Div, p: Palette) -> Div {
         let l = self.language;
         let b = &self.shell.browser;
@@ -256,14 +204,17 @@ impl Studio {
                                 )
                                 .debug_selector(|| "pkg-copy".into()),
                             )
-                            .child(small_button(
-                                "pkg-new-note",
-                                IconName::BookOpen,
-                                l.t("批注", "Notes"),
-                                p,
-                                cx,
-                                |s, w, cx| s.guard(w, cx, |s, _, cx| s.note(cx)),
-                            )),
+                            .child(
+                                small_button(
+                                    "pkg-notes",
+                                    IconName::BookOpen,
+                                    l.t("批注", "Notes"),
+                                    p,
+                                    cx,
+                                    |s, _, cx| s.view_resource_notes(cx),
+                                )
+                                .debug_selector(|| "pkg-notes".into()),
+                            ),
                     ),
             )
             .child(

@@ -1,4 +1,5 @@
 use super::*;
+use gpui::{Animation, AnimationExt};
 use image::{Frame, RgbaImage};
 use rw4::raster::{DEFAULT_QUANTIZED_COLORS, RasterImage, RasterView};
 pub(super) enum Preview {
@@ -8,6 +9,8 @@ pub(super) enum Preview {
         view: Option<RasterView>,
         levels: u32,
         pixel_format: Option<u32>,
+        mime: &'static str,
+        raster: Option<Arc<RasterImage>>,
     },
     Text(Box<source::Source>),
 }
@@ -25,6 +28,15 @@ fn display_image(
         image::DynamicImage::ImageRgba8(rgba)
             .thumbnail(MAX_SIDE, MAX_SIDE)
             .into_rgba8()
+    } else if view.is_some() && width.max(height) <= 256 {
+        // RasterPreview.vue uses pixelated scaling. GPUI samples its image
+        // atlas linearly, so enlarge small masks once, never on wheel input.
+        image::imageops::resize(
+            &rgba,
+            width * 4,
+            height * 4,
+            image::imageops::FilterType::Nearest,
+        )
     } else {
         rgba
     };
@@ -38,6 +50,8 @@ fn display_image(
         view,
         levels,
         pixel_format: None,
+        mime: "image/png",
+        raster: None,
     })
 }
 fn gif_image(data: &[u8]) -> Result<Preview, CommandError> {
@@ -70,6 +84,8 @@ fn gif_image(data: &[u8]) -> Result<Preview, CommandError> {
         view: None,
         levels: 1,
         pixel_format: None,
+        mime: "image/gif",
+        raster: None,
     })
 }
 fn rotate_frame(image: &RenderImage) -> Result<Arc<RenderImage>, CommandError> {
@@ -90,24 +106,41 @@ fn rotate_frame(image: &RenderImage) -> Result<Arc<RenderImage>, CommandError> {
     }
     Ok(Arc::new(RenderImage::new(frames)))
 }
+fn raster_channel(texture: Arc<RasterImage>, view: RasterView) -> Result<Preview, CommandError> {
+    let pixels = texture
+        .render_view(view, &DEFAULT_QUANTIZED_COLORS)
+        .map_err(support::invalid)?;
+    let mut image = display_image(
+        [texture.width, texture.height],
+        pixels,
+        Some(view),
+        texture.mip_count,
+    )?;
+    if let Preview::Image {
+        pixel_format,
+        raster,
+        ..
+    } = &mut image
+    {
+        *pixel_format = Some(texture.pixel_format);
+        *raster = Some(texture);
+    }
+    Ok(image)
+}
 pub(super) fn preview_image(
     data: &[u8],
     view: Option<RasterView>,
 ) -> Result<Preview, CommandError> {
     if let Some(v) = view {
-        let texture = RasterImage::parse(data).map_err(support::invalid)?;
+        let mut texture = RasterImage::parse(data).map_err(support::invalid)?;
         let size = [texture.width, texture.height];
         if !size.iter().all(|n| (1..=8192).contains(n)) {
             return Err(support::invalid("input.size"));
         }
-        let pixels = texture
-            .render_view(v, &DEFAULT_QUANTIZED_COLORS)
-            .map_err(support::invalid)?;
-        let mut image = display_image(size, pixels, view, texture.mip_count)?;
-        if let Preview::Image { pixel_format, .. } = &mut image {
-            *pixel_format = Some(texture.pixel_format);
-        }
-        return Ok(image);
+        // The preview renders only level 0. Keep it shared across views so
+        // toggling R/G/B/A never reopens the package or decompresses it again.
+        texture.mips.truncate(1);
+        return raster_channel(Arc::new(texture), v);
     }
     if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
         return gif_image(data);
@@ -129,15 +162,17 @@ pub(super) fn preview_image(
             1,
         );
     }
-    if image::guess_format(data).is_err() {
-        return Err(support::invalid("image.unsupported"));
-    }
+    let format = image::guess_format(data).map_err(|_| support::invalid("image.unsupported"))?;
     let doc =
         document::Document::decode(String::new(), data, Open::Texture).map_err(support::invalid)?;
     let Content::Texture(pixels) = doc.content else {
         return Err(support::invalid("image.unsupported"));
     };
-    display_image(doc.size, pixels, None, 1)
+    let mut result = display_image(doc.size, pixels, None, 1)?;
+    if let Preview::Image { mime, .. } = &mut result {
+        *mime = format.to_mime_type();
+    }
+    Ok(result)
 }
 pub(super) fn png(encoded: &str) -> Result<Preview, CommandError> {
     use base64::Engine;
@@ -167,6 +202,12 @@ pub(super) fn looks_text(bytes: &[u8]) -> bool {
     !text.chars().any(binary)
 }
 pub(super) fn text_bytes(t: u32, data: &[u8]) -> Result<Preview, CommandError> {
+    let (text, encoding) = decode_text(t, data)?;
+    Ok(Preview::Text(Box::new(source::Source::new(
+        t, text, encoding,
+    ))))
+}
+pub(super) fn decode_text(t: u32, data: &[u8]) -> Result<(String, &'static str), CommandError> {
     let data = if t == 0x0a98eaf0
         && data.len() > 3
         && data[0] != b'{'
@@ -227,9 +268,7 @@ pub(super) fn text_bytes(t: u32, data: &[u8]) -> Result<Preview, CommandError> {
     } else {
         (text, encoding)
     };
-    Ok(Preview::Text(Box::new(source::Source::new(
-        t, text, encoding,
-    ))))
+    Ok((text, encoding))
 }
 
 fn preview_text(data: &[u8]) -> Result<Preview, CommandError> {
@@ -241,11 +280,25 @@ pub(super) struct Rotation {
     output: Option<Arc<RenderImage>>,
     turns: u8,
     serial: u64,
+    from_zoom: Option<f32>,
+    actual_size: bool,
+    requested: Option<RasterView>,
+    request: u64,
+    channel_error: Option<String>,
 }
 
 impl deck::Deck {
     pub(super) fn reset_image(&mut self, cx: &mut Context<Studio>) {
         self.zoom = None;
+        self.clear_rotation(cx);
+        self.rotation.actual_size = false;
+        self.rotation.from_zoom = None;
+        self.rotation.request = self.rotation.request.wrapping_add(1);
+        self.rotation.requested = None;
+        self.rotation.channel_error = None;
+    }
+
+    fn clear_rotation(&mut self, cx: &mut Context<Studio>) {
         self.rotation.serial = self.rotation.serial.wrapping_add(1);
         self.rotation.source = None;
         self.rotation.turns = 0;
@@ -266,13 +319,33 @@ fn checker(p: Palette) -> Arc<RenderImage> {
                 let c = if (x / 10 + y / 10) % 2 == 0 {
                     p.hover
                 } else {
-                    p.surface
+                    elevated(p)
                 };
                 image::Rgba([c as u8, (c >> 8) as u8, (c >> 16) as u8, 255])
             });
             Arc::new(RenderImage::new(vec![Frame::new(tile)]))
         })
         .clone()
+}
+
+fn elevated(p: Palette) -> u32 {
+    if p.dark { 0x182542 } else { 0xfbfcfe }
+}
+
+fn image_button(button: Stateful<Div>, p: Palette) -> Stateful<Div> {
+    button
+        .min_w(px(28.))
+        .h(px(28.))
+        .rounded(px(3.))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .bg(gpui::transparent_black())
+        .text_color(rgb(p.ink))
+        .focus(move |d| d.bg(rgb(p.active)).border_color(rgb(p.line)))
+}
+
+fn zoom_step(current: f32, step: f32) -> f32 {
+    ((current + step) * 100.).round().clamp(25., 400.) / 100.
 }
 
 fn raster_hint(view: RasterView, l: Locale) -> &'static str {
@@ -304,8 +377,14 @@ impl Studio {
         true
     }
     fn zoom_package_image(&mut self, step: f32, cx: &mut Context<Self>) {
-        let z = &mut self.shell.browser.deck.zoom;
-        *z = Some(((z.unwrap_or(1.) + step) * 100.).round().clamp(25., 400.) / 100.);
+        let deck = &mut self.shell.browser.deck;
+        let from = deck.zoom.unwrap_or(1.);
+        let to = zoom_step(from, step);
+        if to == from {
+            return;
+        }
+        deck.rotation.from_zoom = Some(from);
+        deck.zoom = Some(to);
         cx.notify()
     }
     fn rotate_package_image(&mut self, cx: &mut Context<Self>) {
@@ -324,9 +403,11 @@ impl Studio {
         } else {
             1
         };
-        let zoom = b.deck.zoom;
-        b.deck.reset_image(cx);
-        b.deck.zoom = zoom;
+        self.rotate_preview_to(source, turns, cx)
+    }
+    fn rotate_preview_to(&mut self, source: Arc<RenderImage>, turns: u8, cx: &mut Context<Self>) {
+        let b = &mut self.shell.browser;
+        b.deck.clear_rotation(cx);
         if turns == 0 {
             cx.notify();
             return;
@@ -362,6 +443,18 @@ impl Studio {
         })
         .detach();
     }
+    fn show_raster_channel(&mut self, preview: Preview, cx: &mut Context<Self>) {
+        let b = &mut self.shell.browser;
+        let Preview::Image { image, .. } = &preview else {
+            return;
+        };
+        let source = image.clone();
+        let turns = b.deck.rotation.turns;
+        b.deck.rotation.requested = None;
+        b.switch_channel(preview);
+        self.rotate_preview_to(source, turns, cx);
+        cx.notify();
+    }
     pub(in crate::ui::shell) fn preview_resource(
         &mut self,
         text: bool,
@@ -372,21 +465,61 @@ impl Studio {
             return;
         };
         let b = &mut self.shell.browser;
-        if let Some(channel) = view {
-            if matches!(&b.preview,Some(Preview::Image{view:Some(active),..}) if *active==channel) {
+        if let Some(channel) = view
+            && let Some(Preview::Image {
+                view: Some(active),
+                raster: Some(texture),
+                ..
+            }) = &b.preview
+        {
+            let r = &mut b.deck.rotation;
+            if r.requested == Some(channel) {
                 return;
             }
-            b.deck.reset_image(cx);
+            r.request = r.request.wrapping_add(1);
+            r.requested = None;
+            r.channel_error = None;
+            if *active == channel {
+                cx.notify();
+                return;
+            }
             if let Some(i) =
                 b.deck.channels.iter().position(
                     |v| matches!(v,Preview::Image{view:Some(active),..} if *active==channel),
                 )
             {
                 let cached = b.deck.channels.swap_remove(i);
-                b.switch_channel(cached);
-                cx.notify();
+                self.show_raster_channel(cached, cx);
                 return;
             }
+            r.requested = Some(channel);
+            let token = (b.deck.generation, r.request);
+            let texture = texture.clone();
+            let work = cx
+                .background_executor()
+                .spawn(async move { raster_channel(texture, channel) });
+            cx.spawn(async move |this, cx| {
+                let result = work.await;
+                let _ = this.update(cx, |s, cx| {
+                    let d = &mut s.shell.browser.deck;
+                    if token != (d.generation, d.rotation.request)
+                        || d.rotation.requested != Some(channel)
+                    {
+                        return;
+                    }
+                    match result {
+                        Ok(preview) => s.show_raster_channel(preview, cx),
+                        Err(error) => {
+                            d.rotation.requested = None;
+                            d.rotation.channel_error = Some(error_text(error));
+                            cx.notify();
+                        }
+                    }
+                });
+            })
+            .detach();
+            cx.notify();
+            return;
         }
         self.service(
             cx,
@@ -447,9 +580,13 @@ impl Preview {
                 view,
                 levels,
                 pixel_format,
+                mime,
+                ..
             } => {
-                let mut pane = stack().flex_1().p(px(10.)).gap(px(8.));
+                let rotation = &browser.deck.rotation;
+                let mut pane = stack().flex_1().min_h_0().min_w_0().p(px(10.)).gap(px(8.));
                 if let Some(current) = view {
+                    let active = rotation.requested.unwrap_or(*current);
                     let mut channels = row().flex_none().gap(px(4.)).flex_wrap();
                     for (i, (v, name)) in [
                         (RasterView::Quantized, l.t("四层量化", "Quantized")),
@@ -463,34 +600,53 @@ impl Preview {
                     .enumerate()
                     {
                         channels = channels.child(
-                            ctl(
-                                ("image-channel", i),
-                                name,
-                                *current == v,
-                                cx,
-                                move |s, _, cx| s.preview_resource(false, Some(v), cx),
-                            )
+                            ctl(("image-channel", i), name, false, cx, move |s, _, cx| {
+                                s.preview_resource(false, Some(v), cx)
+                            })
+                            .h(px(26.))
+                            .rounded(px(3.))
+                            .text_color(rgb(p.muted))
+                            .bg(rgb(elevated(p)))
+                            .when(active == v, |d| {
+                                d.font_weight(FontWeight::SEMIBOLD)
+                                    .bg(rgb(p.hover))
+                                    .text_color(rgb(p.ink))
+                                    .border_color(rgb(
+                                        ((p.line & 0xfefefe) + (p.ink & 0xfefefe)) >> 1
+                                    ))
+                            })
                             .debug_selector(move || format!("raster-channel-{i}")),
                         );
                     }
                     pane = pane
                         .child(channels)
-                        .child(muted(p, raster_hint(*current, l)).text_size(px(11.)))
+                        .child(
+                            row()
+                                .gap(px(5.))
+                                .flex_none()
+                                .when(rotation.requested.is_some(), |d| {
+                                    d.child(muted(p, l.t("加载中…", "Loading…")))
+                                })
+                                .child(muted(p, raster_hint(active, l)).flex_1().min_w_0()),
+                        )
+                        .when_some(rotation.channel_error.as_ref(), |d, e| {
+                            d.child(muted(p, e.clone()).text_color(rgb(p.danger)))
+                        })
                         .child(
                             muted(
                                 p,
                                 format!(
-                                    "{} × {}    pixFmt {}    {} mip",
+                                    "{} × {}    pixFmt {}    {} {}",
                                     size[0],
                                     size[1],
                                     pixel_format.unwrap_or_default(),
-                                    levels
+                                    levels,
+                                    l.t("级 mip", "mip levels")
                                 ),
                             )
                             .text_size(px(11.)),
                         );
                 }
-                let rotation = &browser.deck.rotation;
                 let turned = rotation
                     .source
                     .as_ref()
@@ -504,23 +660,38 @@ impl Preview {
                 let frame = turned.unwrap_or(image);
                 let actual = zoom.unwrap_or(1.);
                 let zoom_button = |inc: bool| {
-                    explorer::small_button(
-                        if inc { "pkg-zoom-in" } else { "pkg-zoom-out" },
-                        if inc { IconName::Plus } else { IconName::Minus },
-                        if inc {
-                            l.t("放大", "Zoom in")
-                        } else {
-                            l.t("缩小", "Zoom out")
-                        },
+                    image_button(
+                        explorer::small_button(
+                            if inc { "pkg-zoom-in" } else { "pkg-zoom-out" },
+                            if inc { IconName::Plus } else { IconName::Minus },
+                            if inc {
+                                l.t("放大", "Zoom in")
+                            } else {
+                                l.t("缩小", "Zoom out")
+                            },
+                            p,
+                            cx,
+                            move |s, _, cx| s.zoom_package_image(if inc { 0.1 } else { -0.1 }, cx),
+                        ),
                         p,
-                        cx,
-                        move |s, _, cx| s.zoom_package_image(if inc { 0.1 } else { -0.1 }, cx),
                     )
+                    .debug_selector(move || {
+                        if inc {
+                            "pkg-zoom-in".into()
+                        } else {
+                            "pkg-zoom-out".into()
+                        }
+                    })
                 };
                 let bar = row()
                     .flex_none()
                     .flex_wrap()
-                    .gap(px(4.))
+                    .gap(px(5.))
+                    .bg(rgb(elevated(p)))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .rounded(px(3.))
+                    .p(px(5.))
                     .when(actual > 0.25, |d| d.child(zoom_button(false)))
                     .child(
                         muted(p, format!("{}%", (actual * 100.).round() as i32))
@@ -529,33 +700,47 @@ impl Preview {
                     )
                     .when(actual < 4., |d| d.child(zoom_button(true)))
                     .child(
-                        explorer::small_button(
-                            "pkg-rotate",
-                            IconName::Redo,
-                            l.t("顺时针旋转 90° (R)", "Rotate 90° clockwise (R)"),
+                        image_button(
+                            explorer::small_button(
+                                "pkg-rotate",
+                                IconName::Redo,
+                                l.t("顺时针旋转 90° (R)", "Rotate 90° clockwise (R)"),
+                                p,
+                                cx,
+                                |s, _, cx| s.rotate_package_image(cx),
+                            ),
                             p,
-                            cx,
-                            |s, _, cx| s.rotate_package_image(cx),
                         )
                         .debug_selector(|| "pkg-rotate".into()),
                     )
-                    .when(zoom != Some(1.) && (h > 330 || w > 330), |d| {
-                        d.child(ctl("pkg-zoom-actual", "1:1", false, cx, |s, _, cx| {
-                            s.shell.browser.deck.zoom = Some(1.);
-                            cx.notify()
-                        }))
-                    })
+                    .when(
+                        (!rotation.actual_size || zoom != Some(1.)) && (h > 330 || w > 330),
+                        |d| {
+                            d.child(image_button(
+                                ctl("pkg-zoom-actual", "1:1", false, cx, |s, _, cx| {
+                                    s.shell.browser.deck.zoom = Some(1.);
+                                    s.shell.browser.deck.rotation.actual_size = true;
+                                    s.shell.browser.deck.rotation.from_zoom = None;
+                                    cx.notify()
+                                }),
+                                p,
+                            ))
+                        },
+                    )
                     .when(zoom.is_some() || rotation.source.is_some(), |d| {
                         d.child(
-                            ctl(
-                                "pkg-zoom-fit",
-                                l.t("复位", "Reset"),
-                                false,
-                                cx,
-                                |s, _, cx| {
-                                    s.shell.browser.deck.reset_image(cx);
-                                    cx.notify()
-                                },
+                            image_button(
+                                ctl(
+                                    "pkg-zoom-fit",
+                                    l.t("复位", "Reset"),
+                                    false,
+                                    cx,
+                                    |s, _, cx| {
+                                        s.shell.browser.deck.reset_image(cx);
+                                        cx.notify()
+                                    },
+                                ),
+                                p,
                             )
                             .debug_selector(|| "pkg-zoom-reset".into()),
                         )
@@ -585,6 +770,35 @@ impl Preview {
                 )
                 .absolute()
                 .inset_0();
+                // Apply scale after fitting to the stage, as the CSS transform
+                // does. First wheel input on a 4k texture must not jump to 4k.
+                let actual_size = rotation.actual_size;
+                let scaled = move |img: gpui::Img, z: f32| {
+                    img.flex_none()
+                        .w(px(w as f32 * z))
+                        .h(px(h as f32 * z))
+                        .when(!actual_size, |d| {
+                            d.h(px(h.min(330) as f32 * z))
+                                .max_w(relative(z))
+                                .max_h(relative(z))
+                        })
+                        .object_fit(ObjectFit::Contain)
+                };
+                let photo = img(frame.clone());
+                let photo = if let Some(from) = rotation.from_zoom
+                    && motion::motion_enabled()
+                    && frame.frame_count() == 1
+                {
+                    photo
+                        .with_animation(
+                            ("pkg-zoom", (actual * 100.).round() as usize),
+                            Animation::new(Duration::from_millis(120)).with_easing(motion::ease),
+                            move |el, t| scaled(el, from + (actual - from) * t),
+                        )
+                        .into_any_element()
+                } else {
+                    scaled(photo, actual).into_any_element()
+                };
                 let stage = div()
                     .id("package-image-stage")
                     .debug_selector(|| "pkg-image-stage".into())
@@ -602,7 +816,7 @@ impl Preview {
                         }
                     }))
                     .border_1()
-                    .rounded(px(4.))
+                    .rounded(px(3.))
                     .border_color(rgb(p.line))
                     .focus(move |d| d.border_color(rgb(p.brand)))
                     .flex_1()
@@ -616,45 +830,14 @@ impl Preview {
                             .flex()
                             .items_center()
                             .justify_center()
+                            .p(px(30.))
                             .overflow_hidden()
-                            .child(
-                                img(frame.clone())
-                                    .flex_none()
-                                    .when_some(zoom, |d, z| {
-                                        d.w(px(w as f32 * z)).h(px(h as f32 * z))
-                                    })
-                                    .when(zoom.is_none(), |d| {
-                                        d.w(px(w as f32))
-                                            .h(px((h as f32).min(330.)))
-                                            .max_w_full()
-                                            .max_h_full()
-                                    })
-                                    .object_fit(ObjectFit::Contain),
-                            ),
+                            .child(photo),
                     );
-                let mime = if view.is_some()
-                    || browser.deck.prop.atlas.is_some()
-                    || browser.deck.content.is_some()
-                {
-                    "image/png"
-                } else if frame.frame_count() > 1 {
-                    "image/gif"
-                } else {
-                    match browser.selected.as_ref().map(|t| t.type_id) {
-                        Some(0x2f7d0004) => "image/png",
-                        Some(0x3f8662ea) => "image/jpeg",
-                        Some(0x2f7d0007) => "image/gif",
-                        _ => "",
-                    }
-                };
-                let meta = if mime.is_empty() {
-                    format!("{} × {}", size[0], size[1])
-                } else {
-                    format!("{} × {} · {mime}", size[0], size[1])
-                };
+                let meta = format!("{} × {} · {mime}", size[0], size[1]);
                 pane.child(bar)
                     .child(stage)
-                    .child(muted(p, meta).text_size(px(11.)))
+                    .child(muted(p, meta).text_size(px(12.)))
             }
         }
     }
@@ -663,6 +846,53 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::{Preview, preview_text};
+    #[test]
+    fn package_zoom_steps_match_image_preview_limits() {
+        assert_eq!(super::zoom_step(1., 0.1), 1.1);
+        assert_eq!(super::zoom_step(1.1, -0.1), 1.);
+        assert_eq!(super::zoom_step(0.3, -0.1), 0.25);
+        assert_eq!(super::zoom_step(3.95, 0.1), 4.);
+    }
+    #[test]
+    fn raster_channels_share_one_top_mip_and_nearest_pixels() {
+        use super::{RasterImage, RasterView};
+        let bytes = RasterImage::build_raw_bgra(2, 1, &[70, 100, 120, 0, 10, 20, 30, 90], true)
+            .unwrap()
+            .to_bytes();
+        let Preview::Image {
+            raster: Some(texture),
+            size,
+            levels,
+            pixel_format,
+            ..
+        } = super::preview_image(&bytes, Some(RasterView::Quantized)).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(size, [2, 1]);
+        assert_eq!(levels, 2);
+        assert_eq!(pixel_format, Some(21));
+        assert_eq!(texture.mips.len(), 1);
+        for (channel, expected) in [
+            (RasterView::Red, [70, 70, 70, 255]),
+            (RasterView::Green, [100, 100, 100, 255]),
+            (RasterView::Blue, [120, 120, 120, 255]),
+            (RasterView::Alpha, [0, 0, 0, 255]),
+            (RasterView::Composite, [120, 100, 70, 255]),
+        ] {
+            let Preview::Image {
+                image,
+                raster: Some(shared),
+                ..
+            } = super::raster_channel(texture.clone(), channel).unwrap()
+            else {
+                panic!()
+            };
+            assert!(std::sync::Arc::ptr_eq(&texture, &shared));
+            let pixels = image.as_bytes(0).unwrap();
+            assert_eq!(&pixels[..16], &expected.repeat(4));
+        }
+    }
     #[test]
     fn sniff_and_decode_follow_locale_and_shader_containers() {
         assert!(!super::looks_text(&[0, 0, 2]));

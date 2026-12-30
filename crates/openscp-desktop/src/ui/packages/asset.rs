@@ -2,7 +2,7 @@
 //! own camera, document and history. No second GPUI or platform window.
 use super::super::asset_scene;
 use super::*;
-use gpui_component::slider::{Slider, SliderEvent, SliderState};
+use crate::ui::shell::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::{Sizable, switch::Switch, tooltip::Tooltip};
 use std::time::Instant;
 
@@ -1307,6 +1307,8 @@ mod headless {
             basis: [0.; 9],
         });
         let mut m = Panel {
+            road_status: None,
+            mesh_light: None,
             vehicle_slots: None,
             camera,
             home: Camera::default(),

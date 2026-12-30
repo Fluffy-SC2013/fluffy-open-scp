@@ -117,6 +117,8 @@ pub(super) struct Panel {
     viewer: Viewer,
     pending: bool,
     pub(super) name: String,
+    pub(super) road_status: Option<(f32, usize)>,
+    pub(super) mesh_light: Option<[Entity<crate::ui::shell::slider::SliderState>; 2]>,
     pub(super) vehicle_slots: Option<properties::slots::vehicle_export::Slots>,
 }
 impl Scene {
@@ -291,6 +293,8 @@ impl Panel {
         Ok(Self {
             engine: Some(engine),
             vehicle_slots,
+            road_status: None,
+            mesh_light: None,
             frame: None,
             requested: None,
             home: camera,
@@ -362,8 +366,11 @@ impl Studio {
             None,
             cx,
             move |a| Panel::open(a, gpu, target, section, name).map_err(support::invalid),
-            move |s, m, cx| {
+            move |s, mut m, cx| {
                 if s.shell.browser.deck.generation == token {
+                    if section.is_some() {
+                        m.init_mesh_light(cx);
+                    }
                     if s.gpu.is_none() {
                         s.gpu = m.engine.as_ref().map(|e| e.gpu.clone())
                     }
@@ -403,7 +410,10 @@ impl Studio {
         scene.pose = viewer.viewer.motion.sample();
         scene.editor.camera = viewer.camera;
         scene.editor.white_model = viewer.white;
-        scene.editor.preview_light = light.filter(|_| !viewer.viewer.expanded());
+        scene.editor.preview_light = viewer
+            .mesh_light_angles(cx)
+            .or(light)
+            .filter(|_| !viewer.viewer.expanded());
         viewer.viewer.apply(&mut scene.editor, viewer.night);
         let serial = viewer.serial.clone();
         let started = std::time::Instant::now();
@@ -541,6 +551,47 @@ impl Studio {
             .when_some(m.frame.clone(), |d, image| {
                 d.child(img(image).size_full().object_fit(ObjectFit::Contain))
             })
+            .when_some(
+                m.road_status.filter(|_| m.frame.is_some() && !expanded),
+                |d, (depth, count)| {
+                    d.when(count > 0, |d| {
+                        d.child(
+                            muted(
+                                p,
+                                if p.language.0 {
+                                    format!("Some road components could not be resolved ({count}).")
+                                } else {
+                                    format!("部分道路组件无法解析（{count} 项）。")
+                                },
+                            )
+                            .absolute()
+                            .top(px(8.))
+                            .left(px(10.))
+                            .right(px(10.)),
+                        )
+                    })
+                    .when(depth > 0., |d| {
+                        d.child(
+                            muted(
+                                p,
+                                if p.language.0 {
+                                    format!("Example terrain: {depth:.1} m below the path")
+                                } else {
+                                    format!("示例地面：低于路径 {depth:.1} 米")
+                                },
+                            )
+                            .absolute()
+                            .bottom(px(8.))
+                            .left(px(10.))
+                            .right(px(10.))
+                            .bg(rgb(p.surface))
+                            .rounded(px(4.))
+                            .px_2()
+                            .py(px(3.)),
+                        )
+                    })
+                },
+            )
             .on_scroll_wheel(cx.listener(|s, e: &ScrollWheelEvent, _, cx| {
                 cx.stop_propagation();
                 let delta: f32 = e.delta.pixel_delta(px(28.)).y.into();
@@ -696,6 +747,7 @@ impl Studio {
             .when(m.viewer.motion.enabled(), |d| {
                 d.child(motion::controls(m, p, cx))
             })
+            .children(m.mesh_light_controls(p))
             .child(stage)
             .child(
                 muted(

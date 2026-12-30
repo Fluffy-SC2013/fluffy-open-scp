@@ -1,6 +1,6 @@
-//! A real package and real editor service with a GPUI in-memory window.
+//! A real package and preview service with a GPUI in-memory window.
 use super::{Locale, Page, Palette, Services, Studio, Tgi, apply_controls, package, service};
-use gpui::{AppContext, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{AppContext, TestAppContext, VisualTestContext, px, size};
 use sc_properties::{Kind, PropType, Property, PropertyEncoding, PropertyFile, Value};
 use std::{path::PathBuf, sync::Arc};
 fn click(cx: &mut VisualTestContext, id: &'static str) {
@@ -10,10 +10,11 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
 }
 
 #[test]
-fn property_sheet_keeps_preview_and_exports_a_new_package() {
+fn property_and_notes_are_read_only_across_preview_and_hex() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tmp")
-        .join(format!("property-sheet-{}", uuid::Uuid::new_v4()));
+        .join("source-readonly-20261230")
+        .join(uuid::Uuid::new_v4().to_string());
     let work = root.join("writing");
     std::fs::create_dir_all(&work).unwrap();
     sc_store::Store::open(root.join("openscp.db"))
@@ -54,9 +55,17 @@ fn property_sheet_keeps_preview_and_exports_a_new_package() {
     }
     .encode_canonical()
     .unwrap();
-    let bytes =
-        dbpf::write_uncompressed_overlay(&[dbpf::OverlayEntry::new(tgi.clone().into(), data)])
-            .unwrap();
+    let broken = [0x2f4e681c, 0x2f7d0006, 0x08068aeb].map(|type_id| Tgi {
+        type_id,
+        ..tgi.clone()
+    });
+    let mut entries = vec![dbpf::OverlayEntry::new(tgi.clone().into(), data)];
+    entries.extend(
+        broken
+            .iter()
+            .map(|t| dbpf::OverlayEntry::new(t.clone().into(), vec![0xff, 0xfe, 0xfd])),
+    );
+    let bytes = dbpf::write_uncompressed_overlay(&entries).unwrap();
     std::fs::write(&path, &bytes).unwrap();
     let source = app
         .block_on(package::open_package(
@@ -78,10 +87,7 @@ fn property_sheet_keeps_preview_and_exports_a_new_package() {
             s.smoke = true;
             s.shell.services = Some(app);
             s.shell.page = Page::Packages;
-            s.shell
-                .browser
-                .workspace
-                .remember(source.clone(), Default::default());
+            s.shell.browser.workspace.remember(source.clone());
             s.shell.browser.current = Some(source);
             s
         });
@@ -92,109 +98,41 @@ fn property_sheet_keeps_preview_and_exports_a_new_package() {
     cx.simulate_resize(size(px(1550.), px(876.)));
     cx.update(|_, cx| owner.update(cx, |s, cx| s.inspect(tgi.clone(), 0, true, cx)));
     cx.run_until_parked();
-    let edit = cx.debug_bounds("pkg-edit").unwrap();
-    click(cx, "pkg-edit");
-    let sheet = cx.debug_bounds("property-sheet").unwrap();
-    assert_eq!(sheet.size.width, px(360.));
-    assert!(sheet.right() >= px(1540.) && sheet.size.height >= px(860.));
-    assert_eq!(cx.debug_bounds("pkg-edit").unwrap(), edit);
-    cx.update(|_, cx| {
-        assert!(owner.read(cx).shell.browser.props.is_some());
-        assert!(
-            owner
-                .read(cx)
-                .shell
-                .browser
-                .edit
-                .as_ref()
-                .unwrap()
-                .file
-                .is_some()
-        );
-    });
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    cx.update(|_, cx| assert!(owner.read(cx).shell.browser.edit.is_none()));
-    click(cx, "pkg-edit");
-    cx.simulate_click(point(px(200.), px(480.)), Default::default());
-    cx.run_until_parked();
-    cx.update(|_, cx| assert!(owner.read(cx).shell.browser.edit.is_none()));
-    click(cx, "pkg-edit");
-    let search = cx.update(|_, cx| {
-        owner
-            .read(cx)
-            .shell
-            .browser
-            .edit
-            .as_ref()
-            .unwrap()
-            .search
-            .clone()
-    });
-    for (text, expect) in [
-        ("BOOL", vec![1]),
-        ("0x00000001", vec![0]),
-        ("missing", vec![]),
-        ("", vec![0, 1]),
-    ] {
-        cx.update(|w, cx| search.update(cx, |v, cx| v.set_value(text, w, cx)));
-        cx.run_until_parked();
-        cx.update(|_, cx| {
-            assert_eq!(
-                owner.read(cx).shell.browser.edit.as_ref().unwrap().filtered,
-                expect
-            )
-        });
+    for id in ["pkg-edit", "property-sheet", "pkg-new-note"] {
+        assert!(cx.debug_bounds(id).is_none(), "unexpected control {id}");
     }
-    click(cx, "property-row-0");
-    let value = cx.update(|_, cx| {
-        owner.read(cx).shell.browser.edit.as_ref().unwrap().fields[&0]
-            .input
-            .clone()
-    });
-    cx.update(|w, cx| value.update(cx, |v, cx| v.set_value("abc", w, cx)));
-    cx.update(|_, cx| owner.update(cx, |s, cx| s.write_properties(output.clone(), cx)));
-    cx.run_until_parked();
-    assert!(!output.exists());
-    assert!(cx.debug_bounds("property-error").is_some());
-    click(cx, "property-reset");
-    cx.update(|_, cx| assert!(!owner.read(cx).shell.browser.property_changed(cx)));
-    cx.update(|w, cx| value.update(cx, |v, cx| v.set_value("42", w, cx)));
-    cx.run_until_parked();
-    click(cx, "property-close");
-    click(cx, "property-keep");
-    click(cx, "property-row-1");
-    cx.update(|_, cx| {
-        owner.update(cx, |s, cx| {
-            assert!(s.shell.browser.property_changed(cx));
-            s.write_properties(path.clone(), cx);
-            assert!(s.failed.is_some());
-            s.write_properties(output.clone(), cx)
-        })
-    });
-    cx.run_until_parked();
+    click(cx, "pkg-notes");
     cx.update(|_, cx| {
         let s = owner.read(cx);
-        assert!(s.saved, "{:?}", s.failed);
-        assert!(s.shell.browser.edit.is_none());
-        assert_eq!(s.shell.browser.selected.as_ref(), Some(&tgi));
+        assert!(s.shell.browser.notes.is_some());
+        assert!(s.shell.browser.props.is_some());
+        assert_eq!(s.shell.page, Page::Packages);
     });
-    assert_eq!(std::fs::read(path).unwrap(), bytes);
-    let f = dbpf::Package::open(&output).unwrap();
-    let readback = super::read(&f, tgi).unwrap();
-    assert_eq!(readback.get(1).unwrap().scalar(), Some(&Value::UInt32(42)));
-    assert_eq!(readback.get(2).unwrap().scalar(), Some(&Value::Bool(true)));
-    click(cx, "pkg-edit");
-    click(cx, "property-row-0");
-    let value = cx.update(|_, cx| {
-        owner.read(cx).shell.browser.edit.as_ref().unwrap().fields[&0]
-            .input
-            .clone()
+    assert!(cx.debug_bounds("pkg-note-add").is_none());
+    click(cx, "pkg-sheet-close");
+    click(cx, "pkg-mode-hex");
+    cx.update(|_, cx| assert!(owner.read(cx).shell.browser.hex.is_some()));
+    click(cx, "pkg-mode-preview");
+    cx.update(|_, cx| {
+        let b = &owner.read(cx).shell.browser;
+        assert_eq!(b.selected.as_ref(), Some(&tgi));
+        assert_eq!(b.props.as_ref().unwrap().entries.len(), 2);
+        assert!(b.notes.is_none());
     });
-    cx.update(|w, cx| value.update(cx, |v, cx| v.set_value("13", w, cx)));
-    cx.run_until_parked();
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    click(cx, "property-discard");
-    cx.update(|_, cx| assert!(owner.read(cx).shell.browser.edit.is_none()));
+    for t in broken {
+        cx.update(|w, cx| owner.update(cx, |s, cx| s.resource_preview(t.clone(), w, cx)));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let b = &owner.read(cx).shell.browser;
+            let hex = b
+                .hex
+                .as_ref()
+                .expect("undecodable resource should fall back to Hex");
+            assert_eq!(hex.tgi, t);
+            assert_eq!(hex.bytes, [0xff, 0xfe, 0xfd]);
+            assert!(!b.workspace.preview_mode);
+        });
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert!(!output.exists());
 }

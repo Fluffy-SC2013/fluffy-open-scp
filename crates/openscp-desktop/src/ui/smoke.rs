@@ -165,9 +165,9 @@ impl Studio {
                             }
                             15 => {
                                 assert!(!s.shell.browser.hex.as_ref().unwrap().bytes.is_empty());
-                                s.note(cx)
+                                s.view_resource_notes(cx)
                             }
-                            16 => s.save_text(cx),
+                            16 => assert_eq!(s.shell.page, Page::Packages),
                             17 => {
                                 assert!(!s.shell.text_changed(cx));
                                 s.go(Page::Packages, w, cx)
@@ -286,23 +286,25 @@ impl Studio {
                                 let v=&s.shell.browser.current.as_ref().unwrap().resources.items[0];
                                 s.inspect(v.tgi.clone(),0,true,cx)
                             }
-                            50=>s.edit_properties(w,cx),
-                            51=>s.edit_row(0,w,cx),
-                            52=>{
-                                s.smoke_property_input("42",w,cx);
-                                assert!(s.shell.browser.property_changed(cx));
-                                s.edit_row(1,w,cx)
+                            50|52=>{
+                                assert_eq!(s.shell.page,Page::Packages);
+                                let v=&s.shell.browser.current.as_ref().unwrap().resources.items[0];
+                                s.inspect(v.tgi.clone(),0,false,cx)
                             }
-                            53=>s.write_properties(root.join("export.package"),cx),
+                            51|53=>{
+                                let hex=s.shell.browser.hex.as_ref().unwrap();
+                                assert_eq!(hex.offset,0);
+                                assert_eq!(hex.tgi.instance,543);
+                                assert!(!hex.bytes.is_empty());
+                                s.inspect(hex.tgi.clone(),0,true,cx)
+                            }
                             54=>{
-                                assert!(s.saved);
-                                for (name,target) in [("source.package",7),("export.package",42)]{
-                                    let f=dbpf::Package::open(root.join(name)).unwrap();
-                                    let data=f.read(&f.entries()[0]).unwrap();
-                                    let file=sc_properties::PropertyFile::parse(&data).unwrap();
-                                    assert_eq!(file.get(1).unwrap().scalar(),Some(&sc_properties::Value::UInt32(target)));
-                                    assert_eq!(file.get(2).unwrap().scalar(),Some(&sc_properties::Value::Bool(true)));
-                                }
+                                let f=dbpf::Package::open(root.join("source.package")).unwrap();
+                                let data=f.read(&f.entries()[0]).unwrap();
+                                let file=sc_properties::PropertyFile::parse(&data).unwrap();
+                                assert_eq!(file.get(1).unwrap().scalar(),Some(&sc_properties::Value::UInt32(7)));
+                                assert_eq!(file.get(2).unwrap().scalar(),Some(&sc_properties::Value::Bool(true)));
+                                assert!(!root.join("export.package").exists());
                             }
                             55=>s.browse(root.join("a.package").display().to_string(),cx),
                             56=>{

@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 pub type Vertex = [f32; 8];
 #[derive(Default)]
 pub struct Batch {
+    pub model_id: Option<u32>,
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
 }
@@ -338,7 +339,8 @@ impl Surface<'_> {
         }
         batches
             .into_iter()
-            .filter_map(|((model, id), b)| {
+            .filter_map(|((model, id), mut b)| {
+                b.model_id = model.then_some(id);
                 let png = if model {
                     &art.models.get(&id)?.diffuse_png_base64
                 } else {

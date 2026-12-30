@@ -1,6 +1,7 @@
 //! Read-only native counterpart of TextPreview.vue. Byte positions always
 //! refer to the decoded source, including CRLF and hidden overflow breaks.
 use super::*;
+use gpui::transparent_black;
 use gpui_component::{
     Sizable,
     highlighter::SyntaxHighlighter,
@@ -8,8 +9,11 @@ use gpui_component::{
 };
 use resource_preview::Preview;
 use std::ops::Range;
+#[path = "source_stream.rs"]
+mod stream;
 #[path = "source_syntax.rs"]
 mod syntax;
+pub(super) use stream::read_large;
 
 const ROW_BYTES: usize = 16384;
 fn language(t: u32) -> &'static str {
@@ -34,7 +38,9 @@ pub(super) struct Source {
     continuations: Vec<usize>,
     widest: usize,
     highlighter: Option<SyntaxHighlighter>,
+    viewport_syntax: std::sync::Mutex<Option<SyntaxHighlighter>>,
     er2_depths: Vec<u32>,
+    tail: Option<stream::Tail>,
 }
 #[derive(Default)]
 pub(super) struct Reader {
@@ -47,6 +53,8 @@ pub(super) struct Reader {
     drag: bool,
     request: u64,
     pending: bool,
+    loading_more: bool,
+    load_error: Option<String>,
     copied: Option<bool>,
     last_copy: u64,
     scroll: UniformListScrollHandle,
@@ -59,12 +67,19 @@ fn reader_source(b: &Browser) -> Option<&Source> {
 }
 impl Source {
     pub(super) fn new(t: u32, body: String, encoding: &'static str) -> Self {
-        let lang = language(t);
+        Self::indexed(language(t), body, encoding, 0, true)
+    }
+    fn indexed(
+        lang: &'static str,
+        body: String,
+        encoding: &'static str,
+        mut depth: u32,
+        tree: bool,
+    ) -> Self {
         let mut starts = vec![0u32];
         let mut continuations = vec![];
         let (mut widest, mut columns) = (0, 0);
         let mut pos = 0;
-        let mut depth = 0;
         let mut er2_depths = vec![];
         for line in body.split('\n') {
             if pos != 0 {
@@ -97,9 +112,10 @@ impl Source {
             }
             pos += 1;
         }
-        // Tree creation is off the UI thread. Very large inputs get the same
-        // plain-text fallback as the original viewer; search stays available.
-        let highlighter = (body.len() <= 2 * 1024 * 1024
+        // Tree creation is off the UI thread. Very large inputs only parse
+        // their visible slice, keeping search and copy on the decoded source.
+        let highlighter = (tree
+            && body.len() <= 2 * 1024 * 1024
             && starts.len() <= 50000
             && !matches!(lang, "er2" | "ini" | "text")
             && !body.is_empty())
@@ -108,6 +124,12 @@ impl Source {
             h.update(None, &Rope::from_str(&body));
             h
         });
+        // Compile the grammar on the worker once, even if the file is too
+        // large for a full tree. Scrolling only changes the parser input.
+        let viewport_syntax = std::sync::Mutex::new(
+            (tree && highlighter.is_none() && !matches!(lang, "er2" | "ini" | "text"))
+                .then(|| SyntaxHighlighter::new(lang)),
+        );
         Self {
             body: Arc::new(body),
             encoding,
@@ -116,7 +138,9 @@ impl Source {
             continuations,
             widest,
             highlighter,
+            viewport_syntax,
             er2_depths,
+            tail: None,
         }
     }
     fn row(&self, i: usize) -> Range<usize> {
@@ -133,6 +157,16 @@ impl Source {
         self.starts
             .partition_point(|v| (*v as usize) <= pos)
             .saturating_sub(1)
+    }
+    // Monaco's emptySelectionClipboard copies the full logical line. Forced
+    // list breaks for long minified sources are not newline characters.
+    fn line_for_copy(&self, pos: usize) -> &str {
+        let pos = pos.min(self.body.len());
+        let start = self.body[..pos].rfind('\n').map_or(0, |v| v + 1);
+        let end = self.body[pos..]
+            .find('\n')
+            .map_or(self.body.len(), |v| pos + v + 1);
+        &self.body[start..end]
     }
     fn line_number(&self, i: usize) -> String {
         match self.continuations.binary_search(&i) {
@@ -152,6 +186,7 @@ impl Source {
         i: usize,
         p: Palette,
         reader: &Reader,
+        focused: bool,
         owner: WeakEntity<Studio>,
         spans: &[(Range<usize>, HighlightStyle)],
     ) -> Stateful<Div> {
@@ -178,6 +213,30 @@ impl Source {
                 p,
             );
         }
+        if !reader.matches.is_empty() {
+            let first = reader
+                .matches
+                .partition_point(|&at| at as usize + reader.width <= range.start);
+            let last = reader
+                .matches
+                .partition_point(|&at| (at as usize) < range.end);
+            if first < last {
+                let hits = reader.matches[first..last].iter().map(|&at| {
+                    let start = at as usize;
+                    let end = (start + reader.width).min(range.end);
+                    (
+                        start.saturating_sub(pos)..end - pos,
+                        HighlightStyle {
+                            background_color: Some(
+                                rgb(if p.dark { 0x614c24 } else { 0xffedaf }).into(),
+                            ),
+                            ..Default::default()
+                        },
+                    )
+                });
+                styles = gpui::combine_highlights(styles, hits).collect();
+            }
+        }
         let selected = reader.selection();
         if selected.start < range.end && selected.end > pos && !selected.is_empty() {
             let chosen = selected.start.saturating_sub(pos)..selected.end.min(range.end) - pos;
@@ -185,6 +244,13 @@ impl Source {
         }
         let run = StyledText::new(text.to_string()).with_highlights(styles);
         let hit = run.layout().clone();
+        let caret = (focused && selected.is_empty() && self.row_at(reader.head) == i).then(|| {
+            (
+                hit.clone(),
+                reader.head.saturating_sub(pos).min(range.len()),
+            )
+        });
+        let empty = text.is_empty();
         let map = move |point| {
             pos + hit
                 .index_for_position(point)
@@ -199,7 +265,7 @@ impl Source {
             .cursor_text()
             .h(px(20.))
             .line_height(px(20.))
-            .text_size(px(13.))
+            .text_size(px(12.))
             .font_family("Consolas")
             .whitespace_nowrap()
             .child(
@@ -211,7 +277,37 @@ impl Source {
                     .text_color(rgb(p.muted))
                     .child(self.line_number(i)),
             )
-            .child(div().flex_none().pr_4().child(run))
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .h_full()
+                    .pr_4()
+                    .child(run)
+                    .when_some(caret, |d, (layout, index)| {
+                        d.child(
+                            canvas(
+                                |_, _, _| (),
+                                move |bounds, _, w, _| {
+                                    let at = if empty {
+                                        bounds.origin
+                                    } else {
+                                        layout.position_for_index(index).unwrap_or(bounds.origin)
+                                    };
+                                    w.paint_quad(gpui::fill(
+                                        Bounds::new(
+                                            point(at.x, bounds.origin.y + px(2.)),
+                                            gpui::size(px(1.), px(16.)),
+                                        ),
+                                        rgb(p.ink),
+                                    ));
+                                },
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
+                    }),
+            )
             .on_mouse_down(MouseButton::Left, move |e, w, cx| {
                 let pos = down(e.position);
                 let _ = target.update(cx, |s, cx| {
@@ -264,14 +360,31 @@ impl Source {
         let l = p.language;
         let reader = &b.deck.reader;
         let owner = cx.weak_entity();
-        let mut bar = deck::toolbar(p)
+        let mut bar = row()
+            .flex_none()
+            .flex_wrap()
+            .gap(px(8.))
             .child(muted(p, self.encoding))
             .when(self.lang != "text", |d| d.child(muted(p, self.lang)))
             .child(muted(
                 p,
                 format!("{} {}", workspace::number(self.rows()), l.t("行", "lines")),
             ));
+        if self.tail.is_some() {
+            bar = bar.child(muted(
+                p,
+                if reader.loading_more {
+                    l.t("加载中…", "Loading…")
+                } else {
+                    l.t("已显示部分内容", "Partial preview")
+                },
+            ));
+        }
+        if let Some(error) = &reader.load_error {
+            bar = bar.child(muted(p, error.clone()).text_color(rgb(p.danger)));
+        }
         if !self.body.is_empty() {
+            bar = bar.child(div().flex_1());
             bar = bar.child(
                 ctl(
                     "pkg-src-find",
@@ -280,6 +393,11 @@ impl Source {
                     cx,
                     |s, w, cx| s.toggle_source_find(w, cx),
                 )
+                .h(px(24.))
+                .rounded(px(3.))
+                .when(reader.query.is_none(), |d| {
+                    d.bg(transparent_black()).text_color(rgb(p.muted))
+                })
                 .debug_selector(|| "pkg-src-find".into()),
             );
             if !reader.selection().is_empty() {
@@ -295,6 +413,10 @@ impl Source {
                         cx,
                         |s, _, cx| s.copy_source(false, cx),
                     )
+                    .h(px(24.))
+                    .rounded(px(3.))
+                    .bg(transparent_black())
+                    .text_color(rgb(p.muted))
                     .debug_selector(|| "pkg-src-selection".into()),
                 );
             }
@@ -304,16 +426,26 @@ impl Source {
                     if reader.copied == Some(true) {
                         l.t("已复制", "Copied")
                     } else {
-                        l.t("全部复制", "Copy all")
+                        l.t("复制", "Copy")
                     },
                     false,
                     cx,
                     |s, _, cx| s.copy_source(true, cx),
                 )
+                .h(px(24.))
+                .rounded(px(3.))
+                .bg(transparent_black())
+                .text_color(rgb(p.muted))
                 .debug_selector(|| "pkg-src-copy".into()),
             );
         }
-        let mut panel = stack().flex_1().min_h_0().min_w_0().child(bar);
+        let mut panel = stack()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .p(px(10.))
+            .gap(px(8.))
+            .child(bar);
         if let Some(query) = &reader.query {
             let total = reader.matches.len();
             let status = if reader.pending {
@@ -325,6 +457,17 @@ impl Source {
             };
             panel = panel.child(
                 deck::toolbar(p)
+                    .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                        match e.keystroke.key.as_str() {
+                            "escape" => s.toggle_source_find(w, cx),
+                            "f3" | "enter" => {
+                                s.step_source(if e.keystroke.modifiers.shift { -1 } else { 1 }, cx)
+                            }
+                            _ => return,
+                        }
+                        w.prevent_default();
+                        cx.stop_propagation();
+                    }))
                     .child(
                         div()
                             .flex_1()
@@ -344,11 +487,22 @@ impl Source {
                             })
                             .debug_selector(|| "src-next".into()),
                         )
-                    }),
+                    })
+                    .child(
+                        explorer::small_button(
+                            "src-close-find",
+                            IconName::Close,
+                            l.t("关闭查找 (Esc)", "Close find (Esc)"),
+                            p,
+                            cx,
+                            |s, w, cx| s.toggle_source_find(w, cx),
+                        )
+                        .debug_selector(|| "src-close-find".into()),
+                    ),
             );
         }
         let count = self.starts.len();
-        let list = uniform_list("pkg-src-lines", count, move |range, _, cx| {
+        let list = uniform_list("pkg-src-lines", count, move |range, window, cx| {
             let Some(entity) = owner.upgrade() else {
                 return vec![];
             };
@@ -361,15 +515,31 @@ impl Source {
             }
             let start = src.starts[range.start] as usize;
             let end = src.row(range.end - 1).end;
-            let spans = src
-                .highlighter
-                .as_ref()
-                .filter(|_| start < end)
-                .map(|h| h.styles(&(start..end), &library::syntax_theme(p.dark)))
-                .unwrap_or_default();
-            range
-                .map(|i| src.display_row(i, p, &b.deck.reader, owner.clone(), &spans))
-                .collect()
+            // GPUI also invokes this callback for the one row used to
+            // measure horizontal extent. That row can be at EOF off screen.
+            let measuring = range.len() == 1 && range.start == src.widest;
+            let more = (!measuring
+                && src.tail.is_some()
+                && !b.deck.reader.loading_more
+                && b.deck.reader.load_error.is_none()
+                && src.body.len().saturating_sub(end) < 40_000)
+                .then_some(b.deck.generation);
+            let spans = if measuring {
+                vec![]
+            } else {
+                src.visible_styles(start..end, p.dark)
+            };
+            let focused = b.code_focus.is_focused(window);
+            let rows = range
+                .map(|i| src.display_row(i, p, &b.deck.reader, focused, owner.clone(), &spans))
+                .collect();
+            if let Some(generation) = more {
+                let owner = owner.clone();
+                cx.defer(move |cx| {
+                    let _ = owner.update(cx, |s, cx| s.load_source_tail(generation, cx));
+                });
+            }
+            rows
         })
         .with_width_from_item(Some(self.widest))
         .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
@@ -380,7 +550,11 @@ impl Source {
                 .id("package-text")
                 .track_focus(&b.code_focus)
                 .debug_selector(|| "pkg-src-lines".into())
-                .bg(rgb(p.bg))
+                .bg(rgb(if p.dark { 0x111827 } else { 0xffffff }))
+                .border_1()
+                .border_color(rgb(p.line))
+                .rounded(px(3.))
+                .py(px(12.))
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
@@ -389,7 +563,13 @@ impl Source {
                     let key = &e.keystroke;
                     if key.modifiers.control || key.modifiers.platform {
                         match key.key.as_str() {
-                            "f" => s.toggle_source_find(w, cx),
+                            "f" => {
+                                if let Some(input) = &s.shell.browser.deck.reader.query {
+                                    input.update(cx, |v, cx| v.focus(w, cx));
+                                } else {
+                                    s.toggle_source_find(w, cx)
+                                }
+                            }
                             "c" => s.copy_source(false, cx),
                             "a" => {
                                 let b = &mut s.shell.browser;
@@ -398,10 +578,25 @@ impl Source {
                                 b.deck.reader.head = len;
                                 cx.notify()
                             }
+                            "home" | "end" => s.move_source_caret(e, cx),
                             _ => return,
                         }
-                        cx.stop_propagation();
+                    } else {
+                        match key.key.as_str() {
+                            "escape" if s.shell.browser.deck.reader.query.is_some() => {
+                                s.toggle_source_find(w, cx)
+                            }
+                            "f3" if s.shell.browser.deck.reader.query.is_some() => {
+                                s.step_source(if key.modifiers.shift { -1 } else { 1 }, cx)
+                            }
+                            "left" | "right" | "up" | "down" | "home" | "end" => {
+                                s.move_source_caret(e, cx)
+                            }
+                            _ => return,
+                        }
                     }
+                    w.prevent_default();
+                    cx.stop_propagation();
                 }))
                 .child(list),
         )
@@ -460,6 +655,67 @@ fn find(body: &str, q: &str) -> Vec<u32> {
         .collect()
 }
 impl Reader {
+    fn move_caret(&mut self, src: &Source, key: &str, ctrl: bool, shift: bool) {
+        let at = self.head.min(src.body.len());
+        let line = src.row_at(at);
+        let row = src.row(line);
+        let selection = self.selection();
+        let next = match key {
+            "home" if ctrl => 0,
+            "end" if ctrl => src.body.len(),
+            "home" => row.start,
+            "end" => row.end,
+            "left" if !shift && !selection.is_empty() => selection.start,
+            "right" if !shift && !selection.is_empty() => selection.end,
+            "left" if at > 0 => {
+                let before = &src.body[..at];
+                if before.ends_with("\r\n") {
+                    at - 2
+                } else {
+                    at - before.chars().next_back().unwrap().len_utf8()
+                }
+            }
+            "right" if at < src.body.len() => {
+                let after = &src.body[at..];
+                if after.starts_with("\r\n") {
+                    at + 2
+                } else {
+                    at + after.chars().next().unwrap().len_utf8()
+                }
+            }
+            "up" | "down" => {
+                let destination = if key == "up" {
+                    line.saturating_sub(1)
+                } else {
+                    (line + 1).min(src.starts.len() - 1)
+                };
+                let column = src.body[row.start..at].chars().count();
+                let other = src.row(destination);
+                src.body[other.clone()]
+                    .char_indices()
+                    .nth(column)
+                    .map_or(other.end, |(offset, _)| other.start + offset)
+            }
+            _ => at,
+        };
+        self.head = next;
+        if !shift {
+            self.anchor = next;
+        }
+        self.drag = false;
+        let line = src.row_at(next);
+        self.scroll.scroll_to_item(line, ScrollStrategy::Center);
+        let scroll = self.scroll.0.borrow().base_handle.clone();
+        let offset = scroll.offset();
+        let col = src.body[src.row(line).start..next].chars().count();
+        let x = px(col as f32 * 6.6 + 64.);
+        let right = scroll.bounds().size.width - px(16.);
+        if x + offset.x > right {
+            scroll.set_offset(point((right - x).min(px(0.)), offset.y));
+        } else if x + offset.x < px(64.) {
+            scroll.set_offset(point(px(64.) - x, offset.y));
+        }
+    }
     fn selection(&self) -> Range<usize> {
         self.anchor.min(self.head)..self.anchor.max(self.head)
     }
@@ -479,11 +735,24 @@ impl Reader {
         let col = src.body[src.starts[line] as usize..self.anchor]
             .chars()
             .count();
-        let x = px(col as f32 * 7.15 + 64.) - base.bounds().size.width / 3.;
+        let x = px(col as f32 * 6.6 + 64.) - base.bounds().size.width / 3.;
         base.set_offset(point(-x.max(px(0.)), base.offset().y));
     }
 }
 impl Studio {
+    fn move_source_caret(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        let b = &mut self.shell.browser;
+        if let Some(Preview::Text(src)) = &b.preview {
+            let mods = e.keystroke.modifiers;
+            b.deck.reader.move_caret(
+                src,
+                &e.keystroke.key,
+                mods.control || mods.platform,
+                mods.shift,
+            );
+            cx.notify();
+        }
+    }
     fn toggle_source_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let b = &mut self.shell.browser;
         let state = &mut b.deck.reader;
@@ -500,7 +769,6 @@ impl Studio {
                 }
                 match e {
                     InputEvent::Change => s.search_source(val(&input, cx), cx),
-                    InputEvent::PressEnter { .. } => s.step_source(1, cx),
                     _ => {}
                 }
             })
@@ -518,18 +786,23 @@ impl Studio {
         }
     }
     fn search_source(&mut self, q: String, cx: &mut Context<Self>) {
+        self.find_source(q, false, cx);
+    }
+    fn find_source(&mut self, q: String, append: bool, cx: &mut Context<Self>) {
         let b = &mut self.shell.browser;
         let Some(Preview::Text(src)) = &b.preview else {
             return;
         };
         let state = &mut b.deck.reader;
         state.request = state.request.wrapping_add(1);
-        state.matches.clear();
-        state.cursor = 0;
+        if !append {
+            state.matches.clear();
+            state.cursor = 0;
+            state.head = state.anchor;
+        }
         state.width = q.len();
         state.pending = !q.is_empty();
         state.drag = false;
-        state.head = state.anchor;
         cx.notify();
         if q.is_empty() {
             return;
@@ -548,7 +821,15 @@ impl Studio {
                 }
                 d.reader.pending = false;
                 d.reader.matches = results;
-                s.step_source(0, cx)
+                if append {
+                    d.reader.cursor = d
+                        .reader
+                        .cursor
+                        .min(d.reader.matches.len().saturating_sub(1));
+                    cx.notify();
+                } else {
+                    s.step_source(0, cx)
+                }
             });
         })
         .detach()
@@ -561,6 +842,8 @@ impl Studio {
         let state = &mut b.deck.reader;
         let text = if all {
             src.body.as_str()
+        } else if state.selection().is_empty() {
+            src.line_for_copy(state.head)
         } else {
             &src.body[state.selection()]
         };
@@ -622,6 +905,25 @@ mod tests {
         state.jump(&src, 1);
         assert_eq!(src.row_at(state.anchor), 2);
         assert!(find(&src.body, "").is_empty());
+    }
+    #[test]
+    fn package_source_shift_arrows_preserve_unicode_and_crlf() {
+        let src = Source::new(0, "地🗺\r\n图B\n".into(), "UTF-8");
+        let mut state = Reader::default();
+        assert_eq!(src.line_for_copy(3), "地🗺\r\n");
+        assert_eq!(src.line_for_copy(src.row(1).start), "图B\n");
+        for _ in 0..3 {
+            state.move_caret(&src, "right", false, true);
+        }
+        assert_eq!(&src.body[state.selection()], "地🗺\r\n");
+        state.move_caret(&src, "left", false, true);
+        assert_eq!(&src.body[state.selection()], "地🗺");
+        state.move_caret(&src, "down", false, false);
+        assert_eq!(state.head, src.row(1).end);
+        state.move_caret(&src, "home", false, true);
+        assert_eq!(&src.body[state.selection()], "图B");
+        state.move_caret(&src, "end", true, false);
+        assert_eq!(state.head, src.body.len());
     }
     #[test]
     fn package_source_languages_and_nested_er2_comments_are_stable() {

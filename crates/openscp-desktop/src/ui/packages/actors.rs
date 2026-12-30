@@ -194,6 +194,7 @@ fn trace(chain: &Resolution, p: Palette) -> Div {
             "composite" => l.t("组合人物模板", "Composite actor template"),
             "invalid" => l.t("属性数据无法解析", "Invalid property"),
             "unsupported" => l.t("不支持的引用", "Unsupported reference"),
+            "limit" => l.t("达到解析上限", "Resolution limit reached"),
             _ => &step.status,
         };
         let t = &step.tgi;
@@ -202,7 +203,7 @@ fn trace(chain: &Resolution, p: Palette) -> Div {
                 .font_family("Consolas")
                 .text_size(px(11.))
                 .child(format!(
-                    "{:08X}:{:08X}:{:08X}",
+                    "0x{:08X}:0x{:08X}:0x{:08X}",
                     t.type_id, t.group, t.instance
                 )),
         );
@@ -240,41 +241,48 @@ pub(super) fn references(
     if a.ticket.is_some() {
         return pane.child(muted(p, l.t("正在读取模型…", "Loading model…")));
     }
-    pane = pane.child(
-        row().child(
-            ctl(
-                "actor-resolve",
-                l.t("解析模型并预览", "Resolve and preview models"),
-                false,
-                cx,
-                move |s, _, cx| s.resolve_actor(links.clone(), cx),
-            )
-            .debug_selector(|| "actor-resolve".into()),
-        ),
-    );
+    if a.chain.is_none() {
+        pane = pane.child(
+            row().child(
+                ctl(
+                    "actor-resolve",
+                    l.t("解析模型并预览", "Resolve and preview models"),
+                    false,
+                    cx,
+                    move |s, _, cx| s.resolve_actor(links.clone(), cx),
+                )
+                .debug_selector(|| "actor-resolve".into()),
+            ),
+        );
+    }
     if let Some(e) = &a.error {
         return pane.child(muted(p, e.clone()).text_color(rgb(p.danger)));
     }
     let Some(chain) = &a.chain else { return pane };
     let index = a.model;
-    if a.open.is_some() {
-        let mut line = row()
-            .flex_wrap()
-            .child(
-                Switch::new("actor-appearance")
-                    .small()
-                    .checked(a.enhanced)
-                    .on_click(
-                        cx.listener(move |s, on: &bool, _, cx| s.actor_model(index, *on, 0, cx)),
+    let composite = chain.steps.iter().any(|step| step.parts.is_some());
+    if a.open.is_some() && (composite || !chain.models.is_empty()) {
+        let mut line =
+            row()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    div().debug_selector(|| "actor-appearance".into()).child(
+                        Switch::new("actor-appearance")
+                            .small()
+                            .checked(a.enhanced)
+                            .on_click(cx.listener(move |s, on: &bool, _, cx| {
+                                s.actor_model(index, *on, 0, cx)
+                            })),
                     ),
-            )
-            .child(muted(
-                p,
-                l.t(
-                    "组装人物、贴图与循环动画",
-                    "Assemble character, textures and looping animation",
-                ),
-            ));
+                )
+                .child(muted(
+                    p,
+                    l.t(
+                        "组装人物、贴图与循环动画",
+                        "Assemble character, textures and looping animation",
+                    ),
+                ));
         let variant = a.variant;
         if a.enhanced && d.loading.is_none() {
             line = line.child(ctl(
@@ -286,6 +294,15 @@ pub(super) fn references(
             ))
         }
         pane = pane.child(line);
+        if !a.enhanced && !chain.models.is_empty() {
+            pane = pane.child(muted(
+                p,
+                l.t(
+                    "白模 · 静止。开启后读取部件、贴图和动画。",
+                    "Static white model. Enable to load parts, textures and animation.",
+                ),
+            ))
+        }
         if let Some(look) = &a.look {
             pane = pane.child(muted(p, look[l.0 as usize].clone()))
         }
@@ -309,20 +326,39 @@ pub(super) fn references(
     } else if !enhanced {
         pane = pane.child(muted(
             p,
-            l.t(
-                "当前引用链未找到可直接预览的网格。",
-                "No directly previewable mesh found in this chain.",
-            ),
+            if composite {
+                l.t("组合人物模板，开启上方开关后按身体、头部和服装范围生成外观。", "Composite character template. Enable the switch above to assemble body, head and outfit.")
+            } else {
+                l.t("当前引用链未找到可直接预览的网格。", "No directly previewable mesh found in this chain.")
+            },
         ));
     }
     if let Some(loading) = &d.loading {
-        pane = pane.child(stack().h(px(220.)).child(loading.display(p, cx)))
+        pane = if loading.failed() {
+            pane.child(muted(p, if enhanced {
+                l.t("无法加载人物外观。请检查游戏资源包或关闭开关查看白模。", "Could not load the character. Check game packages or disable the switch for the white model.")
+            } else {
+                l.t("该模型的网格资源不在当前包内，或无法解码。", "The mesh is missing from this package or could not be decoded.")
+            }).text_color(rgb(p.danger)))
+        } else {
+            pane.child(
+                stack()
+                    .h(px(180.))
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .child(model_loading::logo(p)),
+            )
+        }
     } else if let Some(model) = &d.model {
         if enhanced {
             pane = pane.child(model.actor_controls(p, cx));
         }
         pane = pane.child(
             stack()
+                .debug_selector(|| "actor-native-canvas".into())
+                .flex_none()
+                .w_full()
                 .h(px(270.))
                 .overflow_hidden()
                 .child(studio.package_stage(model, p, cx)),
@@ -356,23 +392,33 @@ pub(super) fn references(
     }
     pane
 }
+fn reference_text(r: &Reference) -> String {
+    format!(
+        "0x{:08X}:0x{:08X}:0x{:08X}",
+        r.type_id, r.group_id, r.instance_id
+    )
+}
+fn actor_links(a: &Actor) -> Vec<Tgi> {
+    // The scene's local actor IDs and the "none" name are not file keys.
+    a.models
+        .iter()
+        .chain(&a.templates)
+        .filter(|r| !matches!(r.instance_id, 0 | 0x2CA3_3BDB))
+        .map(key_of)
+        .collect()
+}
 fn actor_rows(a: &Actor, studio: &Studio, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
     let mut pane = stack().gap_2().p_2().flex_none();
-    pane = pane.child(references(
-        studio,
-        a.models.iter().chain(&a.templates).map(key_of).collect(),
-        p,
-        cx,
-    ));
+    pane = pane.child(references(studio, actor_links(a), p, cx));
     let absent = l.t("未提供", "Not supplied");
     for (label, links) in [
-        (l.t("模型", "Models"), &a.models),
-        (l.t("模板", "Templates"), &a.templates),
+        (l.t("模型引用", "Model references"), &a.models),
+        (l.t("人物模板", "Character templates"), &a.templates),
     ] {
         let text = links
             .iter()
-            .map(|r| key(&key_of(r)))
+            .map(reference_text)
             .collect::<Vec<_>>()
             .join("\n");
         pane = pane.child(pair(
@@ -382,8 +428,8 @@ fn actor_rows(a: &Actor, studio: &Studio, p: Palette, cx: &Context<Studio>) -> D
         ));
     }
     for (label, val) in [
-        (l.t("速度", "Speed"), a.speed),
-        (l.t("比例", "Scale"), a.scale),
+        (l.t("移动速度（原值）", "Movement speed (raw)"), a.speed),
+        (l.t("模型缩放", "Model scale"), a.scale),
     ] {
         pane = pane.child(pair(
             p,
@@ -392,56 +438,82 @@ fn actor_rows(a: &Actor, studio: &Studio, p: Palette, cx: &Context<Studio>) -> D
         ));
     }
     for (label, r) in [
-        (l.t("动画", "Animation"), &a.animation),
-        (l.t("生成", "Spawn"), &a.spawn),
-        (l.t("销毁", "Destroy"), &a.destroy),
-        (l.t("资源绑定", "Resource binding"), &a.resource_bind),
+        (l.t("场景行为类型", "Scene behavior type"), &a.animation),
+        (l.t("生成位置标识", "Spawn position ID"), &a.spawn),
+        (l.t("销毁位置标识", "Despawn position ID"), &a.destroy),
+        (
+            l.t("模拟资源绑定", "Simulation resource binding"),
+            &a.resource_bind,
+        ),
     ] {
         pane = pane.child(pair(
             p,
             label,
-            r.as_ref()
-                .map_or_else(|| absent.to_owned(), |k| key(&key_of(k))),
+            r.as_ref().map_or_else(|| absent.to_owned(), reference_text),
         ));
     }
     if !a.appearances.is_empty() {
-        pane = pane.child(title(p, l.t("外观", "Appearance")));
-        let mut header = row().py_1().gap_1().w_full().bg(rgb(p.surface));
-        for label in [
-            l.t("身体", "Body"),
-            l.t("肤色下限", "Skin"),
-            l.t("肤色上限", "Max skin"),
-            l.t("服装下限", "Outfit"),
-            l.t("服装上限", "Max outfit"),
-        ] {
-            header = header.child(
-                muted(p, label)
-                    .text_size(px(11.))
-                    .text_center()
-                    .flex_1()
-                    .min_w_0(),
-            )
+        pane = pane.child(title(
+            p,
+            l.t("外观配置（保留原始范围）", "Appearance (raw ranges)"),
+        ));
+        let cell = |v: String| {
+            div()
+                .flex_1()
+                .min_w(px(86.))
+                .p_2()
+                .text_size(px(12.))
+                .border_r_1()
+                .border_b_1()
+                .border_color(rgb(p.line))
+                .child(v)
+        };
+        let header = div()
+            .flex()
+            .flex_row()
+            .w_full()
+            .flex_none()
+            .bg(rgb(p.surface))
+            .children(
+                [
+                    l.t("身体索引", "Body index"),
+                    l.t("肤色下限", "Min skin"),
+                    l.t("肤色上限", "Max skin"),
+                    l.t("服装下限", "Min outfit"),
+                    l.t("服装上限", "Max outfit"),
+                ]
+                .map(|label| cell(label.into()).font_weight(FontWeight::SEMIBOLD)),
+            );
+        let mut table = stack()
+            .w_full()
+            .min_w(px(430.))
+            .flex_none()
+            .border_t_1()
+            .border_l_1()
+            .border_color(rgb(p.line))
+            .child(header);
+        for item in &a.appearances {
+            table = table.child(
+                div().flex().flex_row().w_full().flex_none().children(
+                    [
+                        item.body,
+                        item.skin,
+                        item.skin_max,
+                        item.outfit,
+                        item.outfit_max,
+                    ]
+                    .map(|val| cell(val.map_or_else(|| absent.to_string(), |n| n.to_string()))),
+                ),
+            );
         }
-        pane = pane.child(header);
-        for row_data in &a.appearances {
-            let mut line = row().gap_1().w_full();
-            for val in [
-                row_data.body,
-                row_data.skin,
-                row_data.skin_max,
-                row_data.outfit,
-                row_data.outfit_max,
-            ] {
-                line = line.child(
-                    div()
-                        .text_center()
-                        .flex_1()
-                        .min_w_0()
-                        .child(val.map_or_else(|| "—".to_owned(), |v| v.to_string())),
-                );
-            }
-            pane = pane.child(line);
-        }
+        pane = pane.child(
+            stack()
+                .id("actor-appearance-ranges")
+                .flex_none()
+                .w_full()
+                .overflow_x_scroll()
+                .child(table),
+        );
     }
     pane
 }
@@ -451,22 +523,28 @@ pub(super) fn scene(studio: &Studio, scene: &Scene, p: Palette, cx: &Context<Stu
     let mut body = stack()
         .gap_2()
         .flex_none()
-        .child(title(p, l.t("场景演员", "Scene actors")));
+        .child(title(p, l.t("场景演员配置", "Scene actor configuration")))
+        .child(muted(p, l.t("按场景内部演员 ID 关联模型、人物模板和外观。演员 ID 不是独立文件；负数按原值保留，未提供字段不代表资源损坏。", "Models, templates and appearance are linked by local actor ID. IDs are not individual files. Negative values are preserved and missing fields are allowed.")));
     if !scene.recognized {
         body = body.child(muted(
             p,
-            l.t("未识别场景演员表", "No recognized actor table"),
+            l.t("未识别到受支持的演员表。可切换属性表查看原始字段。", "No supported actor table found. Switch to the property table to inspect the raw fields."),
         ))
     } else {
         body = body.child(muted(
             p,
-            format!("{} · {}", l.t("演员", "Actors"), scene.actors.len()),
+            format!(
+                "{} {} {}",
+                l.t("已解析", "Resolved"),
+                scene.actors.len(),
+                l.t("位演员", "actors")
+            ),
         ))
     }
     if let Some(v) = scene.self_destruct {
         body = body.child(pair(
             p,
-            l.t("自行销毁", "Self-destruct"),
+            l.t("场景自毁", "Scene self-destruct"),
             if v {
                 l.t("是", "Yes")
             } else {
@@ -493,13 +571,13 @@ pub(super) fn scene(studio: &Studio, scene: &Scene, p: Palette, cx: &Context<Stu
     for (i, a) in scene.actors.iter().enumerate() {
         let open = studio.shell.browser.deck.prop.actors.open == Some(i);
         let summary = format!(
-            "{} 0x{:08X} · {} {} / {} {}",
+            "{} 0x{:08X} · {} {} · {} {}",
             l.t("演员", "Actor"),
             a.id,
+            l.t("模型引用", "Models"),
             a.models.len(),
-            l.t("模型", "models"),
-            a.templates.len(),
-            l.t("模板", "templates")
+            l.t("人物模板", "Templates"),
+            a.templates.len()
         );
         let line = row()
             .id(("pkg-scene-actor", i))
@@ -508,8 +586,8 @@ pub(super) fn scene(studio: &Studio, scene: &Scene, p: Palette, cx: &Context<Stu
             .hover(move |d| d.bg(rgb(p.hover)))
             .px_2()
             .py_2()
-            .w_full()
-            .flex_none()
+            .flex_1()
+            .min_w_0()
             .child(
                 Icon::new(if open {
                     IconName::ChevronDown
@@ -518,19 +596,37 @@ pub(super) fn scene(studio: &Studio, scene: &Scene, p: Palette, cx: &Context<Stu
                 })
                 .size(px(13.)),
             )
-            .child(div().flex_1().min_w_0().child(summary))
+            .child(div().flex_1().min_w_0().line_height(px(21.)).child(summary))
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.close_actor(cx);
                 if !open {
                     s.shell.browser.deck.prop.actors.open = Some(i)
                 }
             }));
+        let mut header = row().w_full().pr_2().gap_1().child(line);
+        if !open {
+            let links = actor_links(a);
+            if !links.is_empty() {
+                header = header.child(
+                    ctl(
+                        ("station-preview", i),
+                        l.t("预览", "Preview"),
+                        false,
+                        cx,
+                        move |s, _, cx| {
+                            s.shell.browser.deck.prop.actors.open = Some(i);
+                            s.resolve_actor(links.clone(), cx);
+                        },
+                    )
+                    .debug_selector(move || format!("station-preview-{i}")),
+                );
+            }
+        }
         let mut card = stack()
             .flex_none()
-            .border_1()
+            .border_t_1()
             .border_color(rgb(p.line))
-            .rounded(px(4.))
-            .child(line);
+            .child(header);
         if open {
             card = card.child(actor_rows(a, studio, p, cx))
         }
@@ -538,6 +634,14 @@ pub(super) fn scene(studio: &Studio, scene: &Scene, p: Palette, cx: &Context<Stu
     }
     body
 }
+#[cfg(all(
+    test,
+    feature = "overview-tests",
+    feature = "shell-smoke",
+    debug_assertions
+))]
+#[path = "station_tests.rs"]
+mod station_tests;
 #[cfg(test)]
 mod tests {
     use super::{Reference, key_of};

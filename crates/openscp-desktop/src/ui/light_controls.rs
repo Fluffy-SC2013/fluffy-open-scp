@@ -1,8 +1,6 @@
 use super::*;
-use gpui_component::{
-    slider::{Slider, SliderEvent, SliderState},
-    switch::Switch,
-};
+use crate::ui::shell::slider::{Slider, SliderEvent, SliderState};
+use gpui_component::switch::Switch;
 pub(super) type Clock = Entity<SliderState>;
 pub(super) fn clock(cx: &mut Context<Studio>) -> Clock {
     let state = cx.new(|_| {

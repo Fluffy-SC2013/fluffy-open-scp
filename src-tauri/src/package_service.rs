@@ -5010,7 +5010,9 @@ pub async fn read_property_preview(
             let locale = crate::locale_service::game_locale(manager, store, lang)
                 .map(|arc| Arc::clone(&arc));
             let locale = locale.as_deref();
-            property_preview(data, group, registry.as_ref(), locale)
+            let mut preview = property_preview(data, group, registry.as_ref(), locale)?;
+            crate::actor_model_preview::station_templates(&mut preview, data, package, manager, store);
+            Ok(preview)
         },
     )
     .await

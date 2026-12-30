@@ -129,7 +129,18 @@ fn document(assets: RoadAssets, id: u32) -> anyhow::Result<document::Document> {
             });
             uv.push([u, v]);
         }
-        let texture = if png.is_empty() {
+        let material = batch
+            .model_id
+            .and_then(|id| dto.road_assets.as_ref()?.prop_materials.get(&id));
+        let texture = if let Some(maps) = material {
+            budget += maps.diffuse.len() + maps.auxiliary_bytes();
+            anyhow::ensure!(budget <= 512 * 1024 * 1024, "texture.size");
+            Some(document::Diffuse {
+                vehicle: Some(maps.clone()),
+                image: maps.diffuse.clone(),
+                uv,
+            })
+        } else if png.is_empty() {
             None
         } else {
             let bytes = base64::engine::general_purpose::STANDARD.decode(png)?;
@@ -183,10 +194,23 @@ impl Studio {
                 let assets = a.block_on(service::road_appearance_preview::read_road_appearance(
                     &a.state, id, t,
                 ))?;
+                let depth = -ground(&assets, instance);
+                let count = assets
+                    .unsupported_components
+                    .iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len();
                 let doc = document(assets, instance).map_err(support::invalid)?;
-                model::Panel::from_doc(gpu, doc, label.into()).map_err(support::invalid)
+                let mut panel =
+                    model::Panel::from_doc(gpu, doc, label.into()).map_err(support::invalid)?;
+                panel.road_status = Some((depth, count));
+                Ok(panel)
             },
             |s, m, _| s.shell.browser.deck.model = Some(m),
         )
     }
 }
+
+#[cfg(test)]
+#[path = "road_pixels.rs"]
+mod pixels;

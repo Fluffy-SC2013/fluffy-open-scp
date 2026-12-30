@@ -39,7 +39,7 @@ pub(super) fn fixture(app: &mut TestAppContext) -> (Entity<Studio>, &mut VisualT
     cx.run_until_parked();
     (view, cx)
 }
-fn select(
+pub(super) fn select(
     view: &Entity<Studio>,
     cx: &mut VisualTestContext,
     ty: u32,
@@ -197,7 +197,7 @@ fn package_preview_hides_unavailable_actions_and_copies_the_current_tgi() {
         })
     });
     cx.run_until_parked();
-    visible(cx, "pkg-edit", true);
+    visible(cx, "pkg-edit", false);
     visible(cx, "pkg-mesh", false);
     visible(cx, "prop-tools", false);
     visible(cx, "prop-switch", true);
@@ -245,5 +245,102 @@ fn package_source_search_virtual_lines_select_and_copy() {
             cx.read_from_clipboard().unwrap().text().as_deref(),
             Some("Unit")
         )
+    });
+}
+
+#[test]
+fn package_source_reverse_find_and_escape_restore_code_selection() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = fixture(&mut app);
+    let bytes = "第一 unit\r\n第二 UNIT".as_bytes();
+    select(&view, cx, 0x08068aec, bytes.len(), false);
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            let b = &mut s.shell.browser;
+            b.workspace.preview_mode = true;
+            b.preview = Some(super::resource_preview::text_bytes(0x08068aec, bytes).unwrap());
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    click(cx, "pkg-src-find");
+    cx.simulate_input("unit");
+    cx.run_until_parked();
+    visible(cx, "src-close-find", true);
+    cx.simulate_keystrokes("shift-enter escape ctrl-c");
+    cx.run_until_parked();
+    // TestPlatform retains selectors from prior frames. Check the restored
+    // code focus and copied selection after the find field unmounts.
+    cx.update(|w, cx| {
+        assert!(view.read(cx).shell.browser.code_focus.is_focused(w));
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("UNIT")
+        );
+    });
+    cx.simulate_keystrokes("ctrl-home shift-right ctrl-c");
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("第")
+        );
+    });
+}
+
+#[test]
+fn package_raster_switch_keeps_zoom_and_reuses_channels_without_package_io() {
+    use super::resource_preview::{Preview, preview_image};
+    use rw4::raster::{RasterImage, RasterView};
+    let mut app = TestAppContext::single();
+    let (view, cx) = fixture(&mut app);
+    let bytes = RasterImage::build_raw_bgra(2, 1, &[64, 32, 20, 0, 255, 0, 0, 100], true)
+        .unwrap()
+        .to_bytes();
+    select(&view, cx, 0x2f4e681c, bytes.len(), false);
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            let b = &mut s.shell.browser;
+            b.workspace.preview_mode = true;
+            b.preview = Some(preview_image(&bytes, Some(RasterView::Quantized)).unwrap());
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    visible(cx, "pkg-image-stage", true);
+    visible(cx, "pkg-zoom-reset", false);
+    click(cx, "pkg-zoom-in");
+    click(cx, "pkg-rotate");
+    click(cx, "raster-channel-5");
+    cx.update(|_, cx| {
+        let b = &view.read(cx).shell.browser;
+        assert!(matches!(
+            &b.preview,
+            Some(Preview::Image {
+                view: Some(RasterView::Alpha),
+                ..
+            })
+        ));
+        assert_eq!(b.deck.zoom, Some(1.1));
+        assert_eq!(b.deck.channels.len(), 1);
+    });
+    click(cx, "raster-channel-0");
+    cx.update(|_, cx| {
+        let b = &view.read(cx).shell.browser;
+        assert!(matches!(
+            &b.preview,
+            Some(Preview::Image {
+                view: Some(RasterView::Quantized),
+                ..
+            })
+        ));
+        assert_eq!(b.deck.zoom, Some(1.1));
+        assert_eq!(b.deck.channels.len(), 1);
+    });
+    click(cx, "pkg-zoom-reset");
+    cx.update(|_, cx| {
+        let b = &view.read(cx).shell.browser;
+        assert_eq!(b.deck.zoom, None);
+        assert_eq!(b.deck.channels.len(), 1);
     });
 }

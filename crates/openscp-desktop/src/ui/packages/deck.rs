@@ -3,7 +3,7 @@
 //! document, or install a late result on a different package.
 use super::*;
 use resource_preview::Preview;
-use workspace::{number, size};
+use workspace::number;
 
 #[derive(Default)]
 pub(super) struct Deck {
@@ -287,6 +287,19 @@ impl Browser {
     }
 }
 fn read(a: &Services, package_id: u64, tgi: Tgi, l: Locale) -> Result<Read, CommandError> {
+    let tag = kind(tgi.type_id);
+    match read_preview(a, package_id, tgi.clone(), l) {
+        Err(error) if matches!(tag, Kind::Generic | Kind::Raster | Kind::Eco | Kind::Erz) => {
+            // Mirror tauriPreview: preserve the selected resource and allow
+            // byte inspection when the format-specific decoder rejects it.
+            read_hex_page(a, package_id, tgi, 0)
+                .map(Read::Unsupported)
+                .map_err(|_| error)
+        }
+        other => other,
+    }
+}
+fn read_preview(a: &Services, package_id: u64, tgi: Tgi, l: Locale) -> Result<Read, CommandError> {
     let request = || package::ReadResourceDataRequest {
         package_id,
         tgi: tgi.clone(),
@@ -335,6 +348,23 @@ fn read(a: &Services, package_id: u64, tgi: Tgi, l: Locale) -> Result<Read, Comm
             } else {
                 row.stored_len()
             };
+            if matches!(tag, Kind::Text | Kind::Probe) && total > 8 * 1024 * 1024 {
+                return match source::read_large(
+                    pkg.clone(),
+                    row,
+                    tgi.type_id,
+                    matches!(tag, Kind::Probe),
+                )? {
+                    Ok(preview) => Ok(Read::Standard(preview)),
+                    Err(bytes) => Ok(Read::Unsupported(package::ResourceBytes {
+                        package_id,
+                        tgi,
+                        offset: 0,
+                        total_length: total,
+                        bytes,
+                    })),
+                };
+            }
             if total > package::RESOURCE_DATA_MAX {
                 return Err(support::invalid("input.size"));
             }
@@ -478,14 +508,28 @@ pub(super) fn list_block(p: Palette, name: &str, lines: Vec<String>) -> Div {
 impl ContentView {
     pub(super) fn display(&self, p: Palette, cx: &Context<Studio>, b: &Browser) -> Div {
         let l = p.language;
-        let yes = |v: bool| {
-            if v {
-                l.t("是", "Yes")
-            } else {
-                l.t("否", "No")
-            }
+        let warning = if p.dark { 0xfebd05 } else { 0x955b01 };
+        let notice = |msg: String| {
+            muted(p, msg)
+                .flex_none()
+                .p_2()
+                .rounded(px(3.))
+                .border_1()
+                .border_color(rgb(warning))
+                .text_color(rgb(warning))
         };
-        let list = scroll("package-detail-list").px_3().py_2().gap_1();
+        let stat = |label: &'static str, value: String, hint: &'static str| {
+            panel(p)
+                .min_w(px(136.))
+                .flex_1()
+                .gap(px(4.))
+                .p_2()
+                .child(muted(p, label))
+                .child(heading(value).text_size(px(16.)).font_family("Consolas"))
+                .when(!hint.is_empty(), |d| d.child(muted(p, hint)))
+        };
+        let grid = || row().w_full().flex_none().flex_wrap().items_start().gap_2();
+        let list = scroll("package-detail-list").px_3().py_2().gap_3();
         let body = match self {
             Self::Sections(s) => {
                 return s.display(p, cx, b, b.deck.sections_scroll.clone());
@@ -494,114 +538,148 @@ impl ContentView {
             Self::Font(f) => return f.display(p),
             Self::Erz(v) => {
                 let n = |n: u32| number(n as usize);
-                list.child(title(p, l.t("ERZ · 编译规则库", "ERZ · Compiled rules")))
-                    .child(pair(
-                        p,
-                        l.t("文件大小", "Size"),
-                        size(v.total_length as u64),
-                    ))
-                    .child(pair(
-                        p,
-                        l.t("布局版本", "Layout"),
-                        format!(
-                            "{}.{} · {}  0x{:02X}",
-                            v.layout_major, v.layout_minor, v.layout_record, v.flag
-                        ),
-                    ))
-                    .child(pair(
-                        p,
-                        l.t("布局支持", "Supported layout"),
-                        yes(v.layout_supported),
-                    ))
-                    .when(v.layout_supported, |d| {
-                        d.child(pair(p, l.t("完整解析", "Exact parse"), yes(v.exact)))
-                            .child(pair(p, l.t("规则数", "Rules"), n(v.rule_count)))
-                            .child(pair(
-                                p,
-                                l.t("记录 A / B / C", "Records A / B / C"),
-                                format!(
-                                    "{} / {} / {}",
-                                    n(v.rec_a_count),
-                                    n(v.rec_b_count),
-                                    n(v.rec_c_count)
+                let summary = muted(
+                    p,
+                    format!(
+                        "ERZ  {}.{} · {}   {} B",
+                        v.layout_major,
+                        v.layout_minor,
+                        v.layout_record,
+                        number(v.total_length)
+                    ),
+                );
+                let mut view = list.child(grid().child(summary).when(v.layout_supported, |r| {
+                    r.child(
+                        muted(
+                            p,
+                            if v.exact {
+                                l.t("完整解析", "Exact parse")
+                            } else {
+                                l.t("部分解析", "Partial parse")
+                            },
+                        )
+                        .text_color(rgb(if v.exact {
+                            if p.dark { 0x50dc64 } else { 0x005d43 }
+                        } else {
+                            warning
+                        })),
+                    )
+                }));
+                if !v.layout_supported {
+                    view=view.child(notice(format!("{} {} · {}",l.t("旧版布局","Legacy record"),v.layout_record,l.t("仅解析文件头。请选择最新补丁包查看完整结构。","Only the header can be read. Select the latest patch for the full structure."))));
+                } else {
+                    view = view.child(
+                        grid()
+                            .child(stat(
+                                l.t("规则（unitRule 编译产物）", "Compiled unitRule"),
+                                n(v.rule_count),
+                                l.t(
+                                    "条件、动作、路由字段组与 12 B 子条目",
+                                    "Condition, action and routing groups with 12 B sub-entries",
                                 ),
                             ))
-                            .child(pair(
-                                p,
-                                l.t("常量数", "Constants"),
+                            .child(stat(
+                                l.t("段 A 记录（tag 5）", "Section A (tag 5)"),
+                                n(v.rec_a_count),
+                                l.t("18×u32 定长记录", "Fixed 18×u32 records"),
+                            ))
+                            .child(stat(
+                                l.t("段 B 记录（tag 8）", "Section B (tag 8)"),
+                                n(v.rec_b_count),
+                                "10×u32 + 4×u64 + 8×u32",
+                            ))
+                            .child(stat(
+                                l.t("段 C 记录（tag 2）", "Section C (tag 2)"),
+                                n(v.rec_c_count),
+                                l.t(
+                                    "变长记录（哈希 + f32 三数组）",
+                                    "Variable records with hashes and f32 triples",
+                                ),
+                            ))
+                            .child(stat(
+                                l.t("常量表（set 语句）", "Constants (set)"),
                                 number(v.constant_count),
+                                l.t(
+                                    "set Name Value 编译后的哈希和值",
+                                    "Hash and value pairs compiled from set Name Value",
+                                ),
                             ))
-                            .child(pair(
-                                p,
-                                l.t("对象 / 条目 D", "Objects / entries D"),
+                            .child(stat(
+                                l.t("D 段子对象 / 条目", "D objects / entries"),
                                 format!("{} / {}", n(v.d_objects), n(v.d_entries)),
+                                l.t(
+                                    "每个条目 20 B，顺序对应常量表",
+                                    "20 B per entry in constant table order",
+                                ),
                             ))
-                            .child(pair(
-                                p,
-                                l.t("对象 / 条目 E", "Objects / entries E"),
+                            .child(stat(
+                                l.t("E 段子对象 / 条目", "E objects / entries"),
                                 format!("{} / {}", n(v.e_objects), n(v.e_entries)),
+                                l.t(
+                                    "与 D 段同布局的第二序列",
+                                    "Second sequence using the section D layout",
+                                ),
                             ))
-                            .child(pair(p, l.t("数据块", "Blob"), size(v.blob_length as u64)))
-                            .child(list_block(
-                                p,
-                                l.t("规则哈希", "Rule hashes"),
-                                v.rule_name_hashes
-                                    .iter()
-                                    .map(|v| format!("0x{v:08X}"))
-                                    .collect(),
-                            ))
-                            .child(list_block(
-                                p,
-                                l.t("常量", "Constants"),
+                            .child(stat(
+                                l.t("尾部数据池", "Trailing pool"),
+                                format!("{} B", number(v.blob_length as usize)),
+                                l.t(
+                                    "telemetry、uiEvent 等符号名",
+                                    "Symbol names including telemetry and uiEvent",
+                                ),
+                            )),
+                    );
+                }
+                if !v.constants.is_empty() {
+                    let shown = v.constants.len().min(64);
+                    view = view
+                        .child(title(
+                            p,
+                            format!(
+                                "{}  ·  {shown} / {}",
+                                l.t("常量表", "Constants"),
+                                number(v.constant_count)
+                            ),
+                        ))
+                        .child(pair(p, l.t("哈希", "Hash"), l.t("值", "Value")))
+                        .child(
+                            stack().flex_none().font_family("Consolas").children(
                                 v.constants
                                     .iter()
-                                    .map(|v| {
-                                        format!(
-                                            "0x{:08X}   {}   0x{:08X}",
-                                            v.hash, v.value, v.value
-                                        )
-                                    })
-                                    .collect(),
-                            ))
-                            .child(list_block(p, l.t("字符串", "Strings"), v.strings.clone()))
-                    })
+                                    .take(shown)
+                                    .map(|c| pair(p, format!("0x{:08X}", c.hash), c.value)),
+                            ),
+                        );
+                    if shown < v.constant_count {
+                        view = view.child(muted(
+                            p,
+                            format!(
+                                "{} {} {}",
+                                l.t("其余", "See the remaining"),
+                                number(v.constant_count - shown),
+                                l.t("项请在 Hex 中查看", "entries in Hex")
+                            ),
+                        ));
+                    }
+                }
+                view.when(!v.strings.is_empty(), |d| {
+                    d.child(list_block(p, l.t("字符串", "Strings"), v.strings.clone()))
+                })
             }
             Self::Eco(v) => {
                 let opt = |v: Option<usize>| v.map(number).unwrap_or_else(|| "—".into());
-                list.child(title(p, v.type_name.clone()))
-                    .child(pair(p, l.t("大小", "Size"), size(v.total_length as u64)))
-                    .child(pair(p, l.t("已压缩", "Compressed"), yes(v.compressed)))
-                    .when_some(v.decompressed_length, |d, v| {
-                        d.child(pair(p, l.t("解压大小", "Unpacked size"), size(v as u64)))
-                    })
-                    .child(pair(
-                        p,
-                        l.t("版本", "Version"),
-                        opt(v.version.map(|n| n as usize)),
-                    ))
-                    .child(pair(
-                        p,
-                        l.t("环境", "Environment"),
-                        opt(v.environment.map(|n| n as usize)),
-                    ))
-                    .child(pair(p, l.t("地图", "Maps"), opt(v.map_count)))
-                    .child(pair(p, l.t("单元", "Units"), opt(v.unit_count)))
-                    .child(pair(p, l.t("曲线", "Curves"), opt(v.curve_count)))
-                    .child(pair(p, l.t("完整解析", "Exact parse"), yes(v.exact)))
-                    .when_some(v.error.clone(), |d, e| {
-                        d.child(muted(p, e).text_color(rgb(p.danger)))
-                    })
-                    .when(!v.table_words.is_empty(), |d| {
-                        d.child(list_block(
-                            p,
-                            l.t("表数据", "Table words"),
-                            v.table_words
-                                .iter()
-                                .enumerate()
-                                .map(|(i, n)| format!("{:08X}   0x{n:08X}   {n}", i * 4))
-                                .collect(),
-                        ))
-                    })
+                list.child(grid().child(muted(p,v.type_name.clone())).child(muted(p,format!("{} B",number(v.total_length as usize))))
+                     .when_some(v.decompressed_length,|d,n|d.child(muted(p,format!("{} B {}",number(n as usize),l.t("解压后","unpacked"))))))
+                  .when_some(v.version,|d,version|d.child(grid()
+                    .child(stat(l.t("版本","Version"),version.to_string(),""))
+                    .child(stat(l.t("环境","Environment"),v.environment.map(|x|format!("0x{x:08X}")).unwrap_or_else(||"—".into()),""))
+                    .child(stat(l.t("地图","Maps"),opt(v.map_count),""))
+                    .child(stat(l.t("单位","Units"),opt(v.unit_count),""))
+                    .child(stat(l.t("路径曲线","Curves"),opt(v.curve_count),""))))
+                  .when_some(v.error.clone(),|d,e|d.child(notice(e)))
+                  .when(!v.table_words.is_empty(),|d|d.child(title(p,l.t("状态表原始字段","Raw state table words"))).child(
+                      div().font_family("Consolas").text_size(px(12.)).child(v.table_words.iter().map(|x|format!("0x{x:08X}")).collect::<Vec<_>>().join(" "))))
+                  .when(!v.exact,|d|d.child(notice(l.t("这是有界结构预览，未知字段以原始大端字显示。","Partial structure preview. Unknown fields are shown as raw big-endian words.").into())))
             }
         };
         stack().flex_1().child(body)
@@ -676,7 +754,20 @@ mod tests {
             (0x08068aee, Kind::Eco),
             (0x276ca4b9, Kind::Font),
             (0xea5118b0, Kind::Effect),
+            (0x2f7d0006, Kind::Generic),
+            (0x02393756, Kind::Generic),
+            (0x03e421ec, Kind::Generic),
+            (0x03e421ed, Kind::Generic),
             (0x03e421f0, Kind::Generic),
+            (0x3f8662ea, Kind::Image),
+            (0x2f7d0007, Kind::Image),
+            (0x08068aec, Kind::Text),
+            (0x67771f5c, Kind::Text),
+            (0x2c978db6, Kind::Text),
+            (0xdd6233d6, Kind::Text),
+            (0x0469a3f7, Kind::Text),
+            (0x024a0e52, Kind::Text),
+            (0x0a4d8d09, Kind::Media),
             (0x2f7d0004, Kind::Image),
             (0x0a98eaf0, Kind::Text),
             (0x376840d7, Kind::Media),

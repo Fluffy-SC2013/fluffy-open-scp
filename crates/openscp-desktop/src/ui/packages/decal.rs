@@ -544,7 +544,7 @@ impl Studio {
     ) -> Option<Div> {
         use gpui::{Animation, AnimationExt};
         let b = &self.shell.browser;
-        if self.shell.page != Page::Packages || b.edit.is_some() {
+        if self.shell.page != Page::Packages {
             return None;
         }
         let g = b.deck.prop.atlas.as_ref()?;

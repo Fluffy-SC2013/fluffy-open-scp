@@ -268,7 +268,7 @@ impl Animator {
     }
 }
 
-use gpui_component::slider::{Slider, SliderEvent, SliderState};
+use crate::ui::shell::slider::{Slider, SliderEvent, SliderState};
 
 #[derive(Default)]
 pub(super) struct Playback {

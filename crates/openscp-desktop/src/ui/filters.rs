@@ -2,7 +2,7 @@
 //! The divider clips the two GPU images without resampling while dragging.
 use super::*;
 use forms::Form;
-use gpui_component::slider::{Slider, SliderEvent, SliderState};
+use crate::ui::shell::slider::{Slider, SliderEvent, SliderState};
 use image::{Frame, RgbaImage};
 use serde_json::{Value, json};
 use service::filters::{self, Collection};

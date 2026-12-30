@@ -3,7 +3,6 @@
 use super::*;
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
-type Regions = Vec<sc_properties::region_map::RegionSummary>;
 type Id = (u32, u32, u32);
 pub(super) fn id(t: &Tgi) -> Id {
     (t.type_id, t.group, t.instance)
@@ -117,7 +116,6 @@ impl Tree {
 }
 pub(super) struct Tab {
     pub initial: package::OpenPackageResponse,
-    regions: Regions,
 }
 impl Tab {
     pub fn id(&self) -> u64 {
@@ -184,8 +182,8 @@ impl Workspace {
             .find(|tab| same_path(&tab.initial.package.path, path))
             .map(Tab::id)
     }
-    pub fn remember(&mut self, initial: package::OpenPackageResponse, regions: Regions) {
-        self.tabs.push(Tab { initial, regions })
+    pub fn remember(&mut self, initial: package::OpenPackageResponse) {
+        self.tabs.push(Tab { initial })
     }
     pub fn name(&self, t: &Tgi) -> String {
         self.matches
@@ -229,9 +227,6 @@ impl Studio {
         }
     }
     pub(in crate::ui::shell) fn scan_packages(&mut self, cx: &mut Context<Self>) {
-        if self.shell.browser.edit.is_some() {
-            return;
-        }
         if self.shell.browser.workspace.root.is_none() {
             self.load_package_tree(None, cx);
         }
@@ -301,7 +296,6 @@ impl Studio {
         b.clear(cx);
         let item = &b.workspace.tabs[i];
         b.current = Some(item.initial.clone());
-        b.regions = item.regions.clone();
         b.filter = None;
         b.selected = None;
         b.workspace.selection_name = None;
@@ -326,9 +320,6 @@ impl Studio {
         }
     }
     pub(super) fn close_package_tab(&mut self, handle: u64, cx: &mut Context<Self>) {
-        if self.shell.browser.edit.is_some() {
-            return;
-        }
         self.service(
             cx,
             move |app| match app.block_on(package::close_package(&app.state, handle)) {
@@ -353,7 +344,6 @@ impl Studio {
                         b.current = None;
                         b.selected = None;
                         b.filter = None;
-                        b.regions.clear();
                         b.workspace.generation += 1;
                         b.workspace.matches.clear();
                     }

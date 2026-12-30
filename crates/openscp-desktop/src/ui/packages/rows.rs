@@ -5,6 +5,52 @@ use gpui_component::{
 };
 use workspace::{id, label, number, size};
 
+// resource-types.ts::propertyInstanceKey. Keep structural/inherited labels
+// from the package index authoritative and only derive missing labels.
+fn property_label(type_id: u32, group: u32, l: Locale) -> Option<&'static str> {
+    use sc_properties::semantic::{PropertySemantic, property_semantic_by_group};
+    if type_id != 0x00b1_b104 {
+        return None;
+    }
+    let tag = property_semantic_by_group(group);
+    Some(match tag {
+        PropertySemantic::Other => return None,
+        PropertySemantic::ResourceEntry => l.t("场景演员", "Scene Actors"),
+        PropertySemantic::AgentVehicleModel => l.t("载具模型", "Vehicle Model"),
+        PropertySemantic::Menu2 => l.t("菜单条目", "Menu2"),
+        PropertySemantic::DecalAtlas if (group & 0xffff) == 0x1651 => {
+            l.t("贴花字典", "Decal Atlas 2")
+        }
+        PropertySemantic::DecalAtlas if (group & 0xffff) == 0x1652 => {
+            l.t("贴花字典", "Decal Atlas 3")
+        }
+        _ if l.0 => tag.label_en(),
+        _ => tag.label_zh(),
+    })
+}
+
+#[core::prelude::v1::test]
+fn property_rows_use_group_low_bits_only_for_missing_property_tags() {
+    let prop = 0x00b1_b104;
+    assert_eq!(
+        property_label(prop, 0x40e1_c000, Locale(false)),
+        Some("资产单元")
+    );
+    assert_eq!(
+        property_label(prop, 0x42e1_c000, Locale(true)),
+        Some("Unit")
+    );
+    assert_eq!(
+        property_label(prop, 0x42e1_1652, Locale(true)),
+        Some("Decal Atlas 3")
+    );
+    assert_eq!(property_label(prop, 0x42e1_ffff, Locale(true)), None);
+    assert_eq!(
+        property_label(0x2f4e_681b, 0x40e1_c000, Locale(false)),
+        None
+    );
+}
+
 const WIDTH: [f32; 5] = [0.34, 0.205, 0.165, 0.18, 0.11];
 fn cell(i: usize) -> Div {
     row()
@@ -36,11 +82,8 @@ fn icon(kind: u32) -> IconName {
         _ => IconName::File,
     }
 }
-fn add_note(owner: &WeakEntity<Studio>, path: &str, t: &Tgi, w: &mut Window, cx: &mut App) {
-    let path = path.to_owned();
-    let t = t.clone();
-    let _ = w;
-    let _ = owner.update(cx, |s, cx| s.package_notes(path, t, cx));
+fn view_notes(owner: &WeakEntity<Studio>, t: &Tgi, cx: &mut App) {
+    let _ = owner.update(cx, |s, cx| s.package_notes(t.clone(), cx));
 }
 impl Studio {
     pub(super) fn package_rows(&self, p: Palette, cx: &Context<Self>) -> Div {
@@ -104,13 +147,17 @@ impl Studio {
                         .find(|x| x.type_id == t.type_id)
                         .map(|x| x.name.clone())
                         .unwrap_or_else(|| format!("0x{:08x}", t.type_id));
-                    let subtype = e.semantic.as_ref().map(|tag| {
-                        if l.0 {
-                            tag.label_en.clone()
-                        } else {
-                            tag.label_zh.clone()
-                        }
-                    });
+                    let subtype = e
+                        .semantic
+                        .as_ref()
+                        .map(|tag| {
+                            if l.0 {
+                                tag.label_en.clone()
+                            } else {
+                                tag.label_zh.clone()
+                            }
+                        })
+                        .or_else(|| property_label(t.type_id, t.group, l).map(str::to_owned));
                     let badge = if e.compressed {
                         l.t("已压缩", "Compressed")
                     } else {
@@ -119,7 +166,6 @@ impl Studio {
                     let notes = b.workspace.counts.get(&key).copied();
                     let note = {
                         let owner = owner.clone();
-                        let path = v.package.path.clone();
                         let t = t.clone();
                         row()
                             .id(("pkg-note", i))
@@ -132,16 +178,15 @@ impl Studio {
                             .hover(move |d| d.bg(rgb(p.active)))
                             .child(Icon::new(IconName::BookOpen).size(px(13.)))
                             .when_some(notes, |d, n| d.child(n.to_string()))
-                            .on_click(move |_, w, cx| {
+                            .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
-                                add_note(&owner, &path, &t, w, cx)
+                                view_notes(&owner, &t, cx)
                             })
                     };
                     let row_owner = owner.clone();
                     let unit = e.semantic.as_ref().is_some_and(|s| s.id == "unit");
                     let row_t = t.clone();
                     let row_name = name.clone();
-                    let path = v.package.path.clone();
                     let menu_owner = owner.clone();
                     let row = row()
                         .gap_0()
@@ -228,15 +273,12 @@ impl Studio {
                         })
                         .context_menu(move |menu, _, _| {
                             let note_t = t.clone();
-                            let path = path.clone();
                             let owner = menu_owner.clone();
                             let text = label(&t);
                             menu.item(
-                                PopupMenuItem::new(l.t("新建批注", "New note"))
+                                PopupMenuItem::new(l.t("查看批注", "View notes"))
                                     .icon(IconName::BookOpen)
-                                    .on_click(move |_, w, cx| {
-                                        add_note(&owner, &path, &note_t, w, cx)
-                                    }),
+                                    .on_click(move |_, _, cx| view_notes(&owner, &note_t, cx)),
                             )
                             .item(
                                 PopupMenuItem::new(l.t("复制 TGI", "Copy TGI"))

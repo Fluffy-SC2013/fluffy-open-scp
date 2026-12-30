@@ -1,10 +1,8 @@
 //! LotAutoGround.vue and RasterEditor.commitQuick. Derived previews are
 //! isolated from both document bytes and the export snapshot until Apply.
 use super::*;
-use gpui_component::{
-    Sizable,
-    slider::{Slider, SliderEvent, SliderState},
-};
+use crate::ui::shell::slider::{Slider, SliderEvent, SliderState};
+use gpui_component::Sizable;
 use plan::{Input as PlanInput, Plan};
 
 pub(super) struct Planner {

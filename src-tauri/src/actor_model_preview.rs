@@ -1,4 +1,5 @@
 //! Actor preview IO: discover source packages and register only resolved mesh owners.
+use crate::host::State;
 use crate::{
     activity::{AppState, CommandError},
     package_service::TgiDto,
@@ -7,7 +8,6 @@ use dbpf::Package;
 use sc_properties::actor_model_chain::{ModelKey, Resolution, trace};
 use serde::Deserialize;
 use std::sync::Arc;
-use crate::host::State;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
@@ -87,4 +87,93 @@ pub async fn resolve_actor_models(
     })
     .await
     .map_err(|e| CommandError::internal(e.to_string()))?
+}
+
+// cVignetteGame::FillEntryFromProps (0x70A7F0), lines 233–241,
+// 525–529 and 664–674. The inherited default applies to actor rows
+// without a per-palette template. An explicit null does not fall through.
+pub(crate) fn station_templates(
+    card: &mut crate::package_service::PropertyPreviewData,
+    data: &[u8],
+    package: &Package,
+    manager: &crate::package_service::PackageManager,
+    store: &sc_store::Store,
+) {
+    use crate::package_service::{SemanticCardData, locate_sim_source_packages};
+    use sc_properties::{PropertyFile, Value, actor_graphics, vignette::Reference};
+    let Some(SemanticCardData::ResourceEntry { scene, .. }) = &mut card.card else {
+        return;
+    };
+    if !scene.actors.iter().any(|actor| actor.templates.is_empty()) {
+        return;
+    }
+    let Ok(mut props) = PropertyFile::parse(data) else {
+        return;
+    };
+    let ids: std::collections::HashSet<_> = actor_graphics::keys(&props, 0x0D64_9949)
+        .into_iter()
+        .map(|r| r.instance_id)
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut sources = None;
+    let mut open = None;
+    while props.get(0x0DDC_8146).is_none() {
+        let Some(Value::Key(parent)) = props.get(0x00B2_CCCB).and_then(|p| p.scalar()) else {
+            return;
+        };
+        if !matches!(parent.type_id, 0 | 0x00B1_B104) {
+            return;
+        }
+        let key = dbpf::ResourceId {
+            type_id: 0x00B1_B104,
+            group: parent.group,
+            instance: parent.instance,
+        };
+        if seen.len() >= 32 || !seen.insert(key) {
+            return;
+        }
+        let read = |pkg: &Package| {
+            let entry = pkg.entry(key)?;
+            if entry.decompressed_size > 16 * 1024 * 1024 {
+                return None;
+            }
+            PropertyFile::parse(&pkg.read(entry).ok()?).ok()
+        };
+        let Some(parent) = read(package)
+            .or_else(|| {
+                open.get_or_insert_with(|| manager.all_packages_with_ids().unwrap_or_default())
+                    .iter()
+                    .find_map(|(_, p)| read(p))
+            })
+            .or_else(|| {
+                sources
+                    .get_or_insert_with(|| {
+                        locate_sim_source_packages(manager, store).unwrap_or_default()
+                    })
+                    .iter()
+                    .find_map(|(_, p)| read(p))
+            })
+        else {
+            return;
+        };
+        props = parent;
+    }
+    let Some(Value::Key(k)) = props.get(0x0DDC_8146).and_then(|p| p.scalar()) else {
+        return;
+    };
+    if matches!(k.instance, 0 | 0x2CA3_3BDB) {
+        return;
+    }
+    for actor in &mut scene.actors {
+        if actor.templates.is_empty() && ids.contains(&actor.id) {
+            actor.templates.push(Reference {
+                type_id: k.type_id,
+                group_id: k.group,
+                instance_id: k.instance,
+            });
+        }
+    }
 }

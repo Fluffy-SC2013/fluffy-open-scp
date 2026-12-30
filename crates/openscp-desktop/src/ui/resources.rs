@@ -1,6 +1,6 @@
 //! GPUI city resource editor for terrain templates, local saves and EGB files.
 use super::*;
-use gpui_component::slider::{Slider, SliderEvent, SliderState};
+use crate::ui::shell::slider::{Slider, SliderEvent, SliderState};
 use sc_properties::region_map::{self, RegionSummary};
 use serde_json::{Value, json};
 use service::resources::{self, Brush, Document, POLLUTION, WIND};

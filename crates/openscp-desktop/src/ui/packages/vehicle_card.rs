@@ -1,10 +1,10 @@
 //! SemanticCard.vue, MeshPreview.vue and TransportDescription.vue.
 use super::*;
+use crate::ui::shell::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::{
     Sizable,
     button::Button,
     menu::{DropdownMenu, PopupMenuItem},
-    slider::{Slider, SliderEvent, SliderState},
     switch::Switch,
 };
 
@@ -33,6 +33,49 @@ impl State {
         Some([a.read(cx).value().start(), b.read(cx).value().start()])
     }
 }
+impl model::Panel {
+    pub(in super::super) fn init_mesh_light(&mut self, cx: &mut Context<Studio>) {
+        self.mesh_light = Some([slider(0., 360., 45., cx), slider(5., 175., 55., cx)]);
+    }
+    pub(in super::super) fn mesh_light_controls(&self, p: Palette) -> Option<Div> {
+        self.mesh_light
+            .as_ref()
+            .map(|sliders| light_controls(sliders, p).px_2().py_1())
+    }
+    pub(in super::super) fn mesh_light_angles(&self, cx: &App) -> Option<[f32; 2]> {
+        let [a, b] = self.mesh_light.as_ref()?;
+        Some([a.read(cx).value().start(), b.read(cx).value().start()])
+    }
+}
+
+fn light_controls(sliders: &[Entity<SliderState>; 2], p: Palette) -> Div {
+    let l = p.language;
+    let mut body = stack().w_full().gap_1().flex_none();
+    for (i, label) in [
+        l.t("光源方位", "Light azimuth"),
+        l.t("光源仰角", "Light elevation"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        body = body.child(
+            row()
+                .flex_none()
+                .gap_2()
+                .child(muted(p, label).flex_1())
+                .child(
+                    div()
+                        .min_w(px(80.))
+                        .max_w(px(160.))
+                        .flex_1()
+                        .child(Slider::new(&sliders[i])),
+                ),
+        );
+    }
+
+    body
+}
+
 fn slider(min: f32, max: f32, value: f32, cx: &mut Context<Studio>) -> Entity<SliderState> {
     let slider = cx.new(|_| {
         SliderState::new()
@@ -52,6 +95,13 @@ fn slider(min: f32, max: f32, value: f32, cx: &mut Context<Studio>) -> Entity<Sl
                 .light
                 .as_ref()
                 .is_some_and(|v| v.contains(&slider))
+                || s.shell
+                    .browser
+                    .deck
+                    .model
+                    .as_ref()
+                    .and_then(|m| m.mesh_light.as_ref())
+                    .is_some_and(|v| v.contains(&slider))
             {
                 s.package_camera(|_| {}, cx);
             }
@@ -300,27 +350,7 @@ pub(super) fn view(studio: &Studio, card: &Card, p: Palette, cx: &Context<Studio
         body = body.child(controls(studio, p, cx));
         if let Some(sliders) = &d.prop.vehicle.light {
             if let Some(m) = &d.model {
-                for (i, label) in [
-                    l.t("光源方位", "Light azimuth"),
-                    l.t("光源仰角", "Light elevation"),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    body = body.child(
-                        row()
-                            .flex_none()
-                            .gap_2()
-                            .child(muted(p, label).flex_1())
-                            .child(
-                                div()
-                                    .min_w(px(80.))
-                                    .max_w(px(160.))
-                                    .flex_1()
-                                    .child(Slider::new(&sliders[i])),
-                            ),
-                    );
-                }
+                body = body.child(light_controls(sliders, p));
                 let mut frame = stack()
                     .debug_selector(|| "vehicle-canvas".into())
                     .flex_none()
@@ -376,6 +406,9 @@ pub(super) fn view(studio: &Studio, card: &Card, p: Palette, cx: &Context<Studio
             if models.len() > 1 {
                 body = body.child(selector(studio, models, p, cx));
             }
+            if let Some(parent) = parent {
+                body = body.child(semantic_card::footer(studio, p, parent));
+            }
             return stack().flex_1().child(body);
         }
     }
@@ -419,7 +452,7 @@ pub(super) fn view(studio: &Studio, card: &Card, p: Palette, cx: &Context<Studio
         }
     }
     if let Some(parent) = parent {
-        body = body.child(pair(p, l.t("父资源", "Parent"), key_text(&key_ref(parent))));
+        body = body.child(semantic_card::footer(studio, p, parent));
     }
     stack().flex_1().child(body)
 }

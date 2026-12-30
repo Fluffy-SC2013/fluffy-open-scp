@@ -278,7 +278,7 @@ fn package_real_property_card_opens_asset_and_returns() {
             s.shell
                 .browser
                 .workspace
-                .remember(source.clone(), Default::default());
+                .remember(source.clone());
             s.shell.browser.current = Some(source);
             s
         });
