@@ -54,7 +54,7 @@ fn rail(
             .left_0()
             .top(px(4.))
             .bottom(px(4.))
-            .rounded(px(4.))
+            .rounded_r(chart_bar_radius(21.))
             .bg(rgb(if chosen { p.primary } else { p.ink }))
             .opacity(if chosen { 0.26 } else { 0.09 })
             .debug_selector(move || format!("notes-count-bar-{i}"));

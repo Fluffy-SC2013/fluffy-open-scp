@@ -129,7 +129,8 @@ impl Studio {
                 let colors = [
                     p.brand, p.primary, 0x6d96cb, 0x3dd68c, 0xf0b429, 0xa78bfa, p.muted,
                 ];
-                let mut strip = row().gap_0().h(px(8.)).rounded(px(4.)).overflow_hidden();
+                let radius = chart_bar_radius(8.);
+                let mut strip = row().gap_0().h(px(8.)).rounded(radius).overflow_hidden();
                 let mut entries: Vec<_> = v
                     .languages
                     .iter()
@@ -139,6 +140,7 @@ impl Studio {
                 if v.languages.len() > 5 {
                     entries.push(("other", v.languages[5..].iter().map(|e| e.bytes).sum()))
                 }
+                let last = entries.len().checked_sub(1);
                 for (i, (ext, bytes)) in entries.into_iter().enumerate() {
                     let hash = ext
                         .encode_utf16()
@@ -161,7 +163,14 @@ impl Studio {
                     } else {
                         format!("{:.1}%", ratio * 100.)
                     };
-                    strip = strip.child(div().h_full().w(relative(ratio)).bg(rgb(color)));
+                    strip = strip.child(
+                        div()
+                            .h_full()
+                            .w(relative(ratio))
+                            .bg(rgb(color))
+                            .when(i == 0, |d| d.rounded_l(radius))
+                            .when(Some(i) == last, |d| d.rounded_r(radius)),
+                    );
                     types = types.child(
                         row()
                             .child(div().size(px(9.)).rounded_full().bg(rgb(color)))

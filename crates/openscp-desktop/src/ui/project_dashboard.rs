@@ -263,23 +263,15 @@ pub(super) fn view(
             .name
             .as_deref()
             .unwrap_or_else(|| l.t("未分组", "Ungrouped"));
+        let (track, fill) = chart_bar(14., g.count as f32 / max as f32);
         bars = bars.child(
             row()
                 .flex_none()
                 .child(muted(p, label.to_owned()).w(px(120.)).truncate())
                 .child(
-                    div()
-                        .flex_1()
-                        .h(px(14.))
+                    track
                         .bg(Hsla::from(rgb(p.muted)).opacity(0.1))
-                        .rounded_full()
-                        .child(
-                            div()
-                                .w(relative(g.count as f32 / max as f32))
-                                .h_full()
-                                .rounded_full()
-                                .bg(rgb(if g.count == max { p.primary } else { p.muted })),
-                        ),
+                        .child(fill.bg(rgb(if g.count == max { p.primary } else { p.muted }))),
                 )
                 .child(muted(p, g.count.to_string()).w(px(24.)).text_right()),
         )

@@ -398,6 +398,16 @@ impl Shell {
 pub(super) fn stack() -> Div {
     div().flex().flex_col().min_w_0().min_h_0()
 }
+// Match the overview histogram, keeping a straight edge even on thin bars.
+fn chart_bar_radius(height: f32) -> Pixels {
+    px((height * 0.25).min(3.))
+}
+fn chart_bar(height: f32, ratio: f32) -> (Div, Div) {
+    let radius = chart_bar_radius(height);
+    let track = div().flex_1().h(px(height)).rounded(radius);
+    let fill = div().w(relative(ratio)).h_full().rounded_r(radius);
+    (track, fill)
+}
 pub(super) fn panel(p: Palette) -> Div {
     stack()
         .bg(rgb(p.surface))

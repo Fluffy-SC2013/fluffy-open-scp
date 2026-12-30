@@ -121,6 +121,7 @@ pub(super) fn bars(p: Palette, counts: &Ranked, total: u64, hover: &Entity<Hover
         let ratio = (*n as f64 / max) as f32;
         let reading = count_label(*n, total);
         let tone = color(label, p);
+        let (track, fill) = chart_bar(14., ratio);
         rows = rows.child(
             row()
                 .h(px(23.))
@@ -136,24 +137,17 @@ pub(super) fn bars(p: Palette, counts: &Ranked, total: u64, hover: &Entity<Hover
                         .child(label.clone()),
                 )
                 .child(
-                    div()
+                    track
                         .relative()
-                        .flex_1()
                         .mr(px(right))
-                        .h(px(14.))
-                        .rounded(px(3.))
                         .bg(Hsla::from(rgb(p.line)).opacity(0.35))
                         .child(Hover::bind(
                             hover,
                             Series::Count,
                             i,
-                            div()
-                                .id(("count-bar", i))
+                            fill.id(("count-bar", i))
                                 .debug_selector(move || format!("count-bar-{i}"))
-                                .w(relative(ratio))
-                                .h_full()
                                 .bg(rgb(tone))
-                                .rounded_r(px(3.))
                                 .hover(move |d| d.bg(Hsla::from(rgb(tone)).opacity(0.8))),
                         ))
                         .child(
@@ -316,7 +310,24 @@ pub(super) fn ranking(p: Palette, items: &Ranked, total: u64) -> Div {
 }
 #[cfg(test)]
 mod tests {
-    use super::axis;
+    use super::{Styled, axis, chart_bar, px};
+    #[test]
+    fn chart_bars_keep_small_corners_and_a_flat_origin() {
+        for (height, radius) in [(14., 3.), (10., 2.5), (8., 2.), (5., 1.25)] {
+            let (mut track, mut fill) = chart_bar(height, 0.5);
+            let expected = Some(px(radius).into());
+            let corners = &track.style().corner_radii;
+            assert_eq!(corners.top_left, expected);
+            assert_eq!(corners.bottom_left, expected);
+            assert_eq!(corners.top_right, expected);
+            assert_eq!(corners.bottom_right, expected);
+            let corners = &fill.style().corner_radii;
+            assert_eq!(corners.top_left, None);
+            assert_eq!(corners.bottom_left, None);
+            assert_eq!(corners.top_right, expected);
+            assert_eq!(corners.bottom_right, expected);
+        }
+    }
     #[test]
     fn count_chart_uses_nice_integer_ticks() {
         assert_eq!(axis(99659), (20000, 5));

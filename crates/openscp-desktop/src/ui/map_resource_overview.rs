@@ -348,6 +348,7 @@ impl Summary {
                     continue;
                 }
                 let report = self.0[i][j];
+                let (track, fill) = chart_bar(5., report.map(|v| v.0 / 100.).unwrap_or_default());
                 let label = report
                     .map(|v| format!("{:.1}%", v.0))
                     .unwrap_or_else(|| l.t("无数据", "No data").into());
@@ -362,20 +363,7 @@ impl Summary {
                                 .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
                                 .child(l.t(zh, en)),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .h(px(5.))
-                                .rounded_full()
-                                .bg(rgb(p.line))
-                                .child(
-                                    div()
-                                        .w(relative(report.map(|v| v.0 / 100.).unwrap_or_default()))
-                                        .h_full()
-                                        .bg(rgb(color))
-                                        .rounded_full(),
-                                ),
-                        )
+                        .child(track.bg(rgb(p.line)).child(fill.bg(rgb(color))))
                         .child(muted(p, label).w(px(52.)).text_right()),
                 );
                 if report.is_some_and(|v| v.1) {

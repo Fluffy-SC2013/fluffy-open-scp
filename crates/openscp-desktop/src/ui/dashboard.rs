@@ -139,19 +139,12 @@ fn info(p: Palette) -> u32 {
     if p.dark { 0x66b2fc } else { 0x0149b2 }
 }
 fn track(p: Palette, color: u32, v: f64, h: f32) -> Div {
-    div()
-        .flex_1()
+    let (track, fill) = chart_bar(h, v.clamp(0., 1.) as f32);
+    track
         .min_w_0()
-        .h(px(h))
-        .when(h == 10., |d| d.rounded_full())
         .overflow_hidden()
         .bg(Hsla::from(rgb(p.muted)).opacity(if h == 10. { 0.14 } else { 0.12 }))
-        .child(
-            div()
-                .h_full()
-                .w(relative(v.clamp(0., 1.) as f32))
-                .bg(Hsla::from(rgb(color)).opacity(if color == p.ink { 0.35 } else { 1. })),
-        )
+        .child(fill.bg(Hsla::from(rgb(color)).opacity(if color == p.ink { 0.35 } else { 1. })))
 }
 fn title(p: Palette, label: impl Into<SharedString>) -> Div {
     muted(p, label).font_weight(FontWeight::SEMIBOLD)
