@@ -32,12 +32,6 @@ impl Loading {
     pub(super) fn fail(&mut self, message: String) {
         self.phase = Phase::Failed(message);
     }
-    #[cfg(all(
-        test,
-        feature = "overview-tests",
-        feature = "shell-smoke",
-        debug_assertions
-    ))]
     pub(super) fn failed(&self) -> bool {
         matches!(self.phase, Phase::Failed(_))
     }
@@ -172,6 +166,7 @@ impl Studio {
                     Ok(panel) => {
                         *load = None;
                         apply(s, panel, cx);
+                        s.probe_model_export(cx);
                     }
                     Err(e) => active.fail(error_text(e)),
                 }

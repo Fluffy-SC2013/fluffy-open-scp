@@ -86,6 +86,31 @@ fn sibling_model(
         })
 }
 
+/// A card can be opened before its full Asset Viewer session has resolved.
+/// Lazily acquire sibling handles once, only for a missing model. The active
+/// card and any export/probe workers share the same lease.
+#[derive(Default)]
+pub(super) struct Siblings(std::sync::OnceLock<Aliases>);
+impl Siblings {
+    pub(super) fn resolve(
+        &self,
+        app: Arc<Services>,
+        selected: u64,
+        requested: package::LodModelRef,
+    ) -> package::LodModelRef {
+        if app
+            .package(requested.package_id)
+            .is_ok_and(|p| p.entry(requested.tgi.clone().into()).is_some())
+        {
+            return requested;
+        }
+        let aliases = self
+            .0
+            .get_or_init(|| Aliases::acquire(app.clone(), selected));
+        sibling_model(&app, selected, aliases, &requested.tgi).unwrap_or(requested)
+    }
+}
+
 pub(super) fn read(
     app: Arc<Services>,
     package_id: u64,
@@ -268,12 +293,26 @@ fn row(u: &LotUnit) -> Value {
     }
 }
 
+#[cfg(test)]
 pub(super) fn load(
     a: &Services,
     package_id: u64,
     session: &package::LotEditorSession,
     lod: usize,
 ) -> Result<Document> {
+    Ok(load_with_motion(a, package_id, session, lod)?.0)
+}
+
+pub(super) fn load_with_motion(
+    a: &Services,
+    package_id: u64,
+    session: &package::LotEditorSession,
+    lod: usize,
+) -> Result<(
+    Document,
+    Option<openscp_app::building_animation_preview::native::Program>,
+)> {
+    let mut motion = None;
     let model = session.model_lods.get(lod).and_then(Option::as_ref);
     ensure!(session.units.len() <= 100_000, "input.size");
     let rows: Vec<_> = session.units.iter().map(row).collect();
@@ -316,9 +355,10 @@ pub(super) fn load(
         let key: dbpf::ResourceId = reference.tgi.clone().into();
         let entry = file.entry(key).context("entry.index")?;
         ensure!(entry.decompressed_size <= 512 * 1024 * 1024, "input.size");
+        let bytes = file.read(entry)?;
         let decoded = Document::decode_resource(
             key.to_string(),
-            &file.read(entry)?,
+            &bytes,
             Open::Auto,
             Some((&file, Some(&a.state))),
             Some(doc.extent),
@@ -326,6 +366,9 @@ pub(super) fn load(
         let Content::Mesh(mesh) = decoded.content else {
             anyhow::bail!("mesh.missing")
         };
+        motion = openscp_app::building_animation_preview::native::read(
+            &a.state, package_id, session, lod, &bytes,
+        );
         doc.extent = decoded.extent;
         *building = Some(Box::new(mesh));
     }
@@ -350,7 +393,7 @@ pub(super) fn load(
     {
         ensure!(!units.is_empty() || !decals.is_empty(), "mesh.missing");
     }
-    Ok(doc)
+    Ok((doc, motion))
 }
 
 #[cfg(test)]

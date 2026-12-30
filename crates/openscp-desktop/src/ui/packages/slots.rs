@@ -3,6 +3,9 @@ use super::*;
 use anyhow::{Context as _, Result, ensure};
 use serde_json::json;
 
+#[path = "vehicle_export.rs"]
+pub(in crate::ui::shell::packages) mod vehicle_export;
+
 struct Slot<'a> {
     png: [&'a [u8]; 5],
     params: &'a [u8],
@@ -60,7 +63,7 @@ fn request(target: &package::LodModelRef) -> package::LotModelMeshesRequest {
         tgi: target.tgi.clone(),
     }
 }
-pub(super) fn probe(a: &Services, target: &package::LodModelRef) -> bool {
+pub(in crate::ui::shell::packages) fn probe(a: &Services, target: &package::LodModelRef) -> bool {
     a.block_on(package::read_lot_model_meshes(&a.state, request(target)))
         .ok()
         .is_some_and(|bytes| parse(&bytes).is_ok_and(|items| ready(&items)))
@@ -114,13 +117,25 @@ fn save(dir: &std::path::Path, name: &str, data: &[u8]) -> Result<()> {
     Ok(())
 }
 impl Studio {
-    pub(in super::super) fn export_materials(&mut self, blend: bool, cx: &mut Context<Self>) {
-        let b = &self.shell.browser;
-        let Some((_, t)) = b.selected() else { return };
-        let Some(target) = b.deck.prop.slots.clone() else {
+    pub(in super::super) fn export_materials(
+        &mut self,
+        target: package::LodModelRef,
+        blend: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let sources = self.shell.browser.deck.prop.model_sources();
+        let name = format!("0x{:08x}", target.tgi.instance);
+        let vehicle = self
+            .shell
+            .browser
+            .deck
+            .model
+            .as_ref()
+            .and_then(|m| m.vehicle_slots.clone());
+        if blend && let Some(slots) = vehicle.as_ref() {
+            self.save_mesh_glb(target, Some(slots.clone()), cx);
             return;
-        };
-        let name = format!("0x{:08x}", t.instance);
+        }
         if blend {
             let prompt = cx.prompt_for_new_path(
                 &std::env::current_dir().unwrap_or_default(),
@@ -134,6 +149,7 @@ impl Studio {
                     s.service(
                         cx,
                         move |a| {
+                            let _sources = sources;
                             if file.exists() {
                                 return Err(support::invalid("export.exists"));
                             }
@@ -159,7 +175,7 @@ impl Studio {
                 multiple: false,
                 prompt: Some(
                     self.language
-                        .t("导出建筑贴图", "Export building textures")
+                        .t("导出六槽贴图", "Export six texture slots")
                         .into(),
                 ),
             });
@@ -172,6 +188,10 @@ impl Studio {
                     s.service(
                         cx,
                         move |a| {
+                            let _sources = sources;
+                            if let Some(slots) = vehicle {
+                                return slots.save(&path, &name).map_err(support::invalid);
+                            }
                             let bytes = a.block_on(package::read_lot_model_meshes(
                                 &a.state,
                                 request(&target),
@@ -189,6 +209,95 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::{parse, ready};
+    #[cfg(all(feature = "overview-tests", feature = "shell-smoke", debug_assertions))]
+    #[test]
+    #[ignore = "uses the isolated EP1 package, Blender in background mode and an empty export directory"]
+    fn real_building_export_preserves_six_slots_glb_and_textured_blend() {
+        use crate::ui::shell::packages::{Tgi, asset_scene, mesh, model, package};
+        use std::{fs, path::PathBuf};
+        let app = model::asset_pixels::services();
+        let path = PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap())
+            .with_file_name("SimCityDataEP1.package");
+        let source = app
+            .block_on(package::open_package(
+                &app.state,
+                package::OpenPackageRequest {
+                    path: path.display().to_string(),
+                },
+            ))
+            .unwrap();
+        let root = PathBuf::from(std::env::var_os("OPENSCP_VIEWER_TEST").unwrap())
+            .join(format!("export-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let property = Tgi {
+            type_id: sc_properties::PROPERTY_RESOURCE_TYPE,
+            group: 0x42E1C000,
+            instance: 0x2F0F5C25,
+        };
+        let scene =
+            asset_scene::read(app.clone(), source.package.package_id, property, &[]).unwrap();
+        let mut exported = 0;
+        for target in scene.session.model_lods.iter().flatten() {
+            let name = format!("0x{:08x}", target.tgi.instance);
+            let bytes = app
+                .block_on(package::read_lot_model_meshes(
+                    &app.state,
+                    super::request(target),
+                ))
+                .unwrap();
+            let glb = mesh::white_glb(&bytes).unwrap();
+            assert_eq!(&glb[..4], b"glTF");
+            assert_eq!(
+                glb.len(),
+                u32::from_le_bytes(glb[8..12].try_into().unwrap()) as usize
+            );
+            fs::write(root.join(format!("{name}-white.glb")), &glb).unwrap();
+            if exported == 0 {
+                super::save(&root, &name, &bytes).unwrap();
+                assert!(super::save(&root, &name, &bytes).is_err());
+                let manifest: serde_json::Value = serde_json::from_slice(
+                    &fs::read(root.join(format!("{name}-texture-slots.json"))).unwrap(),
+                )
+                .unwrap();
+                let slots = manifest["slots"].as_array().unwrap();
+                for i in 0..6 {
+                    let item = slots
+                        .iter()
+                        .find(|v| v["slot"] == i && v["available"] == true)
+                        .unwrap();
+                    let contents = fs::read(root.join(item["file"].as_str().unwrap())).unwrap();
+                    if i == 0 {
+                        assert!(serde_json::from_slice::<serde_json::Value>(&contents).unwrap()["paramsF32"].is_array())
+                    } else {
+                        assert!(contents.starts_with(b"\x89PNG"))
+                    }
+                }
+                let file = root.join(format!("{name}.blend"));
+                app.block_on(package::export_lot_model_blend(
+                    &app.state,
+                    package::ExportLotModelBlendRequest {
+                        package_id: target.package_id,
+                        tgi: target.tgi.clone(),
+                        path: file.display().to_string(),
+                        asset_name: Some(name.clone()),
+                    },
+                ))
+                .unwrap();
+                let blend = fs::read(&file).unwrap();
+                assert!(blend.len() > 10000);
+                eprintln!(
+                    "six-slot readback {} / {} byte blend at {}",
+                    slots.len(),
+                    blend.len(),
+                    file.display()
+                );
+            }
+            exported += 1;
+        }
+        assert!(exported >= 2);
+        eprintln!("validated {exported} LOD exports")
+    }
+
     #[test]
     fn all_lotm_versions_keep_raw_tint_and_interior() {
         for v in 8u32..=10 {

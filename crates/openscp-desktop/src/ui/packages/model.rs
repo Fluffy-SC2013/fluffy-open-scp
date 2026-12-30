@@ -4,12 +4,16 @@ use super::*;
 use crate::gpu::Painter;
 use anyhow::{Context as _, Result, ensure};
 use wgpu as w;
+#[path = "actor_motion.rs"]
+pub(super) mod actor_motion;
 #[path = "asset.rs"]
 mod asset;
 #[path = "asset_inspector.rs"]
 mod inspector;
 #[path = "asset_dimensions.rs"]
 mod measures;
+#[path = "building_motion.rs"]
+mod motion;
 use asset::Viewer;
 
 // Match the measured GPUI stage, not the whole right column. Alignment is
@@ -95,21 +99,25 @@ struct Scene {
     editor: Editor,
     target: Option<Target>,
     effects: Option<asset_scene::Effects>,
+    animator: Option<motion::Animator>,
+    actor: Option<actor_motion::ActorMotion>,
+    pose: motion::Pose,
 }
 pub(super) struct Panel {
     engine: Option<Box<Scene>>,
     frame: Option<Arc<RenderImage>>,
     requested: Option<[u32; 2]>,
-    camera: Camera,
-    home: Camera,
-    white: bool,
+    pub(super) camera: Camera,
+    pub(super) home: Camera,
+    pub(super) white: bool,
     night: bool,
     drag: Option<Point<Pixels>>,
     origin: Option<Point<Pixels>>,
     serial: Arc<()>,
     viewer: Viewer,
     pending: bool,
-    name: String,
+    pub(super) name: String,
+    pub(super) vehicle_slots: Option<properties::slots::vehicle_export::Slots>,
 }
 impl Scene {
     fn new(gpu: Gpu, doc: document::Document, bounds: Option<[Vec3; 2]>) -> Result<Self> {
@@ -123,6 +131,9 @@ impl Scene {
             editor,
             target: None,
             effects: None,
+            animator: None,
+            actor: None,
+            pose: None,
         })
     }
     fn paint(&mut self, dimensions: [u32; 2]) -> Result<Arc<RenderImage>> {
@@ -135,6 +146,12 @@ impl Scene {
         }
         let target = self.target.as_ref().context("texture.size")?;
         let [width, height] = dimensions;
+        if let Some(actor) = &mut self.actor {
+            actor.render(self.pose, &self.editor.doc, &self.gpu, &mut self.painter);
+        }
+        if let Some(animation) = &mut self.animator {
+            animation.render(self.pose, &self.editor.doc, &self.gpu, &mut self.painter);
+        }
         if let Some(effects) = &mut self.effects {
             effects.update(&self.editor, &self.gpu, &mut self.painter);
         }
@@ -216,6 +233,36 @@ fn retain_section(doc: &mut document::Document, source: &[u8], number: u32) -> R
     Ok(())
 }
 impl Panel {
+    pub(super) fn gpu(&self) -> Option<Gpu> {
+        self.engine.as_ref().map(|e| e.gpu.clone())
+    }
+    pub(super) fn export_target(
+        &self,
+        linked: &[(String, package::LodModelRef)],
+        package_id: u64,
+    ) -> Option<package::LodModelRef> {
+        if let Some(session) = &self.viewer.session {
+            return session.model_lods.get(self.viewer.lod)?.clone();
+        }
+        let id = self.viewer.model_id.as_ref()?;
+        if let Some(package_id) = self.viewer.model_package {
+            return Some(package::LodModelRef {
+                package_id,
+                tgi: id.clone(),
+            });
+        }
+        Some(
+            linked
+                .iter()
+                .find(|(_, target)| target.tgi == *id)
+                .map(|(_, target)| target.clone())
+                .unwrap_or_else(|| package::LodModelRef {
+                    package_id,
+                    tgi: id.clone(),
+                }),
+        )
+    }
+
     pub(super) fn from_doc(
         gpu: Option<Gpu>,
         doc: document::Document,
@@ -226,6 +273,7 @@ impl Panel {
             "mesh.missing"
         );
         let viewer = Viewer::from_document(&doc);
+        let vehicle_slots = properties::slots::vehicle_export::Slots::from_doc(&doc);
         let gpu = match gpu {
             Some(g) => g,
             None => pollster::block_on(Gpu::new())?,
@@ -242,6 +290,7 @@ impl Panel {
         }
         Ok(Self {
             engine: Some(engine),
+            vehicle_slots,
             frame: None,
             requested: None,
             home: camera,
@@ -273,10 +322,17 @@ impl Panel {
             .position(|r| r.id == id)
             .context("entry.index")?;
         let mut doc = document::entry_with_state(&file, i, Some(&a.state))?;
+        // The export target is the entire RW4, even when previewing one section.
+        // A single visible material may only cover part of the exported model.
+        let full_slots = section.map(|_| properties::slots::vehicle_export::Slots::from_doc(&doc));
         if let Some(n) = section {
             retain_section(&mut doc, &file.read(&file.entries()[i])?, n)?;
         }
         let mut panel = Self::from_doc(gpu, doc, name)?;
+        if let Some(slots) = full_slots {
+            panel.vehicle_slots = slots;
+        }
+        panel.viewer.model_package = Some(model.package_id);
         panel.viewer.model_id = Some(Tgi {
             type_id: id.type_id,
             group: id.group,
@@ -318,7 +374,7 @@ impl Studio {
             },
         )
     }
-    fn package_camera(&mut self, op: impl FnOnce(&mut Panel), cx: &mut Context<Self>) {
+    pub(super) fn package_camera(&mut self, op: impl FnOnce(&mut Panel), cx: &mut Context<Self>) {
         let Some(viewer) = &mut self.shell.browser.deck.model else {
             return;
         };
@@ -328,6 +384,7 @@ impl Studio {
         cx.notify()
     }
     fn render_package_camera(&mut self, cx: &mut Context<Self>) {
+        let light = self.shell.browser.deck.prop.vehicle_light(cx);
         let token = self.shell.browser.deck.generation;
         let Some(viewer) = &mut self.shell.browser.deck.model else {
             return;
@@ -343,8 +400,10 @@ impl Studio {
         if let Some(effects) = viewer.viewer.new_effects.take() {
             scene.effects = Some(effects);
         }
+        scene.pose = viewer.viewer.motion.sample();
         scene.editor.camera = viewer.camera;
         scene.editor.white_model = viewer.white;
+        scene.editor.preview_light = light.filter(|_| !viewer.viewer.expanded());
         viewer.viewer.apply(&mut scene.editor, viewer.night);
         let serial = viewer.serial.clone();
         let started = std::time::Instant::now();
@@ -398,7 +457,7 @@ impl Studio {
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(delay).await;
                         let _ = this.update(cx, |s, cx| {
-                            if s.asset_viewer_open()
+                            if s.shell.page == Page::Packages
                                 && s.shell.browser.deck.loading.is_none()
                                 && let Some(m) = &s.shell.browser.deck.model
                                 && Arc::ptr_eq(&serial, &m.serial)
@@ -417,7 +476,7 @@ impl Studio {
         })
         .detach();
     }
-    fn package_stage(&self, m: &Panel, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
+    pub(super) fn package_stage(&self, m: &Panel, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
         let serial = m.serial.clone();
         let expanded = m.viewer.expanded();
         let token = self.shell.browser.deck.generation;
@@ -623,6 +682,9 @@ impl Studio {
                             |s, _, cx| s.package_camera(|v| v.night = !v.night, cx),
                         ))
                     })
+                    .when(m.viewer.motion.available(), |d| {
+                        d.child(motion::toggle(m, p, cx))
+                    })
                     .child(ctl(
                         "pkg-model-home",
                         l.t("复位", "Reset"),
@@ -631,6 +693,9 @@ impl Studio {
                         |s, _, cx| s.package_camera(|v| v.camera = v.home, cx),
                     )),
             )
+            .when(m.viewer.motion.enabled(), |d| {
+                d.child(motion::controls(m, p, cx))
+            })
             .child(stage)
             .child(
                 muted(
@@ -858,4 +923,4 @@ mod tests {
 mod asset_particles_test;
 #[cfg(test)]
 #[path = "asset_pixels.rs"]
-mod asset_pixels;
+pub(super) mod asset_pixels;

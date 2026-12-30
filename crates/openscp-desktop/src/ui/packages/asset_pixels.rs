@@ -27,7 +27,7 @@ fn render(scene: &mut Scene, id: u32, pass: &str) -> Vec<u8> {
     pixels.to_vec()
 }
 
-fn services() -> Arc<Services> {
+pub(in crate::ui::shell::packages) fn services() -> Arc<Services> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tmp")
         .join(format!("asset-pixels-{}", uuid::Uuid::new_v4()));
@@ -302,6 +302,16 @@ fn package_real_property_card_opens_asset_and_returns() {
             Some("unit")
         );
     });
+    let export = cx
+        .debug_bounds("model-export-menu")
+        .expect("one model export menu");
+    assert!(export.size.width > px(0.) && export.right() <= px(1580.));
+    cx.update(|_, cx| {
+        let b = &view.read(cx).shell.browser;
+        let target = b.model_export().expect("resolved property model");
+        assert!(b.slots_ready(&target));
+        assert_eq!(target.tgi, b.deck.prop.models[0].1.tgi);
+    });
     // Simulate an outstanding metadata read without a timer or a GPU job.
     // Both targets must paint the brand and accept a close before resolution.
     for (lod, button) in [(None, "loading-close"), (Some(2), "loading-back")] {
@@ -378,6 +388,7 @@ fn package_real_property_card_opens_asset_and_returns() {
                     s.shell.browser.deck.loading.is_some() && s.shell.browser.deck.model.is_none()
                 );
                 assert!(!s.shell.working);
+                assert!(s.shell.browser.model_export().is_none());
                 if lod.is_none() {
                     s.close_asset_viewer(cx);
                 } else {
@@ -450,6 +461,14 @@ fn package_real_property_card_opens_asset_and_returns() {
     cx.update(|_, cx| {
         let m = view.read(cx).shell.browser.deck.model.as_ref().unwrap();
         assert_eq!(m.viewer.lod, 1);
+        let b = &view.read(cx).shell.browser;
+        let current = b.model_export().expect("updated target for LOD2");
+        let expected = m.viewer.session.as_ref().unwrap().model_lods[1]
+            .as_ref()
+            .unwrap();
+        assert_eq!(current.package_id, expected.package_id);
+        assert_eq!(current.tgi, expected.tgi);
+        assert_ne!(current.tgi, b.deck.prop.models[0].1.tgi);
         assert!(!m.white && m.engine.as_ref().unwrap().editor.relief);
     });
     cx.simulate_keystrokes("escape");
@@ -468,6 +487,9 @@ fn package_real_property_card_opens_asset_and_returns() {
         let s = view.read(cx);
         let m = s.shell.browser.deck.model.as_ref().unwrap();
         assert!(!s.asset_viewer_open() && !m.white && m.frame.is_some());
+        let target = s.shell.browser.model_export().expect("inline LOD1");
+        assert_eq!(target.tgi, s.shell.browser.deck.prop.models[0].1.tgi);
+        assert!(s.shell.browser.slots_ready(&target));
         assert!(m.engine.as_ref().unwrap().editor.relief);
     });
 }
@@ -550,4 +572,145 @@ fn asset_spot_and_line_emitters_follow_authored_dimensions() {
     assert!(shell.0 > shell.1 && shell.1 > 0);
     assert_eq!(hidden, (0, 0, 0));
     assert!(line.0 >= 12 && line.0 == line.1);
+}
+
+#[test]
+#[ignore = "requires DX12 and OPENSCP_DESKTOP_GRAPHICS next to the original Game package"]
+fn building_motion_from_game_changes_only_the_requested_pose() {
+    let path = PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap())
+        .with_file_name("SimCity_Game.package");
+    let app = services();
+    let id = app
+        .block_on(package::open_package(
+            &app.state,
+            package::OpenPackageRequest {
+                path: path.display().to_string(),
+            },
+        ))
+        .unwrap()
+        .package
+        .package_id;
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    for instance in [0x34E0_E232, 0x5607_DF24] {
+        let prepared = asset_scene::read(
+            app.clone(),
+            id,
+            Tgi {
+                type_id: sc_properties::PROPERTY_RESOURCE_TYPE,
+                group: 0x40E1_C000,
+                instance,
+            },
+            &[],
+        )
+        .unwrap();
+        let session = &prepared.session;
+        let lod = asset_scene::first_lod(session);
+        let (doc, motion) = asset_scene::load_with_motion(&app, id, session, lod).unwrap();
+        let mut panel = Panel::from_doc(Some(gpu.clone()), doc, format!("{instance:08X}")).unwrap();
+        super::motion::prepare(&mut panel, motion);
+        assert!(
+            panel.viewer.motion.available(),
+            "{instance:08X}: no valid animation"
+        );
+        assert!(!panel.viewer.motion.enabled());
+        assert!(!panel.viewer.motion.playing());
+        assert_eq!(panel.viewer.motion.sample(), None);
+        let scene = panel.engine.as_mut().unwrap();
+        scene.editor.camera = panel.camera;
+        scene.editor.asset_preview = true;
+        // The default orbit sees the back wall of this delivery garage.
+        // Face its door, then hold this exact camera through every pose.
+        if instance == 0x5607_DF24 {
+            scene.editor.camera.yaw += std::f32::consts::PI;
+        }
+        scene.editor.neon_anim = false;
+        scene.editor.effect_playback = false;
+        scene.editor.time_of_day = 12.;
+        for (white, mode) in [(true, "default"), (false, "refined")] {
+            scene.editor.white_model = white;
+            scene.pose = None;
+            let base = render(scene, instance, &format!("{mode}-still"));
+            scene.pose = Some((0, 0.));
+            let first = render(scene, instance, &format!("{mode}-begin"));
+            let mut changed = 0;
+            for (name, ratio) in [("quarter", 0.25), ("half", 0.5), ("end", 1.)] {
+                scene.pose = Some((0, ratio));
+                let next = render(scene, instance, &format!("{mode}-{name}"));
+                changed = changed.max(
+                    first
+                        .chunks_exact(4)
+                        .zip(next.chunks_exact(4))
+                        .filter(|(a, b)| a != b)
+                        .count(),
+                );
+            }
+            scene.pose = None;
+            let reset = render(scene, instance, &format!("{mode}-reset"));
+            eprintln!(
+                "building_motion {instance:08X} {mode} changed_pixels={changed} reset={}",
+                reset == base
+            );
+            assert!(
+                changed > 0,
+                "{instance:08X}: clip had no visible deformation"
+            );
+            assert!(
+                reset == base,
+                "{instance:08X}: did not restore the static mesh"
+            );
+        }
+    }
+}
+
+pub(in crate::ui::shell::packages) fn actor_frames(panel: &mut Panel, variant: u32) -> Vec<u8> {
+    assert!(!panel.white && panel.viewer.motion.playing());
+    let scene = panel.engine.as_mut().unwrap();
+    scene.editor.camera = panel.camera;
+    panel.viewer.apply(&mut scene.editor, false);
+    scene.editor.white_model = false;
+    if let crate::document::Content::Scene {
+        building: Some(model),
+        ..
+    } = &scene.editor.doc.content
+    {
+        for (index, part) in model.parts.iter().enumerate() {
+            let texture = part.texture.as_ref().unwrap();
+            let (lo, hi) = texture.uv.iter().fold(
+                ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]),
+                |(l, h), uv| {
+                    (
+                        [l[0].min(uv[0]), l[1].min(uv[1])],
+                        [h[0].max(uv[0]), h[1].max(uv[1])],
+                    )
+                },
+            );
+            eprintln!(
+                "Actor {variant} part {index}: {} triangles UV {lo:?}..{hi:?}",
+                part.range.len() / 3
+            );
+            if let Some(path) = std::env::var_os("OPENSCP_VIEWER_TEST") {
+                let path = PathBuf::from(path);
+                std::fs::create_dir_all(&path).unwrap();
+                texture
+                    .image
+                    .save(path.join(format!("{variant:08X}-actor-map-{index}.png")))
+                    .unwrap();
+            }
+        }
+    }
+    render(scene, variant, "actor-bind");
+    scene.pose = Some((0, 0.));
+    let before = render(scene, variant, "actor-start");
+    scene.pose = Some((0, 0.37));
+    let after = render(scene, variant, "actor-moving");
+    let changed = before
+        .chunks_exact(4)
+        .zip(after.chunks_exact(4))
+        .filter(|(a, b)| a != b)
+        .count();
+    scene.editor.camera.yaw += std::f32::consts::PI;
+    render(scene, variant, "actor-reverse");
+    eprintln!("Actor {variant}: {changed} changed pixels");
+    assert!(changed > 0);
+    before
 }

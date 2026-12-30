@@ -52,26 +52,9 @@ impl Studio {
         }
         div().into_any_element()
     }
-    pub(super) fn export_links(&self, mut right: Div, p: Palette, cx: &Context<Self>) -> Div {
+    pub(super) fn export_links(&self, mut right: Div, p: Palette) -> Div {
         let l = self.language;
         let b = &self.shell.browser;
-        if b.formats {
-            let options = b.package_formats();
-            if !options.is_empty() {
-                right = right.child(deck::toolbar(p).children(
-                    options.into_iter().enumerate().map(|(i, format)| {
-                        let ext = format!("{format:?}").to_ascii_lowercase();
-                        ctl(
-                            ("format", i),
-                            ext.to_uppercase(),
-                            false,
-                            cx,
-                            move |s, _, cx| s.export_file(format, &ext, cx),
-                        )
-                    }),
-                ));
-            }
-        }
         if let Some(v) = &b.export {
             right = right.child(muted(
                 p,
@@ -155,6 +138,9 @@ impl Studio {
             .cloned()
             .unwrap_or_else(|| b.workspace.name(t));
         let preview = b.workspace.preview_mode;
+        let model_menu = self
+            .model_export_menu(cx)
+            .or_else(|| self.source_export_menu(cx));
         let tab = |mode: bool| {
             let t = t.clone();
             row()
@@ -213,26 +199,7 @@ impl Studio {
                                             .build(w, cx)
                                     }),
                             )
-                            .when(
-                                b.deck.meshes
-                                    || t.type_id == rows::PROP
-                                        && b.workspace.unit
-                                        && !b.deck.prop.models.is_empty(),
-                                |d| {
-                                    d.child(
-                                        ctl(
-                                            "pkg-mesh",
-                                            l.t("导出 Mesh", "Export mesh"),
-                                            false,
-                                            cx,
-                                            |s, _, cx| s.mesh_targets(cx),
-                                        )
-                                        .debug_selector(|| "pkg-mesh".into())
-                                        .h(px(23.))
-                                        .child(Icon::new(IconName::ChevronDown).size(px(11.))),
-                                    )
-                                },
-                            ),
+                            .when_some(model_menu, |d, menu| d.child(menu)),
                     )
                     .child(
                         row()
@@ -296,31 +263,7 @@ impl Studio {
                                 p,
                                 cx,
                                 |s, w, cx| s.guard(w, cx, |s, _, cx| s.note(cx)),
-                            ))
-                            .when(!b.package_formats().is_empty(), |d| {
-                                d.child(
-                                    small_button(
-                                        "pkg-export",
-                                        IconName::ExternalLink,
-                                        l.t("导出", "Export"),
-                                        p,
-                                        cx,
-                                        |s, _, cx| {
-                                            let b = &mut s.shell.browser;
-                                            let formats = b.package_formats();
-                                            if let [format] = formats.as_slice() {
-                                                let ext =
-                                                    format!("{format:?}").to_ascii_lowercase();
-                                                s.export_file(*format, &ext, cx)
-                                            } else {
-                                                b.formats = !b.formats;
-                                                cx.notify()
-                                            }
-                                        },
-                                    )
-                                    .debug_selector(|| "pkg-export".into()),
-                                )
-                            }),
+                            )),
                     ),
             )
             .child(
@@ -333,31 +276,16 @@ impl Studio {
                     .child(tab(false))
                     .when(b.can_preview(t), |d| d.child(tab(true))),
             );
-        let right = self.export_links(right, p, cx).when_some(
-            b.workspace.mesh_targets.as_ref(),
-            |d, targets| {
-                d.child(
-                    row()
-                        .px_2()
-                        .py_1()
-                        .flex_wrap()
-                        .when(targets.is_empty(), |d| {
-                            d.child(muted(p, l.t("没有可导出的网格", "No exportable meshes")))
-                        })
-                        .children(targets.iter().enumerate().map(|(i, (name, target))| {
-                            let target = target.clone();
-                            ctl(("pkg-lod", i), name.clone(), false, cx, move |s, _, cx| {
-                                s.save_white_mesh(target.clone(), cx)
-                            })
-                        })),
-                )
-            },
-        );
+        let right = self.export_links(right, p);
         let body = if let Some(media) = &b.media {
             media.display(p, b.workspace.codecs, cx)
         } else if b.deck.busy || b.deck.error.is_some() {
             self.package_preview_status(p, cx)
-        } else if b.deck.loading.is_some() || b.deck.model.is_some() {
+        } else if (b.deck.loading.is_some() || b.deck.model.is_some())
+            && !self.rw4_section_open()
+            && !b.deck.prop.actor_open()
+            && !b.deck.prop.vehicle_open()
+        {
             self.package_model(p, cx)
         } else if let Some(v) = &b.preview {
             v.display(p, cx, b)

@@ -32,6 +32,8 @@ mod details;
 mod explorer;
 #[path = "packages/mesh.rs"]
 mod mesh;
+#[path = "packages/exports.rs"]
+mod exports;
 #[path = "packages/notes.rs"]
 mod notes;
 #[path = "packages/rows.rs"]
@@ -63,7 +65,6 @@ pub(super) struct Browser {
     pub(super) hex: Option<package::ResourceBytes>,
     props: Option<package::PropertyPreviewData>,
     stats: Option<service::stats::PackageStatisticsResponse>,
-    formats: bool,
     export: Option<package::ExportStatus>,
 }
 impl Browser {
@@ -101,7 +102,6 @@ impl Browser {
             hex: None,
             props: None,
             stats: None,
-            formats: false,
             export: None,
         }
     }
@@ -116,8 +116,6 @@ impl Browser {
         self.hex = None;
         self.props = None;
         self.stats = None;
-        self.workspace.mesh_targets = None;
-        self.formats = false
     }
     fn selected(&self) -> Option<(u64, Tgi)> {
         Some((
@@ -415,7 +413,6 @@ impl Studio {
                         cx,
                         move |a| a.block_on(package::export(&a.state, req)),
                         |s, v, cx| {
-                            s.shell.browser.formats = false;
                             s.watch_export(v.job_id, cx)
                         },
                     )

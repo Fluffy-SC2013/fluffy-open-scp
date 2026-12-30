@@ -144,7 +144,6 @@ pub(super) struct Workspace {
     pub resizing: Option<usize>,
     pub selection_name: Option<String>,
     pub unit: bool,
-    pub mesh_targets: Option<Vec<(String, package::LodModelRef)>>,
     search: Option<Task<()>>,
     generation: u64,
 }
@@ -175,7 +174,6 @@ impl Workspace {
             resizing: None,
             selection_name: None,
             unit: false,
-            mesh_targets: None,
             search: None,
             generation: 0,
         }

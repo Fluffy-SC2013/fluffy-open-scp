@@ -81,9 +81,11 @@ pub(super) struct Inline {
 }
 #[derive(Default)]
 pub(super) struct Viewer {
+    pub(super) motion: motion::Playback,
     pub(super) session: Option<Arc<package::LotEditorSession>>,
     pub(super) lod: usize,
     pub(super) model_id: Option<Tgi>,
+    pub(super) model_package: Option<u64>,
     inline: Option<Inline>,
     direct: bool,
     pub(super) original_lod: Option<Box<Panel>>,
@@ -233,7 +235,9 @@ impl Viewer {
         self.expanded() && !white && self.particles && self.on(Layer::Effects)
     }
     pub(super) fn animate(&self, white: bool) -> bool {
-        self.signs_active(white) || (self.effects_active(white) && self.playback == Playback::Ready)
+        self.motion.playing()
+            || self.signs_active(white)
+            || (self.effects_active(white) && self.playback == Playback::Ready)
     }
     pub(super) fn apply(&self, e: &mut Editor, night: bool) {
         e.neon_anim = self.signs_active(e.white_model);
@@ -359,6 +363,7 @@ impl Panel {
         self.viewer.hours = None;
         self.viewer.neon = false;
         self.viewer.particles = false;
+        self.viewer.motion.stop();
         self.viewer.time_slider = None;
         self.viewer.powered = true;
         self.viewer.info = false;
@@ -448,7 +453,11 @@ impl Studio {
                     .as_ref()
                     .is_some_and(|v| v.viewer.expanded()))
     }
-    pub(super) fn expand_package_model(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui::shell::packages) fn expand_package_model(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(m) = self.shell.browser.deck.model.as_mut() {
             m.expand();
             m.set_up_clock(cx);
@@ -519,9 +528,11 @@ impl Studio {
             (!expand || changing).then_some(lod),
             cx,
             move |a| {
-                let doc =
-                    asset_scene::load(a, package_id, &source, lod).map_err(support::invalid)?;
-                Panel::from_doc(gpu, doc, name).map_err(support::invalid)
+                let (doc, motion) = asset_scene::load_with_motion(a, package_id, &source, lod)
+                    .map_err(support::invalid)?;
+                let mut panel = Panel::from_doc(gpu, doc, name).map_err(support::invalid)?;
+                motion::prepare(&mut panel, motion);
+                Ok(panel)
             },
             move |s, mut panel, cx| {
                 if token != s.shell.browser.deck.generation
@@ -811,6 +822,9 @@ pub(super) fn screen(
             );
         }
         top = top.child(modes);
+        if v.motion.available() {
+            top = top.child(motion::toggle(model, p, cx));
+        }
     }
     if !model.white {
         if let Some(clock) = &v.time_slider {
@@ -919,16 +933,8 @@ pub(super) fn screen(
             |s, _, cx| s.save_asset_image(cx),
         ));
     }
-    if !s.shell.working && b.deck.prop.slots.is_some() && v.session.is_some() {
-        top = top.child(icon(
-            "asset-blend",
-            "Box",
-            l.t("导出 Blend 文件", "Export Blend file"),
-            false,
-            p,
-            cx,
-            |s, _, cx| s.export_materials(true, cx),
-        ));
+    if let Some(menu) = s.model_export_menu(cx) {
+        top = top.child(menu);
     }
     top = top.child(icon(
         "asset-close",
@@ -1210,6 +1216,9 @@ pub(super) fn screen(
     stack()
         .size_full()
         .child(top)
+        .when(v.motion.enabled(), |d| {
+            d.child(motion::controls(model, p, cx))
+        })
         .child(
             div()
                 .flex()
@@ -1298,6 +1307,7 @@ mod headless {
             basis: [0.; 9],
         });
         let mut m = Panel {
+            vehicle_slots: None,
             camera,
             home: Camera::default(),
             origin: None,
@@ -1315,6 +1325,48 @@ mod headless {
         m.expand();
         m
     }
+    #[test]
+    fn building_motion_switch_autoplays_stops_and_resets_on_close() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            gpui_component::init(cx);
+            apply_controls(Palette::new(Locale(false), true), cx)
+        });
+        let mut handle = None;
+        let (_, cx) = app.add_window_view(|w, cx| {
+            let view = cx.new(|cx| {
+                let mut s = Studio::new(w, cx);
+                s.smoke = true;
+                s.shell.page = Page::Packages;
+                let mut m = test_panel();
+                m.viewer.motion.test_clip();
+                s.shell.browser.deck.model = Some(m);
+                s
+            });
+            handle = Some(view.clone());
+            gpui_component::Root::new(view, w, cx)
+        });
+        let view = handle.unwrap();
+        cx.simulate_resize(size(px(1270.), px(795.)));
+        cx.run_until_parked();
+        for active in [true, false, true] {
+            let bounds = cx.debug_bounds("asset-building-animation").unwrap();
+            cx.simulate_click(bounds.center(), Default::default());
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let model = view.read(cx).shell.browser.deck.model.as_ref().unwrap();
+                assert_eq!(model.viewer.motion.enabled(), active);
+                assert_eq!(model.viewer.animate(model.white), active);
+            })
+        }
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let model = view.read(cx).shell.browser.deck.model.as_ref().unwrap();
+            assert!(!model.viewer.motion.enabled() && !model.viewer.animate(model.white));
+        })
+    }
+
     #[test]
     fn package_asset_viewer_esc_close_and_reset_restore_inline_pose() {
         for english in [false, true] {

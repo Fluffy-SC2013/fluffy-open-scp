@@ -486,9 +486,6 @@ impl Studio {
         cx: &Context<Self>,
     ) -> Div {
         let b = &self.shell.browser;
-        if b.edit.is_some() {
-            return self.property_view(p, cx);
-        }
         let l = self.language;
         let bounds = b.workspace.bounds.clone();
         let divider = |i: usize| {

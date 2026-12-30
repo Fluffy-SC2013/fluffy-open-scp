@@ -13,7 +13,7 @@ impl Render for Pane {
         })
     }
 }
-fn fixture(app: &mut TestAppContext) -> (Entity<Studio>, &mut VisualTestContext) {
+pub(super) fn fixture(app: &mut TestAppContext) -> (Entity<Studio>, &mut VisualTestContext) {
     app.update(|cx| {
         gpui_component::init(cx);
         apply_controls(Palette::new(Locale(false), true), cx)

@@ -7,142 +7,33 @@ use package::{
 };
 use resource_preview::Preview;
 use workspace::number;
+#[path = "actors.rs"]
+mod actors;
 #[path = "road.rs"]
 mod road;
 #[path = "slots.rs"]
-mod slots;
+pub(super) mod slots;
+#[path = "vehicle_card.rs"]
+mod vehicle_card;
 #[derive(Default)]
 pub(super) struct State {
+    actors: actors::Actors,
+    vehicle: vehicle_card::Viewer,
     pub(super) specialized: bool,
     pub(super) models: Vec<(String, package::LodModelRef)>,
     probe: bool,
     pub(super) scene: Option<Arc<asset_scene::Prepared>>,
-    pub(super) slots: Option<package::LodModelRef>,
-    tools: bool,
-    atlas: Option<Gallery>,
+    pub(super) slots: Vec<package::LodModelRef>,
+    pub(super) probing: Vec<package::LodModelRef>,
+    pub(super) atlas: Option<Gallery>,
     icon: Option<Arc<RenderImage>>,
     note: Option<String>,
     selected: Option<usize>,
     scroll: UniformListScrollHandle,
 }
-struct Gallery {
-    count: usize,
-    offset: usize,
-    images: Vec<(usize, Result<Arc<RenderImage>, String>)>,
-}
-impl Gallery {
-    fn read(a: &Services, package_id: u64, tgi: Tgi, offset: usize) -> Result<Self, CommandError> {
-        let v = a.block_on(package::read_decal_dictionary(
-            &a.state,
-            package::DecalDictionaryRequest {
-                package_id,
-                tgi: tgi.clone(),
-                metadata_only: true,
-            },
-        ))?;
-        let count = v.entries.len();
-        let end = (offset + 12).min(count);
-        let tiles = if end > offset {
-            a.block_on(package::read_decal_images(
-                &a.state,
-                package::DecalImagesRequest {
-                    package_id,
-                    tgi,
-                    indices: (offset..end).collect(),
-                },
-            ))?
-        } else {
-            vec![]
-        };
-        let images = tiles
-            .into_iter()
-            .map(|v| {
-                let image = match v.png_base64.as_deref().map(resource_preview::png) {
-                    Some(Ok(Preview::Image { image, .. })) => Ok(image),
-                    Some(Err(e)) => Err(error_text(e)),
-                    _ => Err(v.error.unwrap_or_default()),
-                };
-                (v.index, image)
-            })
-            .collect();
-        Ok(Self {
-            count,
-            offset,
-            images,
-        })
-    }
-    fn release(self, cx: &mut Context<Studio>) {
-        for (_, img) in self.images {
-            if let Ok(img) = img {
-                resource_preview::release_image(img, cx)
-            }
-        }
-    }
-    fn view(&self, p: Palette, cx: &Context<Studio>) -> Div {
-        let l = p.language;
-        let offset = self.offset;
-        stack()
-            .flex_1()
-            .child(
-                toolbar(p)
-                    .when(offset > 0, |d| {
-                        d.child(ctl("decal-prev", "‹", false, cx, move |s, _, cx| {
-                            s.package_gallery(offset.saturating_sub(12), cx)
-                        }))
-                    })
-                    .child(muted(
-                        p,
-                        format!(
-                            "{} · {} / {}",
-                            l.t("贴花图集", "Decals"),
-                            (offset + 12).min(self.count),
-                            self.count
-                        ),
-                    ))
-                    .when(offset + 12 < self.count, |d| {
-                        d.child(ctl("decal-next", "›", false, cx, move |s, _, cx| {
-                            s.package_gallery(offset + 12, cx)
-                        }))
-                    }),
-            )
-            .child(
-                scroll("decal-tiles")
-                    .p_2()
-                    .child(
-                        row()
-                            .flex_wrap()
-                            .gap_0()
-                            .flex_none()
-                            .children(self.images.iter().map(|(i, result)| {
-                                let tile = stack()
-                                    .w(relative(0.5))
-                                    .p_1()
-                                    .gap_1()
-                                    .child(muted(p, format!("#{i}")));
-                                match result {
-                                    Ok(frame) => tile.child(
-                                        img(frame.clone())
-                                            .w_full()
-                                            .h(px(116.))
-                                            .object_fit(ObjectFit::Contain),
-                                    ),
-                                    Err(e) => tile.child(
-                                        muted(
-                                            p,
-                                            if e.is_empty() {
-                                                l.t("缺少贴图", "Missing texture").to_string()
-                                            } else {
-                                                e.clone()
-                                            },
-                                        )
-                                        .text_color(rgb(p.danger)),
-                                    ),
-                                }
-                            })),
-                    ),
-            )
-    }
-}
+#[path = "decal.rs"]
+mod decal_gallery;
+use decal_gallery::Gallery;
 impl State {
     pub(super) fn release(&mut self, cx: &mut Context<Studio>) {
         if let Some(v) = self.atlas.take() {
@@ -154,7 +45,7 @@ impl State {
     }
 }
 fn decal(group: u32) -> bool {
-    matches!(group & 0xffff, 0xb185 | 0x1651 | 0x1652)
+    sc_properties::is_decal_dictionary_group(group)
 }
 const ROAD: u32 = 0x09558B7E;
 fn special(group: u32, has_card: bool) -> bool {
@@ -225,6 +116,13 @@ fn has_viewer(semantic: &str) -> bool {
 
 impl Studio {
     pub(super) fn property_viewer(&mut self, requested: Option<usize>, cx: &mut Context<Self>) {
+        if self.shell.browser.deck.prop.vehicle_open() {
+            self.close_vehicle_card(cx);
+        }
+        if self.shell.browser.deck.prop.actor_open() {
+            self.close_actor(cx);
+        }
+
         let b = &mut self.shell.browser;
         let state = &mut b.deck.prop;
         if let Some(scene) = &state.scene {
@@ -250,25 +148,6 @@ impl Studio {
             cx.notify();
         }
     }
-    fn probe_export_slots(&self, model: package::LodModelRef, token: u64, cx: &mut Context<Self>) {
-        let Some(app) = self.shell.services.clone() else {
-            return;
-        };
-        let task = cx
-            .background_executor()
-            .spawn(async move { slots::probe(&app, &model).then_some(model) });
-        cx.spawn(async move |this, cx| {
-            let slots = task.await;
-            let _ = this.update(cx, |s, cx| {
-                let deck = &mut s.shell.browser.deck;
-                if deck.generation == token {
-                    deck.prop.slots = slots;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
     pub(super) fn present_property(&mut self, v: Props, cx: &mut Context<Self>) {
         let b = &mut self.shell.browser;
         let Some((id, t)) = b.selected() else { return };
@@ -289,7 +168,7 @@ impl Studio {
             return;
         };
         let task = cx.background_executor().spawn(async move {
-            let atlas = decal(t.group).then(|| Gallery::read(&app, id, t.clone(), 0));
+            let atlas = decal(t.group).then(|| Gallery::read(&app, id, t.clone()));
             let icon = icon.and_then(|k| {
                 let package = app.package(id).ok()?;
                 let row = package.entry(k.into())?;
@@ -316,7 +195,6 @@ impl Studio {
                 }
                 let state = &mut d.prop;
                 state.probe = false;
-                let mut probe = None;
                 match scene {
                     Some(Ok(prepared)) => {
                         let lods = prepared
@@ -326,9 +204,6 @@ impl Studio {
                             .enumerate()
                             .filter_map(|(i, m)| m.clone().map(|m| (format!("LOD{}", i + 1), m)))
                             .collect::<Vec<_>>();
-                        if unit {
-                            probe = lods.first().map(|(_, m)| m.clone());
-                        }
                         if !lods.is_empty() {
                             state.models = lods;
                         }
@@ -339,7 +214,7 @@ impl Studio {
                 }
                 state.icon = icon;
                 match gallery {
-                    Some(Ok(v)) => state.atlas = Some(v),
+                    Some(Ok(v)) => state.atlas = Some(Gallery::from_data(v)),
                     Some(Err(e)) => {
                         state.note = Some(error_text(e));
                         state.specialized = false
@@ -363,27 +238,11 @@ impl Studio {
                 }
                 // LOTM is an export-specific probe. Do not block opening the
                 // native viewport on a second, encoded copy of the model.
-                if let Some(model) = probe {
-                    s.probe_export_slots(model, token, cx);
-                }
+                s.probe_model_export(cx);
                 cx.notify()
             });
         })
         .detach()
-    }
-    fn package_gallery(&mut self, offset: usize, cx: &mut Context<Self>) {
-        let Some((id, t)) = self.shell.browser.selected() else {
-            return;
-        };
-        self.service(
-            cx,
-            move |a| Gallery::read(a, id, t, offset),
-            |s, g, cx| {
-                if let Some(old) = s.shell.browser.deck.prop.atlas.replace(g) {
-                    old.release(cx)
-                }
-            },
-        )
     }
     pub(super) fn property_summary(&self, v: &Props, p: Palette, cx: &Context<Self>) -> Div {
         let b = &self.shell.browser;
@@ -428,22 +287,6 @@ impl Studio {
                     )
                 },
             )
-            .when(state.slots.is_some(), |d| {
-                d.child(
-                    ctl(
-                        "prop-tools",
-                        l.t("工具", "Tools"),
-                        state.tools,
-                        cx,
-                        |s, _, cx| {
-                            let state = &mut s.shell.browser.deck.prop;
-                            state.tools = !state.tools;
-                            cx.notify();
-                        },
-                    )
-                    .debug_selector(|| "prop-tools".into()),
-                )
-            })
             .when(road, |d| {
                 d.child(ctl(
                     "road-3d",
@@ -467,13 +310,17 @@ impl Studio {
                             if table {
                                 l.t("属性表", "Table")
                             } else if gallery {
-                                l.t("贴花图集", "Gallery")
+                                l.t("贴花相册", "Decal gallery")
                             } else {
                                 l.t("预览卡", "Card")
                             },
                             false,
                             cx,
                             |s, _, cx| {
+                                s.close_actor(cx);
+                                if s.shell.browser.deck.prop.vehicle_open() {
+                                    s.close_vehicle_card(cx);
+                                }
                                 let prop = &mut s.shell.browser.deck.prop;
                                 prop.specialized = !prop.specialized;
                                 cx.notify()
@@ -497,26 +344,12 @@ impl Studio {
             )
         }
         let mut panel = stack().flex_1().child(tools);
-        if state.tools && state.slots.is_some() {
-            panel = panel.child(
-                toolbar(p)
-                    .child(ctl(
-                        "slot-export",
-                        l.t("导出建筑贴图", "Export building textures"),
-                        false,
-                        cx,
-                        |s, _, cx| s.export_materials(false, cx),
-                    ))
-                    .child(ctl(
-                        "blend-export",
-                        l.t("导出 Blend", "Export Blend"),
-                        false,
-                        cx,
-                        |s, _, cx| s.export_materials(true, cx),
-                    )),
+        let nested = state.specialized
+            && matches!(
+                &v.card,
+                Some(Card::Vehicle { .. } | Card::ResourceEntry { .. })
             );
-        }
-        if !state.models.is_empty() {
+        if !nested && !state.models.is_empty() {
             panel = panel.child(toolbar(p).child(muted(p, l.t("模型", "Model"))).children(
                 state.models.iter().enumerate().map(|(i, (name, target))| {
                     let lod = state.scene.as_ref().and_then(|scene| {
@@ -559,7 +392,7 @@ impl Studio {
                 });
             }
             if let Some(card) = &v.card {
-                return panel.child(card_body(card, p, state.icon.clone()));
+                return panel.child(card_body(self, card, p, state.icon.clone(), cx));
             }
         }
         if let Some(i) = state.selected
@@ -724,7 +557,13 @@ fn entry_labels(e: &package::PropertyPreviewEntry) -> (String, String) {
     };
     (name, ty)
 }
-fn card_body(card: &Card, p: Palette, icon: Option<Arc<RenderImage>>) -> Div {
+fn card_body(
+    studio: &Studio,
+    card: &Card,
+    p: Palette,
+    icon: Option<Arc<RenderImage>>,
+    cx: &Context<Studio>,
+) -> Div {
     let l = p.language;
     let flag = |v: bool| {
         if v {
@@ -798,35 +637,7 @@ fn card_body(card: &Card, p: Palette, icon: Option<Arc<RenderImage>>) -> Div {
             refs!(l.t("图标", "Icon"), icon);
             refs!(l.t("图例", "Legend"), legend);
         }
-        Card::Vehicle {
-            parent,
-            name,
-            models,
-            light_count,
-            light_names,
-            details,
-        } => {
-            texts!(l.t("名称", "Name"), name);
-            for k in models {
-                body = body.child(pair(p, l.t("模型", "Model"), key(&key_ref(k))))
-            }
-            if let Some(n) = light_count {
-                body = body.child(pair(p, l.t("车灯", "Lights"), n))
-            }
-            if !light_names.is_empty() {
-                body = body.child(muted(p, light_names.join("\n")))
-            }
-            for (name, values) in [
-                (l.t("特效", "Effects"), &details.effects),
-                (l.t("接收端", "Sinks"), &details.sinks),
-                (l.t("图形", "Graphics"), &details.graphics),
-            ] {
-                for value in values {
-                    body = body.child(pair(p, name, format!("0x{:08X}", value.instance_id)))
-                }
-            }
-            refs!(parent_label, parent);
-        }
+        Card::Vehicle { .. } => return vehicle_card::view(studio, card, p, cx),
         Card::Road {
             path_title,
             appearance,
@@ -894,25 +705,7 @@ fn card_body(card: &Card, p: Palette, icon: Option<Arc<RenderImage>>) -> Div {
                     .child(title(p, key(&key_ref(&slot.resource))))
                     .child(muted(p, values))
             }
-            for actor in &scene.actors {
-                body = body.child(title(
-                    p,
-                    format!("{} 0x{:08X}", l.t("角色", "Actor"), actor.id),
-                ));
-                for v in &actor.models {
-                    body = body.child(pair(
-                        p,
-                        l.t("模型", "Model"),
-                        format!("0x{:08X}", v.instance_id),
-                    ))
-                }
-                if let Some(v) = actor.speed {
-                    body = body.child(pair(p, l.t("速度", "Speed"), v))
-                }
-                if let Some(v) = actor.scale {
-                    body = body.child(pair(p, l.t("比例", "Scale"), v))
-                }
-            }
+            body = body.child(actors::scene(studio, scene, p, cx));
         }
     }
     stack().flex_1().child(body)

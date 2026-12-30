@@ -18,12 +18,14 @@ pub(super) struct Deck {
     pub(super) generation: u64,
     pub(super) reader: source::Reader,
     pub(super) zoom: Option<f32>,
+    pub(super) rotation: resource_preview::Rotation,
     pub(super) meshes: bool,
     pub(super) textures: bool,
     pub(super) sections_scroll: UniformListScrollHandle,
 }
 impl Deck {
     pub(super) fn release(&mut self, cx: &mut Context<Studio>) {
+        self.reset_image(cx);
         self.prop.release(cx);
         for old in self.channels.drain(..) {
             if let Preview::Image { image, .. } = old {
@@ -388,7 +390,8 @@ impl Studio {
                         if let ContentView::Sections(data) = &v {
                             b.deck.rw4_flags(&data.source);
                         }
-                        b.deck.content = Some(v)
+                        b.deck.content = Some(v);
+                        s.probe_model_export(cx);
                     }
                     Ok(Read::Property(v)) => s.present_property(v, cx),
                     Ok(Read::Unsupported(hex)) => b.unsupported_resource(hex),
