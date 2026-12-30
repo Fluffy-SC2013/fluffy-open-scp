@@ -378,6 +378,60 @@ mod tests {
     use std::fs;
 
     #[test]
+    #[ignore = "requires Blender, local atlas and OPENSCP_TEST_BLEND with asset_with_full_elements.blend"]
+    fn studio_native_blend_elements_save_and_reopen() {
+        let resources = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri");
+        let (folder, a, project) =
+            super::super::super::tests::isolated_with_resources(Some(resources));
+        let source = PathBuf::from(std::env::var_os("OPENSCP_TEST_BLEND").unwrap());
+        let binding = Binding::Model(0);
+        let open = || imported(&a, &project, binding, source.clone(), Locale(false)).unwrap();
+        let model = open();
+        assert!(model.warning.is_none(), "{:?}", model.warning);
+        assert!(model.blend && model.relative.ends_with(".lotm"));
+        assert!(folder.join(&model.relative).is_file());
+        let (base, _) = workflow::asset_draft(&a, &project).unwrap();
+        let mut data = base.authored.clone();
+        binding.apply(&mut data, Some(&model));
+        let lot = data["pendingScene"]["lot"].clone();
+        assert_eq!(lot["meta"]["format"], "openscp.lot-ground");
+        let (saved, _) = workflow::check_behavior(&a, &project, &base, data, true).unwrap();
+        super::super::save_ground(&saved, &lot).unwrap();
+        let (next, _) = workflow::load_behavior(&a, &project).unwrap();
+        assert_eq!(next.authored["nativeBlender"], true);
+        assert_eq!(next.authored["nativeLotm"], model.relative);
+        let scene: serde_json::Value = serde_json::from_slice(&next.revision).unwrap();
+        assert_eq!(scene["editor"]["workbench"]["lotStyle"]["authored"], true);
+        assert!(folder.join("assets/lot/authored/mask.rgba").is_file());
+        let (drawing, dims, pixels) =
+            openscp_project::lot::Ground::open(&folder, [32., 32.]).unwrap();
+        assert_eq!(drawing.meta["size"], json!([83.0, 74.0]));
+        assert_eq!(drawing.meta["colors"][0][3], 2);
+        assert_eq!(drawing.meta["colors"][1][3], 8);
+        assert_eq!(dims, [1328, 1184]);
+        assert_eq!(pixels.len(), 1328 * 1184 * 4);
+        assert!(pixels.iter().any(|v| *v != 0));
+        let units = scene["units"].as_array().unwrap();
+        for (kind, count) in [("light", 31), ("prop", 8), ("effect", 1)] {
+            assert_eq!(
+                units.iter().filter(|v| v["kind"] == kind).count(),
+                count,
+                "{kind}"
+            );
+        }
+        assert_eq!(next.authored["lightUnits"].as_array().unwrap().len(), 31);
+        let cached = open();
+        assert_eq!(cached.relative, model.relative);
+        assert_eq!(
+            cached.scene.as_ref().unwrap()["units"]
+                .as_array()
+                .unwrap()
+                .len(),
+            40
+        );
+    }
+
+    #[test]
     fn studio_new_asset_and_concurrent_creator_protection() {
         let (folder, a, project) = super::super::super::tests::isolated();
         let (base, _) = workflow::asset_draft(&a, &project).unwrap();

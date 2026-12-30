@@ -104,6 +104,9 @@ fn saved_workbench_logic_reaches_the_real_compiler() {
     assert!(d.data["megaTower"].get("labor").is_none());
 }
 pub(super) fn isolated() -> (PathBuf, Services, String) {
+    isolated_with_resources(None)
+}
+pub(super) fn isolated_with_resources(resources: Option<PathBuf>) -> (PathBuf, Services, String) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tmp/gpui-studio-assets-20261230")
         .join(uuid::Uuid::new_v4().to_string());
@@ -112,7 +115,7 @@ pub(super) fn isolated() -> (PathBuf, Services, String) {
     drop(sc_store::Store::open(root.join("openscp.db")).unwrap());
     let a = Services::open(service::Paths {
         local: root.clone(),
-        resources: root.clone(),
+        resources: resources.unwrap_or_else(|| root.clone()),
         roaming: root.clone(),
     })
     .unwrap();

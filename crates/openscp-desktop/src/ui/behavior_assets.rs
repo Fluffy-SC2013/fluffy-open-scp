@@ -549,6 +549,58 @@ pub(super) fn page(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Option<Di
     Some(content)
 }
 
+// Blender's native scene exporter uses floats even for tile indices. The
+// original saveAuthoredLot JSON.stringify writes 2.0 as 2. Preserve invalid
+// fractional and out-of-range inputs for the Ground validator to reject.
+fn imported_tile_indices(meta: &mut Value) {
+    fn index(value: &mut Value) {
+        if let Some(n) = value.as_f64()
+            && (0.0..=15.0).contains(&n)
+            && n.fract() == 0.0
+        {
+            *value = json!(n as u8);
+        }
+    }
+    for color in meta
+        .get_mut("colors")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(tile) = color.get_mut(3) {
+            index(tile);
+        }
+    }
+    if let Some(patterns) = meta
+        .get_mut("borderPatternIndices")
+        .and_then(Value::as_array_mut)
+    {
+        for pattern in patterns {
+            index(pattern);
+        }
+    }
+}
+
+#[cfg(test)]
+mod imported_ground_tests {
+    use super::{imported_tile_indices, json};
+    #[test]
+    fn studio_imported_tile_numbers_do_not_truncate_or_wrap() {
+        let mut meta = json!({"colors":[[140,117,112,2.0],[65,100,43,8.0],[0,0,0,3.25],[0,0,0,256.0]],"borderPatternIndices":[0.0,1.0,2.0,3.0]});
+        imported_tile_indices(&mut meta);
+        assert_eq!(
+            meta["colors"],
+            json!([
+                [140, 117, 112, 2],
+                [65, 100, 43, 8],
+                [0, 0, 0, 3.25],
+                [0, 0, 0, 256.0]
+            ])
+        );
+        assert_eq!(meta["borderPatternIndices"], json!([0, 1, 2, 3]));
+    }
+}
+
 pub(super) fn save_ground(base: &BehaviorSource, lot: &Value) -> Result<(), String> {
     use base64::Engine;
     let root = base.path.parent().ok_or("lot.scene")?;
@@ -558,6 +610,7 @@ pub(super) fn save_ground(base: &BehaviorSource, lot: &Value) -> Result<(), Stri
         return Err("flow.stale".into());
     }
     let mut meta = lot["meta"].clone();
+    imported_tile_indices(&mut meta);
     let [x, y]: [f64; 2] =
         serde_json::from_value(meta["size"].clone()).map_err(|_| "lot.invalid")?;
     let w = meta["width"]
