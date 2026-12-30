@@ -34,6 +34,30 @@ static void check(const Bytes& stock,Bytes out,unsigned size,bool low){
     restore(102527+60,2);restore(102527+126,2);restore(102527+170,3);
     restore(102527+194,3);restore(102527+268,2);restore(102527+296,1);
     restore(102527+324,8);
+    const unsigned shift=low?0:545;
+    const unsigned slot=826242+shift,source=827482+shift;
+    assert(stock[slot]==8 && scalar(stock.data()+slot+7)==0);
+    assert(out[slot]==0 && _byteswap_ulong(word(out.data()+slot+105))==113);
+    assert(out[source]==2 && _byteswap_ulong(word(out.data()+source+105))==8);
+    assert(!memcmp(out.data()+slot+1,stock.data()+source+1,104));
+    assert(!memcmp(out.data()+slot+109,stock.data()+slot+109,109)); // sound 62
+    assert(out[826706+shift]==0 && out[826706+shift+108]==110);
+    for(unsigned i=0;i<4;++i){
+        const unsigned block=826997+shift+109*i;
+        constexpr unsigned types[]={10,9,1,1},indices[]={9,1,202,203};
+        assert(out[block]==types[i] && out[block+108]==indices[i]);
+    }
+    memcpy(out.data()+slot,stock.data()+slot,109);
+    const unsigned meta=624387;
+    auto span=[&](unsigned offset,std::initializer_list<float> values){
+        for(float v:values){
+            assert(scalar(out.data()+meta+offset)==v);
+            memcpy(out.data()+meta+offset,stock.data()+meta+offset,4);
+            offset+=4;
+        }
+    };
+    span(8,{.55f,.9f,0.f,3.5f,7.f,1.f,8.f});
+    span(68,{-110.f,-110.f,140.f,110.f,110.f,260.f});
     assert(out==stock);
     for(unsigned at:{0u,102527u,size-1}){
         out=stock;out[at]^=1;
@@ -42,7 +66,55 @@ static void check(const Bytes& stock,Bytes out,unsigned size,bool low){
         assert(out==stock);
     }
 }
+static void linkWeather(){
+    using namespace rainSky;
+    auto clocks=std::make_unique<swarm::Clocks>();
+    Byte world[96]={},rain[0x180]={},stats[76]={};
+    sim16::put(world+0x14,1u);sim16::put(world+0x18,2u);
+    sim16::put(rain+0x14,0xc13bfd38u);sim16::put(rain+0x1c,0x0200006fu);
+    sim16::put(rain+0x24,1u);sim16::put(rain+0x44,1u);
+    sim16::put(rain+0x140,0x1000u);sim16::put(rain+0x144,0x1058u);
+    const float dt=.125f;
+    auto p=swarm::begin(*clocks,world,dt,stats,8,2);
+    auto step=[&](float t){
+        clocks->sky.advance(8,2,p.previous,p.current,p.peak,t);
+        p=swarm::begin(*clocks,world,dt,stats,8,2);
+        return read(8,2);
+    };
+    auto group=[&](){assert(swarm::split(&p,0x693c8a,rain,dt,stats)==dt);};
+    sim16::put(rain+0x14,0x12345678u);group();assert(!p.peak);
+    sim16::put(rain+0x14,0xc13bfd38u);sim16::put(rain+0x28,2u);group();assert(!p.peak);
+    sim16::put(rain+0x28,0u);
+    assert(swarm::split(&p,0x693cae,rain,dt,stats)==dt && !p.peak);
+    assert(!intensity(0,0) && !intensity(7,0) && !intensity(2,1.1f));
+    assert(intensity(4,.5f)<intensity(3,1) && intensity(4,.5f)>intensity(5,0));
+    group();sim16::put(rain+0x44,5u);group();assert(p.peak==1);
+    auto first=step(dt);assert(first.cover>first.mist && first.mist>0);
+    assert(step(0).cover==first.cover);
+    sim16::put(rain+0x44,1u);
+    for(int i=0;i<32;++i){group();step(dt);}
+    auto wet=read(8,2);
+    assert(wet.cover==1 && wet.mist==1 && !read(9,2).cover && !read(8,4).mist);
+    float sky[24]={0,0,0,1, 0,0,1,.99995703f, .25f,.3f,1,.5f,
+                   2,2,2,2, .8f,1.6f,0,0, .15f,2,2.5f,.001f};
+    float out[24]={};
+    assert(adjust(sky,6,{},out)==sky && adjust(sky,3,wet,out)==sky);
+    assert(adjust(sky,6,wet,out)==out);
+    assert(out[12]<out[13] && out[13]<out[14] && out[14]<sky[14]);
+    assert(out[10]<sky[10] && out[15]==sky[15] && out[16]<sky[16] && out[17]<sky[17]);
+    assert(out[20]>sky[20] && out[21]<sky[21] && out[22]==sky[22] && out[23]==sky[23]);
+    float day=out[12];sky[6]=-1;
+    assert(adjust(sky+4,3,wet,out)==out && out[8]>day && out[8]<sky[12]);
+    sky[15]=3;assert(adjust(sky+4,3,wet,out)==sky+4);
+    assert(adjust(sky+20,1,wet,out)==out && out[0]>sky[20]);
+    sky[23]=.01f;assert(adjust(sky,6,wet,out)==sky);
+    for(int i=0;i<37;++i)step(dt);
+    assert(!read(8,2).cover && read(8,2).mist>0);
+    for(int i=0;i<12;++i)step(dt);
+    assert(!read(8,2).mist);
+}
 static int replay(const wchar_t* path){
+    linkWeather();
     std::ifstream file(path,std::ios::binary);
     auto read=[&](unsigned offset,unsigned n){
         Bytes result(n);
@@ -79,7 +151,7 @@ static int replay(const wchar_t* path){
         }else{assert(stock==out);++other;}
     }
     assert(tiers==7 && other==6);
-    puts("PASS rain: 3 native tiers, 4 emitters, 34 floats, 6 untouched collections, modified assets and decode guards");
+    puts("PASS rain: 3 native tiers, 4 rain emitters, native lightning, sound unchanged, 6 untouched collections, modified assets and decode guards");
     return 0;
 }
 }

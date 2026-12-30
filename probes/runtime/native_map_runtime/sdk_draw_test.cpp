@@ -604,6 +604,43 @@ static void checkSectionReadback(IDirect3DDevice9* dev);
 #endif
 #include "sdk_vulkan_test.h"
 #endif
+#if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
+static void checkRainSky(IDirect3DDevice9* dev){
+    const float sky[]={0,0,1,.99995703f, .25f,.3f,1,.5f, 2,2,2,2,
+                       .8f,1.6f,0,0, .15f,2,2.5f,.001f};
+    rainSky::Envelope clouds{};
+    const unsigned epoch=unsigned(testRenderEpoch),device=sceneDevice::current();
+    for(unsigned i=0;i<10;++i)clouds.advance(epoch,device,i,i+1,1,.5f);
+    auto scene=[&](bool active,bool ready,bool rainy){
+        city=active;
+        frameReady=ready;
+        assert(SUCCEEDED(dev->BeginScene()));
+        for(int repeat=0;repeat<2;++repeat){
+            assert(SUCCEEDED(dev->SetPixelShaderConstantF(12,sky,5)));
+            assert(SUCCEEDED(dev->SetVertexShaderConstantF(12,sky,5)));
+            float ps[20],vs[20];
+            assert(SUCCEEDED(dev->GetPixelShaderConstantF(12,ps,5)));
+            assert(SUCCEEDED(dev->GetVertexShaderConstantF(12,vs,5)));
+            assert(!memcmp(ps,vs,sizeof(ps)));
+            if(rainy){
+                assert(ps[8]<sky[8] && ps[12]<sky[12] && ps[16]>sky[16]);
+                assert(ps[11]==sky[11] && ps[19]==sky[19]);
+            }else assert(!memcmp(ps,sky,sizeof(ps)));
+        }
+        assert(SUCCEEDED(dev->EndScene()));
+    };
+    scene(false,true,false);
+    scene(true,false,false);
+    scene(true,true,true);
+    ++testRenderEpoch;
+    scene(true,true,false);
+    --testRenderEpoch;
+    rainSky::latest.store({});
+    scene(true,true,false);
+    city=frameReady=false;
+    puts("PASS D3D9 rain light and fog: menu, loading, wet, cached, city switch, dry, vertex + pixel");
+}
+#endif
 static void checkVariantIndex(){
     // Identity tokens only. Neither key is dereferenced.
     static contour::Variant slots[64]{};
@@ -774,6 +811,13 @@ int main(){
     g::cubeLodBiasOverride=1;
     g::cubeLodBiasOverrideBits=0xc0000000u;
     g::install(dev);
+#if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
+    checkRainSky(dev);
+    if(GetEnvironmentVariableW(L"OPENSCP_TEST_RAIN_ONLY",nullptr,0)){
+        dev->Release();factory->Release();
+        return 0;
+    }
+#endif
 #ifdef OPENSCP_OCEAN_PHASE
     checkOcean(dev);
 #endif

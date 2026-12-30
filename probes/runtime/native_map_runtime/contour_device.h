@@ -4,6 +4,7 @@
 #include "contour_shader.h"
 #ifdef OPENSCP_SDK_PRELOAD
 #include "sdk_device_generation.h"
+#include "sdk_storm.h"
 #ifdef OPENSCP_SKYLINE_VULKAN
 #include "sdk_vulkan.h"
 #ifdef OPENSCP_SCENE73

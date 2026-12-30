@@ -18,6 +18,7 @@ struct Clocks {
     World worlds[256];
     Group groups[4096];
     unsigned serial;
+    rainSky::Envelope sky;
 };
 struct Pass {
     Clocks* clocks;
@@ -25,6 +26,7 @@ struct Pass {
     bool gameClock;
     float real;
     Byte* stats;
+    float peak;
 };
 static thread_local Pass* activePass;
 static thread_local bool inside;
@@ -39,7 +41,7 @@ static Pass begin(Clocks& clocks,Byte* world,float real,Byte* stats,unsigned epo
     last={world,manager,params,epoch,device,id};
     if(!manager || !params || !stats || state>1 || (device&1) ||
        !(real>=0 && real<=.5f))prior=0;
-    return {&clocks,prior,id,word(world+0x28)==1,real,stats};
+    return {&clocks,prior,id,word(world+0x28)==1,real,stats,0};
 }
 static float elapsed(Pass& p,Byte* component,float dt){
     // component is the secondary base at effect+4. Changes of LOD, owning
@@ -80,7 +82,19 @@ static float elapsed(Pass& p,Byte* component,float dt){
     return float(use);
 }
 static float split(Pass* p,unsigned caller,Byte* component,float dt,Byte* stats){
-    if(p && stats==p->stats && (caller==0x693c55 || (caller==0x693c8a && p->gameClock)))
+    if(!p || !component || !stats || stats!=p->stats)return dt;
+    // DoUpdate has already selected running groups and updated their
+    // LOD. Rain_Drops normally runs on the real-time branch (693C8A).
+    // Do not change that branch's native group timing.
+    if((caller==0x693c55 || caller==0x693c8a) &&
+       word(component+0x14)==0xc13bfd38 && !word(component+0x18) &&
+       (word(component+0x1c)&0xffffff)==111 && word(component+0x24) &&
+       !(word(component+0x28)&2) && word(component+0x140) &&
+       word(component+0x144)>word(component+0x140)){
+        float rain=rainSky::intensity(word(component+0x44),scene::scalar(component+0x48));
+        if(rain>p->peak)p->peak=rain;
+    }
+    if(caller==0x693c55 || (caller==0x693c8a && p->gameClock))
         return elapsed(*p,component,dt);
     return dt;
 }
@@ -105,6 +119,10 @@ static void __fastcall world(Byte* object,void*,float dt,float real,Byte* stats)
         }
     }
     nativeWorld(object,dt,real,stats);
+    if(activePass && stats && inSdkCity()){
+        pass.clocks->sky.advance(city12::epoch(),sceneDevice::current(),
+                                 pass.previous,pass.current,pass.peak,dt>0?real:0);
+    }
 }
 static bool matches(const Byte* base){
     auto dig=[&](unsigned rva,unsigned n,unsigned expected){

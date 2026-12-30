@@ -80,6 +80,9 @@ extern "C" void sdk_draw_clear(State*);
 extern "C" bool sdk_draw_scalar(State*,unsigned,unsigned,bool);
 extern "C" bool sdk_draw_vectors(State*,unsigned,const float*,unsigned,bool);
 static thread_local State state;
+#if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
+static thread_local rainSky::Weights weather;
+#endif
 static thread_local Device* current;
 static thread_local LONG stamp;
 static volatile LONG generation,disabled,recording;
@@ -158,6 +161,13 @@ static HRESULT WINAPI begin(Device* d){
 #endif
     if(hr==D3DERR_DEVICELOST)sceneDevice::lost();
     if(hr==D3D_OK && !disabled && !recording && sdkCityActive()){
+#if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
+        weather={};
+#ifdef OPENSCP_SKYLINE_COMPARE
+        if(!showReference)
+#endif
+        if(sdkCityFrameReady())weather=rainSky::read(unsigned(sdkCityRenderEpoch()),sceneDevice::current());
+#endif
         sdk_draw_clear(&state);
         memset(&discrete,0,sizeof(discrete));
         memset(&fixedCache,0,sizeof(fixedCache));
@@ -541,7 +551,16 @@ template<bool ps> static HRESULT WINAPI setConstants(Device* d,UINT first,const 
         invalidate();
         return send();
     }
-    if(!eligible(d) || drawCacheOff())return send();
+    if(!eligible(d))return send();
+#if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
+    // Shadow the values actually sent, including partial dirty uploads.
+    // Allocate scratch only for wet scenes, off the hot dry stack.
+    if(weather.cover || weather.mist){
+        static thread_local float adjusted[256*4];
+        p=rainSky::adjust(p,n,weather,adjusted);
+    }
+#endif
+    if(drawCacheOff())return send();
     unsigned index=first+(ps?256:0);
     if(n>=4){
         const auto pair=n>=34?sdk_draw_uploads(&state,index,p,n):sdk_draw_dirty(&state,index,p,n);

@@ -36,8 +36,27 @@ static void keys(Byte* p,std::initializer_list<float> values){
         p+=4;
     }
 }
+// Visual 111 already starts 110 with the close rain (LOD 1..4).
+// Its first record is a zero-scale placeholder model. Use the native
+// Weather_Lightning child there, leaving the adjacent rain sound intact.
+// Copy 113's complete neutral block, then change the type and BE index
+// to nest 113 itself. No collection / array sizes or exported IDs move.
+static void lightning(Byte* data,unsigned size){
+    const unsigned shift=size==1173215?0:545;
+    Byte* slot=data+826242+shift;
+    memcpy(slot,data+827482+shift,109);
+    slot[0]=0; // visual
+    slot[108]=113; // 113 -> meta 8 -> 112 (light, screen, two particles)
+
+    // Use Swarm's random emit delay and retrigger, not a screen timer.
+    // Stagger newly visible cells and distribute flashes within the cloud.
+    Byte* meta=data+624387;
+    keys(meta+8,{.55f,.9f,0.f,3.5f,7.f,1.f,8.f});
+    keys(meta+68,{-110.f,-110.f,140.f,110.f,110.f,260.f});
+}
 static void atmosphere(Byte* data,unsigned size){
     if(!original(data,size))return;
+    lightning(data,size);
     auto base=data+101196;  // 198, lower cloud
     auto crown=data+101641; // 199, upper cloud
     auto veil=data+102086;  // 200, distant rain sheets
