@@ -34,6 +34,7 @@ struct Surface {
     @location(3) @interpolate(perspective, sample) normal: vec3f,
     @location(4) @interpolate(perspective, sample) tangent: vec3f,
     @location(5) @interpolate(flat) object_origin:vec3f,
+    @location(6) @interpolate(flat) relief_enabled:u32,
 }
 
 @vertex fn facade_vertex(@location(0) pos:vec3f, @location(1) normal:vec3f,
@@ -44,16 +45,21 @@ struct Surface {
     // refinedRender.ts vModelPos is modelMatrix * (0,0,0,1), never the
     // interpolated surface position. Re-centering a standalone RW4 is a
     // framing operation, not a different placement for every window.
-    var origin=vec3f(0.);
+    var world=vec3f(0.);
     var t=tangent;
     if instance!=0u {
         let m=placements[instance];
-        let world=m[3].xyz*camera.dims.w;
-        origin=vec3f(world.x,world.z,-world.y);
+        world=m[3].xyz*camera.dims.w;
         let local=mat3x3f(m[0].xyz,m[1].xyz,m[2].xyz)*tangent;
         t=select(tangent,normalize(local),dot(local,local)>1e-20);
     }
-    return Surface(camera.vp*vec4f(p.pos,1.), uv, material, p.pos*camera.dims.w, p.normal,t,origin);
+    // One zoom-adjusted distance per placement. A per-fragment cutoff can
+    // split an entire facade at the 126 m boundary, even across one door.
+    let offset=camera.eye.xyz*camera.dims.w-world;
+    let near=camera.eye.w==0. || dot(offset,offset)<=16000.*camera.preview.y*camera.preview.y;
+    let origin=vec3f(world.x,world.z,-world.y);
+    return Surface(camera.vp*vec4f(p.pos,1.), uv, material, p.pos*camera.dims.w, p.normal,t,origin,
+                   u32(near && camera.horizon.w>0.));
 }
 
 // Guard against adjacent atlas tiles, including negative-scale mirrored windows.
@@ -127,12 +133,20 @@ fn tangent_frame(n:vec3f, px:vec3f, py:vec3f, ux:vec2f, uy:vec2f)->mat3x3f {
 // so negate dpdy for both geometry and Top UV before deriving handedness.
 // A sheared or mirrored Top island must not shear the depth axis.
 fn relief_eye(eye:vec3f,n:vec3f,px:vec3f,py:vec3f,ux:vec2f,uy:vec2f)->vec3f {
-    let det=ux.x*uy.y-uy.x*ux.y;
+    // A raw UV area per pixel shrinks with zoom, render resolution and
+    // Building4's often very different U/V tile padding. Normalize each
+    // axis independently before checking for collinearity. Positive scales
+    // preserve the tangent direction and the sign of mirrored islands.
+    let scale=max(abs(ux),abs(uy));
+    if any(scale==vec2f(0.)) {return vec3f(0.,0.,1.);}
+    let dx=ux/scale;
+    let dy=uy/scale;
+    let det=dx.x*dy.y-dy.x*dx.y;
     if abs(det)<1e-6 {return vec3f(0.,0.,1.);}
     let face=cross(px,py);
     let front=select(eye,face,dot(face,face)>1e-16);
     let normal=select(-n,n,dot(n,front)>=0.);
-    let tangent=(px*uy.y-py*ux.y)*sign(det);
+    let tangent=(px*dy.y-py*dx.y)*sign(det);
     let ortho=tangent-normal*dot(tangent,normal);
     if dot(ortho,ortho)<1e-20 {return vec3f(0.,0.,1.);}
     let u=normalize(ortho);
@@ -147,18 +161,22 @@ fn relief(source:vec2f, eye:vec3f, region:vec4f, gradient:mat2x2f) -> vec2f {
     let ratio=length(ray*region.xy);
     var p=vec3f(source-ray*(23./255.),0.);
     var last=0.;
-    for(var i=0;i<8;i++){
+    // building4ClipAndReliefMapPS high-quality permutation (40212002:3).
+    // A zero advance would sample the exact same point for all later steps.
+    for(var i=0;i<12;i++){
         let uv=saturate(p.xy)*region.xy+region.zw;
         let value=atlas(control,uv,region,gradient);
         let cone=value.g*0.5;
         let height=saturate(value.r-p.z);
         let step=cone*height/max(ratio+cone,1e-5);
         if height>0. {last=step;}
+        if step==0. {break;}
         p+=ds*step;
     }
+    if last==0. {return p.xy;}
     var delta=ds*last;
     p-=delta;
-    for(var j=0;j<2;j++){
+    for(var j=0;j<4;j++){
         delta*=0.5;
         let uv=saturate(p.xy)*region.xy+region.zw;
         p+=select(-delta,delta,atlas(control,uv,region,gradient).r>=p.z);
@@ -227,8 +245,7 @@ fn sky_radiance(dir:vec3f)->vec3f {
     var brightness=tint.b;
     if all(abs(top.xy)>vec2f(1e-6)) {
         var tile=fract(v.uv.zw)*(1.+padding.xy)-padding.xy*0.5;
-        if camera.horizon.w>0. && capabilities.x!=0u &&
-            (camera.eye.w==0. || dot(view,view)<=16000.*camera.preview.y*camera.preview.y) {
+        if v.relief_enabled!=0u && capabilities.x!=0u {
             let ray=relief_eye(eye,n,px,-py,ux.zw,-uy.zw);
             tile=relief(tile,ray,top,base_grad);
         }

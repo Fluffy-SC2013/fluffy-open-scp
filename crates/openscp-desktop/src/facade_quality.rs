@@ -264,6 +264,77 @@ fn asset_relief_requires_one_percent_above_flat_red() {
     assert!(relief_has_height(&pixels));
 }
 
+/// Each rectangle covers one motif. A whole-frame comparison misses a flat
+/// door when the differently padded window on the same wall still works.
+#[test]
+#[ignore = "requires OPENSCP_DESKTOP_GRAPHICS and a graphics adapter"]
+fn closeup_preserves_relief_on_facade_and_rooftop_details() {
+    let path = std::path::PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap());
+    let package = dbpf::Package::open(path).unwrap();
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    for (id, side, yaw, pitch, zoom, pan, details) in [
+        (
+            0xd760d499,
+            832,
+            -0.60,
+            1.22,
+            9.,
+            [3.44, 4.32],
+            [("door", 600..746, 158..455), ("window", 165..378, 15..253)],
+        ),
+        (
+            0x4cf5e27f,
+            576,
+            0.48,
+            0.68,
+            14.,
+            [1.82, -0.15],
+            [
+                ("far flue", 184..301, 181..265),
+                ("near flue", 296..373, 329..400),
+            ],
+        ),
+        (
+            0x4a7c5780,
+            576,
+            -0.5,
+            1.25,
+            16.,
+            [2.7, -0.6],
+            [
+                ("vent top", 117..218, 148..185),
+                ("vent side", 275..365, 233..319),
+            ],
+        ),
+    ] {
+        let index = package
+            .entries()
+            .iter()
+            .position(|e| e.id.type_id == 0x2f4e681b && e.id.instance == id)
+            .unwrap();
+        let mut ed = Editor::new(entry(&package, index).unwrap());
+        let mut painter = gpu.prepare(&ed.doc).unwrap();
+        ed.dirty = None;
+        ed.geometry_dirty = false;
+        ed.camera.perspective = false;
+        ed.camera.yaw = yaw;
+        ed.camera.pitch = pitch;
+        ed.camera.zoom = zoom;
+        ed.camera.pan = Vec2::from_array(pan);
+        let depth = render(&gpu, &mut painter, &mut ed, side);
+        ed.relief = false;
+        let flat = render(&gpu, &mut painter, &mut ed, side);
+        for (surface, xs, ys) in details {
+            let changed = ys
+                .flat_map(|y| xs.clone().map(move |x| 4 * (y * side as usize + x)))
+                .filter(|&i| (i..i + 3).any(|c| depth[c].abs_diff(flat[c]) > 2))
+                .count();
+            eprintln!("{id:08X} {surface}: {changed} relief pixels");
+            assert!(changed > 1000, "{surface} lost its relief at high zoom");
+        }
+    }
+}
+
 /// The same 136 m Lot framing as the package viewer. A lens zoom must
 /// cross the relief threshold even when the orbit pivot never moved.
 #[test]
@@ -365,6 +436,20 @@ fn asset_zoom_reaches_relief_and_local_lights() {
         let far = render(&gpu, &mut painter, &mut ed, 256);
         ed.relief = true;
         assert_eq!(changed(&far, &render(&gpu, &mut painter, &mut ed, 256)), 0);
+        if kind == "Point" {
+            // The near edge crosses 126 m before the placement origin does.
+            // Neither edge should switch independently of the rest of the mesh.
+            ed.camera.pitch = 0.9;
+            ed.camera.zoom = 2.;
+            let distant = render(&gpu, &mut painter, &mut ed, 256);
+            ed.relief = false;
+            assert_eq!(
+                changed(&distant, &render(&gpu, &mut painter, &mut ed, 256)),
+                0
+            );
+            ed.relief = true;
+            ed.camera.pitch = 0.36;
+        }
         ed.camera.zoom = 5.;
         let relief = render(&gpu, &mut painter, &mut ed, 256);
         ed.relief = false;
