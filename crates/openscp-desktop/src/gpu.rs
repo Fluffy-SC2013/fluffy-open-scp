@@ -192,7 +192,7 @@ pub(crate) use particles::ParticleDraw;
 mod preview;
 #[path = "refine.rs"]
 mod refine;
-pub(crate) use preview::{preview_bounds,preview_symbols};
+pub(crate) use preview::{preview_bounds, preview_symbols};
 struct Pipelines {
     overlays: OnceLock<preview::OverlayPipelines>,
     resolve: OnceLock<w::RenderPipeline>,
@@ -400,6 +400,9 @@ impl Pipelines {
 const FLOATS: usize = 124;
 // The building and all prop templates share a camera and a single instance
 // table. A marker edit leaves vertex buffers and material bundles intact.
+#[path = "preview_stats.rs"]
+mod stats;
+pub(crate) use stats::{FrameStats, Program};
 #[path = "shadow.rs"]
 mod shadow;
 struct SceneObject {
@@ -407,7 +410,7 @@ struct SceneObject {
     vertices: w::Buffer,
     count: u32,
     instances: std::ops::Range<u32>,
-    materials: Option<w::RenderBundle>,
+    materials: Option<stats::Recorded>,
 }
 struct SceneModels {
     draws: Vec<SceneObject>,
@@ -454,6 +457,7 @@ impl Attachments {
     }
 }
 pub struct Painter {
+    pub(crate) frame_stats: FrameStats,
     // Only enabled on the dedicated camera workbench painter. Other editor
     // views retain their usual orbit projection and transient depth buffers.
     pub(crate) camera_projection: Option<(glam::Mat4, Vec3)>,
@@ -465,7 +469,7 @@ pub struct Painter {
     pub(crate) particles: Option<ParticleDraw>,
     decals: Option<crate::asset_surface::gpu::Decals>,
     pipelines: Arc<Pipelines>,
-    materials: Option<w::RenderBundle>,
+    materials: Option<stats::Recorded>,
     last_uniform: Option<[f32; FLOATS]>,
     last_layers: u16,
     uniform: w::Buffer,
@@ -709,6 +713,7 @@ impl Painter {
         Ok(Self {
             resolve: None,
             camera_projection: None,
+            frame_stats: FrameStats::default(),
             last_offset: [0.; 2],
             shadow,
             scene,
@@ -824,7 +829,11 @@ impl Painter {
     // Compare before waiting for a swap-chain image. A hidden/repositioned
     // child must still present once even when all camera settings match.
     pub(crate) fn tick_map_water(&mut self) {
-        if self.map_ground.as_mut().is_some_and(map_ground::Ground::tick) {
+        if self
+            .map_ground
+            .as_mut()
+            .is_some_and(map_ground::Ground::tick)
+        {
             self.last_uniform = None;
         }
     }
@@ -1025,6 +1034,7 @@ impl Painter {
                 .draw(gpu, &mut encoder, ed, scene, &params[80..84]);
         }
         {
+            let mut stats = FrameStats::default();
             let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
                 color_attachments: &[Some(w::RenderPassColorAttachment {
                     view: msaa.unwrap_or(target),
@@ -1073,7 +1083,7 @@ impl Painter {
             if ed.asset_preview
                 && let Some(layers) = &self.preview
             {
-                layers.grid(&mut pass);
+                layers.grid(&mut pass, &mut stats);
             }
             if !matches!(ed.doc.content, Content::Mesh(_))
                 && (self.preview.is_none() || params[20] == 5.)
@@ -1086,7 +1096,9 @@ impl Painter {
                 // Four additional strips read exactly the same live height
                 // texture as the surface, including partial brush uploads.
                 let rows = if cells > 1 { cells + 4 } else { cells };
-                pass.draw(0..2 * (cells + 1), 0..rows);
+                stats.draw(&mut pass, Program::Floor, 0..2 * (cells + 1), 0..rows);
+                stats.geometries += 1;
+                stats.textures += 1;
                 if let Some(ground) = &self.map_ground
                     && ed.map_layers[2]
                     && ed.channel == 0
@@ -1108,12 +1120,18 @@ impl Painter {
                         continue;
                     }
                     if let Some(bundle) = mesh.materials.as_ref().filter(|_| !ed.white_model) {
-                        pass.execute_bundles([bundle]);
+                        stats.execute(&mut pass, bundle);
                     } else {
                         pass.set_pipeline(&self.pipelines.mesh);
                         pass.set_bind_group(0, &scene.bindings, &[]);
                         pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                        pass.draw(0..mesh.count, mesh.instances.clone());
+                        stats.geometries += 1;
+                        stats.draw(
+                            &mut pass,
+                            Program::Mesh,
+                            0..mesh.count,
+                            mesh.instances.clone(),
+                        );
                     }
                 }
                 // Executing a bundle clears the render pass's current bindings.
@@ -1127,10 +1145,11 @@ impl Painter {
                 }
             {
                 if let Some(bundle) = self.materials.as_ref().filter(|_| !ed.white_model) {
-                    pass.execute_bundles([bundle]);
+                    stats.execute(&mut pass, bundle);
                 } else {
                     pass.set_pipeline(&self.pipelines.mesh);
                     pass.set_vertex_buffer(0, v.slice(..));
+                    stats.geometries += 1;
                     if ed.show_props
                         && let Some(scene) = &self.scene
                         && let Content::Scene {
@@ -1138,14 +1157,14 @@ impl Painter {
                         } = &ed.doc.content
                     {
                         for range in &scene.markers {
-                            pass.draw(range.clone(), 0..1);
+                            stats.draw(&mut pass, Program::Mesh, range.clone(), 0..1);
                         }
                         if let Some(i) = ed.selected.filter(|i| props.slots[*i].is_some()) {
                             let start = i as u32 * 12;
-                            pass.draw(start..start + 12, 0..1);
+                            stats.draw(&mut pass, Program::Mesh, start..start + 12, 0..1);
                         }
                     } else {
-                        pass.draw(0..*n, 0..1);
+                        stats.draw(&mut pass, Program::Mesh, 0..*n, 0..1);
                     }
                 }
             }
@@ -1155,7 +1174,7 @@ impl Painter {
                 && let Some(decals) = &self.decals
             {
                 pass.set_bind_group(0, &self.bindings, &[]);
-                decals.draw(&mut pass, ed.neon_anim);
+                decals.draw(&mut pass, ed.neon_anim, &mut stats);
             }
             if ed.show_units
                 && let Some(layers) = &self.preview
@@ -1165,11 +1184,17 @@ impl Painter {
                     .particles
                     .as_ref()
                     .filter(|_| ed.effect_playback && ed.show_effects && !ed.white_model);
-                layers.draw(&mut pass, ed, particles.map(|draw| draw.resolved()));
+                layers.draw(
+                    &mut pass,
+                    ed,
+                    particles.map(|draw| draw.resolved()),
+                    &mut stats,
+                );
                 if let Some(draw) = particles {
-                    draw.draw(&mut pass);
+                    draw.draw(&mut pass, &mut stats);
                 }
             }
+            self.frame_stats = stats;
         }
         gpu.queue.submit([encoder.finish()]);
         Ok(())

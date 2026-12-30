@@ -76,6 +76,7 @@ struct State {
     painted: Option<std::time::Instant>,
     load_times: std::collections::VecDeque<f64>,
     gpu_name: String,
+    frame_stats: crate::gpu::FrameStats,
     model_counts: Option<(usize, usize, usize)>,
     span: Option<[f64; 2]>,
     frame: Option<Arc<RenderImage>>,
@@ -105,6 +106,10 @@ impl Stage {
             state.last.as_ref().map(|r| r.2),
             state.frame.is_some() && state.error.is_none(),
         )
+    }
+
+    pub fn frame_stats(&self) -> crate::gpu::FrameStats {
+        self.0.lock().unwrap().frame_stats
     }
 
     pub fn model_info(&self) -> Option<(usize, usize, usize)> {
@@ -251,6 +256,7 @@ impl Stage {
                             state.animated_mesh = None;
                             state.picks = None;
                             state.model_counts = None;
+                            state.frame_stats = Default::default();
                             if let Some(frame) = state.frame.take() {
                                 resource_preview::release_image(frame, cx);
                             }
@@ -328,6 +334,7 @@ impl Stage {
                                             .replace(now)
                                             .map_or(0., |prev| (now - prev).as_secs_f64() * 1000.);
                                         state.samples.push_back((ms, gap));
+                                        state.frame_stats = scene.scene.painter.frame_stats;
                                         if let Some(load) = load_ms {
                                             if state.load_times.len() >= 24 {
                                                 state.load_times.pop_front();

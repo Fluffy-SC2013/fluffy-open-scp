@@ -391,7 +391,7 @@ pub(super) fn record(
     instances: std::ops::Range<u32>,
     uploaded: &mut u64,
     animated_uv: Option<&mut Option<w::Buffer>>,
-) -> Option<w::RenderBundle> {
+) -> Option<stats::Recorded> {
     // One flat upload keeps all UV slices alive until the encoder finishes.
     let size = model
         .parts
@@ -453,12 +453,18 @@ pub(super) fn record(
     let mut vehicles = HashMap::new();
     let mut maps = ViewCache::new();
     let mut mips = mipmaps::Batch::new(gpu, pipelines);
+    let mut stats = FrameStats {
+        geometries: 1,
+        ..Default::default()
+    };
     encoder.set_bind_group(0, bindings, &[]);
     for part in &model.parts {
         let range = part.range.clone();
         let start = u64::from(range.start) * std::mem::size_of::<Vertex>() as u64;
         encoder.set_vertex_buffer(0, vertices.slice(start..));
+        let program;
         if let Some(layer) = &part.facade {
+            program = Program::Facade;
             let material = pipelines
                 .facade
                 .get_or_init(|| Pipeline::new(gpu, pipelines, Kind::Facade));
@@ -470,6 +476,7 @@ pub(super) fn record(
             encoder.set_vertex_buffer(1, uv.slice(offset..));
             offset += coordinates(part).len() as u64;
         } else if let Some(car) = part.texture.as_ref().and_then(|t| t.vehicle.as_ref()) {
+            program = Program::Vehicle;
             let material = pipelines
                 .vehicle
                 .get_or_init(|| Pipeline::new(gpu, pipelines, Kind::Vehicle));
@@ -481,6 +488,7 @@ pub(super) fn record(
             encoder.set_vertex_buffer(1, uv.slice(offset..));
             offset += coordinates(part).len() as u64;
         } else if let Some(layer) = &part.texture {
+            program = Program::Diffuse;
             let material = pipelines
                 .diffuse
                 .get_or_init(|| Pipeline::new(gpu, pipelines, Kind::Diffuse));
@@ -493,6 +501,7 @@ pub(super) fn record(
             {
                 binding.clone()
             } else {
+                stats.textures += 1;
                 let binding = material.upload(gpu, layer, &mut mips);
                 if same_size.len() == 8 {
                     same_size.remove(0);
@@ -506,12 +515,18 @@ pub(super) fn record(
             encoder.set_vertex_buffer(1, uv.slice(offset..));
             offset += layer.uv.len() as u64 * 8;
         } else {
+            program = Program::Mesh;
             encoder.set_pipeline(&pipelines.mesh);
         }
+        stats.count(program, range.len(), instances.len());
         encoder.draw(0..range.end - range.start, instances.clone());
     }
     mips.finish();
-    Some(encoder.finish(&w::RenderBundleDescriptor {
-        label: Some("RW4 model"),
-    }))
+    stats.textures += maps.len();
+    Some(stats::Recorded {
+        commands: encoder.finish(&w::RenderBundleDescriptor {
+            label: Some("RW4 model"),
+        }),
+        stats,
+    })
 }

@@ -672,7 +672,7 @@ mod tests {
                     ..Default::default()
                 });
                 pass.set_bind_group(0, &bind, &[]);
-                processor.draw(&mut pass, animated);
+                processor.draw(&mut pass, animated, &mut crate::gpu::FrameStats::default());
             }
             gpu.queue.submit([encoder.finish()]);
             crate::tests::read_frame(&gpu, &color, size)

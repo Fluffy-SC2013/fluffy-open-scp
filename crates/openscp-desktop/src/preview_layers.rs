@@ -446,30 +446,33 @@ impl Layers {
             batches: plan.batches,
         })
     }
-    pub(super) fn grid(&self, pass: &mut w::RenderPass<'_>) {
+    pub(super) fn grid(&self, pass: &mut w::RenderPass<'_>, stats: &mut FrameStats) {
+        stats.geometries += 1;
         pass.set_pipeline(&self.pipes.overlays.get().unwrap().lines);
         pass.set_vertex_buffer(0, self.lines.slice(..));
-        pass.draw(0..self.grid_end, 0..1);
+        stats.draw(pass, Program::Guide, 0..self.grid_end, 0..1);
     }
     pub(super) fn draw(
         &self,
         pass: &mut w::RenderPass<'_>,
         ed: &Editor,
         resolved: Option<&[bool]>,
+        stats: &mut FrameStats,
     ) {
         let pipes = self.pipes.overlays.get().unwrap();
         if self.end > self.grid_end {
             pass.set_pipeline(&pipes.lines);
             pass.set_vertex_buffer(0, self.lines.slice(..));
             if ed.show_paths {
-                pass.draw(self.grid_end..self.paths_end, 0..1);
+                stats.draw(pass, Program::Guide, self.grid_end..self.paths_end, 0..1);
             }
             if ed.show_decals && ed.white_model && self.end > self.paths_end {
                 pass.set_pipeline(&pipes.planes);
-                pass.draw(self.paths_end..self.end, 0..1);
+                stats.draw(pass, Program::Plane, self.paths_end..self.end, 0..1);
             }
         }
         if let Some(buffer) = &self.symbols {
+            let before = stats.calls;
             pass.set_pipeline(&pipes.symbols);
             pass.set_vertex_buffer(0, buffer.slice(..));
             for (kind, range) in &self.batches {
@@ -486,30 +489,36 @@ impl Layers {
                         if *ready {
                             let end = range.start + offset as u32;
                             if first < end {
-                                pass.draw(0..kind.marker().1, first..end);
+                                stats.draw(pass, Program::Symbol, 0..kind.marker().1, first..end);
                             }
                             first = end + 1;
                         }
                     }
                     if first < range.end {
-                        pass.draw(0..kind.marker().1, first..range.end);
+                        stats.draw(pass, Program::Symbol, 0..kind.marker().1, first..range.end);
                     }
                 } else {
-                    pass.draw(0..kind.marker().1, range.clone());
+                    stats.draw(pass, Program::Symbol, 0..kind.marker().1, range.clone());
                 }
+            }
+            if stats.calls != before {
+                stats.geometries += 1;
             }
         }
         if ed.show_lights
             && (ed.white_model || ed.powered)
             && let Some((buffer, volumes, total)) = &self.beams
         {
+            if *volumes != 0 || (ed.white_model && total > volumes) {
+                stats.geometries += 1;
+            }
             pass.set_pipeline(&pipes.beams);
             pass.set_vertex_buffer(0, buffer.slice(..));
             if *volumes != 0 {
-                pass.draw(0..32 * 3, 0..*volumes);
+                stats.draw(pass, Program::Beam, 0..32 * 3, 0..*volumes);
             }
             if ed.white_model && total > volumes {
-                pass.draw(0..24 * 3, *volumes..*total);
+                stats.draw(pass, Program::Beam, 0..24 * 3, *volumes..*total);
             }
         }
     }

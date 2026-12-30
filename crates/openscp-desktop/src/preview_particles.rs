@@ -168,16 +168,18 @@ impl ParticleDraw {
         gpu.queue
             .write_buffer(self.buffer.as_ref().unwrap(), 0, bytes);
     }
-    pub(super) fn draw(&self, pass: &mut w::RenderPass<'_>) {
+    pub(super) fn draw(&self, pass: &mut w::RenderPass<'_>, stats: &mut FrameStats) {
         let Some(buffer) = &self.buffer else { return };
         if self.groups.is_empty() {
             return;
         }
+        stats.textures += self.maps.len();
+        stats.geometries += 1;
         pass.set_pipeline(&self.pipeline);
         pass.set_vertex_buffer(0, buffer.slice(..));
         for (map, range) in &self.groups {
             pass.set_bind_group(1, &self.maps[*map], &[]);
-            pass.draw(0..6, range.clone());
+            stats.draw(pass, Program::Sprite, 0..6, range.clone());
         }
     }
 }

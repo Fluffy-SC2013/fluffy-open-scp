@@ -1,7 +1,7 @@
 //! PropertyViewer surface pass. Reuse the camera and depth attachment;
 //! only the texture, material and optional neon clock vary per decal.
 use super::{Decal, DecalVertex};
-use crate::gpu::Gpu;
+use crate::gpu::{FrameStats, Gpu, Program};
 use std::{collections::HashMap, sync::Arc, time::Instant};
 use wgpu::{self as w, util::DeviceExt};
 struct Batch {
@@ -10,6 +10,7 @@ struct Batch {
     range: std::ops::Range<u32>,
 }
 pub struct Decals {
+    texture_count: usize,
     pipelines: [Option<w::RenderPipeline>; 3],
     batches: Vec<Batch>,
     vertices: w::Buffer,
@@ -223,6 +224,7 @@ impl Decals {
         drop(memory);
         vertices.unmap();
         Self {
+            texture_count: views.len(),
             pipelines: pipeline_set,
             vertices,
             batches,
@@ -231,7 +233,7 @@ impl Decals {
             start: Instant::now(),
         }
     }
-    pub fn draw(&self, pass: &mut w::RenderPass<'_>, animated: bool) {
+    pub fn draw(&self, pass: &mut w::RenderPass<'_>, animated: bool, stats: &mut FrameStats) {
         if self.batches.is_empty() {
             return;
         }
@@ -245,11 +247,14 @@ impl Decals {
             self.queue
                 .write_buffer(&self.clock, 0, bytemuck::cast_slice(&clock));
         }
+        stats.geometries += 1;
+        stats.textures += self.texture_count;
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         for batch in &self.batches {
             pass.set_pipeline(self.pipelines[batch.kind].as_ref().unwrap());
             pass.set_bind_group(1, &batch.material, &[]);
-            pass.draw(batch.range.clone(), 0..1);
+            let program = [Program::Decal, Program::Sign, Program::Additive][batch.kind];
+            stats.draw(pass, program, batch.range.clone(), 0..1);
         }
     }
 }

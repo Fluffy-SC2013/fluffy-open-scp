@@ -363,11 +363,15 @@ mod tests {
         };
         let mut power = open(0x94C243EB);
         let white = frame(&mut power, BuildingDisplay::default(), &app, "default");
+        let default_stats = power.scene.painter.frame_stats;
         let mut d = BuildingDisplay {
             refined: true,
             ..Default::default()
         };
         let day = frame(&mut power, d, &app, "day");
+        let visible = power.scene.painter.frame_stats;
+        assert!(visible.calls > 0 && visible.triangles > 0 && visible.programs() > 0);
+        assert!(visible.geometries > 0 && visible.textures > 0);
         d.hour = 22.5;
         let night = frame(&mut power, d, &app, "night");
         d.powered = false;
@@ -396,6 +400,13 @@ mod tests {
             changed(&first, &later)
         );
         assert!(resolved > 0 && maps > 0 && live > 0 && changed(&first, &later) > 0);
+        let animated = power.scene.painter.frame_stats;
+        eprintln!(
+            "Colour pass: visible={visible:?} animated={animated:?} pipelines={}/{}",
+            visible.programs(),
+            animated.programs()
+        );
+        assert!(animated.calls > visible.calls && animated.programs() > visible.programs());
         let restored = frame(
             &mut power,
             BuildingDisplay::default(),
@@ -404,6 +415,8 @@ mod tests {
         );
         assert!(!power.scene.editor.effect_playback && !power.scene.editor.neon_anim);
         assert_eq!(changed(&white, &restored), 0);
+        assert_ne!(default_stats, visible);
+        assert_eq!(power.scene.painter.frame_stats, default_stats);
         drop(power);
         let mut sign = open(0x457EA9DB);
         d.particles = false;

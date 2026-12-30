@@ -107,20 +107,23 @@ pub(super) fn view(
                 l.t("渲染及回读 p50 / p95", "Render and readback p50 / p95"),
                 format!("{cpu50:.2} / {cpu95:.2} ms"),
             ));
-        if let Some((triangles, meshes, textured)) = stage.model_info() {
-            body = body
-                .child(line(
-                    p,
-                    l.t("网格 / 三角形", "Meshes / triangles"),
-                    format!("{meshes} / {triangles}"),
-                ))
-                .child(line(
-                    p,
-                    l.t("贴图部件", "Textured parts"),
-                    textured.to_string(),
-                ));
-        }
+        let stats = stage.frame_stats();
         body = body
+            .child(line(
+                p,
+                l.t("Draw calls / 三角形", "Draw calls / triangles"),
+                format!("{} / {}", stats.calls, stats.triangles),
+            ))
+            .child(line(
+                p,
+                l.t("程序 / 纹理 / 几何", "Programs / textures / geometries"),
+                format!(
+                    "{} / {} / {}",
+                    stats.programs(),
+                    stats.textures,
+                    stats.geometries
+                ),
+            ))
             .child(line(
                 p,
                 l.t("DPR / 光源", "DPR / lights"),
