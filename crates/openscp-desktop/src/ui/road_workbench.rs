@@ -25,6 +25,7 @@ pub struct Workbench {
     preview: Stage,
     cards: [Stage; 3],
     menu: bool,
+    dependencies: Option<bool>,
     pub(super) art_dirty: bool,
     images: std::collections::HashMap<String, Arc<gpui::Image>>,
     orbit: View,
@@ -148,6 +149,7 @@ impl Desk {
     ) -> Div {
         let l = p.language;
         let mut nav = row()
+            .bg(rgb(p.surface))
             .px_3()
             .py_2()
             .border_b_1()
@@ -161,36 +163,25 @@ impl Desk {
         .into_iter()
         .enumerate()
         {
-            nav = nav.child(ctl(
-                ("road-tab", i),
-                label,
-                self.road.tab == tab || tab == Tab::Assets && self.road.tab == Tab::Editor,
-                cx,
-                move |s, _, cx| s.save_special_then(cx, Some(tab)),
-            ));
-        }
-        if self.road.tab == Tab::Info {
-            nav = nav.child(div().flex_1()).child(
-                ctl(
-                    "road-save-info",
-                    l.t("保存", "Save"),
-                    true,
-                    cx,
-                    |s, _, cx| s.save_special(cx),
-                )
-                .when(!self.changed(cx) || busy, |v| v.opacity(0.45)),
+            let active = self.road.tab == tab || tab == Tab::Assets && self.road.tab == Tab::Editor;
+            nav = nav.child(
+                ctl(("road-tab", i), label, false, cx, move |s, _, cx| {
+                    s.save_special_then(cx, Some(tab))
+                })
+                .px_3()
+                .when(active, |v| {
+                    v.text_color(rgb(p.primary))
+                        .border_1()
+                        .border_color(rgb(p.primary))
+                })
+                .debug_selector(move || format!("road-tab-{i}")),
             );
         }
         let body = match self.road.tab {
-            Tab::Assets | Tab::Pack => self.cards_view(p, cx),
+            Tab::Assets => self.cards_view(p, cx),
+            Tab::Pack => self.series_package(p, cx, busy),
             Tab::Editor if !self.cards().is_empty() => self.section_editor(p, cx, busy),
-            Tab::Info => div()
-                .flex()
-                .gap_2()
-                .flex_1()
-                .min_h_0()
-                .child(panel(p).flex_1().child(self.road_detail(p, busy, false)))
-                .child(panel(p).flex_1().child(self.road_images(p, cx, false))),
+            Tab::Info => self.series_info(p, cx, busy),
             _ => self.cards_view(p, cx),
         };
         stack().flex_1().gap_2().child(nav).child(body)
@@ -234,9 +225,145 @@ fn issue(s: &Value, l: Locale) -> Option<&'static str> {
     }
 }
 impl Desk {
+    fn series_info(&self, p: Palette, cx: &Context<Studio>, busy: bool) -> Div {
+        let l = p.language;
+        let mut form = panel(p)
+            .w_full()
+            .max_w(px(560.))
+            .gap_4()
+            .flex_none()
+            .gap_3()
+            .child(heading(l.t("SCMod 信息", "SCMod info")).text_size(px(13.)));
+        for (path, label) in [
+            ("/metadata/name", l.t("模组名称", "Mod name")),
+            ("/metadata/author", l.t("作者", "Author")),
+            ("/metadata/version", l.t("版本", "Version")),
+            ("/metadata/description", l.t("简介", "Description")),
+        ] {
+            form = form.child(
+                stack()
+                    .flex_none()
+                    .gap_1()
+                    .child(div().child(label))
+                    .child(self.road_input(path, busy)),
+            );
+        }
+        let dependencies = self.road.dependencies.unwrap_or_else(|| {
+            ["gamePackage", "scriptsPackage"]
+                .iter()
+                .any(|key| text(&self.form.value[*key]).is_empty())
+        });
+        let disabled = busy || !self.changed(cx);
+        form = form
+            .child(self.series_presentation(p, cx, busy))
+            .child(row().child(ctl(
+                "road-dependencies",
+                format!(
+                    "{} {}",
+                    if dependencies { "▾" } else { "▸" },
+                    l.t("依赖与资源", "Dependencies")
+                ),
+                false,
+                cx,
+                move |s, _, cx| {
+                    current(s).road.dependencies = Some(!dependencies);
+                    cx.notify()
+                },
+            )))
+            .when(dependencies, |v| v.child(self.sources(p, cx)))
+            .child(
+                row().child(
+                    ctl(
+                        "road-save-info",
+                        l.t("保存", "Save"),
+                        false,
+                        cx,
+                        move |s, _, cx| {
+                            if !disabled {
+                                s.save_special(cx)
+                            }
+                        },
+                    )
+                    .when(disabled, |v| v.opacity(0.45))
+                    .debug_selector(|| "road-save-info".into()),
+                ),
+            );
+        stack()
+            .flex_1()
+            .child(scroll("road-project-info").items_center().p_4().child(form))
+    }
+    fn series_package(&self, p: Palette, cx: &Context<Studio>, busy: bool) -> Div {
+        let l = p.language;
+        let scmod = &self.data["manifest"]["distribution"]["scmod"];
+        let disabled = matches!(scmod, Value::Bool(false)) || scmod == "disabled";
+        let mut summary = panel(p)
+            .w_full()
+            .max_w(px(560.))
+            .gap_4()
+            .flex_none()
+            .child(heading(l.t("打包", "Package")).text_size(px(13.)))
+            .when(disabled, |v| {
+                v.child(muted(
+                    p,
+                    l.t(
+                        "请在项目发布设置中启用 SCMod 后打包。",
+                        "Enable SCMod in project publishing settings to package.",
+                    ),
+                ))
+            })
+            .when(self.cards().is_empty(), |v| {
+                v.child(muted(
+                    p,
+                    l.t("创建第一个道路资产", "Create your first road asset"),
+                ))
+            });
+        for asset in self.cards() {
+            let schema = &asset["schema"];
+            let parts = schema["section"]
+                .as_array()
+                .cloned()
+                .unwrap_or_else(|| section(text(&schema["recipe"])));
+            let total: f64 = parts.iter().filter_map(|s| s["width"].as_f64()).sum();
+            let lanes = parts
+                .iter()
+                .filter(|s| s["kind"] == "forward" || s["kind"] == "backward")
+                .count();
+            let title = text(&schema["title"]);
+            let density = DENSITIES
+                .into_iter()
+                .find_map(|(id, _, zh, en)| (asset["density"] == id).then(|| l.t(zh, en)))
+                .unwrap_or_default();
+            summary = summary.child(div().child(if l.0 {
+                format!("{title} · {density} · {total} m · {lanes} lanes")
+            } else {
+                format!("{title} · {density} · {total} 米 · {lanes} 条车道")
+            }));
+        }
+        let blocked = busy || disabled || self.cards().is_empty();
+        summary = summary.child(
+            row().child(
+                ctl(
+                    "road-build",
+                    l.t("打包 SCMod", "Package SCMod"),
+                    true,
+                    cx,
+                    move |s, _, cx| {
+                        if !blocked && !s.shell.working {
+                            s.navigate(Page::Actions, cx);
+                            s.build_project(cx)
+                        }
+                    },
+                )
+                .when(blocked, |v| v.opacity(0.45))
+                .debug_selector(|| "road-build".into()),
+            ),
+        );
+        stack()
+            .flex_1()
+            .child(scroll("road-pack").items_center().p_4().child(summary))
+    }
     fn cards_view(&self, p: Palette, cx: &Context<Studio>) -> Div {
         let l = p.language;
-        let pack = self.road.tab == Tab::Pack;
         let mut cards = div().flex().flex_wrap().gap_3().p_3().items_start();
         let mut available = Vec::new();
         for (i, (id, _, zh, en)) in DENSITIES.into_iter().enumerate() {
@@ -267,8 +394,8 @@ impl Desk {
                     _ => l.t("双向通行", "Two-way"),
                 };
                 tile = tile
-                    .when(!pack && !text(&schema["gamePackage"]).is_empty(), |v| {
-                        v.child(div().w_full().h(px(150.)).child(self.road.cards[i].show(
+                    .when(!text(&schema["gamePackage"]).is_empty(), |v| {
+                        v.child(div().w_full().h(px(118.)).child(self.road.cards[i].show(
                             preview_source(&self.project, schema, "ground", false),
                             View::default(),
                             p,
@@ -289,7 +416,7 @@ impl Desk {
                     .when_some(issue(schema, l), |d, reason| {
                         d.child(muted(p, reason).text_color(rgb(p.danger)))
                     });
-                if !pack {
+                {
                     tile = tile.child(
                         row()
                             .flex_wrap()
@@ -337,7 +464,7 @@ impl Desk {
             }
             cards = cards.child(tile);
         }
-        if !pack && !available.is_empty() {
+        if !available.is_empty() {
             let choice = self.road.next_density.min(available.len() - 1);
             let i = available[choice];
             let duplicate = !self.cards().is_empty();
@@ -350,6 +477,7 @@ impl Desk {
                     div()
                         .id(("new-road", i))
                         .size_full()
+                        .bg(rgb(p.surface))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -388,43 +516,7 @@ impl Desk {
                 });
             cards = cards.child(slot);
         }
-        let disabled = matches!(
-            &self.data["manifest"]["distribution"]["scmod"],
-            Value::Bool(false)
-        ) || self.data["manifest"]["distribution"]["scmod"] == "disabled";
-        let reason = if disabled {
-            Some(l.t(
-                "请在发布设置中启用 SCMOD。",
-                "Enable SCMOD in publishing settings.",
-            ))
-        } else if self.cards().is_empty() {
-            Some(l.t("请先创建道路。", "Create a road first."))
-        } else {
-            self.cards().iter().find_map(|c| issue(&c["schema"], l))
-        };
-        let mut list = scroll("road-assets").gap_3().child(cards);
-        if pack {
-            list = list.child(
-                row()
-                    .flex_wrap()
-                    .when_some(reason, |d, reason| d.child(muted(p, reason)))
-                    .child(
-                        ctl(
-                            "road-build",
-                            l.t("构建项目", "Build project"),
-                            true,
-                            cx,
-                            move |s, _, cx| {
-                                if !s.shell.working && reason.is_none() {
-                                    s.navigate(Page::Actions, cx);
-                                    s.build_project(cx)
-                                }
-                            },
-                        )
-                        .when(reason.is_some(), |d| d.opacity(0.45)),
-                    ),
-            );
-        }
+        let list = scroll("road-assets").gap_3().child(cards);
         stack().flex_1().child(list)
     }
 
@@ -436,7 +528,17 @@ impl Desk {
         })
         .when(!self.changed(cx) || busy, |v| v.opacity(0.45));
         if self.road.menu {
+            let density = self
+                .cards()
+                .get(self.row)
+                .and_then(|card| {
+                    DENSITIES
+                        .into_iter()
+                        .find_map(|(id, _, zh, en)| (card["density"] == id).then(|| l.t(zh, en)))
+                })
+                .unwrap_or_default();
             return stack()
+                .px_3()
                 .flex_1()
                 .min_h_0()
                 .gap_2()
@@ -449,7 +551,6 @@ impl Desk {
                             cx,
                             |s, _, cx| s.save_special_then(cx, Some(Tab::Assets)),
                         ))
-                        .child(heading(text(&s["title"]).to_owned()).truncate().flex_1())
                         .child(save)
                         .child(ctl(
                             "road-menu",
@@ -463,13 +564,16 @@ impl Desk {
                         )),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .flex_1()
-                        .min_h_0()
-                        .child(panel(p).flex_1().child(self.road_detail(p, busy, true)))
-                        .child(panel(p).flex_1().child(self.road_images(p, cx, true))),
+                    scroll("road-menu-page").items_center().py_2().child(
+                        stack()
+                            .flex_none()
+                            .gap_2()
+                            .w_full()
+                            .max_w(px(808.))
+                            .child(div().child(format!("{} · {density}", text(&s["title"]))))
+                            .child(self.menu_fields(p, busy))
+                            .child(self.menu_pictures(p, cx)),
+                    ),
                 );
         }
         let mut left = stack().px_3().gap_2().flex_1().child(
@@ -562,11 +666,17 @@ impl Desk {
         ] {
             let allowed = can_preview(s, view);
             views = views.child(
-                ctl(view, label, self.road.view == view, cx, move |s, _, cx| {
+                ctl(view, label, false, cx, move |s, _, cx| {
                     if allowed {
                         current(s).road.view = view;
                         cx.notify()
                     }
+                })
+                .px_3()
+                .when(self.road.view == view, |v| {
+                    v.border_1()
+                        .border_color(rgb(p.primary))
+                        .text_color(rgb(p.primary))
                 })
                 .when(!allowed, |v| v.opacity(0.4)),
             );
@@ -855,156 +965,223 @@ impl Desk {
             .flex_wrap()
             .child(ctl(
                 "road-game",
-                l.t("游戏资源包", "Game package"),
+                l.t("选择游戏资源包", "Choose game package"),
                 false,
                 cx,
                 |s, _, cx| s.road_pick("gamePackage", cx),
             ))
             .child(ctl(
                 "road-scripts",
-                l.t("脚本包", "Scripts"),
+                l.t("选择脚本包", "Choose scripts package"),
                 false,
                 cx,
                 |s, _, cx| s.road_pick("scriptsPackage", cx),
             ))
     }
-    fn road_images(&self, p: Palette, cx: &Context<Studio>, menu: bool) -> Div {
+    fn menu_pictures(&self, p: Palette, cx: &Context<Studio>) -> Div {
         let l = p.language;
-        let mut list = scroll("road-art").gap_2().child(heading(if menu {
-            l.t("菜单图片", "Menu images")
-        } else {
-            l.t("项目图片", "Project artwork")
-        }));
-        let mut files = vec![];
-        if menu {
-            for (key, kind, label) in [
-                ("iconPng", "icon", l.t("菜单图标", "Icon")),
-                ("marqueePng", "marquee", l.t("横幅", "Marquee")),
-            ] {
-                list = list.child(ctl(kind, label, false, cx, move |s, _, cx| {
-                    s.road_pick(kind, cx)
-                }));
-                if let Some(path) = self.member()["menu"][key]
-                    .as_str()
-                    .filter(|path| !path.is_empty())
-                {
-                    files.push((kind, path, 0));
-                }
+        let mut images = row().items_start().gap_2().flex_none();
+        for (key, kind, label) in [
+            (
+                "iconPng",
+                "icon",
+                l.t("菜单图标（项目内 PNG）", "Menu icon (project PNG)"),
+            ),
+            (
+                "marqueePng",
+                "marquee",
+                l.t(
+                    "菜单背景图（项目内图片）",
+                    "Menu background (project image)",
+                ),
+            ),
+        ] {
+            let path = text(&self.member()["menu"][key]);
+            let mut card = panel(p)
+                .bg(rgb(p.hover))
+                .flex_1()
+                .p_3()
+                .gap_2()
+                .child(heading(label).text_size(px(13.)));
+            if let Some(im) = self.road.images.get(path) {
+                card = card.child(
+                    img(im.clone())
+                        .h(px(90.))
+                        .max_w_full()
+                        .object_fit(ObjectFit::Contain),
+                );
             }
-        } else {
-            list = list.child(self.sources(p, cx)).child(
+            let has = !path.is_empty();
+            if has {
+                card = card.child(muted(p, path.to_owned()).font_family("Consolas"));
+            } else {
+                card = card.child(muted(
+                    p,
+                    l.t("使用原版道路设置", "Use original road settings"),
+                ));
+            }
+            card = card.child(
                 row()
                     .flex_wrap()
                     .child(ctl(
-                        "road-avatar",
-                        l.t("上传头像", "Choose avatar"),
+                        kind,
+                        l.t("选择替换图片", "Choose replacement image"),
                         false,
                         cx,
-                        |s, _, cx| s.road_pick("avatar", cx),
+                        move |s, _, cx| s.road_pick(kind, cx),
                     ))
-                    .child(ctl(
-                        "road-gallery",
-                        l.t("添加画廊图片", "Add to gallery"),
-                        false,
-                        cx,
-                        |s, _, cx| s.road_pick("gallery", cx),
-                    )),
+                    .when(has, |v| {
+                        v.child(ctl(
+                            key,
+                            l.t("移除", "Remove"),
+                            false,
+                            cx,
+                            move |s, _, cx| {
+                                s.edit_special(cx, |d, _| {
+                                    d.data["schema"]["assets"][d.row]["schema"]["menu"][key] =
+                                        json!("");
+                                    d.modified = true;
+                                    Ok(())
+                                })
+                            },
+                        ))
+                    }),
             );
-            let m = &self.data["manifest"];
-            if let Some(path) = m["avatar"].as_str() {
-                files.push(("avatar", path, 0));
-            }
-            for (i, pic) in array(&m["gallery"]).iter().enumerate() {
-                if let Some(path) = pic["path"].as_str() {
-                    files.push(("gallery", path, i));
-                }
-            }
+            images = images.child(card);
         }
-        for (i, (kind, path, index)) in files.into_iter().enumerate() {
-            let mut row = row()
-                .flex_wrap()
-                .flex_none()
-                .when_some(self.road.images.get(path), |d, img_data| {
-                    d.child(
-                        img(img_data.clone())
-                            .w(px(76.))
-                            .h(px(48.))
-                            .object_fit(ObjectFit::Contain),
-                    )
-                })
-                .child(
-                    muted(p, path.rsplit('/').next().unwrap_or(path).to_owned())
-                        .truncate()
-                        .flex_1(),
-                );
-            if kind == "gallery" {
-                for (up, label) in [(true, "↑"), (false, "↓")] {
-                    row = row.child(ctl(
-                        (if up { "up" } else { "down" }, i),
-                        label,
-                        false,
-                        cx,
-                        move |s, _, cx| {
-                            s.edit_special(cx, |d, _| {
-                                if let Some(g) = d.data["manifest"]["gallery"].as_array_mut() {
-                                    let dest = if up {
-                                        index.saturating_sub(1)
-                                    } else {
-                                        index + 1
-                                    };
-                                    if dest < g.len() {
-                                        g.swap(dest, index);
-                                        d.road.art_dirty = true;
-                                        d.modified = true;
-                                    }
-                                }
-                                Ok(())
-                            })
-                        },
-                    ))
-                }
+        images
+    }
+    fn series_presentation(&self, p: Palette, cx: &Context<Studio>, busy: bool) -> Div {
+        let l = p.language;
+        let m = &self.data["manifest"];
+        let gallery = array(&m["gallery"]);
+        let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
+        let tile = |path: &str| {
+            let preview = row()
+                .w(px(100.))
+                .h(px(66.))
+                .bg(rgb(p.bg))
+                .justify_center()
+                .rounded(px(4.))
+                .flex_none();
+            if let Some(pic) = self.road.images.get(path) {
+                preview.child(img(pic.clone()).size_full().object_fit(ObjectFit::Contain))
+            } else {
+                preview.child(muted(p, l.t("不可用", "Unavailable")))
             }
-            list = list.child(row.child(ctl(
-                ("remove-image", i),
+        };
+        let avatar = m["avatar"]
+            .as_str()
+            .filter(|path| !path.is_empty())
+            .map(|path| (name(path), tile(path)));
+        let upload = row()
+            .flex_wrap()
+            .child(ctl(
+                "road-avatar",
+                l.t("上传图标", "Upload icon"),
+                false,
+                cx,
+                |s, _, cx| s.road_pick("avatar", cx),
+            ))
+            .when(avatar.is_some(), |v| {
+                v.child(ctl(
+                    "road-remove-avatar",
+                    l.t("移除图标", "Remove icon"),
+                    false,
+                    cx,
+                    |s, _, cx| {
+                        s.edit_special(cx, |d, _| {
+                            d.data["manifest"]["avatar"] = Value::Null;
+                            d.road.art_dirty = true;
+                            d.modified = true;
+                            Ok(())
+                        })
+                    },
+                ))
+            });
+        let full = gallery.len() >= 32;
+        let add = ctl(
+            "road-gallery",
+            l.t("添加图库图片", "Add gallery images"),
+            false,
+            cx,
+            move |s, _, cx| {
+                if !full {
+                    s.road_pick("gallery", cx)
+                }
+            },
+        )
+        .flex_row_reverse()
+        .child("+");
+        let mut slides = vec![];
+        for (index, pic) in gallery.iter().enumerate() {
+            let path = text(&pic["path"]);
+            let mut tools = row().flex_none().child(
+                muted(p, format!("{} · {}", index + 1, name(path)))
+                    .flex_1()
+                    .truncate(),
+            );
+            for (delta, label) in [(-1isize, "↑"), (1, "↓")] {
+                let dest = index.saturating_add_signed(delta);
+                if dest == index || dest >= gallery.len() {
+                    continue;
+                }
+                tools = tools.child(ctl(
+                    (if delta < 0 { "up" } else { "down" }, index),
+                    label,
+                    false,
+                    cx,
+                    move |s, _, cx| {
+                        s.edit_special(cx, |d, _| {
+                            if let Some(g) = d.data["manifest"]["gallery"].as_array_mut()
+                                && index < g.len()
+                                && dest < g.len()
+                            {
+                                g.swap(dest, index);
+                                d.road.art_dirty = true;
+                                d.modified = true;
+                            }
+                            Ok(())
+                        })
+                    },
+                ));
+            }
+            tools = tools.child(ctl(
+                ("remove-image", index),
                 l.t("移除", "Remove"),
                 false,
                 cx,
                 move |s, _, cx| {
                     s.edit_special(cx, |d, _| {
-                        match kind {
-                            "icon" | "marquee" => {
-                                d.data["schema"]["assets"][d.row]["schema"]["menu"]
-                                    [format!("{kind}Png")] = json!("")
-                            }
-                            "avatar" => {
-                                d.data["manifest"]["avatar"] = Value::Null;
-                                d.road.art_dirty = true;
-                            }
-                            _ => {
-                                if let Some(g) = d.data["manifest"]["gallery"].as_array_mut() {
-                                    g.remove(index);
-                                    d.road.art_dirty = true;
-                                }
-                            }
+                        if let Some(g) = d.data["manifest"]["gallery"].as_array_mut()
+                            && index < g.len()
+                        {
+                            g.remove(index);
+                            d.road.art_dirty = true;
+                            d.modified = true;
                         }
-                        d.modified = true;
                         Ok(())
                     })
                 },
-            )));
-            if kind == "gallery" {
-                for (language, label) in [
-                    ("zh-CN", l.t("中文图注", "Chinese caption")),
-                    ("en-US", l.t("英文图注", "English caption")),
-                ] {
-                    list = list.child(muted(p, label)).child(
-                        self.road_input(&format!("/gallery/{index}/{language}"), false)
-                            .flex_none(),
-                    );
-                }
+            ));
+            let mut captions = stack().flex_1().gap_1();
+            for (language, label) in [("zh-CN", "ZH"), ("en-US", "EN")] {
+                captions = captions.child(
+                    row().child(muted(p, label)).child(
+                        self.road_input(&format!("/gallery/{index}/{language}"), busy)
+                            .flex_1(),
+                    ),
+                );
             }
+            slides.push(
+                stack()
+                    .gap_1()
+                    .flex_none()
+                    .child(tools)
+                    .child(row().child(tile(path)).child(captions)),
+            );
         }
-        stack().flex_1().min_h_0().child(list)
+        Studio::presentation_layout(true, p, busy, avatar, upload, add, slides)
     }
 }
 fn image(data: &Value) -> Option<Arc<gpui::Image>> {
@@ -1022,6 +1199,17 @@ fn image(data: &Value) -> Option<Arc<gpui::Image>> {
     )))
 }
 impl Studio {
+    #[cfg(all(feature = "shell-smoke", debug_assertions))]
+    pub(in crate::ui::shell) fn studio_road_state(&mut self, state: &str, cx: &mut Context<Self>) {
+        match state {
+            "road-menu" => current(self).road.menu = true,
+            "road-list" => self.save_special_then(cx, Some(Tab::Assets)),
+            "road-pack" => self.save_special_then(cx, Some(Tab::Pack)),
+            "road-info" => self.save_special_then(cx, Some(Tab::Info)),
+            _ => unreachable!(),
+        }
+        cx.notify();
+    }
     fn road_pick(&mut self, kind: &'static str, cx: &mut Context<Self>) {
         if self.shell.working {
             return;

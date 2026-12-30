@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 pub(super) struct Editors {
     fields: HashMap<String, Entity<InputState>>,
     invalid: BTreeSet<String>,
+    english: Option<bool>,
 }
 impl Editors {
     pub(super) fn error(&self, l: Locale) -> Option<&'static str> {
@@ -76,6 +77,17 @@ impl Studio {
                 }
             }
         }
+        let lang_changed = d.road.inputs.english.replace(self.language.0) != Some(self.language.0);
+        if lang_changed {
+            for key in ["/menu/position", "/unitCost"] {
+                if let Some(input) = d.road.inputs.fields.get(key) {
+                    let label = self
+                        .language
+                        .t("使用原版道路设置", "Use original road settings");
+                    input.update(cx, |v, cx| v.set_placeholder(label, w, cx));
+                }
+            }
+        }
         for key in paths {
             if d.road.inputs.fields.contains_key(&key) {
                 continue;
@@ -88,11 +100,17 @@ impl Studio {
             } else {
                 text(value).to_owned()
             };
-            let input = if key == "/description" || key == "/metadata/description" {
+            let input = if key == "/description" {
                 cx.new(|cx| InputState::new(w, cx).multi_line(true).default_value(value))
             } else {
                 field(w, cx, value)
             };
+            if matches!(key.as_str(), "/menu/position" | "/unitCost") {
+                let label = self
+                    .language
+                    .t("使用原版道路设置", "Use original road settings");
+                input.update(cx, |v, cx| v.set_placeholder(label, w, cx));
+            }
             d.road.inputs.fields.insert(key.clone(), input.clone());
             cx.subscribe(
                 &input,
@@ -129,8 +147,8 @@ impl Studio {
 }
 impl Desk {
     pub(super) fn road_input(&self, path: &str, busy: bool) -> Div {
-        let multiline = matches!(path, "/description" | "/metadata/description");
-        let mut line = div().min_w_0().h(px(if multiline { 76. } else { 32. }));
+        let multiline = path == "/description";
+        let mut line = div().min_w_0().h(px(if multiline { 74. } else { 28. }));
         if let Some(input) = self.road.inputs.fields.get(path) {
             let id = format!("road-field{path}");
             line = line
@@ -139,52 +157,38 @@ impl Desk {
         }
         line
     }
-    pub(super) fn road_detail(&self, p: Palette, busy: bool, menu: bool) -> Div {
+    pub(super) fn menu_fields(&self, p: Palette, busy: bool) -> Div {
         let l = p.language;
-        let mut out = scroll("road-fields").gap_2().child(heading(if menu {
-            l.t("菜单条目", "Menu entry")
-        } else {
-            l.t("项目资料", "Project details")
-        }));
-        let fields = if menu {
-            [
-                ("/title", l.t("名称", "Name")),
-                ("/description", l.t("描述", "Description")),
-                ("/menu/position", l.t("菜单位置", "Menu position")),
-                ("/unitCost", l.t("每米造价", "Cost per metre")),
-            ]
-        } else {
-            [
-                ("/metadata/name", l.t("名称", "Name")),
-                ("/metadata/author", l.t("作者", "Author")),
-                ("/metadata/version", l.t("版本", "Version")),
-                ("/metadata/description", l.t("描述", "Description")),
-            ]
-        };
-        for (path, label) in fields {
-            out = out
-                .child(muted(p, label))
-                .child(self.road_input(path, busy).flex_none());
-        }
-        if menu {
-            out = out.child(muted(
+        let mut out = panel(p)
+            .p_3()
+            .bg(rgb(p.hover))
+            .flex_none()
+            .gap_2()
+            .child(heading(l.t("游戏内道路菜单条目", "In-game road menu entry")).text_size(px(13.)))
+            .child(muted(
                 p,
                 l.t(
-                    "菜单位置与造价留空时沿用原版道路。",
-                    "Leave the position and cost empty to use the original road defaults.",
+                    "菜单分类沿用道路配方。",
+                    "The road recipe determines the menu category.",
                 ),
             ));
-        } else {
-            for (path, label) in [
-                ("/gamePackage", l.t("游戏资源包", "Game package")),
-                ("/scriptsPackage", l.t("脚本包", "Scripts package")),
-            ] {
-                out = out
-                    .child(muted(p, label))
-                    .child(self.road_input(path, busy).flex_none());
-            }
+        for (path, label) in [
+            ("/title", l.t("菜单名称", "Menu name")),
+            ("/description", l.t("介绍", "Description")),
+            ("/menu/position", l.t("菜单排序", "Menu order")),
+            ("/unitCost", l.t("每米建造费用（§）", "Cost per metre (§)")),
+        ] {
+            out = out
+                .child(div().child(label))
+                .child(self.road_input(path, busy).flex_none());
         }
-        stack().flex_1().min_h_0().child(out)
+        out.child(muted(
+            p,
+            l.t(
+                "留空沿用基础道路的造价，填 0 可免费建造。",
+                "Leave blank to use the base road cost. Enter 0 for free construction.",
+            ),
+        ))
     }
 }
 #[cfg(test)]

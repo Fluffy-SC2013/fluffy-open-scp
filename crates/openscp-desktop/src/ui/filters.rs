@@ -70,12 +70,13 @@ fn command(
 
 #[derive(Default)]
 struct Inputs {
+    directory: Option<Entity<InputState>>,
     fields: Vec<Entity<InputState>>,
     numbers: Vec<Entity<InputState>>,
     sync: Option<usize>,
     slider_sync: Option<(usize, f32)>,
 }
-const PATHS: [&str; 4] = ["appPath", "menuPath", "zhPath", "enPath"];
+const PATHS: [&str; 4] = ["appPath", "menuPath", "enPath", "zhPath"];
 const NAMES: [&str; 2] = ["zh", "en"];
 pub(super) struct Filters {
     inputs: Inputs,
@@ -87,6 +88,7 @@ pub(super) struct Filters {
     paths: Value,
     revision: Value,
     configuring: bool,
+    open_settings: bool,
     selected: usize,
     modified: bool,
     sliders: Vec<Entity<SliderState>>,
@@ -238,6 +240,7 @@ impl Studio {
                     directory: setup["directory"].as_str().unwrap_or_default().into(),
                     project,
                     configuring: collection.is_none(),
+                    open_settings: false,
                     paths: setup["paths"].clone(),
                     revision: setup["documentRevision"].clone(),
                     collection,
@@ -487,10 +490,247 @@ pub(super) enum Operation {
 }
 
 impl Studio {
+    fn discover_filter_directory(&mut self, path: String, cx: &mut Context<Self>) {
+        if self.shell.working || path.trim().is_empty() {
+            return;
+        }
+        let l = self.language;
+        let project = active(self).project.clone();
+        self.service(
+            cx,
+            move |a| {
+                command(
+                    a,
+                    &project,
+                    "filter-project-discover",
+                    json!({"directory":path}),
+                    l,
+                )
+            },
+            |s, setup, _| {
+                let d = active(s);
+                d.directory = setup["directory"].as_str().unwrap_or_default().into();
+                d.inputs = Inputs::default();
+                d.form = Form::new(setup["paths"].clone());
+                d.form.touch();
+            },
+        )
+    }
+    pub(super) fn open_filter_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.shell.working {
+            return;
+        }
+        let d = active(self);
+        if d.changed(cx) {
+            d.open_settings = true;
+            self.save_filters(cx);
+        } else {
+            self.show_tab(workbench::repo::Tab::Settings, w, cx);
+        }
+    }
+    pub(super) fn mount_filter_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.shell.working || self.shell.services.is_none() {
+            return;
+        }
+        let Some(project) = self
+            .shell
+            .project
+            .selected
+            .as_ref()
+            .filter(|pr| pr.folder_exists)
+            .map(|pr| pr.rel_path.clone())
+        else {
+            return;
+        };
+        let Some(d) = self
+            .shell
+            .flow
+            .filters
+            .as_mut()
+            .filter(|d| d.project == project)
+        else {
+            if self.failed.is_none() {
+                self.load_filters(project, 1, cx);
+            }
+            return;
+        };
+        if !d.configuring && !d.changed(cx) {
+            d.configuring = true;
+            d.set_controls(cx);
+            self.mount_filters(w, cx);
+        }
+    }
+    pub(super) fn filter_settings_view(&self, p: Palette, cx: &Context<Self>) -> Div {
+        if let Some(d) = self.shell.flow.filters.as_ref()
+            && self
+                .shell
+                .project
+                .selected
+                .as_ref()
+                .is_some_and(|pr| pr.rel_path == d.project)
+        {
+            if d.configuring {
+                return self.filter_sources_card(p, cx, false);
+            }
+            if d.changed(cx) {
+                return panel(p)
+                    .child(muted(
+                        p,
+                        p.language.t(
+                            "请先保存或放弃当前编辑。",
+                            "Save or discard the current edits first.",
+                        ),
+                    ))
+                    .child(ctl(
+                        "filter-edit-save",
+                        p.language.t("保存", "Save"),
+                        true,
+                        cx,
+                        |s, _, cx| s.save_filters(cx),
+                    ));
+            }
+        }
+        muted(
+            p,
+            p.language
+                .t("正在识别游戏资源…", "Detecting game resources…"),
+        )
+    }
+    fn filter_sources_card(&self, p: Palette, cx: &Context<Self>, initial: bool) -> Div {
+        let l = p.language;
+        let busy = self.shell.working;
+        let d = self.shell.flow.filters.as_ref().unwrap();
+        let complete = d.form.value["appPath"]
+            .as_str()
+            .is_some_and(|path| !path.trim().is_empty());
+        let hint = if initial {
+            l.t("已配置的SimCityData 文件夹会自动识别资源，确认后开始开发。","Resources are detected in the configured SimCityData folder. Confirm to start editing.")
+        } else {
+            l.t(
+                "修改源资源配置时，保留已有滤镜、参数和菜单词条。",
+                "Changing source packages preserves existing filters, settings and menu entries.",
+            )
+        };
+        let mut fields = panel(p)
+            .w_full()
+            .flex_none()
+            .gap_3()
+            .p_4()
+            .when(initial, |v| v.max_w(px(760.)))
+            .child(
+                row()
+                    .gap_2()
+                    .pb_3()
+                    .border_b_1()
+                    .border_color(rgb(p.line))
+                    .child(
+                        gpui_component::Icon::default()
+                            .path("lucide/FolderOpen.svg")
+                            .size(px(18.))
+                            .text_color(rgb(p.primary)),
+                    )
+                    .child(
+                        stack()
+                            .gap_1()
+                            .child(heading(l.t("滤镜项目配置", "Filter project configuration")))
+                            .child(muted(p, hint)),
+                    ),
+            );
+        let source_row = |key: &'static str, name: &'static str, input: &Entity<InputState>| {
+            row()
+                .flex_none()
+                .gap_2()
+                .child(div().w(px(160.)).flex_none().child(name))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .child(Input::new(input).disabled(busy)),
+                )
+                .child(ctl(
+                    key,
+                    l.t("浏览", "Browse"),
+                    false,
+                    cx,
+                    move |s, _, cx| s.pick_filter(Some(key), cx),
+                ))
+        };
+        if let Some(input) = &d.inputs.directory {
+            let path = val(input, cx);
+            let disabled = busy || path.trim().is_empty();
+            fields=fields.child(source_row("folder",l.t("SimCityData 文件夹","SimCityData folder"),input))
+            .child(row().child(muted(p,if busy{l.t("正在识别游戏资源…","Detecting game resources…")}
+                else if complete {l.t("源包已就绪。语言包可选，缺失词条使用内置名称。","Source package ready. Locale packages are optional. Missing entries use built-in names.")}
+                else {l.t("请选择SimCityData 文件夹，或补齐下方文件。","Select the SimCityData folder or provide the files below.")}).flex_1())
+            .child(ctl("filter-discover",l.t("重新检测","Detect again"),false,cx,move |s,_,cx|s.discover_filter_directory(path.clone(),cx))
+                .when(disabled,|v|v.opacity(0.5))));
+        }
+        for (i, (&key, input)) in PATHS.iter().zip(&d.inputs.fields).enumerate() {
+            let name = match i {
+                0 => "SimCity_App.package",
+                1 => l.t("菜单覆盖包（可选）", "Menu overlay (optional)"),
+                2 => l.t("英文语言包（可选）", "English locale (optional)"),
+                _ => l.t("中文语言包（可选）", "Chinese locale (optional)"),
+            };
+            fields = fields.child(source_row(key, name, input));
+        }
+        fields.child(
+            row()
+                .pt_3()
+                .border_t_1()
+                .border_color(rgb(p.line))
+                .child(
+                    muted(
+                        p,
+                        l.t(
+                            "配置保存到本项目，游戏源文件保持不变。",
+                            "Configuration is saved to this project. Game files stay unchanged.",
+                        ),
+                    )
+                    .flex_1(),
+                )
+                .child(
+                    ctl(
+                        "save-filters",
+                        if initial {
+                            l.t("开始开发", "Start editing")
+                        } else {
+                            l.t("保存源配置", "Save source configuration")
+                        },
+                        true,
+                        cx,
+                        move |s, _, cx| {
+                            if complete {
+                                s.save_filters(cx)
+                            }
+                        },
+                    )
+                    .when(!complete || busy, |v| v.opacity(0.5))
+                    .debug_selector(|| "studio-filter-save".into()),
+                ),
+        )
+    }
     pub(super) fn mount_filters(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.shell.working
+            && let Some(d) = self.shell.flow.filters.as_mut()
+            && std::mem::take(&mut d.open_settings)
+            && self.shell.page == Page::Develop
+            && self.failed.is_none()
+            && !d.changed(cx)
+        {
+            self.show_tab(workbench::repo::Tab::Settings, w, cx);
+        }
         let Some(d) = self.shell.flow.filters.as_mut() else {
             return;
         };
+        if d.configuring && d.inputs.directory.is_none() {
+            let input = field(w, cx, d.directory.clone());
+            cx.subscribe(&input, |_, _, _: &gpui_component::input::InputEvent, cx| {
+                cx.notify()
+            })
+            .detach();
+            d.inputs.directory = Some(input);
+        }
         if d.inputs.fields.is_empty() {
             let keys: &[&str] = if d.configuring { &PATHS } else { &NAMES };
             for (i, &key) in keys.iter().enumerate() {
@@ -642,26 +882,9 @@ impl Studio {
                     }
                     match kind {
                         None => s.filter_image(path, cx),
-                        Some("folder") => s.service(
-                            cx,
-                            move |a| {
-                                command(
-                                    a,
-                                    &project,
-                                    "filter-project-discover",
-                                    json!({"directory":path}),
-                                    l,
-                                )
-                            },
-                            |s, setup, _| {
-                                let d = active(s);
-                                d.directory =
-                                    setup["directory"].as_str().unwrap_or_default().into();
-                                d.inputs = Inputs::default();
-                                d.form = Form::new(setup["paths"].clone());
-                                d.form.touch();
-                            },
-                        ),
+                        Some("folder") => {
+                            s.discover_filter_directory(path.to_string_lossy().into_owned(), cx)
+                        }
                         Some(key) => {
                             let d = active(s);
                             if d.form.flush(cx, l).is_ok() {
@@ -681,8 +904,16 @@ impl Studio {
         let l = p.language;
         let d = self.shell.flow.filters.as_ref().unwrap();
         let busy = self.shell.working;
+        if d.configuring {
+            return stack().flex_1().min_h_0().child(top).child(
+                scroll("filter-paths")
+                    .p_3()
+                    .items_center()
+                    .child(self.filter_sources_card(p, cx, true)),
+            );
+        }
         let dirty = d.changed(cx);
-        let disabled = busy || (!d.configuring && !dirty);
+        let disabled = busy || !dirty;
         top = top
             .px_3()
             .py_2()
@@ -700,36 +931,27 @@ impl Studio {
                 )
                 .flex_1(),
             )
-            .when(d.collection.is_some(), |v| {
-                v.child(ctl(
+            .child(
+                ctl(
                     "source-paths",
-                    if d.configuring {
-                        l.t("返回", "Back")
-                    } else {
-                        l.t("项目配置", "Project settings")
-                    },
+                    l.t("项目配置", "Project settings"),
                     false,
                     cx,
-                    |s, _, cx| s.filter_command(Paths, cx),
-                ))
-            })
-            .when(!d.configuring, |v| {
-                v.child(ctl(
-                    "open-preview",
-                    l.t("载入截图", "Load screenshot"),
-                    false,
-                    cx,
-                    |s, _, cx| s.pick_filter(None, cx),
-                ))
-            })
+                    |s, w, cx| s.open_filter_settings(w, cx),
+                )
+                .debug_selector(|| "studio-filter-settings".into()),
+            )
+            .child(ctl(
+                "open-preview",
+                l.t("载入截图", "Load screenshot"),
+                false,
+                cx,
+                |s, _, cx| s.pick_filter(None, cx),
+            ))
             .child(
                 ctl(
                     "save-filters",
-                    if d.configuring {
-                        l.t("读取并保存来源", "Capture sources")
-                    } else {
-                        l.t("保存", "Save")
-                    },
+                    l.t("保存", "Save"),
                     true,
                     cx,
                     move |s, _, cx| {
@@ -742,39 +964,6 @@ impl Studio {
                 .debug_selector(|| "studio-filter-save".into()),
             );
         let out = stack().min_h_0().flex_1().child(top);
-        if d.configuring {
-            let mut fields=scroll("filter-paths").gap_2()
-                .child(heading(l.t("滤镜来源","Filter sources")))
-                .child(muted(p,l.t("选择 SimCityData 自动识别资源，或单独指定文件。更新来源时保留已有滤镜与自定义名称。","Scan SimCityData or select each source. Reconfiguration preserves custom filters and names.")))
-                .child(row().flex_wrap().child(ctl("filter-directory",l.t("自动识别目录","Scan directory"),false,cx,|s,_,cx|s.pick_filter(Some("folder"),cx))).child(muted(p,d.directory.clone())));
-            for (i, (&key, input)) in PATHS.iter().zip(&d.inputs.fields).enumerate() {
-                let name = match i {
-                    0 => l.t("应用资源包 *", "Application package *"),
-                    1 => l.t("菜单资源包", "Menu package"),
-                    2 => l.t("中文语言包", "Chinese locale"),
-                    _ => l.t("英文语言包", "English locale"),
-                };
-                fields = fields.child(
-                    row()
-                        .flex_none()
-                        .child(muted(p, name).w(px(148.)))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .child(Input::new(input).disabled(busy)),
-                        )
-                        .child(ctl(
-                            key,
-                            l.t("浏览", "Browse"),
-                            false,
-                            cx,
-                            move |s, _, cx| s.pick_filter(Some(key), cx),
-                        )),
-                );
-            }
-            return out.child(panel(p).flex_1().child(fields));
-        }
         let Some(c) = &d.collection else { return out };
         let doc = &c.document;
         let entries = doc["entries"].as_array().unwrap();
@@ -818,6 +1007,7 @@ impl Studio {
                 row()
                     .flex_none()
                     .my_2()
+                    .when(begin == 0, |v| v.mt_5())
                     .child(muted(p, title).flex_1())
                     .when(begin == 21, |v| {
                         v.child(
@@ -1056,13 +1246,25 @@ impl Studio {
                 },
             );
             let mut controls = scroll("filter-adjust")
-                .gap_2()
+                .gap_3()
                 .child(heading(l.t("颜色参数", "Color parameters")).mt_3())
                 .child(
                     row()
                         .flex_wrap()
                         .child(div().w(px(92.)).child(l.t("基底滤镜", "Base filter")))
-                        .child(picker),
+                        .child(
+                            div()
+                                .h(px(28.))
+                                .flex_1()
+                                .min_w_0()
+                                .rounded(px(4.))
+                                .bg(rgb(p.hover))
+                                .border_1()
+                                .border_color(rgb(p.line))
+                                .flex()
+                                .items_center()
+                                .child(picker),
+                        ),
                 );
             for (i, (slider, input)) in d.sliders.iter().zip(&d.inputs.numbers).enumerate() {
                 let (_, zh, en, ..) = PARAMS[i];

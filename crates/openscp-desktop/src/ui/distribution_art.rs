@@ -141,21 +141,17 @@ fn tile(item: &Image, p: Palette) -> Div {
         preview.child(muted(p, p.language.t("不可用", "Unavailable")))
     }
 }
-impl Artwork {
-    pub(super) fn mount(images: Images, w: &mut Window, cx: &mut Context<Studio>) -> Self {
-        Self {
-            avatar: images.avatar,
-            gallery: images
-                .gallery
-                .into_iter()
-                .map(|im| Slide::new(im, w, cx))
-                .collect(),
-        }
-    }
-    pub(super) fn json(&self, cx: &App) -> Value {
-        json!({"avatar":self.avatar.as_ref().map(|a|&a.path),"gallery":self.gallery.iter().map(|v|v.json(cx)).collect::<Vec<_>>()})
-    }
-    pub(super) fn view(&self, project: bool, p: Palette, busy: bool, cx: &Context<Studio>) -> Div {
+impl Studio {
+    // ModPresentationForm.vue is shared by distribution settings and the road series editor.
+    pub(in crate::ui::shell) fn presentation_layout(
+        project: bool,
+        p: Palette,
+        busy: bool,
+        avatar: Option<(String, Div)>,
+        upload: Div,
+        add: Stateful<Div>,
+        slides: Vec<Div>,
+    ) -> Div {
         let l = p.language;
         let mut lead = stack().flex_none().gap_1();
         if project {
@@ -176,10 +172,10 @@ impl Artwork {
             .border_1()
             .border_color(rgb(p.line))
             .bg(rgb(p.bg));
-        if let Some(image) = &self.avatar {
+        if let Some((filename, thumbnail)) = avatar {
             icon = icon
-                .child(image_box.child(tile(image, p).size_full()))
-                .child(muted(p, filename(&image.path).to_owned()).truncate());
+                .child(image_box.child(thumbnail.size_full()))
+                .child(muted(p, filename).truncate());
         } else {
             icon = icon.child(
                 image_box.child(
@@ -190,6 +186,76 @@ impl Artwork {
                 ),
             );
         }
+        icon = icon.child(upload);
+        let full = slides.len() >= 32;
+        let mut panel = stack().gap_2().flex_1().child(
+            row()
+                .flex_wrap()
+                .child(
+                    heading(format!("{} ({}/32)", l.t("图库", "Gallery"), slides.len()))
+                        .text_size(px(12.))
+                        .flex_1(),
+                )
+                .child(
+                    add.when(full || busy, |d| d.opacity(0.45).cursor_default())
+                        .debug_selector(|| "studio-dist-gallery".into()),
+                ),
+        );
+        if slides.is_empty() {
+            panel = panel.child(
+                stack()
+                    .flex_none()
+                    .h(px(110.))
+                    .gap_2()
+                    .items_center()
+                    .justify_center()
+                    .border_1()
+                    .rounded_md()
+                    .border_color(rgb(p.line))
+                    .child(
+                        gpui_component::Icon::default()
+                            .path("lucide/Image.svg")
+                            .size(px(18.))
+                            .text_color(rgb(p.muted)),
+                    )
+                    .child(muted(
+                        p,
+                        l.t("尚未添加图库图片。", "No gallery images yet."),
+                    )),
+            );
+        }
+        panel = panel.children(slides);
+        lead.child(
+            row()
+                .items_start()
+                .gap_4()
+                .flex_wrap()
+                .mt_3()
+                .child(icon)
+                .child(panel.min_w(px(250.)).max_w_full()),
+        )
+    }
+}
+impl Artwork {
+    pub(super) fn mount(images: Images, w: &mut Window, cx: &mut Context<Studio>) -> Self {
+        Self {
+            avatar: images.avatar,
+            gallery: images
+                .gallery
+                .into_iter()
+                .map(|im| Slide::new(im, w, cx))
+                .collect(),
+        }
+    }
+    pub(super) fn json(&self, cx: &App) -> Value {
+        json!({"avatar":self.avatar.as_ref().map(|a|&a.path),"gallery":self.gallery.iter().map(|v|v.json(cx)).collect::<Vec<_>>()})
+    }
+    pub(super) fn view(&self, project: bool, p: Palette, busy: bool, cx: &Context<Studio>) -> Div {
+        let l = p.language;
+        let avatar = self
+            .avatar
+            .as_ref()
+            .map(|im| (filename(&im.path).to_owned(), tile(im, p)));
         let mut upload = row().flex_wrap().child(
             ctl(
                 "dist-avatar",
@@ -217,61 +283,21 @@ impl Artwork {
                 },
             ));
         }
-        icon = icon.child(upload);
         let full = self.gallery.len() >= 32;
-        let mut panel = stack().gap_2().flex_1().child(
-            row()
-                .flex_wrap()
-                .child(
-                    heading(format!(
-                        "{} ({}/32)",
-                        l.t("图库", "Gallery"),
-                        self.gallery.len()
-                    ))
-                    .text_size(px(12.))
-                    .flex_1(),
-                )
-                .child(
-                    ctl(
-                        "dist-gallery",
-                        l.t("添加图库图片", "Add gallery images"),
-                        false,
-                        cx,
-                        move |s, w, cx| {
-                            if !full {
-                                s.artwork_files(project, false, w, cx)
-                            }
-                        },
-                    )
-                    .flex_row_reverse()
-                    .child("+")
-                    .when(full || busy, |d| d.opacity(0.45).cursor_default())
-                    .debug_selector(|| "studio-dist-gallery".into()),
-                ),
-        );
-        if self.gallery.is_empty() {
-            panel = panel.child(
-                stack()
-                    .flex_none()
-                    .h(px(110.))
-                    .gap_2()
-                    .items_center()
-                    .justify_center()
-                    .border_1()
-                    .rounded_md()
-                    .border_color(rgb(p.line))
-                    .child(
-                        gpui_component::Icon::default()
-                            .path("lucide/Image.svg")
-                            .size(px(18.))
-                            .text_color(rgb(p.muted)),
-                    )
-                    .child(muted(
-                        p,
-                        l.t("尚未添加图库图片。", "No gallery images yet."),
-                    )),
-            );
-        }
+        let add = ctl(
+            "dist-gallery",
+            l.t("添加图库图片", "Add gallery images"),
+            false,
+            cx,
+            move |s, w, cx| {
+                if !full {
+                    s.artwork_files(project, false, w, cx)
+                }
+            },
+        )
+        .flex_row_reverse()
+        .child("+");
+        let mut slides = Vec::new();
         for (i, slide) in self.gallery.iter().enumerate() {
             let mut controls = row().flex_none().child(
                 muted(p, format!("{} · {}", i + 1, filename(&slide.image.path)))
@@ -314,7 +340,7 @@ impl Artwork {
                     }
                 },
             ));
-            panel = panel.child(
+            slides.push(
                 stack().gap_1().flex_none().child(controls).child(
                     row().child(tile(&slide.image, p)).child(
                         stack()
@@ -340,15 +366,7 @@ impl Artwork {
                 ),
             )
         }
-        lead.child(
-            row()
-                .items_start()
-                .gap_4()
-                .flex_wrap()
-                .mt_3()
-                .child(icon)
-                .child(panel.min_w(px(250.)).max_w_full()),
-        )
+        Studio::presentation_layout(project, p, busy, avatar, upload, add, slides)
     }
     pub(super) fn watch_captions(&self, w: &mut Window, cx: &mut Context<Studio>) {
         for slide in &self.gallery {

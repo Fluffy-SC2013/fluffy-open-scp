@@ -84,10 +84,10 @@ fn title(hash: u32, l: Locale) -> String {
         0x00fc7205 => l.t("最大俯角 (°)", "Maximum pitch (°)"),
         0x00fc78e7 => l.t("朝向 (°)", "Heading (°)"),
         0x0d2d0452 => l.t("对焦模式", "Focus mode"),
-        0x0e9ffe89 => l.t("焦距", "Focus distance"),
-        0x0e9ffe8a => l.t("对焦半径", "Focus radius"),
-        0x0e9ffe8b => l.t("近景过渡", "Near ramp"),
-        0x0e9ffe8c => l.t("远景过渡", "Far ramp"),
+        0x0e9ffe89 => l.t("对焦距离（米）", "Focus distance (m)"),
+        0x0e9ffe8a => l.t("清晰范围半径（米）", "Sharp radius (m)"),
+        0x0e9ffe8b => l.t("近处虚化过渡（米）", "Near blur ramp (m)"),
+        0x0e9ffe8c => l.t("远处虚化过渡（米）", "Far blur ramp (m)"),
         _ => return format!("{hash:08X}"),
     }
     .into()
@@ -139,6 +139,37 @@ impl CameraDesk {
     }
 }
 impl Studio {
+    #[cfg(all(feature = "shell-smoke", debug_assertions))]
+    pub(super) fn studio_effect_state(
+        &mut self,
+        state: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match state {
+            "filter-base" => self.filter_command(super::filters::Operation::Select(1), cx),
+            "filter-sources" => self.open_filter_settings(w, cx),
+            "road-info" | "road-pack" | "road-list" | "road-menu" => {
+                self.studio_road_state(state, cx)
+            }
+            "camera-batch" | "camera-focus" => {
+                let f = self
+                    .shell
+                    .camera
+                    .form
+                    .as_mut()
+                    .expect("camera editor was not loaded");
+                if state == "camera-batch" {
+                    f.batch = true;
+                } else {
+                    let c = f.curve(MODE).expect("camera focus mode");
+                    c.value.update(cx, |v, cx| v.set_value("2", w, cx));
+                }
+                cx.notify();
+            }
+            _ => panic!("Unknown studio effect state {state}"),
+        }
+    }
     pub(super) fn camera_packages_changed(&mut self, cx: &mut Context<Self>) {
         let path = self
             .editor_packages()
@@ -193,7 +224,15 @@ impl Studio {
                     .unwrap_or_else(|| source.clone());
                 let was_override = saved.is_some() && c["inherited"] == true;
                 let saved = samples_text(&samples);
-                let input = field(w, cx, saved.clone());
+                let input = if hash.as_u64().is_some_and(|id| id < u64::from(MODE)) {
+                    cx.new(|cx| {
+                        InputState::new(w, cx)
+                            .multi_line(true)
+                            .default_value(saved.clone())
+                    })
+                } else {
+                    field(w, cx, saved.clone())
+                };
                 cx.subscribe(
                     &input,
                     |s, entity, event: &gpui_component::input::InputEvent, cx| {

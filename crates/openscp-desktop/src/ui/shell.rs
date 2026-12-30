@@ -694,7 +694,7 @@ impl Studio {
                     .min_h_0()
                     .min_w_0()
                     .child(self.repo_header(p, cx))
-                    .when(matches!(page, Page::Develop | Page::Camera), |d| {
+                    .when(page == Page::Develop, |d| {
                         d.child(self.editor_actions(p, cx))
                     })
             })
@@ -771,6 +771,12 @@ impl Render for Studio {
         self.mount_camera(w, cx);
         self.mount_editor_packages(cx);
         self.mount_filters(w, cx);
+        if self.shell.project.kind_name == "picture_filter"
+            && self.repo_active()
+            && self.repo_tab() == workbench::repo::Tab::Settings
+        {
+            self.mount_filter_settings(w, cx);
+        }
         self.mount_road(w, cx);
         self.mount_variant(w, cx);
         let paths = super::path_dialog::show(self, w, cx);
