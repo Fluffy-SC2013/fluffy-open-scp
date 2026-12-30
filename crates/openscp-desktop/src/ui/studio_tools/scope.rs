@@ -61,7 +61,7 @@ impl Sources {
         self.paths.get(self.selected).cloned()
     }
 }
-fn load(a: &Services, dir: Option<String>, map: bool) -> Result<Sources, CommandError> {
+pub(super) fn load(a: &Services, dir: Option<String>, map: bool) -> Result<Sources, CommandError> {
     let directory = match dir {
         Some(v) => v,
         None => a
@@ -184,16 +184,19 @@ impl Studio {
         )
     }
     fn select_sources(&self, map: bool, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(
-                self.language
-                    .t("SimCityData 文件夹", "SimCityData folder")
-                    .into(),
-            ),
-        });
+        let paths = crate::ui::path_dialog::pick(
+            cx,
+            PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some(
+                    self.language
+                        .t("SimCityData 文件夹", "SimCityData folder")
+                        .into(),
+                ),
+            },
+        );
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut paths))) = paths.await
                 && let Some(path) = paths.pop()

@@ -5,6 +5,32 @@ use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::HashSet;
 
+#[cfg(test)]
+#[path = "behavior_lod_tests.rs"]
+mod tests;
+
+// simplifyBuildingMesh.ts::encode writes JSON.stringify(doc) into the GLB.
+// In particular, f32 bounds become JS Numbers, with no ".0" on whole
+// values. Even one extra digit can shift BIN alignment and the LOTM asset ID.
+// Keep this representation local to the GLB header.
+struct GlbJson;
+impl serde_json::ser::Formatter for GlbJson {
+    fn write_f64<W: ?Sized + std::io::Write>(
+        &mut self,
+        out: &mut W,
+        value: f64,
+    ) -> std::io::Result<()> {
+        out.write_all(ryu_js::Buffer::new().format_finite(value).as_bytes())
+    }
+}
+fn encode_header(doc: &Value) -> Option<Vec<u8>> {
+    let mut header = Vec::new();
+    let mut serializer = serde_json::Serializer::with_formatter(&mut header, GlbJson);
+    serde::Serialize::serialize(doc, &mut serializer).ok()?;
+    header.resize(header.len().next_multiple_of(4), b' ');
+    Some(header)
+}
+
 fn index(x: &Value) -> Option<usize> {
     usize::try_from(x.as_u64()?).ok()
 }
@@ -199,8 +225,7 @@ fn compact(glb: &[u8], level: usize) -> Option<Option<Vec<u8>>> {
         bin.resize(bin.len().next_multiple_of(4), 0);
     }
     doc["buffers"][0]["byteLength"] = json!(bin.len());
-    let mut header = serde_json::to_vec(&doc).ok()?;
-    header.resize(header.len().next_multiple_of(4), 32);
+    let header = encode_header(&doc)?;
     let mut out = Vec::new();
     for word in [
         0x46546c67,
@@ -221,8 +246,18 @@ pub(super) fn generate(
     a: &Services,
     project: &str,
     primary: &str,
+    lods: Vec<Value>,
+    l: Locale,
+) -> Result<Vec<Value>, CommandError> {
+    generate_until(a, project, primary, lods, l, 3)
+}
+fn generate_until(
+    a: &Services,
+    project: &str,
+    primary: &str,
     mut lods: Vec<Value>,
     l: Locale,
+    limit: usize,
 ) -> Result<Vec<Value>, CommandError> {
     let flow = |action: &str, payload: Value| {
         a.block_on(code_flow(
@@ -240,7 +275,7 @@ pub(super) fn generate(
             "Unsupported building mesh layout.",
         ))
     };
-    while lods.len() < 3 {
+    while lods.len() < limit {
         let source = lods.last().and_then(Value::as_str).unwrap_or(primary);
         let file = flow("read-asset", json!({"asset":source}))?;
         let bytes = STANDARD
@@ -292,19 +327,28 @@ pub(super) fn start(s: &mut Studio, cx: &mut Context<Studio>) {
     };
     let old = array(&data["lodModels"]).to_vec();
     let count = old.len();
+    let single = !b.assets.child && !b.assets.editing_primary;
     s.service(
         cx,
-        move |a| generate(a, &project, &path, old, l),
+        move |a| {
+            if single {
+                generate_until(a, &project, &path, old, l, count + 1)
+            } else {
+                generate(a, &project, &path, old, l)
+            }
+        },
         move |s, levels, cx| {
             if count == levels.len() {
                 s.failed = Some(
                     l.t(
-                        "已达到可用的最低面数。",
-                        "No further simplification is possible.",
+                        "当前模型无法继续安全减面，请手动导入下一档。",
+                        "No further reduction is possible. Import the next level manually.",
                     )
                     .to_owned(),
                 );
                 cx.notify();
+            } else if single {
+                s.commit_lod(json!(levels), 0, cx)
             } else {
                 s.edit_behavior(cx, |b, _| b.mutate(|d| d.data["lodModels"] = json!(levels)));
             }

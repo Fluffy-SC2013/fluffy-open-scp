@@ -2,7 +2,7 @@
 use super::*;
 use checks::State;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub(super) enum Tab {
+pub(in crate::ui::shell) enum Tab {
     #[default]
     Overview,
     Code,
@@ -17,12 +17,23 @@ impl Tab {
     fn name(self, l: Locale) -> &'static str {
         match self {
             Overview => l.t("概览", "Overview"),
-            Code => l.t("文件", "Code"),
-            Issues => l.t("问题", "Issues"),
+            Code => l.t("源文件", "Code"),
+            Issues => l.t("Issues", "Issues"),
             Develop => l.t("编辑", "Edit"),
             Actions => l.t("构建", "Build"),
             Settings => l.t("发布与安装", "Publish & install"),
-            Capture => l.t("运行日志", "Runtime logs"),
+            Capture => l.t("日志捕获", "Log Capture"),
+        }
+    }
+    fn icon(self) -> &'static str {
+        match self {
+            Overview => "ListChecks",
+            Code => "CodeXml",
+            Issues => "CircleDot",
+            Develop => "Hammer",
+            Actions => "Activity",
+            Settings => "Settings",
+            Capture => "Terminal",
         }
     }
     fn id(self) -> &'static str {
@@ -90,17 +101,29 @@ pub(super) fn failure(job: &BuildJob, p: Palette) -> Div {
         .child(div().font_family("Consolas").child(error.to_owned()))
 }
 impl Studio {
-    pub(in crate::ui::shell) fn repo_active(&self) -> bool {
+    pub(in crate::ui::shell) fn is_project_detail(&self, page: Page) -> bool {
         self.shell.project.selected.is_some()
-            && (matches!(
-                self.shell.page,
-                Page::Files | Page::Actions | Page::Workflow
-            ) || self.shell.page == Page::Camera && self.shell.project.camera)
+            && match page {
+                Page::Files | Page::Actions | Page::Develop => true,
+                Page::Camera => self.shell.project.camera,
+                Page::Editor => self.project_terrain,
+                _ => false,
+            }
     }
-    fn repo_tab(&self) -> Tab {
+    pub(in crate::ui::shell) fn repo_active(&self) -> bool {
+        self.is_project_detail(self.shell.page)
+    }
+    pub(in crate::ui::shell) fn route_title(&self, page: Page, l: Locale) -> &'static str {
+        if self.is_project_detail(page) {
+            l.t("项目详情", "Project detail")
+        } else {
+            page.title(l)
+        }
+    }
+    pub(in crate::ui::shell) fn repo_tab(&self) -> Tab {
         match self.shell.page {
             Page::Actions => Actions,
-            Page::Workflow | Page::Camera => Develop,
+            Page::Develop | Page::Camera | Page::Editor => Develop,
             _ => self.shell.project.section,
         }
     }
@@ -108,10 +131,15 @@ impl Studio {
         if self.shell.project.camera {
             self.open_camera_project(w, cx)
         } else {
-            self.go(Page::Workflow, w, cx)
+            self.go(Page::Develop, w, cx)
         }
     }
-    fn show_tab(&mut self, tab: Tab, w: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui::shell) fn show_tab(
+        &mut self,
+        tab: Tab,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.shell.working && !self.shell.reading
             || !tabs(&self.shell.project).contains(&(tab, true))
         {
@@ -122,6 +150,7 @@ impl Studio {
             self.shell.reading = false;
             self.shell.working = false;
         }
+        self.shell.analysis.picker = None;
         match tab {
             Issues => {}
             Actions => self.go(Page::Actions, w, cx),
@@ -146,6 +175,127 @@ impl Studio {
             }
         }
     }
+    // CodeWorkbench.vue's shared ProjectActions slot. All six specialized
+    // editors use the same saved project build, never a raw graph submission.
+    pub(in crate::ui::shell) fn editor_actions(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let l = p.language;
+        let project = &self.shell.project;
+        let files = project.entries.iter().filter(|d| d.kind == "file").count();
+        let dirs = project.entries.len() - files;
+        let busy = self.shell.working || self.busy;
+        let button = |id: &'static str,
+                      icon: &'static str,
+                      label: &'static str,
+                      enabled: bool,
+                      act: fn(&mut Studio, &mut Window, &mut Context<Self>)| {
+            row()
+                .id(id)
+                .debug_selector(move || id.into())
+                .gap(px(5.))
+                .px_2()
+                .h(px(28.))
+                .rounded(px(4.))
+                .text_size(px(12.))
+                .border_1()
+                .border_color(rgb(p.line))
+                .bg(rgb(p.surface))
+                .when(!enabled, |d| d.opacity(0.46))
+                .when(enabled, |d| {
+                    d.cursor_pointer()
+                        .hover(move |d| d.bg(rgb(p.hover)))
+                        .on_click(cx.listener(move |s, _, w, cx| act(s, w, cx)))
+                })
+                .child(
+                    Icon::default()
+                        .path(format!("lucide/{icon}.svg"))
+                        .size(px(13.)),
+                )
+                .child(label)
+        };
+        let mut actions = row()
+            .flex_none()
+            .flex_wrap()
+            .justify_end()
+            .gap_2()
+            .when_some(project.origin.as_deref(), |d, origin| {
+                d.child(muted(
+                    p,
+                    if origin == "openscp" {
+                        l.t("OpenSCP 模组", "OpenSCP mod")
+                    } else {
+                        l.t("社区模组", "Community mod")
+                    },
+                ))
+            })
+            .child(button(
+                "editor-build",
+                "Hammer",
+                l.t("构建", "Build"),
+                !busy,
+                |s, _, cx| s.build_project(cx),
+            ))
+            .child(button(
+                "editor-install",
+                "Download",
+                l.t("安装", "Install"),
+                !busy
+                    && (self.distribution_installable(cx)
+                        || project
+                            .evidence
+                            .distribution
+                            .as_ref()
+                            .is_some_and(|d| d.installable && d.artifact.is_some())),
+                |s, w, cx| {
+                    if s.distribution_installable(cx) {
+                        s.install_project_copy(w, cx)
+                    } else {
+                        s.show_tab(Settings, w, cx)
+                    }
+                },
+            ));
+        if project.kind_name == "assets" {
+            // The old slot was disabled until ModFlowWorkbench reported engineReady.
+            // The standalone asset workbench never mounts that graph.
+            actions = actions.child(
+                row()
+                    .gap(px(5.))
+                    .h(px(28.))
+                    .px_2()
+                    .rounded(px(4.))
+                    .opacity(0.46)
+                    .bg(rgb(p.surface))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .text_size(px(12.))
+                    .child(Icon::default().path("lucide/Play.svg").size(px(13.)))
+                    .child(l.t("构建并启动", "Build and launch")),
+            );
+        }
+        actions
+            .child(muted(
+                p,
+                format!(
+                    "{files} {} · {dirs} {}",
+                    l.t("文件", "files"),
+                    l.t("文件夹", "folders")
+                ),
+            ))
+            .child(button(
+                "editor-refresh",
+                "RefreshCw",
+                l.t("刷新", "Refresh"),
+                !busy,
+                |s, w, cx| {
+                    if s.shell.page == Page::Camera {
+                        s.open_camera_project(w, cx)
+                    } else if s.shell.page == Page::Editor {
+                        s.map_config_tab(false, cx)
+                    } else {
+                        s.discard_flow(w, cx)
+                    }
+                },
+            ))
+    }
     pub(in crate::ui::shell) fn repo_header(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = p.language;
         let project = &self.shell.project;
@@ -164,9 +314,9 @@ impl Studio {
                 }
             }))
             .flex_none()
-            .overflow_x_scroll()
-            .gap_1()
-            .h(px(34.))
+            .flex_wrap()
+            .gap(px(2.))
+            .mt(px(8.))
             .border_b_1()
             .border_color(rgb(p.line));
         for (tab, enabled) in tabs(project) {
@@ -176,45 +326,91 @@ impl Studio {
                     .id(tab.id())
                     .debug_selector(move || tab.id().into())
                     .flex_none()
-                    .h_full()
+                    .h(px(30.))
+                    .gap(px(6.))
                     .px_3()
+                    .text_size(px(13.))
+                    .text_color(rgb(p.muted))
+                    .child(
+                        Icon::default()
+                            .path(format!("lucide/{}.svg", tab.icon()))
+                            .size(px(14.)),
+                    )
                     .child(tab.name(l))
                     .when(current, |d| {
                         d.border_b_2()
-                            .border_color(rgb(p.brand))
+                            .border_color(rgb(p.primary))
+                            .text_color(rgb(p.ink))
                             .font_weight(FontWeight::SEMIBOLD)
                     })
                     .when(!enabled, |d| d.opacity(0.45))
                     .when(enabled, |d| {
                         d.cursor_pointer()
-                            .hover(move |s| s.bg(rgb(p.hover)))
+                            .hover(move |s| s.text_color(rgb(p.ink)))
                             .on_click(cx.listener(move |s, _, w, cx| s.show_tab(tab, w, cx)))
                     }),
             );
         }
+        let pill = |text: String, active: bool| {
+            div()
+                .flex_none()
+                .text_size(px(12.))
+                .line_height(px(17.))
+                .px(px(9.))
+                .py(px(2.))
+                .rounded_full()
+                .border_1()
+                .border_color(rgb(p.line))
+                .text_color(rgb(p.muted))
+                .when(active, |d| {
+                    d.bg(rgba((p.primary << 8) | 46))
+                        .border_color(rgba((p.primary << 8) | 102))
+                        .text_color(rgb(p.primary))
+                })
+                .child(text)
+        };
         stack()
-            .gap_1()
+            .gap(px(8.))
+            .w_full()
             .flex_none()
             .child(
+                row().child(
+                    row()
+                        .id("repo-back")
+                        .debug_selector(|| "repo-back".into())
+                        .cursor_pointer()
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .text_color(rgb(p.muted))
+                        .hover(move |d| d.text_color(rgb(p.primary)))
+                        .child(Icon::default().path("lucide/ArrowLeft.svg").size(px(13.)))
+                        .child(l.t("返回项目列表", "Back to projects"))
+                        .on_click(cx.listener(|s, _, w, cx| s.go(Page::Projects, w, cx))),
+                ),
+            )
+            .child(
                 row()
+                    .gap(px(8.))
+                    .w_full()
                     .flex_none()
+                    .child(Icon::default().path("lucide/BookOpen.svg").size(px(18.)))
                     .child(
-                        ctl(
-                            "repo-back",
-                            l.t("返回项目列表", "Back to projects"),
-                            false,
-                            cx,
-                            |s, w, cx| s.go(Page::Projects, w, cx),
-                        )
-                        .debug_selector(|| "repo-back".into()),
+                        heading(pr.name.clone())
+                            .text_size(px(18.))
+                            .line_height(px(25.))
+                            .whitespace_nowrap()
+                            .truncate()
+                            .min_w_0(),
                     )
-                    .child(Icon::new(IconName::FolderOpen).size(px(17.)))
-                    .child(heading(pr.name.clone()).truncate().min_w_0())
-                    .child(projects::badge(
-                        projects::status(&pr.status, l).to_owned(),
-                        p.brand,
+                    .child(pill(
+                        projects::status(&pr.status, l).into(),
+                        pr.status == "active",
                     ))
-                    .child(projects::badge(l.t("私有", "Private").into(), p.muted)),
+                    .child(pill(l.t("本地项目", "Local project").into(), false)),
+            )
+            .when_some(
+                pr.description.clone().filter(|d| !d.is_empty()),
+                |d, description| d.child(muted(p, description).max_w(px(720.)).text_size(px(13.))),
             )
             .child(bar)
     }
@@ -263,50 +459,7 @@ impl Studio {
             ));
         };
         match project.section {
-            Settings => {
-                let edit = pr.clone();
-                stack()
-                    .flex_1()
-                    .gap_2()
-                    .child(
-                        row()
-                            .flex_none()
-                            .flex_wrap()
-                            .child(
-                                muted(
-                                    p,
-                                    pr.folder_path
-                                        .clone()
-                                        .unwrap_or_else(|| pr.rel_path.clone()),
-                                )
-                                .flex_1()
-                                .truncate(),
-                            )
-                            .child(ctl(
-                                "repo-edit",
-                                l.t("编辑项目", "Edit project"),
-                                false,
-                                cx,
-                                move |s, w, cx| {
-                                    s.navigate(Page::Projects, cx);
-                                    s.start_project_form(Some(edit.clone()), w, cx)
-                                },
-                            ))
-                            .child(
-                                ctl(
-                                    "remove-project",
-                                    l.t("删除项目", "Delete project"),
-                                    false,
-                                    cx,
-                                    |s, w, cx| s.remove_selected_project(w, cx),
-                                )
-                                .text_color(rgb(p.danger)),
-                            ),
-                    )
-                    .when(pr.folder_exists, |d| {
-                        d.child(self.project_distribution_view(p, cx))
-                    })
-            }
+            Settings if pr.folder_exists => self.project_distribution_view(p, cx),
             _ if !pr.folder_exists => panel(p).child(muted(
                 p,
                 l.t(
@@ -347,10 +500,10 @@ impl Studio {
                 .child(self.capture_filters(p, cx))
                 .child(self.logs_view(p, cx))
             }
-            _ => self.workflow_overview(p, cx),
+            _ => self.project_overview(p, cx),
         }
     }
-    fn workflow_overview(&self, p: Palette, cx: &Context<Self>) -> Div {
+    fn project_overview(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = p.language;
         let pr = &self.shell.project;
         let evidence = &pr.evidence;
@@ -401,7 +554,7 @@ impl Studio {
                         )),
                 )
                 .child(ctl(
-                    "workflow-refresh",
+                    "overview-refresh",
                     l.t("刷新状态", "Refresh status"),
                     false,
                     cx,
@@ -410,37 +563,52 @@ impl Studio {
         );
         let required: Vec<_> = evidence.checks.iter().filter(|c| !c.optional).collect();
         let ready = required.iter().filter(|c| c.state == State::Ready).count();
-        let mut checks = panel(p).flex_none().p_3().gap_1().child(
-            row()
-                .child(heading(l.t("构建配置检测", "Build configuration")).flex_1())
-                .child(muted(
+        let pending_fields: Vec<_> = required
+            .iter()
+            .filter(|c| matches!(c.state, State::Missing | State::Invalid))
+            .map(|c| checks::label(c.key, l).0)
+            .collect();
+        let mut checks = panel(p).flex_none().p_3().gap_2().child(
+            row().child(heading(l.t("构建配置检测","Build configuration")))
+                .child(muted(p,format!("{} {ready} / {}",l.t("必填项已配置","Required items configured"),required.len())).flex_1())
+                .child(ctl("check-config",l.t("重新检测","Check again"),false,cx,|s,_,cx|s.refresh(cx))))
+            .child(muted(p,l.t("按已保存内容检测。点击路径进入对应页面，修改并保存后可重新检测。实际打包结果以构建记录为准。",
+            "Checks use saved content. Follow a path to edit, save, then check again. See build history for packaging results.")));
+        if !pending_fields.is_empty() {
+            checks = checks.child(
+                muted(
                     p,
                     format!(
-                        "{}  {ready} / {}",
-                        l.t("必填项已配置", "Required items configured"),
-                        required.len()
+                        "{} · {}",
+                        l.t("待处理项", "Pending"),
+                        pending_fields.join(" / ")
                     ),
-                ))
-                .child(ctl(
-                    "check-config",
-                    l.t("重新检测", "Check again"),
-                    false,
-                    cx,
-                    |s, _, cx| s.refresh(cx),
-                )),
-        );
-        if self.shell.working {
+                )
+                .text_color(rgb(p.danger)),
+            );
+        }
+        if self.shell.working && evidence.checks.is_empty() {
             pane = pane.child(muted(
                 p,
                 l.t("正在读取项目状态…", "Reading project status…"),
             ));
         }
-        let mut steps = row()
-            .id("authoring-steps")
+        // ProjectOverview.vue uses a numbered row of authoring shortcuts above a two-column checklist.
+        let mut steps = div()
+            .flex()
+            .items_start()
+            .w_full()
             .gap_2()
             .flex_none()
-            .overflow_x_scroll();
+            .py_2();
+        let mut groups: Vec<(&str, Tab, Vec<Div>)> = Vec::new();
         let mut index = 0;
+        let mut checklist = div().flex().flex_wrap().w_full().flex_none();
+        let step_count = evidence
+            .checks
+            .iter()
+            .filter(|c| !checks::label(c.key, l).1.is_empty() && c.key != "ground")
+            .count();
         for (i, c) in evidence.checks.iter().enumerate() {
             let (label, hint) = checks::label(c.key, l);
             let target = if c.key == "publication" {
@@ -451,58 +619,117 @@ impl Studio {
             let (status, color) = match c.state {
                 State::Ready => (
                     l.t("已配置", "Configured"),
-                    if p.dark { 0x4ed575 } else { 0x168142 },
+                    if p.dark { 0x50dc64 } else { 0x005d43 },
                 ),
                 State::Invalid => (l.t("异常", "Invalid"), p.danger),
                 State::Unknown => (l.t("未验证", "Not verified"), p.muted),
                 State::Missing if c.optional => (l.t("未配置", "Not set"), p.muted),
                 State::Missing => (l.t("缺失", "Missing"), p.danger),
             };
+            let tag = if c.optional {
+                l.t("可选", "Optional")
+            } else {
+                l.t("必需", "Required")
+            };
             if !hint.is_empty() && c.key != "ground" {
                 index += 1;
-                let tag = if c.optional {
-                    l.t("可选", "Optional")
-                } else {
-                    l.t("必需", "Required")
-                };
                 steps = steps.child(
                     stack()
                         .id(("authoring-step", i))
-                        .w(px(200.))
-                        .flex_none()
-                        .p_2()
-                        .gap_1()
+                        .flex_1()
+                        .gap_2()
+                        .p_1()
                         .rounded(px(4.))
-                        .bg(rgb(p.surface))
-                        .border_1()
-                        .border_color(rgb(p.line))
-                        .child(heading(format!("{index}  {label}")))
-                        .child(muted(p, format!("{tag}  ·  {status}")).text_color(rgb(color)))
-                        .child(muted(p, hint))
                         .cursor_pointer()
                         .hover(move |d| d.bg(rgb(p.hover)))
+                        .child(
+                            row()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .size(px(28.))
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(rgb(p.line))
+                                        .when(index == 1 || c.state == State::Ready, |d| {
+                                            d.bg(rgb(p.primary)).text_color(rgb(0xffffff))
+                                        })
+                                        .child(index.to_string()),
+                                )
+                                .when(index < step_count, |d| {
+                                    d.child(div().flex_1().h(px(2.)).bg(rgb(p.line)))
+                                }),
+                        )
+                        .child(heading(label.clone()))
+                        .child(muted(p, tag))
+                        .child(muted(p, hint))
                         .on_click(cx.listener(move |s, _, w, cx| s.show_tab(target, w, cx))),
                 );
             }
-            checks = checks.child(
+            let path = match c.key {
+                "name" | "description" | "version" | "author" => l.t(
+                    "编辑 → package.json → 基础配置",
+                    "Edit → package.json → Basics",
+                ),
+                "assetModel" => l.t(
+                    "编辑 → 主建筑 → 模型精度",
+                    "Edit → Main building → Model detail",
+                ),
+                "assetAppearance" => {
+                    l.t("编辑 → 主建筑 → 材质", "Edit → Main building → Materials")
+                }
+                "ground" => l.t(
+                    "编辑 → 主建筑 → 地块地面",
+                    "Edit → Main building → Lot ground",
+                ),
+                "assetBehavior" => l.t("编辑 → 主建筑 → 行为", "Edit → Main building → Behaviors"),
+                "mapImages" | "thumb" | "loadingBackdrop" | "browseSellSheet" => l.t(
+                    "编辑 → package.json → 地图图片",
+                    "Edit → package.json → Map images",
+                ),
+                _ => target.name(l),
+            };
+            let mut item = stack().gap_1().child(
                 row()
-                    .id(("config-check", i))
-                    .min_h(px(27.))
-                    .flex_none()
-                    .gap_2()
-                    .px_1()
-                    .cursor_pointer()
-                    .hover(move |v| v.bg(rgb(p.hover)))
-                    .on_click(cx.listener(move |s, _, w, cx| s.show_tab(target, w, cx)))
-                    .child(muted(p, target.name(l)).w(px(108.)))
-                    .child(div().flex_1().child(label))
-                    .when(!c.detail.is_empty(), |d| {
-                        d.child(muted(p, c.detail.clone()).flex_1())
-                    })
+                    .child(div().child(label))
+                    .child(muted(p, tag).flex_1())
                     .child(muted(p, status).text_color(rgb(color))),
             );
+            if !c.detail.is_empty() {
+                item = item.child(muted(p, c.detail.clone()));
+            } else if !hint.is_empty() {
+                item = item.child(muted(p, hint));
+            }
+            if let Some((_, _, items)) = groups
+                .last_mut()
+                .filter(|(prior, _, _)| *prior == path && path != target.name(l))
+            {
+                items.push(item);
+            } else {
+                groups.push((path, target, vec![item]));
+            }
         }
-        pane=pane.child(steps).child(muted(p,l.t("以下状态来自已保存的项目，不包含编辑器中尚未保存的修改。","These states describe the saved project. Unsaved editor changes are not included."))).child(checks);
+        for (i, (path, target, items)) in groups.into_iter().enumerate() {
+            checklist = checklist.child(
+                stack()
+                    .id(("config-check", i))
+                    .flex_1()
+                    .min_w(px(350.))
+                    .gap_1()
+                    .py_2()
+                    .mx_2()
+                    .border_t_1()
+                    .border_color(rgb(p.line))
+                    .cursor_pointer()
+                    .hover(move |v| v.bg(rgb(p.hover)))
+                    .child(muted(p, format!("{path}  ↗")).text_color(rgb(p.primary)))
+                    .children(items)
+                    .on_click(cx.listener(move |s, _, w, cx| s.show_tab(target, w, cx))),
+            );
+        }
+        pane=pane.child(steps).child(muted(p,l.t("这里显示已保存项目的构建与分发状态。编辑器中尚未保存的修改不包含在内。","Build and distribution status reflect the saved project. Unsaved edits are excluded."))).child(checks.child(checklist));
         for e in &evidence.errors {
             pane = pane.child(muted(p, e.clone()).text_color(rgb(p.danger)))
         }

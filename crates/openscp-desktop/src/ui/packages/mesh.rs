@@ -179,7 +179,7 @@ impl Studio {
         };
         let name = format!("0x{:08x}-{suffix}.glb", model.tgi.instance);
         let path =
-            cx.prompt_for_new_path(&std::env::current_dir().unwrap_or_default(), Some(&name));
+            crate::ui::path_dialog::save(cx, &std::env::current_dir().unwrap_or_default(), Some(&name));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(file))) = path.await else {

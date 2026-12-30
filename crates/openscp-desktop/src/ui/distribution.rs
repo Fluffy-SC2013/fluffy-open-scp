@@ -300,7 +300,7 @@ impl Studio {
         } else {
             l.t("选择 .scmod 文件", "Choose .scmod files")
         };
-        let q = cx.prompt_for_paths(PathPromptOptions {
+        let q = crate::ui::path_dialog::pick(cx, PathPromptOptions {
             files: !folder,
             directories: folder,
             multiple: !folder,
@@ -388,7 +388,7 @@ impl Studio {
         let Some(archive) = library(self).candidate().map(|c| c.path.clone()) else {
             return;
         };
-        let ask = cx.prompt_for_paths(PathPromptOptions {
+        let ask = crate::ui::path_dialog::pick(cx, PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,

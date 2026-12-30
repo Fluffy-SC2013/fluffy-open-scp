@@ -6,11 +6,13 @@ fn selectors(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div
     let l = p.language;
     let v = &b.draft.data;
     let mode = !v["megaTower"].is_null();
-    let mut list = scroll("behavior-list").gap_2().child(
+    let mut list = stack().flex_none().gap_2().child(
         row()
             .flex_none()
             .justify_between()
-            .child(heading(l.t("普通单体配方", "Single-unit recipes")))
+            .child(heading(
+                l.t("启用普通单体行为配方", "Use single-unit recipes"),
+            ))
             .child(
                 Switch::new("behavior-mode")
                     .checked(mode)
@@ -23,8 +25,8 @@ fn selectors(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div
         list = list.child(muted(
             p,
             l.t(
-                "保留原行为图，沿用建筑信息的用工配置。",
-                "The graph is preserved. Labor still comes from building information.",
+                "保留原行为配置，沿用建筑信息的用工配置。",
+                "Behavior settings are preserved. Labor still comes from building information.",
             ),
         ));
         if active.is_empty() || conflict(&active) {
@@ -66,7 +68,10 @@ fn selectors(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div
     let title = if mode {
         l.t("共享配置", "Shared settings")
     } else {
-        l.t("行为图", "Behavior graph")
+        l.t(
+            "基础行为（水电垃圾）",
+            "Basic behavior (utilities and waste)",
+        )
     };
     list = list.child(
         heading(title)
@@ -76,7 +81,7 @@ fn selectors(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div
             .mt_1(),
     );
     for (i, node) in nodes(v).iter().enumerate() {
-        if mode && node["kind"] != INFO {
+        if node["kind"] == INFO || mode {
             continue;
         }
         let key = id(node).to_string();
@@ -99,20 +104,20 @@ fn selectors(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div
         }
         list = list.child(choice)
     }
-    for k in [INFO, CORE] {
+    for k in [CORE] {
         if mode && k != INFO || issue(v, k, l).is_some() {
             continue;
         }
-        list = list.child(wiring::draggable(
+        list = list.child(
             ctl(
                 k,
                 format!("＋ {}", label(k, l)),
                 false,
                 cx,
                 move |s, _, cx| s.add_behavior(k, cx),
-            ),
-            k,
-        ))
+            )
+            .debug_selector(move || format!("logic-add-{k}")),
+        )
     }
     if !mode {
         let kinds: Vec<_> = nodes(v)
@@ -153,16 +158,16 @@ fn selectors(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div
                 }
                 options = options.child(muted(p, label(k, l)).h(px(28.)).px_2().pt_1().opacity(0.7))
             } else {
-                options = options.child(wiring::draggable(
+                options = options.child(
                     ctl(
                         ("behavior-add", i),
                         label(k, l),
                         false,
                         cx,
                         move |s, _, cx| s.add_behavior(k, cx),
-                    ),
-                    k,
-                ))
+                    )
+                    .debug_selector(move || format!("logic-add-{k}")),
+                )
             }
         }
         list = list.child(options);
@@ -170,7 +175,7 @@ fn selectors(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div
             list = list.child(muted(p, reason))
         }
     }
-    panel(p).flex_none().w(px(262.)).p_3().child(list)
+    list
 }
 pub(super) fn details(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
@@ -300,19 +305,27 @@ fn diagnostics(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
 impl Studio {
     pub(in crate::ui::shell::flow) fn behavior_view(
         &self,
-        mut top: Div,
+        _top: Div,
         p: Palette,
         cx: &Context<Self>,
     ) -> Div {
         let l = p.language;
         let b = self.shell.flow.behavior.as_ref().unwrap();
-        top = top.child(
+        let source = self.editor_packages_bar(p, cx);
+        if !b.assets.child && !b.assets.editing_primary {
+            return stack()
+                .size_full()
+                .bg(rgb(p.surface))
+                .child(source)
+                .child(assets::overview::view(b, p, cx, self.shell.working));
+        }
+        let mut top = row().flex_none().gap_2().flex_wrap().child(
             ctl(
                 "behavior-back",
                 if b.assets.child {
-                    l.t("返回主楼", "Back to host")
+                    l.t("← 附属建筑", "← Annexes")
                 } else {
-                    l.t("返回工作流", "Back to workflow")
+                    l.t("← 模型总览", "← Model overview")
                 },
                 false,
                 cx,
@@ -320,6 +333,15 @@ impl Studio {
             )
             .debug_selector(|| "behavior-back".into()),
         );
+        top = top
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(rgb(p.line))
+            .child(assets::workspace::title(b, p, cx));
+        let section = b.assets.section;
+        let outer = stack().size_full().bg(rgb(p.surface)).child(source);
+        let fresh = b.base.revision.is_empty() && !b.changed(cx);
         if !b.undo.is_empty() || b.pending(cx) {
             top = top.child(
                 ctl(
@@ -344,61 +366,88 @@ impl Studio {
                 .debug_selector(|| "behavior-redo".into()),
             )
         }
-        top = top
-            .child(ctl(
-                "behavior-check",
-                l.t("检查", "Check"),
-                false,
-                cx,
-                |s, _, cx| s.review_behavior(false, cx),
-            ))
-            .child(
-                ctl(
-                    "behavior-save",
-                    if b.changed(cx) {
-                        l.t("保存草稿 •", "Save draft •")
-                    } else {
-                        l.t("保存草稿", "Save draft")
-                    },
-                    true,
+        if !fresh
+            || !matches!(
+                section,
+                assets::Section::Scene
+                    | assets::Section::Summary
+                    | assets::Section::Basic
+                    | assets::Section::Advanced
+                    | assets::Section::Properties
+                    | assets::Section::Logic
+            )
+        {
+            top = top
+                .child(ctl(
+                    "behavior-check",
+                    l.t("检查", "Check"),
+                    false,
                     cx,
-                    |s, _, cx| s.save_flow(cx),
-                )
-                .debug_selector(|| "behavior-save".into()),
-            );
-        let busy = self.shell.working;
-        let outer = stack()
-            .size_full()
-            .gap_3()
-            .child(top)
-            .child(assets::tabs(b, p, cx));
-        if let Some(page) = assets::page(b, p, cx) {
-            return outer.child(
-                scroll("asset-workbench-page")
-                    .gap_3()
-                    .child(page)
-                    .child(diagnostics(b, p, cx)),
-            );
-        }
-        outer.child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .gap_3()
-                .child(selectors(b, busy, p, cx))
+                    |s, _, cx| s.review_behavior(false, cx),
+                ))
                 .child(
-                    scroll("behavior-details")
-                        .gap_3()
-                        .when(b.draft.data["megaTower"].is_null(), |d| {
-                            d.child(wiring::graph(b, busy, p, cx))
-                        })
-                        .when(
-                            !b.draft.data["megaTower"].is_null() || b.draft.selected.is_empty(),
-                            |d| d.child(details(b, busy, p, cx)),
-                        )
-                        .child(diagnostics(b, p, cx)),
-                ),
+                    ctl(
+                        "behavior-save",
+                        if b.changed(cx) {
+                            l.t("保存草稿 •", "Save draft •")
+                        } else {
+                            l.t("保存草稿", "Save draft")
+                        },
+                        true,
+                        cx,
+                        |s, _, cx| s.save_flow(cx),
+                    )
+                    .debug_selector(|| "behavior-save".into()),
+                );
+        }
+        let busy = self.shell.working;
+        let outer = outer.child(top);
+        use assets::Section;
+        match section {
+            Section::Scene => return outer.child(assets::workspace::scene(self, b, p, cx)),
+            Section::Summary | Section::Basic | Section::Advanced => {
+                return outer.child(assets::workspace::summary(self, b, p, cx, None));
+            }
+            Section::Menu | Section::Dependencies | Section::Panels => {
+                let page = assets::page(b, p, cx).unwrap().p_1().border_0();
+                return outer.child(assets::workspace::summary(self, b, p, cx, Some(page)));
+            }
+            Section::Properties | Section::Logic => {
+                let mut body=stack().flex_none().gap_2().child(muted(p,l.t("建筑信息/行为节点存储在 asset.lot.json 的 editor.workbench.logic，构建时编译进 semantics。","Building information and behavior are stored in asset.lot.json under editor.workbench.logic and compiled into semantics.")));
+                if section == Section::Logic {
+                    body = body.child(selectors(b, busy, p, cx));
+                } else if issue(&b.draft.data, INFO, l).is_none() {
+                    body = body.child(
+                        panel(p)
+                            .child(muted(
+                                p,
+                                l.t("尚未添加建筑信息节点。", "No building information yet."),
+                            ))
+                            .child(
+                                ctl(
+                                    "logic-add-building-info",
+                                    l.t("＋ 添加建筑信息节点", "＋ Add building information"),
+                                    false,
+                                    cx,
+                                    |s, _, cx| s.add_behavior(INFO, cx),
+                                )
+                                .debug_selector(|| "logic-add-building-info".into()),
+                            ),
+                    );
+                }
+                if !b.draft.selected.is_empty() {
+                    body = body.child(details(b, busy, p, cx));
+                }
+                body = body.child(diagnostics(b, p, cx));
+                return outer.child(assets::workspace::summary(self, b, p, cx, Some(body)));
+            }
+            _ => {}
+        }
+        outer.child(assets::tabs(b, p, cx)).child(
+            scroll("asset-workbench-page")
+                .gap_3()
+                .child(assets::page(b, p, cx).unwrap())
+                .child(diagnostics(b, p, cx)),
         )
     }
 }

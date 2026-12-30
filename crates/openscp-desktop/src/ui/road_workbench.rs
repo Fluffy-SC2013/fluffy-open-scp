@@ -14,6 +14,7 @@ pub enum Tab {
 #[derive(Default)]
 pub struct Workbench {
     pub tab: Tab,
+    next_density: usize,
     inputs: fields::Editors,
     pub legacy: bool,
     pub pair: bool,
@@ -146,11 +147,16 @@ impl Desk {
         busy: bool,
     ) -> Div {
         let l = p.language;
-        let mut nav = row().flex_wrap();
+        let mut nav = row()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(rgb(p.line))
+            .flex_wrap();
         for (i, (tab, label)) in [
             (Tab::Assets, l.t("道路资产", "Road assets")),
-            (Tab::Info, l.t("项目信息", "Project info")),
-            (Tab::Pack, l.t("打包发布", "Package")),
+            (Tab::Info, l.t("SCMod 信息", "SCMod info")),
+            (Tab::Pack, l.t("打包", "Package")),
         ]
         .into_iter()
         .enumerate()
@@ -158,10 +164,22 @@ impl Desk {
             nav = nav.child(ctl(
                 ("road-tab", i),
                 label,
-                self.road.tab == tab,
+                self.road.tab == tab || tab == Tab::Assets && self.road.tab == Tab::Editor,
                 cx,
                 move |s, _, cx| s.save_special_then(cx, Some(tab)),
             ));
+        }
+        if self.road.tab == Tab::Info {
+            nav = nav.child(div().flex_1()).child(
+                ctl(
+                    "road-save-info",
+                    l.t("保存", "Save"),
+                    true,
+                    cx,
+                    |s, _, cx| s.save_special(cx),
+                )
+                .when(!self.changed(cx) || busy, |v| v.opacity(0.45)),
+            );
         }
         let body = match self.road.tab {
             Tab::Assets | Tab::Pack => self.cards_view(p, cx),
@@ -219,15 +237,15 @@ impl Desk {
     fn cards_view(&self, p: Palette, cx: &Context<Studio>) -> Div {
         let l = p.language;
         let pack = self.road.tab == Tab::Pack;
-        let mut cards = div().flex().flex_wrap().gap_3().items_start();
+        let mut cards = div().flex().flex_wrap().gap_3().p_3().items_start();
+        let mut available = Vec::new();
         for (i, (id, _, zh, en)) in DENSITIES.into_iter().enumerate() {
             let mut tile = panel(p)
-                .w(relative(0.32))
-                .min_w(px(226.))
+                .w(relative(0.238))
+                .min_w(px(210.))
                 .flex_none()
                 .gap_2()
-                .p_3()
-                .child(heading(l.t(zh, en)));
+                .p_3();
             if let Some(index) = self.cards().iter().position(|c| c["density"] == id) {
                 let schema = &self.cards()[index]["schema"];
                 let defaults = if !schema["section"].is_array()
@@ -246,7 +264,7 @@ impl Desk {
                     (0, 0) => l.t("步行", "Pedestrian"),
                     (0, _) => l.t("反向单行", "Reverse"),
                     (_, 0) => l.t("正向单行", "One-way"),
-                    _ => l.t("双向", "Two-way"),
+                    _ => l.t("双向通行", "Two-way"),
                 };
                 tile = tile
                     .when(!pack && !text(&schema["gamePackage"]).is_empty(), |v| {
@@ -258,14 +276,16 @@ impl Desk {
                         )))
                     })
                     .child(heading(text(&schema["title"]).to_owned()).truncate())
+                    .child(muted(p, l.t(zh, en)))
                     .child(muted(
                         p,
-                        format!(
-                            "{total:.2} m · {} {} · {direction}",
-                            a + b,
-                            l.t("车道", "lanes")
-                        ),
+                        if l.0 {
+                            format!("{total} m · {} lanes", a + b)
+                        } else {
+                            format!("{total} 米 · {} 条车道", a + b)
+                        },
                     ))
+                    .child(muted(p, direction))
                     .when_some(issue(schema, l), |d, reason| {
                         d.child(muted(p, reason).text_color(rgb(p.danger)))
                     });
@@ -288,7 +308,7 @@ impl Desk {
                             )
                             .child(ctl(
                                 ("road-menu", i),
-                                l.t("菜单设置", "Menu settings"),
+                                l.t("游戏菜单", "Game menu"),
                                 false,
                                 cx,
                                 move |s, _, cx| {
@@ -311,27 +331,62 @@ impl Desk {
                             }),
                     );
                 }
-            } else if !pack {
-                let duplicate = !self.cards().is_empty();
-                tile = tile.child(
-                    ctl(
-                        ("new-road", i),
-                        l.t("＋ 新建道路", "+ Create road"),
-                        true,
-                        cx,
-                        move |s, _, cx| {
-                            if s.shell.working {
-                                return;
-                            }
-                            s.change_road_series(Create(i, duplicate), cx);
-                        },
-                    )
-                    .debug_selector(move || format!("road-create-{i}")),
-                );
             } else {
+                available.push(i);
                 continue;
             }
             cards = cards.child(tile);
+        }
+        if !pack && !available.is_empty() {
+            let choice = self.road.next_density.min(available.len() - 1);
+            let i = available[choice];
+            let duplicate = !self.cards().is_empty();
+            let slot = stack()
+                .w(relative(0.238))
+                .min_w(px(210.))
+                .h(px(278.))
+                .relative()
+                .child(
+                    div()
+                        .id(("new-road", i))
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .rounded(px(6.))
+                        .text_size(px(30.))
+                        .text_color(rgb(p.muted))
+                        .cursor_pointer()
+                        .hover(move |v| v.border_color(rgb(p.primary)).bg(rgb(p.hover)))
+                        .child("＋")
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.change_road_series(Create(i, duplicate), cx)
+                        }))
+                        .debug_selector(move || format!("road-create-{i}")),
+                )
+                .when(available.len() > 1, |v| {
+                    v.child(
+                        div().absolute().right(px(6.)).bottom(px(6.)).child(
+                            studio_tools::scope::menu(
+                                "road-density",
+                                available
+                                    .iter()
+                                    .map(|&i| l.t(DENSITIES[i].2, DENSITIES[i].3).into())
+                                    .collect(),
+                                Some(choice),
+                                l.t("道路密度", "Road density"),
+                                cx,
+                                |s, i, _, cx| {
+                                    current(s).road.next_density = i;
+                                    cx.notify()
+                                },
+                            ),
+                        ),
+                    )
+                });
+            cards = cards.child(slot);
         }
         let disabled = matches!(
             &self.data["manifest"]["distribution"]["scmod"],
@@ -376,6 +431,10 @@ impl Desk {
     fn section_editor(&self, p: Palette, cx: &Context<Studio>, busy: bool) -> Div {
         let l = p.language;
         let s = self.member();
+        let save = ctl("road-save", l.t("保存", "Save"), true, cx, |s, _, cx| {
+            s.save_special(cx)
+        })
+        .when(!self.changed(cx) || busy, |v| v.opacity(0.45));
         if self.road.menu {
             return stack()
                 .flex_1()
@@ -391,9 +450,10 @@ impl Desk {
                             |s, _, cx| s.save_special_then(cx, Some(Tab::Assets)),
                         ))
                         .child(heading(text(&s["title"]).to_owned()).truncate().flex_1())
+                        .child(save)
                         .child(ctl(
                             "road-menu",
-                            l.t("道路横断面", "Cross section"),
+                            l.t("横断面", "Cross section"),
                             false,
                             cx,
                             |s, _, cx| {
@@ -412,7 +472,7 @@ impl Desk {
                         .child(panel(p).flex_1().child(self.road_images(p, cx, true))),
                 );
         }
-        let mut left = panel(p).p_3().gap_2().flex_1().child(
+        let mut left = stack().px_3().gap_2().flex_1().child(
             row()
                 .flex_wrap()
                 .child(ctl(
@@ -422,7 +482,8 @@ impl Desk {
                     cx,
                     |s, _, cx| s.save_special_then(cx, Some(Tab::Assets)),
                 ))
-                .child(self.road_input("/title", busy).flex_1())
+                .child(self.road_input("/title", busy).w(px(190.)))
+                .child(save)
                 .child(
                     ctl("road-undo", l.t("撤销", "Undo"), false, cx, |s, _, cx| {
                         s.road(Undo, cx)
@@ -439,7 +500,7 @@ impl Desk {
                 .child(
                     ctl(
                         "road-menu",
-                        l.t("菜单设置", "Menu settings"),
+                        l.t("游戏菜单", "Game menu"),
                         self.road.menu,
                         cx,
                         |s, _, cx| {
@@ -453,10 +514,9 @@ impl Desk {
         );
         let mut settings = row().flex_wrap();
         for (key, label) in [
-            ("enabled", l.t("桥隧", "Structures")),
-            ("bridge", l.t("桥梁", "Bridge")),
-            ("tunnel", l.t("隧道", "Tunnel")),
-            ("bridgeSnap", l.t("桥梁吸附", "Snap to bridge")),
+            ("bridge", l.t("可修桥", "Allow bridges")),
+            ("tunnel", l.t("可修隧道", "Allow tunnels")),
+            ("bridgeSnap", l.t("桥面吸附", "Snap to bridge deck")),
         ] {
             let on = s["structures"][key]
                 .as_bool()
@@ -473,12 +533,31 @@ impl Desk {
                     .on_click(cx.listener(move |s, on: &bool, _, cx| s.road(Toggle(key, *on), cx))),
             );
         }
-        left = left.child(settings);
+        left = left.child(
+            panel(p)
+                .p_2()
+                .gap_1()
+                .flex_none()
+                .child(
+                    row()
+                        .justify_between()
+                        .child(heading(l.t("桥梁与隧道", "Bridges and tunnels")))
+                        .child(
+                            Switch::new("enabled")
+                                .checked(s["structures"]["enabled"] == true)
+                                .disabled(busy)
+                                .on_click(cx.listener(|s, on: &bool, _, cx| {
+                                    s.road(Toggle("enabled", *on), cx)
+                                })),
+                        ),
+                )
+                .child(settings),
+        );
         let mut views = row().flex_wrap();
         for (view, label) in [
-            ("ground", l.t("地面", "Ground")),
-            ("bridge", l.t("桥梁", "Bridge")),
-            ("ornate", l.t("装饰桥", "Ornate")),
+            ("ground", l.t("直路", "Ground")),
+            ("bridge", l.t("普通桥", "Standard bridge")),
+            ("ornate", l.t("美化桥", "Ornate bridge")),
             ("tunnel", l.t("隧道", "Tunnel")),
         ] {
             let allowed = can_preview(s, view);
@@ -518,7 +597,7 @@ impl Desk {
             .right(px(10.))
             .child(ctl(
                 "road-original",
-                l.t("原版", "Original"),
+                l.t("普通", "Original"),
                 !self.road.future,
                 cx,
                 |s, _, cx| {
@@ -528,7 +607,7 @@ impl Desk {
             ))
             .child(ctl(
                 "road-future",
-                l.t("未来风格", "Future"),
+                l.t("未来化", "Futurized"),
                 self.road.future,
                 cx,
                 |s, _, cx| {
@@ -585,7 +664,10 @@ impl Desk {
             Switch::new("road-frontage")
                 .checked(s["frontageEnabled"] != false)
                 .disabled(busy)
-                .label(l.t("临街建筑", "Frontage"))
+                .label(l.t(
+                    "允许划区和建筑贴路",
+                    "Allow zoning and buildings along this road",
+                ))
                 .on_click(
                     cx.listener(|s, on: &bool, _, cx| s.road(Toggle("frontageEnabled", *on), cx)),
                 ),
@@ -603,7 +685,7 @@ impl Desk {
             }
             if s["baseRecipe"].is_string() && s["baseRecipe"] != "streetcar" {
                 const LIGHTS: [(&str, &str, &str); 5] = [
-                    ("original", "原版", "Original"),
+                    ("original", "默认", "Default"),
                     ("both", "双侧", "Both"),
                     ("left", "左侧", "Left"),
                     ("right", "右侧", "Right"),
@@ -611,7 +693,7 @@ impl Desk {
                 ];
                 aside = aside.child(
                     row()
-                        .child(muted(p, l.t("路灯", "Lights")))
+                        .child(muted(p, l.t("地面道路路灯", "Ground streetlights")))
                         .child(studio_tools::scope::menu(
                             "road-lights",
                             LIGHTS.iter().map(|r| l.t(r.1, r.2).into()).collect(),
@@ -633,9 +715,11 @@ impl Desk {
                 d.child(muted(p, label).text_color(rgb(p.danger)))
             })
             .child(self.cross_section(p, cx, busy));
-        stack()
-            .flex_1()
-            .child(left.id("road-editor").overflow_y_scroll())
+        stack().flex_1().child(
+            left.id("road-editor")
+                .debug_selector(|| "road-editor".into())
+                .overflow_y_scroll(),
+        )
     }
 
     fn cross_section(&self, p: Palette, cx: &Context<Studio>, busy: bool) -> Div {
@@ -650,11 +734,16 @@ impl Desk {
         let total: f64 = parts.iter().filter_map(|v| v["width"].as_f64()).sum();
         let title = row()
             .flex_wrap()
-            .child(heading(l.t("道路横断面", "Cross section")))
+            .child(heading(l.t("横断面", "Cross section")))
             .child(muted(
                 p,
-                format!("{} {total:.2} m", l.t("总宽", "Total width")),
+                if l.0 {
+                    format!("Total width {total} m")
+                } else {
+                    format!("总宽 {total} 米")
+                },
             ))
+            .child(div().flex_1())
             .child(studio_tools::scope::menu(
                 "road-presets",
                 vec![
@@ -663,7 +752,7 @@ impl Desk {
                     l.t("单行道", "One way").into(),
                 ],
                 None,
-                l.t("预设", "Presets"),
+                l.t("断面预设", "Section presets"),
                 cx,
                 |s, i, _, cx| s.road(if i == 2 { OneWay } else { Preset(i + 1) }, cx),
             ))
@@ -746,8 +835,10 @@ impl Desk {
             );
         }
         stack()
+            .p_3()
+            .bg(rgb(p.surface))
             .flex_none()
-            .gap_1()
+            .gap_2()
             .child(title)
             .child(strips)
             .when(!parts.is_empty(), |d| d.child(tools))
@@ -939,12 +1030,15 @@ impl Studio {
         let d = current(self);
         let project = d.project.clone();
         let row = d.row;
-        let picker = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(l.t("选择文件", "Choose file").into()),
-        });
+        let picker = crate::ui::path_dialog::pick(
+            cx,
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some(l.t("选择文件", "Choose file").into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut files))) = picker.await
                 && let Some(path) = files.pop()

@@ -15,17 +15,27 @@ impl Studio {
             |_, _, _| {},
         )
     }
-    pub(super) fn project_readme(&self, p: Palette, w: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn project_readme(
+        &self,
+        tree: Div,
+        p: Palette,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let pr = &self.shell.project;
         let l = p.language;
         let Some(project) = &pr.selected else {
             return stack();
         };
         let edit = project.clone();
-        let mut about = scroll("project-about")
+        let mut about = stack()
+            .id("project-about")
+            .overflow_y_scroll()
             .gap_3()
+            .w(relative(0.28))
+            .flex_none()
             .min_w(px(180.))
-            .max_w(px(270.));
+            .max_w(px(295.));
         let summary = pr.source.as_ref();
         let desc = summary
             .map(|v| v.description.as_str())
@@ -41,12 +51,13 @@ impl Studio {
             .map(|g| g.name.to_owned())
             .unwrap_or_else(|| l.t("未分组", "Ungrouped").into());
         about = about.child(
-            panel(p)
+            stack()
+                .gap_2()
                 .flex_none()
                 .p_3()
                 .child(
                     row()
-                        .child(heading(l.t("关于", "About")).flex_1())
+                        .child(heading(l.t("介绍", "About")).flex_1())
                         .child(ctl(
                             "edit-about",
                             l.t("编辑", "Edit"),
@@ -68,16 +79,17 @@ impl Studio {
                 &v.author
             };
             about = about.child(
-                panel(p)
+                stack()
+                    .gap_2()
                     .flex_none()
                     .p_3()
                     .child(heading(l.t("作者", "Author")))
                     .child(author.to_owned())
                     .child(muted(p, v.version.clone())),
             );
-            let mut releases = panel(p).flex_none().p_3().child(heading(format!(
+            let mut releases = stack().gap_2().flex_none().p_3().child(heading(format!(
                 "{}  {}",
-                l.t("发布版本", "Releases"),
+                l.t("Releases", "Releases"),
                 v.releases.len()
             )));
             for (i, r) in v.releases.iter().enumerate() {
@@ -108,7 +120,8 @@ impl Studio {
             }
             about = about.child(releases);
             if v.total_source_bytes > 0 {
-                let mut types = panel(p)
+                let mut types = stack()
+                    .gap_2()
                     .flex_none()
                     .p_3()
                     .gap_2()
@@ -161,7 +174,39 @@ impl Studio {
                 }));
             }
         }
-        let mut docs = panel(p).flex_1().p_3().child(heading("README.md"));
+        about = about.child(
+            row()
+                .gap_2()
+                .flex_wrap()
+                .child(Input::new(&self.shell.name))
+                .child(ctl(
+                    "new-file",
+                    l.t("新建文件", "New file"),
+                    false,
+                    cx,
+                    |s, w, cx| s.guard(w, cx, |s, _, cx| s.create_entry(false, cx)),
+                ))
+                .child(
+                    ctl(
+                        "remove-project",
+                        l.t("删除项目", "Delete project"),
+                        false,
+                        cx,
+                        |s, w, cx| s.remove_selected_project(w, cx),
+                    )
+                    .text_color(rgb(p.danger)),
+                ),
+        );
+        let mut docs = panel(p).flex_1().p_0().rounded(px(4.)).child(
+            row()
+                .w_full()
+                .px_3()
+                .h(px(38.))
+                .border_b_1()
+                .border_color(rgb(p.line))
+                .child(Icon::default().path("lucide/BookOpen.svg").size(px(14.)))
+                .child(heading("README")),
+        );
         if let Some(text) = &pr.readme {
             docs = docs.child(preview::render(
                 p,
@@ -174,6 +219,8 @@ impl Studio {
             let path = project.rel_path.clone();
             let text = format!("# {}\n\n", project.name);
             docs = docs
+                .items_center()
+                .gap_3()
                 .child(muted(
                     p,
                     l.t("项目还没有说明文档。", "This project has no README."),
@@ -206,7 +253,7 @@ impl Studio {
             .gap_3()
             .min_w_0()
             .min_h_0()
-            .child(docs)
+            .child(stack().flex_1().gap_4().child(tree.flex_none()).child(docs))
             .child(about)
     }
 }

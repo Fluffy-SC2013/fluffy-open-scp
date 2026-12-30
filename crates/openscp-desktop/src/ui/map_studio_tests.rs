@@ -70,7 +70,7 @@ fn studio_blank_map_generation_layers_brush_save_and_reopen() {
             let mut s = Studio::new(w, cx);
             s.smoke = true;
             s.shell.compact = true;
-            s.shell.page = Page::Workflow;
+            s.shell.page = Page::Develop;
             s.shell.services = Some(app.clone());
             s.shell.project.kind_name = "map".into();
             s.shell.project.selected = Some(project);
@@ -83,6 +83,10 @@ fn studio_blank_map_generation_layers_brush_save_and_reopen() {
     let view = view.unwrap();
     cx.simulate_resize(size(px(1440.), px(960.)));
     cx.run_until_parked();
+    assert!(cx.debug_bounds("studio-map-file-package").is_some());
+    assert!(cx.debug_bounds("studio-map-config").is_some());
+    click(cx, "studio-map-file-package");
+    click(cx, "studio-map-return");
     click(cx, "studio-landscape");
     click(cx, "studio-map-layers");
     click(cx, "studio-map-layer-preset");
@@ -107,6 +111,63 @@ fn studio_blank_map_generation_layers_brush_save_and_reopen() {
     cx.update(|_, cx| {
         let a = view.read(cx).shell.flow.cities.as_ref().unwrap();
         assert!(a.stats.is_some(), "auto preview did not update");
+    });
+    // No virtual-clock advance between drag, erase and undo. Only intersected
+    // raster tiles are replaced and a gesture with many stamps undoes once.
+    click(cx,"studio-map-brush-coal");
+    let base=cx.update(|_,cx|view.read(cx).shell.flow.cities.as_ref().unwrap().raster.as_ref().unwrap().images.iter().map(|v|v.id).collect::<Vec<_>>());
+    let center=cx.debug_bounds("map-plan").unwrap().center();
+    let end=center+gpui::point(px(82.),px(-25.));
+    cx.simulate_mouse_down(center,gpui::MouseButton::Left,Default::default());
+    cx.simulate_mouse_move(end,gpui::MouseButton::Left,Default::default());
+    cx.simulate_mouse_up(end,gpui::MouseButton::Left,Default::default());
+    cx.run_until_parked();
+    let count=cx.update(|_,cx|{
+        let a=view.read(cx).shell.flow.cities.as_ref().unwrap();
+        let raster=a.raster.as_ref().unwrap();
+        assert_eq!(raster.sample(256,256)[2],41942);
+        let changed=base.iter().zip(&raster.images).filter(|(id,img)|**id!=img.id).count();
+        eprintln!("brush updated {changed} / 64 tiles");
+        assert!((1..24).contains(&changed));
+        let n=a.draft["strokes"].as_array().unwrap().len();
+        assert!(n>4);
+        n
+    });
+    click(cx,"studio-map-erase");
+    click(cx,"map-plan");
+    cx.update(|_,cx|{
+        let a=view.read(cx).shell.flow.cities.as_ref().unwrap();
+        assert_eq!(a.raster.as_ref().unwrap().sample(256,256),[0;9]);
+    });
+    click(cx,"studio-map-undo-brush");
+    cx.update(|_,cx|{
+        let a=view.read(cx).shell.flow.cities.as_ref().unwrap();
+        assert_eq!(a.draft["strokes"].as_array().unwrap().len(),count);
+        assert_eq!(a.raster.as_ref().unwrap().sample(256,256)[2],41942);
+    });
+    click(cx,"studio-map-undo-brush");
+    cx.update(|_,cx|{
+        let a=view.read(cx).shell.flow.cities.as_ref().unwrap();
+        assert_eq!(a.draft["strokes"].as_array().unwrap().len(),1);
+    });
+    click(cx,"studio-map-components");
+    for id in ["studio-map-air","studio-map-autoShore","studio-map-visible-0","studio-map-visible-1","studio-map-visible-2","studio-map-visible-3"]{
+        let rect=cx.debug_bounds(id).unwrap();
+        cx.simulate_click(gpui::point(rect.left()+px(12.),rect.center().y),Default::default());
+        cx.run_until_parked();
+    }
+    cx.update(|_,cx|{
+        let s=view.read(cx);
+        let a=s.shell.flow.cities.as_ref().unwrap();
+        assert!(a.tab==Tab::Components);
+        assert_eq!(s.map_visibility,[false;4]);
+        assert_eq!(a.draft["air"],!initial["draft"]["air"].as_bool().unwrap_or(true));
+        assert_eq!(a.draft["autoShore"],!initial["draft"]["autoShore"].as_bool().unwrap_or(false));
+    });
+    click(cx,"studio-map-size");
+    cx.update(|_,cx|{
+        let a=view.read(cx).shell.flow.cities.as_ref().unwrap();
+        assert!(a.tab==Tab::Region&&a.form.value.get("air").is_none()&&a.form.value.get("autoShore").is_none());
     });
     assert!(load()["draft"]["strokes"].as_array().unwrap().is_empty());
     cx.update(|_, cx| {
@@ -219,10 +280,9 @@ fn studio_resource_paint_overview_reopen_and_build() {
             let mut s = Studio::new(w, cx);
             s.smoke = true;
             s.shell.compact = true;
-            s.shell.page = Page::Workflow;
+            s.shell.page = Page::Develop;
             s.shell.project.kind_name = "map_resources".into();
             s.shell.project.selected = Some(project);
-            s.shell.flow.fields.install(doc, true, cx);
             s
         });
         view = Some(state.clone());
@@ -230,6 +290,12 @@ fn studio_resource_paint_overview_reopen_and_build() {
     });
     let view = view.unwrap();
     cx.simulate_resize(size(px(1440.), px(960.)));
+    cx.run_until_parked();
+    click(cx, "studio-resource-empty-overview");
+    click(cx, "studio-resource-back");
+    click(cx, "studio-resource-advanced");
+    assert!(cx.debug_bounds("studio-resource-package").is_some());
+    cx.update(|_,cx|view.update(cx, |s,cx|s.shell.flow.fields.install(doc,true,cx)));
     cx.run_until_parked();
     click(cx, "studio-grid-mode-1");
     click(cx, "studio-resource-grid");
@@ -340,7 +406,7 @@ fn studio_saved_map_opens_3d_and_returns_to_project_settings() {
             s.smoke = true;
             s.shell.compact = true;
             s.shell.services = Some(std::sync::Arc::new(app));
-            s.shell.page = Page::Workflow;
+            s.shell.page = Page::Develop;
             s.shell.project.kind_name = "map".into();
             s.shell.project.selected = Some(project);
             s
@@ -364,7 +430,7 @@ fn studio_saved_map_opens_3d_and_returns_to_project_settings() {
     click(cx, "studio-map-settings");
     cx.update(|_, cx| {
         let s = view.read(cx);
-        assert_eq!(s.shell.page, Page::Workflow, "{:?}", s.failed);
+        assert_eq!(s.shell.page, Page::Develop, "{:?}", s.failed);
         assert!(
             s.shell
                 .flow
@@ -374,3 +440,6 @@ fn studio_saved_map_opens_3d_and_returns_to_project_settings() {
         );
     });
 }
+
+#[path = "map_live.rs"]
+mod live;

@@ -1,8 +1,8 @@
 //! Picture-filter projects. Only the original and final image are uploaded.
 //! The divider clips the two GPU images without resampling while dragging.
 use super::*;
-use forms::Form;
 use crate::ui::shell::slider::{Slider, SliderEvent, SliderState};
+use forms::Form;
 use image::{Frame, RgbaImage};
 use serde_json::{Value, json};
 use service::filters::{self, Collection};
@@ -12,8 +12,8 @@ const PARAMS: [(&str, &str, &str, f32, f32, f32, f32); 7] = [
     ("saturation", "饱和度", "Saturation", 0., 2., 0.02, 1.),
     ("temperature", "色温", "Temperature", -1., 1., 0.02, 0.),
     ("tint", "色调", "Tint", -1., 1., 0.02, 0.),
-    ("gamma", "伽马", "Gamma", 0.5, 2., 0.02, 1.),
-    ("strength", "强度", "Strength", 0., 1., 0.01, 1.),
+    ("gamma", "中间调", "Gamma", 0.5, 2., 0.02, 1.),
+    ("strength", "滤镜强度", "Filter strength", 0., 1., 0.01, 1.),
 ];
 fn defaults() -> Value {
     let mut v = json!({});
@@ -92,6 +92,7 @@ pub(super) struct Filters {
     sliders: Vec<Entity<SliderState>>,
     split: Entity<SliderState>,
     frame_ratio: f32,
+    frame_height: f32,
     original: Option<Arc<RenderImage>>,
     pub graded: Option<Arc<RenderImage>>,
     epoch: u64,
@@ -246,6 +247,7 @@ impl Studio {
                     sliders: vec![],
                     split,
                     frame_ratio: 1.,
+                    frame_height: 1.,
                     original,
                     graded: None,
                     epoch: 0,
@@ -405,9 +407,13 @@ impl Studio {
                     entries.push(json!({"id":uuid::Uuid::new_v4().to_string(),"base":1,"names":{"zh":"新滤镜","en":"New filter"},"parameters":defaults()}));
                     d.modified = true
                 }
-                Operation::Delete if d.selected >= 21 => {
-                    entries.remove(d.selected - 21);
-                    d.selected = if entries.is_empty() { 1 } else { 21 };
+                Operation::Delete(i) if i >= 21 && i - 21 < entries.len() => {
+                    entries.remove(i - 21);
+                    if i == d.selected {
+                        d.selected = if entries.is_empty() { 1 } else { 21 };
+                    } else if i < d.selected {
+                        d.selected -= 1;
+                    }
                     d.modified = true
                 }
                 Operation::Base(i) if i < 18 && d.selected >= 21 => {
@@ -473,7 +479,7 @@ pub(super) enum Operation {
     Select(usize),
     Base(usize),
     Add,
-    Delete,
+    Delete(usize),
     Reset,
     Restore,
     Calibration,
@@ -529,12 +535,10 @@ impl Studio {
         if let Some(i) = d.inputs.sync.take()
             && let Some(input) = d.inputs.numbers.get(i)
         {
-            let text = format!(
-                "{:.2}",
-                entry["parameters"][PARAMS[i].0]
-                    .as_f64()
-                    .unwrap_or_default()
-            );
+            let text = entry["parameters"][PARAMS[i].0]
+                .as_f64()
+                .unwrap_or_default()
+                .to_string();
             if val(input, cx) != text {
                 input.update(cx, |v, cx| v.set_value(text, w, cx));
             }
@@ -549,7 +553,7 @@ impl Studio {
         }
         for (i, (key, _, _, lo, hi, _, _)) in PARAMS.into_iter().enumerate() {
             let initial = entry["parameters"][key].as_f64().unwrap_or_default();
-            let input = field(w, cx, format!("{initial:.2}"));
+            let input = field(w, cx, initial.to_string());
             cx.subscribe(
                 &input,
                 move |s, entity, event: &gpui_component::input::InputEvent, cx| {
@@ -605,19 +609,22 @@ impl Studio {
         let l = self.language;
         let folder = kind == Some("folder");
         let project = active(self).project.clone();
-        let q = cx.prompt_for_paths(PathPromptOptions {
-            files: !folder,
-            directories: folder,
-            multiple: false,
-            prompt: Some(
-                if folder {
-                    l.t("选择 SimCityData 目录", "Choose SimCityData folder")
-                } else {
-                    l.t("选择文件", "Choose file")
-                }
-                .into(),
-            ),
-        });
+        let q = crate::ui::path_dialog::pick(
+            cx,
+            PathPromptOptions {
+                files: !folder,
+                directories: folder,
+                multiple: false,
+                prompt: Some(
+                    if folder {
+                        l.t("选择 SimCityData 目录", "Choose SimCityData folder")
+                    } else {
+                        l.t("选择文件", "Choose file")
+                    }
+                    .into(),
+                ),
+            },
+        );
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut files))) = q.await
                 && let Some(path) = files.pop()
@@ -674,44 +681,67 @@ impl Studio {
         let l = p.language;
         let d = self.shell.flow.filters.as_ref().unwrap();
         let busy = self.shell.working;
+        let dirty = d.changed(cx);
+        let disabled = busy || (!d.configuring && !dirty);
         top = top
-            .child(ctl(
-                "reload-filters",
-                l.t("重新加载", "Reload"),
-                false,
-                cx,
-                |s, w, cx| s.discard_flow(w, cx),
-            ))
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(rgb(p.line))
+            .child(heading(l.t("画面滤镜", "Picture filters")))
+            .child(
+                muted(
+                    p,
+                    if dirty {
+                        l.t("未保存", "Unsaved")
+                    } else {
+                        l.t("已保存", "Saved")
+                    },
+                )
+                .flex_1(),
+            )
             .when(d.collection.is_some(), |v| {
                 v.child(ctl(
                     "source-paths",
                     if d.configuring {
                         l.t("返回", "Back")
                     } else {
-                        l.t("配置来源", "Configure sources")
+                        l.t("项目配置", "Project settings")
                     },
                     false,
                     cx,
                     |s, _, cx| s.filter_command(Paths, cx),
                 ))
             })
-            .when(d.configuring || d.changed(cx), |v| {
-                v.child(
-                    ctl(
-                        "save-filters",
-                        if d.configuring {
-                            l.t("读取并保存来源", "Capture sources")
-                        } else {
-                            l.t("保存滤镜", "Save filters")
-                        },
-                        true,
-                        cx,
-                        |s, _, cx| s.save_filters(cx),
-                    )
-                    .debug_selector(|| "studio-filter-save".into()),
+            .when(!d.configuring, |v| {
+                v.child(ctl(
+                    "open-preview",
+                    l.t("载入截图", "Load screenshot"),
+                    false,
+                    cx,
+                    |s, _, cx| s.pick_filter(None, cx),
+                ))
+            })
+            .child(
+                ctl(
+                    "save-filters",
+                    if d.configuring {
+                        l.t("读取并保存来源", "Capture sources")
+                    } else {
+                        l.t("保存", "Save")
+                    },
+                    true,
+                    cx,
+                    move |s, _, cx| {
+                        if !disabled {
+                            s.save_filters(cx)
+                        }
+                    },
                 )
-            });
-        let out = stack().min_h_0().flex_1().gap_2().child(top);
+                .when(disabled, |v| v.opacity(0.5))
+                .debug_selector(|| "studio-filter-save".into()),
+            );
+        let out = stack().min_h_0().flex_1().child(top);
         if d.configuring {
             let mut fields=scroll("filter-paths").gap_2()
                 .child(heading(l.t("滤镜来源","Filter sources")))
@@ -751,25 +781,21 @@ impl Studio {
         let entry = custom(doc, d.selected);
         let out = out.child(
             row()
+                .px_3()
+                .py_1()
                 .flex_none()
-                .child(heading(l.t("画面滤镜", "Picture filters")))
-                .child(muted(
-                    p,
-                    if d.changed(cx) {
-                        l.t("未保存", "Unsaved")
-                    } else {
-                        l.t("已保存", "Saved")
-                    },
-                ))
+                .border_b_1()
+                .border_color(rgb(p.line))
+                .child(muted(p, l.t("菜单源包", "Menu source")))
                 .child(
                     muted(
                         p,
-                        format!(
-                            "{} · {}",
-                            l.t("菜单来源", "Menu source"),
-                            doc["source"]["menuSource"].as_str().unwrap_or_default()
-                        ),
+                        doc["source"]["menuSource"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
                     )
+                    .font_family("Consolas")
                     .min_w_0()
                     .flex_1()
                     .truncate(),
@@ -777,21 +803,32 @@ impl Studio {
                 .child(muted(
                     p,
                     format!(
-                        "{} / 64 {}",
+                        "{} {}",
                         entries.len(),
                         l.t("个自定义滤镜", "custom filters")
                     ),
                 )),
         );
-        let mut library = scroll("filter-list");
+        let mut library = scroll("filter-list").gap_0();
         for (title, begin, count) in [
-            (l.t("自定义", "Custom"), 21, entries.len()),
-            (l.t("原版", "Originals"), 0, 21),
+            (l.t("自定义滤镜", "Custom filters"), 21, entries.len()),
+            (l.t("原版菜单词条", "Original menu entries"), 0, 21),
         ] {
-            if count == 0 {
-                continue;
-            }
-            library = library.child(heading(title).my_1());
+            library = library.child(
+                row()
+                    .flex_none()
+                    .my_2()
+                    .child(muted(p, title).flex_1())
+                    .when(begin == 21, |v| {
+                        v.child(
+                            ctl("add-filter", l.t("添加", "Add"), false, cx, |s, _, cx| {
+                                s.filter_command(Add, cx)
+                            })
+                            .when(entries.len() >= 64, |v| v.opacity(0.5))
+                            .debug_selector(|| "studio-filter-add".into()),
+                        )
+                    }),
+            );
             for i in begin..begin + count {
                 let name = if i == d.selected {
                     &d.form.value
@@ -799,50 +836,48 @@ impl Studio {
                     names(doc, i)
                 };
                 library = library.child(
-                    item(("filter", i), i == d.selected, cx, move |s, _, cx| {
-                        s.filter_command(Select(i), cx)
-                    })
-                    .child(muted(p, format!("{:02}", i)))
-                    .child(div().truncate().child(localized(name, l))),
-                )
+                    row()
+                        .flex_none()
+                        .gap_0()
+                        .child(
+                            item(("filter", i), i == d.selected, cx, move |s, _, cx| {
+                                s.filter_command(Select(i), cx)
+                            })
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(28.))
+                            .child(muted(p, i.to_string()).w(px(22.)).font_family("Consolas"))
+                            .child(div().min_w_0().truncate().child(localized(name, l))),
+                        )
+                        .when(i >= 21, |v| {
+                            v.child(
+                                div()
+                                    .id(("remove-filter", i))
+                                    .flex_none()
+                                    .px_2()
+                                    .cursor_pointer()
+                                    .hover(move |v| v.text_color(rgb(p.danger)))
+                                    .child("×")
+                                    .on_click(cx.listener(move |s, _, _, cx| {
+                                        s.filter_command(Delete(i), cx)
+                                    })),
+                            )
+                        }),
+                );
             }
         }
-        let left = panel(p)
-            .w(px(202.))
+        let left = stack()
+            .w(px(180.))
+            .px_2()
             .flex_none()
-            .when(entries.len() < 64, |v| {
-                v.child(
-                    ctl(
-                        "add-filter",
-                        l.t("新建滤镜", "New filter"),
-                        true,
-                        cx,
-                        |s, _, cx| s.filter_command(Add, cx),
-                    )
-                    .debug_selector(|| "studio-filter-add".into()),
-                )
-            })
+            .border_r_1()
+            .border_color(rgb(p.line))
             .child(library);
-        let mut center = panel(p).min_w_0().flex_1().child(
+        let mut center = stack().flex_1().p_3().gap_2().child(
             row()
-                .flex_wrap()
-                .child(ctl(
-                    "open-preview",
-                    l.t("导入预览图片", "Import preview"),
-                    false,
-                    cx,
-                    |s, _, cx| s.pick_filter(None, cx),
-                ))
-                .child(ctl(
-                    "calibration",
-                    l.t("校色图", "Test chart"),
-                    false,
-                    cx,
-                    |s, _, cx| s.filter_command(Calibration, cx),
-                ))
-                .when(d.running, |v| {
-                    v.child(muted(p, l.t("正在预览…", "Rendering…")))
-                }),
+                .justify_between()
+                .child(muted(p, l.t("原图", "Original")))
+                .child(muted(p, l.t("滤镜预览", "Filter preview"))),
         );
         let split = 0.5 + (d.split.read(cx).value().start() * 0.01 - 0.5) * d.frame_ratio;
         let mut frame = div()
@@ -879,22 +914,39 @@ impl Studio {
                             .h_full()
                             .w(relative(1. / split))
                             .object_fit(ObjectFit::Contain),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .right_0()
-                            .top_0()
-                            .h_full()
-                            .w(px(2.))
-                            .bg(rgb(p.primary)),
                     ),
             )
         }
+        frame = frame.child(
+            div()
+                .absolute()
+                .left(relative(split))
+                .top(relative((1. - d.frame_height) * 0.5))
+                .h(relative(d.frame_height))
+                .w(px(2.))
+                .bg(rgb(p.primary))
+                .child(
+                    div()
+                        .absolute()
+                        .top(relative(0.5))
+                        .mt(px(-14.))
+                        .left(px(-13.))
+                        .size(px(28.))
+                        .rounded(px(3.))
+                        .bg(rgb(p.surface))
+                        .border_1()
+                        .border_color(rgb(p.primary))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child("‹ ›"),
+                ),
+        );
         let area = std::rc::Rc::new(std::cell::Cell::new((0., 1.)));
         let ratio = c.image.width() as f32 / c.image.height().max(1) as f32;
         let rect = area.clone();
         let last_ratio = d.frame_ratio;
+        let last_height = d.frame_height;
         let owner = cx.weak_entity();
         let mouse = move |s: &mut Studio, x: Pixels, w: &mut Window, cx: &mut Context<Studio>| {
             let d = active(s);
@@ -917,11 +969,15 @@ impl Studio {
                         let width = available.min(f32::from(b.size.height) * ratio).max(1.);
                         rect.set((f32::from(b.origin.x) + (available - width) * 0.5, width));
                         let fraction = width / available;
-                        if (last_ratio - fraction).abs() > 0.0001 {
+                        let height = (width / ratio / f32::from(b.size.height).max(1.)).min(1.);
+                        if (last_ratio - fraction).abs() > 0.0001
+                            || (last_height - height).abs() > 0.0001
+                        {
                             cx.defer(move |cx| {
                                 let _ = owner.update(cx, |s, cx| {
                                     if let Some(d) = &mut s.shell.flow.filters {
                                         d.frame_ratio = fraction;
+                                        d.frame_height = height;
                                         cx.notify();
                                     }
                                 });
@@ -960,25 +1016,24 @@ impl Studio {
                 cx.stop_propagation();
                 cx.notify()
             }));
-        center = center.child(frame).child(
-            row()
-                .child(muted(p, l.t("原图", "Before")))
-                .child(div().flex_1().child(Slider::new(&d.split)))
-                .child(muted(p, l.t("效果", "After"))),
-        );
-        let mut right = panel(p)
+        center=center.child(frame).child(row().flex_none()
+            .child(muted(p,if doc["preview"].is_null(){l.t("当前显示色卡。载入一张关闭滤镜的游戏截图，可直接比较调色效果。","Showing a test chart. Load an unfiltered screenshot to compare colors.")}else{l.t("拖动分隔线，对比原图与滤镜效果。","Drag the divider to compare the original and filtered image.")}).flex_1())
+            .when(!doc["preview"].is_null(),|v|v.child(ctl("calibration",l.t("色卡","Test chart"),false,cx,|s,_,cx|s.filter_command(Calibration,cx)))));
+        let mut right = stack()
             .p_3()
-            .w(px(312.))
+            .border_l_1()
+            .border_color(rgb(p.line))
+            .w(px(300.))
             .flex_none()
             .min_h_0()
             .gap_2()
-            .child(heading(l.t("菜单名称", "Menu names")));
+            .child(heading(l.t("菜单词条", "Menu entry")));
         for (name, field) in [l.t("中文名称", "Chinese"), l.t("英文名称", "English")]
             .into_iter()
             .zip(&d.inputs.fields)
         {
             right = right.child(
-                row().flex_none().child(muted(p, name).w(px(64.))).child(
+                row().flex_none().child(div().w(px(92.)).child(name)).child(
                     div()
                         .min_w_0()
                         .flex_1()
@@ -992,7 +1047,7 @@ impl Studio {
                 "filter-base",
                 (0..18).map(|i| localized(names(doc, i), l)).collect(),
                 Some(base),
-                l.t("基础滤镜", "Base filter"),
+                l.t("基底滤镜", "Base filter"),
                 cx,
                 |s, i, _, cx| {
                     if s.shell.flow.filters.is_some() {
@@ -1002,11 +1057,11 @@ impl Studio {
             );
             let mut controls = scroll("filter-adjust")
                 .gap_2()
-                .child(heading(l.t("调整参数", "Adjustments")))
+                .child(heading(l.t("颜色参数", "Color parameters")).mt_3())
                 .child(
                     row()
                         .flex_wrap()
-                        .child(muted(p, l.t("基础滤镜", "Base filter")))
+                        .child(div().w(px(92.)).child(l.t("基底滤镜", "Base filter")))
                         .child(picker),
                 );
             for (i, (slider, input)) in d.sliders.iter().zip(&d.inputs.numbers).enumerate() {
@@ -1014,29 +1069,18 @@ impl Studio {
                 controls = controls.child(
                     row()
                         .flex_none()
-                        .child(div().w(px(88.)).child(l.t(zh, en)))
+                        .child(div().w(px(92.)).child(l.t(zh, en)))
                         .child(div().flex_1().child(Slider::new(slider).disabled(busy)))
-                        .child(div().w(px(76.)).child(Input::new(input).disabled(busy))),
+                        .child(div().w(px(60.)).child(Input::new(input).disabled(busy))),
                 );
             }
-            right = right.child(controls).child(
-                row()
-                    .flex_wrap()
-                    .child(ctl(
-                        "reset",
-                        l.t("重置参数", "Reset"),
-                        false,
-                        cx,
-                        |s, _, cx| s.filter_command(Reset, cx),
-                    ))
-                    .child(ctl(
-                        "delete",
-                        l.t("移除滤镜", "Remove filter"),
-                        false,
-                        cx,
-                        |s, _, cx| s.filter_command(Delete, cx),
-                    )),
-            )
+            right = right.child(controls.child(row().child(ctl(
+                "reset",
+                l.t("重置参数", "Reset parameters"),
+                false,
+                cx,
+                |s, _, cx| s.filter_command(Reset, cx),
+            ))))
         } else {
             right = right.child(muted(p,l.t("原版滤镜仅可更改菜单名称。要调整参数，请新建滤镜。","You can rename original filters. Create a custom filter to edit parameters."))).child(ctl(
                 "restore",
@@ -1051,7 +1095,6 @@ impl Studio {
                 .flex()
                 .min_h_0()
                 .flex_1()
-                .gap_2()
                 .child(left)
                 .child(center)
                 .child(right),

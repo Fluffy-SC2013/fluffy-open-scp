@@ -122,6 +122,19 @@ impl EditorForm {
         }
         c.data(cx)
     }
+    pub(super) fn reflect_point(&mut self, w: &mut Window, cx: &mut Context<Studio>) {
+        let values = self.values(self.selected, false, cx);
+        let index = self.index(values.len(), cx);
+        let Some(value) = values.get(index) else {
+            return;
+        };
+        let state = Some((self.instance, self.selected, index, value.to_bits()));
+        if self.precise_value != state {
+            self.precise_value = state;
+            self.precise
+                .update(cx, |v, cx| v.set_value(value.to_string(), w, cx));
+        }
+    }
     pub(super) fn sync(&mut self, w: &mut Window, cx: &mut Context<Studio>) {
         for i in 0..self.curves.len() {
             let c = &self.curves[i];
@@ -195,7 +208,7 @@ impl EditorForm {
             let value = if self.selected == MIN { 0. } else { 1. };
             self.pose.tilt.update(cx, |v, cx| v.set_value(value, w, cx));
         }
-        self.precise.update(cx, |v, cx| v.set_value("", w, cx));
+        self.reflect_point(w, cx);
         cx.notify()
     }
     pub(super) fn edit_point(&mut self, x: f32, w: &mut Window, cx: &mut Context<Studio>) {

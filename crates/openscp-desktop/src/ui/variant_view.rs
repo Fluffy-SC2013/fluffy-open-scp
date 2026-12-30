@@ -51,7 +51,7 @@ impl Studio {
             _ => l.t("选择 PNG 或 JPEG 背景图", "Choose a PNG or JPEG marquee"),
         };
         let dir = matches!(kind, Browse::Data);
-        let query = cx.prompt_for_paths(PathPromptOptions {
+        let query = crate::ui::path_dialog::pick(cx, PathPromptOptions {
             files: !dir,
             directories: dir,
             multiple: false,

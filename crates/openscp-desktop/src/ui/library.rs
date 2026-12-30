@@ -270,12 +270,15 @@ impl Studio {
         )
     }
     fn pick_folder(&self, game: bool, cx: &mut Context<Self>) {
-        let dialog = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(self.language.t("选择目录", "Select folder").into()),
-        });
+        let dialog = crate::ui::path_dialog::pick(
+            cx,
+            PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some(self.language.t("选择目录", "Select folder").into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut paths))) = dialog.await
                 && let Some(path) = paths.pop()
@@ -620,38 +623,65 @@ impl Studio {
         if page == Page::Notes {
             return self.notes_view(p, w, cx);
         }
+        let entries = &self.shell.project.entries;
+        let files = entries.iter().filter(|entry| entry.kind == "file").count();
         let mut side = panel(p)
-            .w(px(270.))
-            .flex_none()
-            .p_3()
+            .rounded(px(4.))
+            .p_0()
+            .gap_0()
+            .overflow_hidden()
             .child(
                 row()
-                    .flex_wrap()
+                    .flex_none()
+                    .gap_2()
+                    .px_2()
+                    .h(px(30.))
+                    .bg(rgb(p.hover))
+                    .child(
+                        row()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(p.line))
+                            .px_2()
+                            .bg(rgb(p.bg))
+                            .child(Icon::default().path("lucide/GitBranch.svg").size(px(12.)))
+                            .child("main"),
+                    )
+                    .child(
+                        muted(
+                            p,
+                            format!(
+                                "{} {} · {} {}",
+                                files,
+                                l.t("文件", "files"),
+                                entries.len() - files,
+                                l.t("文件夹", "folders")
+                            ),
+                        )
+                        .flex_1(),
+                    )
+                    .child(
+                        div()
+                            .id("reload-tree")
+                            .cursor_pointer()
+                            .text_color(rgb(p.muted))
+                            .child(Icon::default().path("lucide/RefreshCw.svg").size(px(13.)))
+                            .on_click(cx.listener(|s, _, _, cx| s.refresh(cx))),
+                    )
                     .child(ctl(
                         "reveal-folder",
-                        l.t("在文件夹中打开", "Open folder"),
-                        false,
+                        l.t("在文件夹中打开", "Open in folder"),
+                        true,
                         cx,
                         |s, _, cx| s.reveal_project_file(None, cx),
-                    ))
-                    .child(ctl(
-                        "reload-tree",
-                        l.t("刷新", "Refresh"),
-                        false,
-                        cx,
-                        |s, _, cx| s.refresh(cx),
                     )),
-            )
-            .child(muted(p, l.t("相对路径", "Relative path")))
-            .child(Input::new(&self.shell.name))
-            .child(ctl(
-                "new-file",
-                l.t("新建文件", "New file"),
-                true,
-                cx,
-                |s, w, cx| s.guard(w, cx, |s, _, cx| s.create_entry(false, cx)),
-            ));
-        let mut list = scroll("documents");
+            );
+        let mut list = stack()
+            .id("documents")
+            .w_full()
+            .overflow_y_scroll()
+            .gap_0()
+            .flex_none();
         {
             let project = self
                 .shell
@@ -659,52 +689,6 @@ impl Studio {
                 .selected
                 .as_ref()
                 .filter(|_| page == Page::Files);
-            if let Some(pr) = project {
-                side = side.child(ctl(
-                    "open-workflow",
-                    Page::Workflow.title(l),
-                    true,
-                    cx,
-                    |s, w, cx| s.develop_project(w, cx),
-                ));
-                if matches!(
-                    self.shell.project.kind_name.as_str(),
-                    "assets" | "vanilla_variant"
-                ) && pr.folder_path.is_some()
-                {
-                    side = side.child(ctl(
-                        "lot-paint",
-                        l.t("绘制 Lot 地面", "Paint Lot ground"),
-                        false,
-                        cx,
-                        |s, w, cx| s.open_lot(w, cx),
-                    ))
-                }
-                if self.shell.project.camera {
-                    side = side.child(ctl(
-                        "open-camera",
-                        l.t("编辑相机", "Edit camera"),
-                        true,
-                        cx,
-                        |s, w, cx| s.open_camera_project(w, cx),
-                    ))
-                }
-                side = side.child(heading(pr.name.clone())).child(
-                    row()
-                        .child(ctl("jobs", "Actions", false, cx, |s, w, cx| {
-                            s.go(Page::Actions, w, cx)
-                        }))
-                        .when(self.shell.project.map, |r| {
-                            r.child(ctl(
-                                "viewport",
-                                l.t("打开地图", "Open map"),
-                                false,
-                                cx,
-                                |s, w, cx| s.open_project_view("package.json", w, cx),
-                            ))
-                        }),
-                );
-            }
             let entries: Vec<_> = if project.is_some() {
                 self.shell
                     .project
@@ -754,6 +738,7 @@ impl Studio {
                     );
                     continue;
                 }
+                let manifest = path == "package.json";
                 let file = path.clone();
                 let root = project.map(|v| v.rel_path.clone());
                 list = list.child(
@@ -777,29 +762,71 @@ impl Studio {
                             s.guard(w, cx, move |s, _, cx| s.open_text(path, root, cx))
                         },
                     )
-                    .pl(px(20. + depth as f32 * 12.))
-                    .child(div().truncate().child(name)),
+                    .when(manifest, |d| {
+                        d.debug_selector(|| "project-manifest-entry".into())
+                    })
+                    .pl(px(12. + depth as f32 * 12.))
+                    .child(
+                        Icon::default()
+                            .path("lucide/FileText.svg")
+                            .size(px(13.))
+                            .text_color(rgb(if p.dark { 0x82e68b } else { 0x005d43 })),
+                    )
+                    .child(div().flex_1().truncate().child(name))
+                    .when_some(
+                        self.shell
+                            .project
+                            .entries
+                            .get(i)
+                            .and_then(|node| node.size)
+                            .map(|size| format!("{size} B")),
+                        |d, size| d.child(muted(p, size)),
+                    ),
                 )
             }
         }
-        div()
-            .flex()
-            .gap_2()
-            .min_h_0()
-            .flex_1()
-            .child(side.child(list))
-            .child(
-                if self
-                    .shell
-                    .buffer
-                    .as_ref()
-                    .is_some_and(|b| matches!(b.original.file, File::Code(_)))
-                {
-                    self.text_panel(p, w, cx)
-                } else {
-                    self.project_readme(p, w, cx)
-                },
-            )
+        let visible = entries
+            .iter()
+            .filter(|node| {
+                !node
+                    .relative_path
+                    .match_indices(['/', '\\'])
+                    .any(|(i, _)| self.shell.project.folded.contains(&node.relative_path[..i]))
+            })
+            .count();
+        let height = (visible as f32 * 32.).clamp(32., 240.);
+        side = side.child(
+            list.h(px(height))
+                .flex_basis(px(height))
+                .debug_selector(|| "project-file-list".into()),
+        );
+        if self
+            .shell
+            .buffer
+            .as_ref()
+            .is_some_and(|b| matches!(b.original.file, File::Code(_)))
+        {
+            div()
+                .flex()
+                .gap_2()
+                .min_h_0()
+                .flex_1()
+                .child(
+                    side.w(px(285.))
+                        .flex_none()
+                        .child(Input::new(&self.shell.name))
+                        .child(ctl(
+                            "new-file",
+                            l.t("新建文件", "New file"),
+                            true,
+                            cx,
+                            |s, w, cx| s.guard(w, cx, |s, _, cx| s.create_entry(false, cx)),
+                        )),
+                )
+                .child(self.text_panel(p, w, cx))
+        } else {
+            self.project_readme(side, p, w, cx)
+        }
     }
     fn text_panel(&self, p: Palette, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let page = self.shell.page;

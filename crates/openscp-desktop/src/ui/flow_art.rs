@@ -116,16 +116,12 @@ impl Flow {
         self.cities
             .as_ref()
             .map(|layout| &layout.recipe)
-            .unwrap_or(&self.form.value)
+            .unwrap_or(&serde_json::Value::Null)
     }
-    fn edit_image_config(&mut self) -> &mut serde_json::Value {
-        if let Some(layout) = &mut self.cities {
-            layout.modified = true;
-            &mut layout.recipe
-        } else {
-            self.form.touch();
-            &mut self.form.value
-        }
+    fn edit_image_config(&mut self) -> Option<&mut serde_json::Value> {
+        let layout = self.cities.as_mut()?;
+        layout.modified = true;
+        Some(&mut layout.recipe)
     }
 }
 impl Studio {
@@ -140,21 +136,8 @@ impl Studio {
             }
             return;
         }
-        let project = if let Some(layout) = &self.shell.flow.cities {
-            layout.project.clone()
-        } else {
-            let Some(doc) = &self.shell.flow.doc else {
-                return;
-            };
-            let Some(i) = doc.graph.nodes.iter().position(|n| n.kind == "map-recipe") else {
-                return;
-            };
-            let project = doc.graph.project.clone();
-            self.choose_flow_node(i, cx);
-            if self.failed.is_some() {
-                return;
-            }
-            project
+        let Some(project) = self.shell.flow.cities.as_ref().map(|v| v.project.clone()) else {
+            return;
         };
         let cfg = self.shell.flow.image_config();
         let values = cfg["images"].clone();
@@ -229,14 +212,7 @@ impl Studio {
         let Some(crop) = &self.shell.flow.images.pending else {
             return;
         };
-        let Some(project) = self
-            .shell
-            .flow
-            .cities
-            .as_ref()
-            .map(|v| v.project.clone())
-            .or_else(|| self.shell.flow.project().map(str::to_owned))
-        else {
+        let Some(project) = self.shell.flow.cities.as_ref().map(|v| v.project.clone()) else {
             return;
         };
         let (source, slot, zoom, center) = (crop.source.clone(), crop.slot, crop.zoom, crop.center);
@@ -251,7 +227,10 @@ impl Studio {
             move |s, (path, thumb), _| {
                 let flow = &mut s.shell.flow;
                 let i = SLOTS.iter().position(|v| v.key == slot.key).unwrap();
-                flow.edit_image_config()["images"][slot.key] = json!(path);
+                let Some(config) = flow.edit_image_config() else {
+                    return;
+                };
+                config["images"][slot.key] = json!(path);
                 flow.images.thumbs.resize(3, None);
                 flow.images.thumbs[i] = Some(thumb);
                 flow.images.pending = None;
@@ -259,12 +238,15 @@ impl Studio {
         )
     }
     fn pick_artwork(&self, index: usize, cx: &mut Context<Self>) {
-        let q = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(self.language.t("选择图片", "Choose image").into()),
-        });
+        let q = crate::ui::path_dialog::pick(
+            cx,
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some(self.language.t("选择图片", "Choose image").into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut paths))) = q.await
                 && let Some(file) = paths.pop()
@@ -438,8 +420,9 @@ impl Studio {
                                     move |s, _, cx| {
                                         if !s.shell.working {
                                             let f = &mut s.shell.flow;
-                                            if let Some(images) =
-                                                f.edit_image_config()["images"].as_object_mut()
+                                            if let Some(images) = f
+                                                .edit_image_config()
+                                                .and_then(|v| v["images"].as_object_mut())
                                             {
                                                 images.remove(slot.key);
                                             }
@@ -456,7 +439,7 @@ impl Studio {
             )
         }
         stack().flex_1().gap_3().child(row().child(ctl("back-graph",l.t("返回","Back"),false,cx,|s,_,cx|s.show_artwork(cx)))
-            .child(muted(p,l.t("正交透视图由构建器生成。下列图片独立保存，上传后请保存工作流。","The builder generates the isometric view. Save the workflow to apply your individual images."))))
+            .child(muted(p,l.t("正交透视图由构建器生成。下列图片独立保存，上传后请保存项目。","The builder generates the isometric view. Save the project to apply your individual images."))))
             .child(scroll("map-art").child(cards))
     }
 }

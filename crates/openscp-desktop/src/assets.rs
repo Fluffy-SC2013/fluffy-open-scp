@@ -6,6 +6,27 @@ use std::borrow::Cow;
 pub struct Assets;
 const ICONS: &[(&str, &[u8])] = &[
     (
+        "lucide/Download.svg",
+        include_bytes!("../assets/lucide/Download.svg"),
+    ),
+    (
+        "lucide/FolderSync.svg",
+        include_bytes!("../assets/lucide/FolderSync.svg"),
+    ),
+    ("lucide/Tag.svg", include_bytes!("../assets/lucide/Tag.svg")),
+    (
+        "lucide/CircleDot.svg",
+        include_bytes!("../assets/lucide/CircleDot.svg"),
+    ),
+    (
+        "lucide/Hammer.svg",
+        include_bytes!("../assets/lucide/Hammer.svg"),
+    ),
+    (
+        "lucide/ListChecks.svg",
+        include_bytes!("../assets/lucide/ListChecks.svg"),
+    ),
+    (
         "lucide/LayoutDashboard.svg",
         include_bytes!("../assets/lucide/LayoutDashboard.svg"),
     ),

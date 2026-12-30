@@ -245,18 +245,17 @@ impl Studio {
                     .unwrap();
                 for (y, page) in [
                     (80., Page::Overview),
-                    (157., Page::Docs),
-                    (191., Page::Notes),
-                    (266., Page::Packages),
-                    (341., Page::Projects),
-                    (375., Page::Maps),
-                    (409., Page::Raster),
-                    (484., Page::Runtime),
-                    (518., Page::Settings),
-                    (593., Page::Knowledge),
-                    (627., Page::Rendering),
-                    (661., Page::Engine),
-                    (736., Page::Feedback),
+                    (114., Page::Settings),
+                    (191., Page::Packages),
+                    (225., Page::Maps),
+                    (300., Page::Projects),
+                    (334., Page::Runtime),
+                    (409., Page::Docs),
+                    (443., Page::Notes),
+                    (477., Page::Knowledge),
+                    (511., Page::Rendering),
+                    (545., Page::Engine),
+                    (620., Page::Feedback),
                 ] {
                     if y < height {
                         press!(78., y);

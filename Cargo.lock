@@ -5739,6 +5739,7 @@ dependencies = [
  "bytemuck",
  "chrono",
  "dbpf 0.12.0",
+ "futures-channel",
  "glam",
  "gpui",
  "gpui-component",
@@ -5751,17 +5752,23 @@ dependencies = [
  "pollster 0.4.0",
  "raw-window-handle",
  "rw4 0.12.0",
+ "ryu-js",
  "sc-audio",
  "sc-exporter",
  "sc-map",
  "sc-properties 0.12.0",
  "sc-store",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tree-sitter",
+ "tree-sitter-javascript",
  "ttf-parser 0.25.1",
  "uuid",
+ "webview2-com",
  "wgpu",
+ "windows 0.61.3",
  "windows 0.62.2",
 ]
 
@@ -7222,6 +7229,12 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
+name = "ryu-js"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
 
 [[package]]
 name = "same-file"

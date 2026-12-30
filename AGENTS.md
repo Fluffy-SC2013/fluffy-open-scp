@@ -59,6 +59,11 @@ Database location, startup migration and permissions are a frozen boundary;
 see `scripts/SQLITE-FROZEN.md` before changing them. Rendering and asset work
 must not modify this boundary.
 
+## GPUI 界面约定（用户指示，2026-12-30）
+
+- 禁用 Windows 系统弹窗。普通反馈使用应用内 Toast，确认、文件选择与另存为使用应用内组件。
+- Mod Studio 以原版项目列表、项目详情和各类型专用编辑器为准，不显示通用项目工作流、流程图或节点连线编辑界面。保留原有项目文件格式。
+
 ## Internationalization
 
 All user-facing interface text must use i18n, including labels, hints, errors,

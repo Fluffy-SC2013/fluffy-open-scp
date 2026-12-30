@@ -897,7 +897,7 @@ impl Studio {
             return;
         };
         let l = self.language;
-        let q = cx.prompt_for_paths(PathPromptOptions {
+        let q = crate::ui::path_dialog::pick(cx, PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
@@ -945,8 +945,7 @@ impl Studio {
             Format::Json => "raster.json",
             _ => "package",
         };
-        let q = cx.prompt_for_new_path(
-            &std::env::current_dir().unwrap_or_default(),
+        let q = crate::ui::path_dialog::save(cx, &std::env::current_dir().unwrap_or_default(),
             Some(&format!("{name}.{suffix}")),
         );
         let ticket = (d.counter, art.revision);

@@ -10,16 +10,28 @@ mod headless;
 mod imports;
 #[path = "behavior_lod.rs"]
 mod lod;
+#[path = "behavior_manifest.rs"]
+pub(super) mod manifest;
 #[path = "behavior_menu.rs"]
 mod menu;
+#[path = "behavior_overview.rs"]
+pub(super) mod overview;
 #[path = "behavior_panel.rs"]
 pub(super) mod panels;
 #[path = "behavior_parts.rs"]
 mod parts;
 #[path = "behavior_paths.rs"]
 mod paths;
+#[path = "behavior_source.rs"]
+pub(super) mod source;
+#[path = "behavior_summary.rs"]
+mod summary;
+#[path = "behavior_tgi.rs"]
+mod tgi;
 #[path = "behavior_trial.rs"]
 mod trial;
+#[path = "behavior_workspace.rs"]
+pub(super) mod workspace;
 use imports::Binding;
 use packages::studio_scene::{Source as StageSource, Stage, View};
 use std::collections::HashMap;
@@ -27,7 +39,14 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum Section {
     #[default]
+    Scene,
     Model,
+    Summary,
+    Basic,
+    Advanced,
+    Properties,
+    Ground,
+    Schema,
     Annex,
     Parts,
     Material,
@@ -40,7 +59,13 @@ pub(super) enum Section {
 #[derive(Default)]
 pub(super) struct Panel {
     pub(super) section: Section,
+    pub(super) tree: source::Tree,
+    summary_toggles: [bool; 6],
     pub(super) child: bool,
+    pub(super) editing_primary: bool,
+    creating: bool,
+    tgi: Option<tgi::Sheet>,
+    native: Option<(PathBuf, [u32; 3])>,
     editing: Option<Text>,
     images: HashMap<String, Arc<gpui::Image>>,
 
@@ -55,6 +80,7 @@ pub(super) struct Panel {
     parts: parts::Library,
     planner: trial::Planner,
     pub(super) panel: Option<panels::Config>,
+    pub(super) manifest: manifest::Manifest,
     panel_error: Option<String>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -146,8 +172,24 @@ struct Text {
     input: Entity<InputState>,
 }
 impl Panel {
+    pub(super) fn show_level(&mut self, index: usize) {
+        self.show_overview();
+        self.lod = index;
+    }
+    pub(super) fn show_overview(&mut self) {
+        self.editing_primary = false;
+        self.section = Section::Scene;
+        self.creating = false;
+        self.tgi = None;
+        self.native = None;
+        self.lod = 0;
+    }
     pub(super) fn load(a: &Services, project: &str, base: &BehaviorSource) -> Self {
         let mut panel = Self::default();
+        panel.tree.replace(source::read(a, project));
+        if let Ok(doc) = manifest::read(a, project) {
+            panel.manifest.accept(doc);
+        }
         match panels::Config::read(a, project) {
             Ok(config) => panel.panel = Some(config),
             Err(error) => panel.panel_error = Some(error_text(error)),
@@ -175,6 +217,7 @@ impl Panel {
         self.editing
             .as_ref()
             .is_some_and(|e| val(&e.input, cx) != e.original)
+            || self.manifest.dirty(cx)
             || self.panel.as_ref().is_some_and(panels::Config::dirty)
     }
     pub(super) fn patch(
@@ -273,6 +316,12 @@ pub(super) fn tabs(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let mut tabs = row().flex_none().flex_wrap().gap_2();
     for (section, id, label) in [
         (
+            Section::Scene,
+            "asset-return-scene",
+            l.t("← 返回场景", "← Back to scene"),
+        ),
+        (Section::Summary, "asset-package", "package.json"),
+        (
             Section::Model,
             "asset-model",
             l.t("模型与地块", "Model & Lot"),
@@ -291,11 +340,7 @@ pub(super) fn tabs(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             l.t("建筑面板", "Building panels"),
         ),
         (Section::Menu, "asset-menu", l.t("菜单绑定", "Menu binding")),
-        (
-            Section::Logic,
-            "asset-logic",
-            l.t("建筑信息与行为", "Building & behavior"),
-        ),
+        (Section::Logic, "asset-logic", l.t("行为", "Behaviors")),
         (
             Section::Dependencies,
             "asset-dependencies",
@@ -342,7 +387,40 @@ pub(super) fn page(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Option<Di
         panel
     };
     let content = match b.assets.section {
-        Section::Logic => return None,
+        Section::Logic
+        | Section::Scene
+        | Section::Summary
+        | Section::Basic
+        | Section::Advanced
+        | Section::Properties => return None,
+        Section::Schema => {
+            let scene = serde_json::from_slice::<Value>(&b.base.revision).unwrap_or_default();
+            panel.child(heading("Schema")).child(muted(
+                p,
+                serde_json::to_string_pretty(&scene).unwrap_or_default(),
+            ))
+        }
+        Section::Ground => panel
+            .child(heading(l.t("Lot 绘制素材", "Lot library")))
+            .child(ctl(
+                "asset-lot-open",
+                l.t("绘制地面", "Paint ground"),
+                true,
+                cx,
+                |s, w, cx| {
+                    if !s.flow_guard(cx)
+                        && let Some(root) = s
+                            .shell
+                            .flow
+                            .behavior
+                            .as_ref()
+                            .and_then(|b| b.base.path.parent())
+                            .map(PathBuf::from)
+                    {
+                        s.open_lot_at(root, w, cx)
+                    }
+                },
+            )),
         Section::Model => {
             let fresh = b.base.revision.is_empty();
             let mut card=panel.child(heading(l.t("建筑模型","Building model")))
@@ -662,17 +740,24 @@ fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             move |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.lod = i),
         ));
     }
-    let stage = a.stage.show(
+    let source = if let Some((path, tgi)) = &a.native {
+        tools = tools.child(ctl(
+            "asset-close-native",
+            l.t("关闭游戏资源", "Close game asset"),
+            false,
+            cx,
+            |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.native = None),
+        ));
+        StageSource::Property(path.clone(), *tgi, a.night)
+    } else {
         StageSource::Building(
             b.base.path.parent().unwrap().to_path_buf(),
             b.base.revision.clone(),
             snapshot,
             a.night,
-        ),
-        a.camera,
-        p,
-        cx,
-    );
+        )
+    };
+    let stage = a.stage.show(source, a.camera, p, cx);
     let change = |s: &mut Studio, cx: &mut Context<Studio>, k: f32| {
         if let Some(b) = s.shell.flow.behavior.as_mut() {
             let v = &mut b.assets.camera;
@@ -754,6 +839,9 @@ fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             cx.stop_propagation();
             change(s, cx, f32::from(e.delta.pixel_delta(px(26.)).y) * 0.005);
         }));
+    if !a.child && !a.editing_primary && level > 0 {
+        return stack().flex_1().child(canvas.flex_1().min_h_0());
+    }
     panel(p)
         .min_w(px(320.))
         .flex_1()

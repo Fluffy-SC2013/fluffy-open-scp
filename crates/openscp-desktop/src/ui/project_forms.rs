@@ -423,7 +423,7 @@ impl Studio {
         let busy = self.shell.working;
         let task = pr.task;
         let submit = self.can_submit_project(cx);
-        let mut form = stack().flex_none().gap(px(16.)).p(px(20.)).child(
+        let mut form = stack().flex_none().gap(px(16.)).p(px(16.)).child(
             row()
                 .child(
                     heading(if create {
@@ -437,6 +437,8 @@ impl Studio {
                     ctl("project-form-close", "", false, cx, |s, w, cx| {
                         s.close_project_form(w, cx)
                     })
+                    .w(px(26.))
+                    .px_0()
                     .child(Icon::new(IconName::Close).size(px(14.))),
                 ),
         );
@@ -445,10 +447,10 @@ impl Studio {
             form = form.child(
                 stack()
                     .gap_2()
-                    .child(muted(
-                        p,
-                        l.t("你想制作什么？", "What would you like to create?"),
-                    ))
+                    .child(
+                        heading(l.t("你想制作什么？", "What would you like to create?"))
+                            .text_size(px(13.)),
+                    )
                     .child(self.form_picker(Picker::Task, p, cx))
                     .child(
                         stack()

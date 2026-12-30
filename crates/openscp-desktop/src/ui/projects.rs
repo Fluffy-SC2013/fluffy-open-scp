@@ -45,7 +45,7 @@ pub(super) struct Catalog {
     pub(super) stage: Option<String>,
     generation: u64,
     build_target: Option<i64>,
-    show_targets: bool,
+    pub(super) build_kind: String,
     synced: Option<u64>,
 }
 fn stamp(ms: i64) -> String {
@@ -210,54 +210,84 @@ impl Studio {
     fn project_toolbar(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = p.language;
         let c = &self.shell.project.catalog;
+        let root = c
+            .root
+            .clone()
+            .unwrap_or_else(|| l.t("未配置", "Not configured").into());
         let mut bar = row()
             .flex_none()
-            .flex_wrap()
+            .px_3()
+            .py_2()
             .gap_2()
-            .child(Icon::new(IconName::FolderOpen).size(px(16.)))
-            .child(muted(p, l.t("项目管理目录", "Mod project root")))
+            .border_1()
+            .border_color(rgb(p.line))
+            .rounded(px(5.))
+            .bg(rgb(p.surface))
+            .child(Icon::default().path("lucide/FolderOpen.svg").size(px(15.)))
+            .child(muted(p, l.t("项目管理目录", "Mod project root")).flex_none())
             .child(
-                div().flex_1().min_w_0().truncate().child(
-                    c.root
-                        .clone()
-                        .unwrap_or_else(|| l.t("未配置", "Not configured").into()),
-                ),
+                div()
+                    .id("studio-root")
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.))
+                    .when(c.root.is_none(), |v| v.text_color(rgb(p.danger)))
+                    .child(root.clone())
+                    .tooltip(move |w, cx| {
+                        gpui_component::tooltip::Tooltip::new(root.clone()).build(w, cx)
+                    }),
             );
-        if let Some(s) = c.legacy.as_ref().filter(|v| v.legacy_dir.is_some()) {
+        if let Some(s) = c
+            .legacy
+            .as_ref()
+            .filter(|v| v.legacy_dir.as_ref().is_some_and(|s| !s.is_empty()))
+        {
             let can = s.can_sync;
-            let text = format!(
-                "{}  ·  {}",
-                l.t("同步旧目录", "Sync legacy projects"),
-                s.pending_count
-            );
+            let n = s.pending_count;
+            let text = if l.0 {
+                format!("Sync {n} legacy items")
+            } else {
+                format!("同步 {n} 项历史数据")
+            };
             bar = bar.child(
                 ctl("project-sync", text, false, cx, move |s, w, cx| {
                     if can {
                         s.sync_projects(w, cx)
                     }
                 })
-                .when(!can, |d| d.opacity(0.5)),
+                .h(px(36.))
+                .px_3()
+                .flex_row_reverse()
+                .child(Icon::default().path("lucide/FolderSync.svg").size(px(13.)))
+                .when(!can, |d| d.opacity(0.55)),
             )
         }
         if let Some(n) = c.synced {
             bar = bar.child(muted(p, format!("{}  {n}", l.t("已同步", "Copied"))))
         }
         let enabled = c.root.is_some();
-        bar.child(ctl(
-            "project-groups",
-            l.t("管理分组", "Manage groups"),
-            false,
-            cx,
-            |s, w, cx| {
-                if s.shell.working {
-                    return;
-                }
-                s.shell.group_input = field(w, cx, "");
-                s.shell.project.catalog.groups = true;
-                s.shell.project.catalog.rename = None;
-                cx.notify()
-            },
-        ))
+        bar.child(
+            ctl(
+                "project-groups",
+                l.t("分组管理", "Manage groups"),
+                false,
+                cx,
+                |s, w, cx| {
+                    if s.shell.working {
+                        return;
+                    }
+                    s.shell.group_input = field(w, cx, "");
+                    s.shell.project.catalog.groups = true;
+                    s.shell.project.catalog.rename = None;
+                    cx.notify()
+                },
+            )
+            .h(px(36.))
+            .px_3()
+            .flex_row_reverse()
+            .child(Icon::default().path("lucide/Tag.svg").size(px(13.))),
+        )
         .child(
             ctl(
                 "create-project",
@@ -271,7 +301,9 @@ impl Studio {
                 },
             )
             .debug_selector(|| "create-project".into())
-            .child(Icon::new(IconName::Plus).size(px(14.)))
+            .h(px(36.))
+            .px_3()
+            .child(Icon::new(IconName::Plus).size(px(13.)))
             .flex_row_reverse()
             .when(!enabled, |d| d.opacity(0.5)),
         )
@@ -287,7 +319,11 @@ impl Studio {
             .flex_none()
             .gap_1()
             .h(px(40.))
-            .px_2();
+            .pt_2()
+            .px_3()
+            .border_b_1()
+            .border_color(rgb(p.line))
+            .text_size(px(12.));
         for (i, (filter, title)) in [(Filter::All, l.t("全部", "All")), (Filter::Ungrouped, none)]
             .into_iter()
             .chain(
@@ -310,14 +346,23 @@ impl Studio {
                     .px_2()
                     .flex_none()
                     .cursor_pointer()
+                    .text_color(rgb(p.muted))
                     .when(active, |d| {
                         d.border_b_2()
-                            .border_color(rgb(p.brand))
-                            .text_color(rgb(p.brand))
+                            .border_color(rgb(p.primary))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(p.ink))
                     })
                     .hover(move |d| d.bg(rgb(p.hover)))
                     .child(title.to_owned())
-                    .child(muted(p, n.to_string()))
+                    .child(
+                        div()
+                            .rounded_full()
+                            .bg(rgb(p.hover))
+                            .px(px(7.))
+                            .text_size(px(11.))
+                            .child(n.to_string()),
+                    )
                     .on_click(cx.listener(move |s, _, _, cx| {
                         let c = &mut s.shell.project.catalog;
                         c.filter = filter;
@@ -368,16 +413,16 @@ impl Studio {
                 .h(px(30.))
                 .px_3()
                 .flex_none()
-                .bg(rgb(p.bg))
+                .gap_3()
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(muted(p, l.t("项目", "Project")).flex_1())
-                .child(muted(p, l.t("状态", "Status")).w(px(86.)))
-                .child(muted(p, l.t("分组", "Group")).w(px(125.)))
-                .child(muted(p, l.t("更新时间", "Updated")).w(px(108.)))
-                .child(muted(p, l.t("操作", "Actions")).text_right().w(px(136.))),
+                .child(muted(p, l.t("状态", "Status")).w(px(92.)))
+                .child(muted(p, l.t("分组", "Group")).w(relative(0.20)))
+                .child(muted(p, l.t("更新时间", "Updated")).w(px(110.)))
+                .child(muted(p, l.t("操作", "Actions")).text_right().w(px(68.))),
         );
         for (i, v) in rows.into_iter().skip(start).take(PER_PAGE).enumerate() {
             let project = v.clone();
-            let edit = v.clone();
             let group = d
                 .groups
                 .iter()
@@ -385,8 +430,8 @@ impl Studio {
                 .map(|g| g.name.clone())
                 .unwrap_or_else(|| none.into());
             let color = match v.status.as_str() {
-                "active" => p.brand,
-                "released" => {
+                "released" => p.primary,
+                "active" => {
                     if p.dark {
                         0x4ed575
                     } else {
@@ -395,87 +440,78 @@ impl Studio {
                 }
                 _ => p.muted,
             };
-            let mut title = stack().flex_1().child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .truncate()
-                    .child(v.name.clone()),
-            );
-            if !v.folder_exists {
-                title = title
-                    .child(muted(p, l.t("文件夹缺失", "Missing folder")).text_color(rgb(p.danger)))
-            } else if let Some(detail) = v.description.as_ref().filter(|s| !s.is_empty()) {
-                title = title.child(muted(p, detail.clone()).truncate())
-            }
+            let title = row()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .max_w(relative(0.60))
+                        .truncate()
+                        .child(v.name.clone()),
+                )
+                .when_some(
+                    v.description.as_ref().filter(|s| !s.is_empty()),
+                    |d, detail| d.child(muted(p, detail.clone()).truncate()),
+                )
+                .when(!v.folder_exists, |d| {
+                    d.child(muted(p, l.t("文件夹缺失", "Missing folder")).text_color(rgb(p.danger)))
+                });
             table = table.child(
                 row()
                     .id(("project", i))
-                    .h(px(49.))
+                    .h(px(39.))
+                    .gap_3()
                     .flex_none()
                     .px_3()
                     .border_t_1()
                     .border_color(rgb(p.line))
                     .hover(move |r| r.bg(rgb(p.hover)))
-                    .when(
-                        self.shell
-                            .project
-                            .selected
-                            .as_ref()
-                            .is_some_and(|a| a.id == v.id),
-                        |r| r.bg(rgb(p.active)),
-                    )
                     .child(title)
                     .child(
-                        row()
-                            .w(px(86.))
-                            .child(badge(status(&v.status, l).into(), color)),
+                        row().w(px(92.)).child(
+                            badge(status(&v.status, l).into(), color)
+                                .rounded_full()
+                                .px(px(9.)),
+                        ),
                     )
-                    .child(muted(p, group).w(px(125.)).truncate())
-                    .child(muted(p, stamp(v.updated_at)).w(px(108.)))
+                    .child(muted(p, group).w(relative(0.20)).truncate())
+                    .child(muted(p, stamp(v.updated_at)).w(px(110.)))
                     .child(
-                        row()
-                            .w(px(136.))
-                            .justify_end()
-                            .child(ctl(
-                                ("project-edit", i),
-                                l.t("编辑", "Edit"),
+                        row().w(px(68.)).justify_end().child(
+                            ctl(
+                                ("project-open", i),
+                                l.t("详情", "Details"),
                                 false,
                                 cx,
                                 move |s, w, cx| {
-                                    cx.stop_propagation();
-                                    s.start_project_form(Some(edit.clone()), w, cx)
-                                },
-                            ))
-                            .child(
-                                ctl(
-                                    ("project-open", i),
-                                    l.t("详情", "Details"),
-                                    false,
-                                    cx,
-                                    move |s, w, cx| {
-                                        let project = project.clone();
+                                    let project = project.clone();
 
-                                        s.guard(w, cx, move |s, _, cx| {
-                                            s.choose_project(project, cx)
-                                        })
-                                    },
-                                )
-                                .child(Icon::new(IconName::ExternalLink).size(px(12.)))
-                                .text_color(rgb(p.brand)),
-                            ),
+                                    s.guard(w, cx, move |s, _, cx| s.choose_project(project, cx))
+                                },
+                            )
+                            .child(Icon::new(IconName::ExternalLink).size(px(12.)))
+                            .debug_selector(move || format!("project-open-{i}"))
+                            .h(px(26.))
+                            .px_1()
+                            .gap_1()
+                            .flex_row_reverse()
+                            .border_0()
+                            .text_color(rgb(p.primary)),
+                        ),
                     ),
             )
         }
         let summary = if l.0 {
             format!(
-                "Page {} / {count}    ·    {}–{} of {total}",
+                "Page {} of {count} · Showing {}–{} of {total} projects",
                 page + 1,
                 start + 1,
                 (start + PER_PAGE).min(total)
             )
         } else {
             format!(
-                "第 {} / {count} 页    ·    第 {}–{} 项，共 {total} 项",
+                "第 {} / {count} 页 · 显示第 {}–{} 项，共 {total} 项",
                 page + 1,
                 start + 1,
                 (start + PER_PAGE).min(total)
@@ -489,36 +525,40 @@ impl Studio {
                 .border_t_1()
                 .border_color(rgb(p.line))
                 .child(muted(p, summary).flex_1())
-                .child(
-                    ctl(
-                        "project-prev",
-                        l.t("上一页", "Previous"),
-                        false,
-                        cx,
-                        move |s, _, cx| {
-                            s.shell.project.catalog.page = page.saturating_sub(1);
-                            cx.notify()
-                        },
+                .when(count > 1, |r| {
+                    r.child(
+                        ctl(
+                            "project-prev",
+                            l.t("上一页", "Previous"),
+                            false,
+                            cx,
+                            move |s, _, cx| {
+                                s.shell.project.catalog.page = page.saturating_sub(1);
+                                cx.notify()
+                            },
+                        )
+                        .when(page == 0, |d| d.opacity(0.5)),
                     )
-                    .when(page == 0, |d| d.opacity(0.5)),
-                )
-                .child(
-                    ctl(
-                        "project-next",
-                        l.t("下一页", "Next"),
-                        false,
-                        cx,
-                        move |s, _, cx| {
-                            s.shell.project.catalog.page = (page + 1).min(count - 1);
-                            cx.notify()
-                        },
+                    .child(
+                        ctl(
+                            "project-next",
+                            l.t("下一页", "Next"),
+                            false,
+                            cx,
+                            move |s, _, cx| {
+                                s.shell.project.catalog.page = (page + 1).min(count - 1);
+                                cx.notify()
+                            },
+                        )
+                        .when(page + 1 == count, |d| d.opacity(0.5)),
                     )
-                    .when(page + 1 == count, |d| d.opacity(0.5)),
-                ),
+                }),
         )
     }
     fn load_catalog_history(&mut self, cx: &mut Context<Self>) {
         let c = &mut self.shell.project.catalog;
+        c.generation += 1;
+        c.build_kind.clear();
         let Some(target) = self
             .shell
             .desk
@@ -536,9 +576,25 @@ impl Studio {
         let Some(app) = self.shell.services.clone() else {
             return;
         };
-        c.generation += 1;
+        let project = target.rel_path.clone();
         let generation = c.generation;
         cx.spawn(async move |this, cx| {
+            let kind = {
+                let app = app.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        let request = CodePathRequest {
+                            project,
+                            relative_path: "package.json".into(),
+                        };
+                        app.block_on(code_read_text(&app.state, request))
+                            .ok()
+                            .and_then(|v| serde_json::from_str(&v.content).ok())
+                            .map(|manifest| checks::kind(&manifest))
+                            .unwrap_or_default()
+                    })
+                    .await
+            };
             loop {
                 let app = app.clone();
                 let root = root.clone();
@@ -555,6 +611,7 @@ impl Studio {
                         if c.generation != generation || s.shell.page != Page::Projects {
                             return false;
                         }
+                        c.build_kind.clone_from(&kind);
                         c.jobs = jobs;
                         cx.notify();
                         true
@@ -606,87 +663,83 @@ impl Studio {
                 )))
                 .child(self.project_mods(p, cx)),
         );
+        let candidates: Vec<_> = projects.iter().filter(|v| v.folder_exists).collect();
+        let index = candidates.iter().position(|v| Some(v.id) == c.build_target);
+        let project = index.map(|i| candidates[i]);
+        let hint = match project {
+            Some(v) if l.0 => format!("Background build runs for {}", v.name),
+            Some(v) => format!("正在查看 {} 的后台构建任务", v.name),
+            None => l
+                .t(
+                    "提交打包后可关闭编辑器，在此查看进度与详情",
+                    "You can close the editor and follow your build progress here.",
+                )
+                .into(),
+        };
         let mut bar = row()
-            .child(heading(l.t("构建与记录", "Builds and history")))
-            .child(div().flex_1());
-        let project = projects
-            .iter()
-            .find(|v| Some(v.id) == c.build_target && v.folder_exists);
-        if let Some(v) = project {
-            let build = v.clone();
-            bar = bar.child(
-                ctl(
-                    "studio-build",
-                    l.t("构建已保存的项目", "Build saved project"),
-                    true,
-                    cx,
-                    move |s, _, cx| s.build_saved_project(build.clone(), true, cx),
-                )
-                .debug_selector(|| "studio-build".into()),
-            );
-
-            let target = v.clone();
-            bar = bar
-                .child(
-                    ctl("actions-target", v.name.clone(), false, cx, |s, _, cx| {
-                        let c = &mut s.shell.project.catalog;
-                        c.show_targets = !c.show_targets;
-                        cx.notify()
-                    })
-                    .child(Icon::new(IconName::ChevronDown).size(px(12.))),
-                )
-                .child(ctl(
-                    "project-actions",
-                    l.t("打开 Actions", "Open Actions"),
-                    false,
-                    cx,
-                    move |s, w, cx| {
-                        let target = target.clone();
-                        s.guard(w, cx, move |s, _, cx| {
-                            s.choose_project_page(target, Page::Actions, cx)
-                        })
-                    },
-                ))
-        } else {
-            bar = bar.child(muted(p, l.t("没有可用的项目。", "No projects available.")))
-        }
-        let mut actions = panel(p).p_3().child(bar);
-        if c.show_targets {
-            let mut choices = stack()
-                .gap_1()
-                .id("project-actions-list")
-                .overflow_y_scroll()
-                .max_h(px(176.));
-            for (i, v) in projects.iter().filter(|v| v.folder_exists).enumerate() {
-                let id = v.id;
-                choices = choices.child(
-                    item(
-                        ("build-target", i),
-                        Some(id) == c.build_target,
-                        cx,
-                        move |s, _, cx| {
-                            let c = &mut s.shell.project.catalog;
-                            c.build_target = Some(id);
-                            c.show_targets = false;
-                            c.jobs.clear();
-                            c.detail = None;
-                            c.stage = None;
-                            s.load_catalog_history(cx);
-                            cx.notify()
-                        },
-                    )
-                    .child(div().truncate().child(v.name.clone())),
-                )
-            }
-            actions = actions.child(choices)
-        }
-        if let Some(project) = project {
-            actions = actions.child(
+            .gap_3()
+            .flex_wrap()
+            .flex_none()
+            .child(
+                row()
+                    .justify_center()
+                    .size(px(34.))
+                    .rounded(px(4.))
+                    .bg(Hsla::from(rgb(p.primary)).opacity(0.12))
+                    .child(
+                        Icon::default()
+                            .path("lucide/Activity.svg")
+                            .size(px(16.))
+                            .text_color(rgb(p.primary)),
+                    ),
+            )
+            .child(
                 stack()
-                    .h(px(296.))
-                    .flex_none()
-                    .child(self.job_history(project, true, p, cx)),
+                    .flex_1()
+                    .child(heading("OpenSCP Actions"))
+                    .child(muted(p, hint)),
             );
+        if !candidates.is_empty() {
+            bar = bar
+                .child(muted(p, l.t("项目", "Project")))
+                .child(studio_tools::scope::menu(
+                    "actions-target",
+                    candidates.iter().map(|v| v.name.clone()).collect(),
+                    index,
+                    l.t("选择项目…", "Select a project…"),
+                    cx,
+                    |s, i, _, cx| {
+                        let Some(project) = s
+                            .shell
+                            .desk
+                            .projects
+                            .iter()
+                            .filter(|v| v.folder_exists)
+                            .nth(i)
+                        else {
+                            return;
+                        };
+                        let c = &mut s.shell.project.catalog;
+                        c.build_target = Some(project.id);
+                        c.jobs.clear();
+                        c.detail = None;
+                        c.stage = None;
+                        s.load_catalog_history(cx);
+                        cx.notify()
+                    },
+                ));
+        }
+        let mut actions = panel(p).mt_4().p_4().child(bar);
+        if let Some(project) = project {
+            actions = actions.child(self.build_actions_panel(project, true, p, cx));
+        } else {
+            actions = actions.child(muted(
+                p,
+                l.t(
+                    "尚无项目——先创建项目并完成一次打包",
+                    "Create a project and run a build to get started.",
+                ),
+            ));
         }
         cards.child(actions)
     }
@@ -696,14 +749,17 @@ impl Studio {
             return self.manage_groups(p, cx);
         }
         let mut content = scroll("project-overview")
-            .gap_3()
+            .gap_4()
             .child(self.project_toolbar(p, cx));
         if let Some(stats) = &c.stats {
             content = content.child(dashboard::view(stats, c, p, cx))
         }
         stack().flex_1().child(
             content
-                .child(self.project_rows(p, cx))
+                .when(
+                    c.root.is_some() || !self.shell.desk.projects.is_empty(),
+                    |v| v.child(self.project_rows(p, cx)),
+                )
                 .child(self.project_shortcuts(p, cx)),
         )
     }

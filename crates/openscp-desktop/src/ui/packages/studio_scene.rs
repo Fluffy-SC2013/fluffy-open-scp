@@ -23,6 +23,7 @@ mod tests;
 pub enum Source {
     Station(Option<u64>, String),
     Building(PathBuf, Arc<Vec<u8>>, Value, bool),
+    Property(PathBuf, [u32; 3], bool),
     Road(String, Value),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -205,8 +206,11 @@ impl Renderer {
         source: Source,
         native: &mut Option<draft::Native>,
     ) -> Result<Self> {
-        let building = matches!(&source, Source::Building(..));
-        let night = matches!(&source, Source::Building(_, _, _, true));
+        let building = matches!(&source, Source::Building(..) | Source::Property(..));
+        let night = matches!(
+            &source,
+            Source::Building(_, _, _, true) | Source::Property(_, _, true)
+        );
         let doc = match source {
             Source::Building(root, revision, data, _) => {
                 let path = app
@@ -227,6 +231,36 @@ impl Renderer {
                     &Default::default(),
                 );
                 doc
+            }
+            Source::Property(path, [type_id, group, instance], _) => {
+                // A fresh editor handle keeps the user's open package tabs independent.
+                let opened = app
+                    .block_on(package::open_package(
+                        &app.state,
+                        package::OpenPackageRequest {
+                            path: path.display().to_string(),
+                        },
+                    ))
+                    .map_err(service_error)?;
+                let handle = opened.package.package_id;
+                let loaded = (|| -> Result<_> {
+                    let prepared = asset_scene::read(
+                        app.clone(),
+                        handle,
+                        Tgi {
+                            type_id,
+                            group,
+                            instance,
+                        },
+                        &[],
+                    )
+                    .map_err(service_error)?;
+                    let session = &prepared.session;
+                    asset_scene::load(&app, handle, session, asset_scene::first_lod(session))
+                })();
+                app.block_on(package::close_package(&app.state, handle))
+                    .map_err(service_error)?;
+                loaded?
             }
             Source::Station(anchor, path) => {
                 let path = PathBuf::from(path);

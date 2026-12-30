@@ -58,6 +58,24 @@ fn open(kind: &str) -> (Arc<Services>, ModProjectView, PathBuf) {
     );
     (Arc::new(app), project, data)
 }
+// The project heading and action bar consume space above the editor. Keep the
+// real 3D preview at its minimum height and reach the strip tools by scrolling.
+fn scroll_road(cx: &mut VisualTestContext, down: bool) {
+    let rect = cx.debug_bounds("road-editor").unwrap();
+    let delta = if down { -1200. } else { 1200. };
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(rect.right() - px(6.), rect.top() + px(20.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(delta))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let id = if down { "road-library-5" } else { "road-undo" };
+    let bounds = cx.debug_bounds(id).unwrap();
+    assert!(
+        rect.contains(&bounds.center()),
+        "{id} {bounds:?} outside editor {rect:?}"
+    );
+}
 fn click(cx: &mut VisualTestContext, id: &'static str) {
     let bounds = cx.debug_bounds(id).expect(id);
     assert!(
@@ -152,6 +170,7 @@ fn exercise(kind: &str) {
             });
             click(cx, "road-edit-0");
             assert!(cx.debug_bounds("road-stage").is_some());
+            scroll_road(cx, true);
             click(cx, "road-strip-0");
             click(cx, "road-op-3");
             cx.update(|_, cx| {
@@ -167,6 +186,7 @@ fn exercise(kind: &str) {
                     3.1
                 )
             });
+            scroll_road(cx, false);
             click(cx, "road-undo");
             cx.update(|_, cx| {
                 assert_eq!(
@@ -181,6 +201,7 @@ fn exercise(kind: &str) {
                     3.
                 )
             });
+            scroll_road(cx, true);
             let origin = cx.debug_bounds("road-library-5").unwrap().center();
             let drop = cx.debug_bounds("road-drop-0-0").unwrap().center();
             assert!(cx.debug_bounds("road-stage").unwrap().size.height >= px(250.));
@@ -207,6 +228,7 @@ fn exercise(kind: &str) {
                     2.
                 );
             });
+            scroll_road(cx, false);
             click(cx, "road-undo");
             click(cx, "road-menu");
             click(cx, "road-field/unitCost");

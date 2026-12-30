@@ -210,10 +210,43 @@ impl EditorForm {
             .debug_selector(|| "camera-chart".into())
             .track_focus(&self.chart)
             .cursor(CursorStyle::Crosshair)
-            .h(px(142.))
+            .relative()
+            .h(px(126.))
             .w_full()
-            .px_2()
-            .py_2()
+            .pl(px(46.))
+            .pr_3()
+            .pt_3()
+            .pb(px(20.))
+            .children((0..=4).map(|i| {
+                let v = upper - i as f32 * (upper - lower) / 4.;
+                muted(
+                    p,
+                    format!("{v:.2}")
+                        .trim_end_matches('0')
+                        .trim_end_matches('.')
+                        .to_owned(),
+                )
+                .absolute()
+                .left(px(3.))
+                .top(px(5. + i as f32 * 23.5))
+                .w(px(40.))
+                .text_size(px(10.))
+                .text_right()
+            }))
+            .child(
+                muted(p, "1")
+                    .absolute()
+                    .bottom_0()
+                    .left(px(44.))
+                    .text_size(px(10.)),
+            )
+            .child(
+                muted(p, n.to_string())
+                    .absolute()
+                    .bottom_0()
+                    .right(px(8.))
+                    .text_size(px(10.)),
+            )
             .bg(rgb(p.bg))
             .flex_none()
             .child(draw)
@@ -310,104 +343,117 @@ impl EditorForm {
                 }
             },
         );
-        controls = controls.child(picker);
+        controls = controls.child(heading(l.t("属性", "Property"))).child(
+            div()
+                .w_full()
+                .bg(rgb(p.hover))
+                .rounded(px(4.))
+                .child(picker),
+        );
         if let Some(c) = self.curve(self.selected)
             && !c.source.is_empty()
         {
             let samples = self.values(c.hash, false, cx);
             let i = self.index(samples.len(), cx);
-            let value = samples[i];
-            controls = controls
-                .when(c.inherited, |v| {
-                    v.child(muted(
+            let unit = if matches!(c.hash, DISTANCE | 0xfc7047 | 0xfc704c) {
+                "m"
+            } else {
+                "°"
+            };
+            controls =
+                controls
+                    .when(c.inherited, |v| {
+                        v.child(muted(
+                            p,
+                            l.t(
+                                "继承主相机。编辑此项后单独覆盖。",
+                                "Inherited from the primary profile until overridden.",
+                            ),
+                        ))
+                    })
+                    .child(self.graph(c, p, cx))
+                    .child(
+                        row()
+                            .justify_between()
+                            .child(muted(
+                                p,
+                                format!("{} {}", samples.len(), l.t("个采样", "samples")),
+                            ))
+                            .child(row().child(muted(p, l.t("— 源包", "— Source"))).child(
+                                muted(p, l.t("— 草稿", "— Draft")).text_color(rgb(p.brand)),
+                            )),
+                    )
+                    .child(
+                        row()
+                            .flex_none()
+                            .child(ctl("point-prev", "‹", false, cx, move |s, w, cx| {
+                                editor(s).select(i.saturating_sub(1), w, cx)
+                            }))
+                            .child(muted(
+                                p,
+                                if l.0 {
+                                    format!("{} / {}", i + 1, samples.len())
+                                } else {
+                                    format!("第 {} / {} 点", i + 1, samples.len())
+                                },
+                            ))
+                            .child(ctl("point-next", "›", false, cx, move |s, w, cx| {
+                                editor(s).select(i + 1, w, cx)
+                            }))
+                            .child(
+                                stack()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .gap_1()
+                                    .child(heading(format!("{} ({unit})", l.t("数值", "Value"))))
+                                    .child(Input::new(&self.precise).disabled(busy)),
+                            ),
+                    )
+                    .child(muted(
                         p,
                         l.t(
-                            "继承主相机。编辑此项后单独覆盖。",
-                            "Inherited from the primary profile until overridden.",
+                            "点选采样查看对应镜头，上下拖动调整数值。",
+                            "Select a sample to preview its camera. Drag vertically to edit.",
                         ),
                     ))
-                })
-                .child(self.graph(c, p, cx))
-                .child(
-                    row()
-                        .justify_between()
-                        .child(muted(
-                            p,
-                            l.t("灰色为原值，蓝色为草稿", "Gray original · Blue draft"),
-                        ))
-                        .child(muted(
-                            p,
-                            format!("{} / {} · {value:.4}", i + 1, samples.len()),
-                        )),
-                )
-                .child(
-                    row()
-                        .flex_none()
-                        .child(ctl("point-prev", "‹", false, cx, move |s, w, cx| {
-                            editor(s).select(i.saturating_sub(1), w, cx)
-                        }))
-                        .child(ctl("point-next", "›", false, cx, move |s, w, cx| {
-                            editor(s).select(i + 1, w, cx)
-                        }))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .child(Input::new(&self.precise).disabled(busy)),
-                        )
-                        .child(ctl(
-                            "apply-value",
-                            l.t("应用数值", "Apply"),
-                            false,
-                            cx,
-                            |s, w, cx| {
-                                if s.shell.working {
-                                    return;
-                                }
-                                let f = editor(s);
-                                if let Ok(v) = val(&f.precise, cx).trim().parse::<f32>()
-                                    && v.is_finite()
-                                {
-                                    f.edit_point(v, w, cx)
-                                } else {
-                                    s.failed = Some(
-                                        s.language
-                                            .t("请输入有效数值", "Enter a valid number")
-                                            .into(),
-                                    );
-                                    cx.notify();
-                                }
-                            },
-                        )),
-                )
-                .child(muted(
-                    p,
-                    l.t(
-                        "拖动节点，按住 Shift 微调。也可输入完整序列。",
-                        "Drag points. Hold Shift for precision, or enter all samples.",
-                    ),
-                ))
-                .child(
-                    row()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .child(Input::new(&c.value).disabled(busy)),
-                        )
-                        .child(ctl(
-                            "camera-reset",
-                            l.t("复位", "Reset"),
-                            false,
-                            cx,
-                            |s, w, cx| {
-                                if !s.shell.working {
-                                    editor(s).reset(false, w, cx);
-                                    cx.notify()
-                                }
-                            },
-                        )),
-                );
+                    .child(
+                        row()
+                            .flex_none()
+                            .child(
+                                ctl(
+                                    "camera-batch",
+                                    format!(
+                                        "{} {}",
+                                        if self.batch { "▾" } else { "▸" },
+                                        l.t("批量编辑采样值", "Edit all samples")
+                                    ),
+                                    false,
+                                    cx,
+                                    |s, _, cx| {
+                                        let f = editor(s);
+                                        f.batch = !f.batch;
+                                        cx.notify()
+                                    },
+                                )
+                                .border_0(),
+                            )
+                            .child(div().flex_1())
+                            .child(ctl(
+                                "camera-reset",
+                                l.t("重置", "Reset"),
+                                false,
+                                cx,
+                                |s, w, cx| {
+                                    if !s.shell.working {
+                                        editor(s).reset(false, w, cx);
+                                        cx.notify()
+                                    }
+                                },
+                            )),
+                    )
+                    .when(self.batch, |v| {
+                        v.child(div().min_w_0().child(Input::new(&c.value).disabled(busy)))
+                    });
         }
         if let Some(mode) = self.curve(MODE) {
             let current = self
@@ -436,8 +482,8 @@ impl EditorForm {
             let mut modes = row().flex_wrap();
             for (m, label) in [
                 l.t("关闭", "Off"),
-                l.t("自动", "Auto"),
-                l.t("手动", "Manual"),
+                l.t("自动对焦", "Auto focus"),
+                l.t("手动对焦", "Manual focus"),
             ]
             .into_iter()
             .enumerate()
@@ -489,11 +535,27 @@ impl EditorForm {
             }
         }
         panel(p)
-            .w(relative(0.44))
+            .w(relative(0.375))
+            .min_w(px(314.))
             .flex_none()
             .p_3()
             .gap_2()
-            .child(heading(l.t("相机曲线", "Camera curves")))
+            .child(
+                stack()
+                    .gap_1()
+                    .flex_none()
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(rgb(p.line))
+                    .child(heading(l.t("Package 曲线", "Package curves")))
+                    .child(muted(
+                        p,
+                        l.t(
+                            "选择要调整的镜头属性，改动会即时反映在预览中。",
+                            "Choose a camera property. The preview updates as you edit.",
+                        ),
+                    )),
+            )
             .child(controls)
     }
 
@@ -502,7 +564,19 @@ impl EditorForm {
         let mut out = panel(p).min_w_0().flex_1().gap_2().p_3().child(
             row()
                 .justify_between()
-                .child(heading(l.t("城市预览", "City preview")))
+                .child(
+                    stack()
+                        .flex_1()
+                        .gap_1()
+                        .child(heading(l.t("城市镜头预览", "City camera preview")))
+                        .child(muted(
+                            p,
+                            l.t(
+                                "以原版消防局为参照，对比源包和草稿的构图、景深与转镜效果。",
+                                "Compare framing, focus and motion on the original fire station.",
+                            ),
+                        )),
+                )
                 .child(ctl(
                     "camera-home",
                     l.t("重置视角", "Reset view"),
@@ -658,7 +732,12 @@ impl EditorForm {
             row()
                 .child(muted(
                     p,
-                    format!("{} {}/{}", l.t("缩放", "Zoom"), level + 1, zooms.len()),
+                    format!(
+                        "{} {}/{}",
+                        l.t("缩放档位", "Zoom level"),
+                        level + 1,
+                        zooms.len()
+                    ),
                 ))
                 .child(
                     div()
@@ -669,7 +748,10 @@ impl EditorForm {
         )
         .child(
             row()
-                .child(muted(p, format!("{} {pitch}", l.t("俯角", "Pitch"))))
+                .child(muted(
+                    p,
+                    format!("{} {pitch}", l.t("档位内俯仰", "Pitch within range")),
+                ))
                 .child(div().flex_1().child(Slider::new(&pose.tilt))),
         )
         .child(
@@ -678,9 +760,9 @@ impl EditorForm {
                 .child(ctl(
                     "camera-compare",
                     if pose.original {
-                        l.t("查看草稿", "Show draft")
+                        l.t("返回草稿画面", "Return to draft view")
                     } else {
-                        l.t("查看原版", "Show source")
+                        l.t("对比源包画面", "Compare source view")
                     },
                     pose.original,
                     cx,
@@ -693,9 +775,9 @@ impl EditorForm {
                 .child(ctl(
                     "camera-play",
                     if pose.playing.is_some() {
-                        l.t("停止", "Stop")
+                        l.t("停止转镜测试", "Stop rotation test")
                     } else {
-                        l.t("播放运动", "Play motion")
+                        l.t("播放转镜测试", "Play rotation test")
                     },
                     pose.playing.is_some(),
                     cx,
@@ -741,7 +823,7 @@ impl EditorForm {
                     p,
                     format!(
                         "{} {:.2}×",
-                        l.t("动态模糊", "Motion blur"),
+                        l.t("动态模糊强度", "Motion blur strength"),
                         self.strength.read(cx).value().start()
                     ),
                 ))
@@ -754,26 +836,17 @@ impl Studio {
     pub(in crate::ui::shell) fn camera_view(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = self.language;
         let desk = &self.shell.camera;
-        let mut bar = row()
-            .flex_wrap()
-            .flex_none()
-            .child(heading(l.t("城市摄像机", "City camera")))
-            .child(ctl(
-                "camera-pick",
-                l.t("选择相机来源", "Choose camera source"),
-                false,
-                cx,
-                |s, w, cx| s.camera_picker(w, cx),
-            ));
-        if let Some(path) = desk
-            .cached
-            .as_ref()
-            .filter(|path| desk.form.as_ref().is_none_or(|f| f.source_path != **path))
-        {
+        let mut bar = self.editor_packages_bar(p, cx);
+        if let Some(path) = desk.cached.as_ref().filter(|path| {
+            desk.form.as_ref().is_some_and(|f| {
+                let normalize = |s: &str| s.trim_start_matches(r"\\?\").replace('\\', "/");
+                !normalize(&f.source_path).eq_ignore_ascii_case(&normalize(path))
+            })
+        }) {
             let path = path.clone();
             bar = bar.child(ctl(
                 "camera-cached",
-                l.t("使用原版资源", "Use game package"),
+                l.t("使用已打开的 App 包", "Use open App package"),
                 false,
                 cx,
                 move |s, w, cx| {
@@ -782,31 +855,24 @@ impl Studio {
                 },
             ));
         }
-        if let Some(project) = &desk.project {
-            bar = bar
-                .child(muted(p, project.clone()).min_w_0().flex_1().truncate())
-                .child(ctl(
-                    "standalone",
-                    l.t("切至独立导出", "Standalone export"),
-                    false,
-                    cx,
-                    |s, w, cx| {
-                        s.camera_confirm(w, cx, |s, cx| {
-                            s.shell.camera.stage.reset(cx);
-                            s.shell.camera = CameraDesk::default();
-                            cx.notify()
-                        })
-                    },
-                ));
-        }
+        bar = bar.child(ctl(
+            "camera-pick",
+            if desk.form.is_none() {
+                l.t("打开源包", "Open source package")
+            } else {
+                l.t("打开镜头 Mod", "Open camera mod")
+            },
+            false,
+            cx,
+            |s, w, cx| s.camera_picker(w, cx),
+        ));
         let Some(f) = &desk.form else {
-            return panel(p).flex_1().child(bar).child(muted(
-                p,
-                l.t(
-                    "打开 SimCity_App.package 或包含相机配置的资源包。",
-                    "Open SimCity_App.package or a package with camera profiles.",
-                ),
-            ));
+            return stack().flex_1().gap_3().child(bar).child(panel(p)
+                .child(heading(l.t("打开城市镜头资源","Open a city camera resource")))
+                .child(muted(p, l.t(
+                    "从 SimCity_App.package 或已有的镜头 Mod 载入原始曲线。",
+                    "Load the original curves from SimCity_App.package or an existing camera mod.",
+                ))));
         };
         let result = desk.payload(l, cx);
         let disabled = result.is_err() || self.shell.working;
@@ -814,7 +880,7 @@ impl Studio {
             ctl(
                 "camera-save",
                 if desk.project.is_some() {
-                    l.t("保存项目", "Save project")
+                    l.t("保存", "Save")
                 } else {
                     l.t("导出副本", "Export copy")
                 },
@@ -836,9 +902,9 @@ impl Studio {
                     format!(
                         "{} · {id:08X}",
                         if id == MAIN {
-                            l.t("主相机", "Primary")
+                            l.t("常规城市镜头", "Standard city camera")
                         } else {
-                            l.t("备用相机", "Alternate")
+                            l.t("备用城市镜头", "Alternate city camera")
                         }
                     )
                 })
@@ -867,12 +933,15 @@ impl Studio {
                 .to_owned()
         };
         let change = match &result {
-            Ok(v) => format!(
-                "{} {}",
-                l.t("变更", "Changes"),
-                v["edits"].as_array().map_or(0, Vec::len)
-                    + usize::from(!v["motionStrength"].is_null())
-            ),
+            Ok(v) => {
+                let count = v["edits"].as_array().map_or(0, Vec::len)
+                    + usize::from(!v["motionStrength"].is_null());
+                if l.0 {
+                    format!("{count} edited fields")
+                } else {
+                    format!("已修改 {count} 个字段")
+                }
+            }
             Err(e) => e.clone(),
         };
         let anchor = self
@@ -894,13 +963,14 @@ impl Studio {
             .flex_1()
             .gap_2()
             .child(bar)
-            .child(
-                row()
-                    .flex_wrap()
-                    .child(muted(p, source))
-                    .child(chooser)
-                    .child(muted(p, change).when(result.is_err(), |d| d.text_color(rgb(p.danger)))),
-            )
+            .child(stack().gap_1().my_1().flex_none()
+                .child(heading(l.t("摄像机开发","Camera development")).text_size(px(17.)))
+                .child(muted(p,l.t("编辑城市镜头曲线、景深和动态模糊，保存到项目后构建镜头 Mod。","Edit city camera curves, depth of field and motion blur. Save your project to build a camera mod."))))
+            .child(panel(p).p_3().flex_none().child(row()
+                .child(stack().gap_1().child(muted(p,l.t("源包","Source package"))).child(heading(source)))
+                .child(stack().gap_1().child(muted(p,l.t("镜头资源","Camera resource"))).child(div().bg(rgb(p.hover)).rounded(px(4.)).child(chooser)))
+                .child(div().flex_1())
+                .child(muted(p,change).when(result.is_err(),|d|d.text_color(rgb(p.danger))))))
             .child(
                 div()
                     .flex()

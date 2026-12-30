@@ -10,7 +10,7 @@ pub(super) enum Binding {
     Slot(&'static str),
     Art(&'static str),
 }
-struct Import {
+pub(super) struct Import {
     relative: String,
     size: Option<[f32; 2]>,
     image: Option<Arc<gpui::Image>>,
@@ -46,7 +46,7 @@ impl Binding {
             _ => ext == "png",
         }
     }
-    fn apply(self, data: &mut Value, import: Option<&Import>) {
+    pub(super) fn apply(self, data: &mut Value, import: Option<&Import>) {
         let path = import.map(|v| v.relative.as_str()).unwrap_or_default();
         match self {
             Self::Annex => {
@@ -320,12 +320,15 @@ impl Studio {
             }
             _ => l.t("选择 PNG 文件", "Choose a PNG"),
         };
-        let dialog = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: matches!(binding, Binding::Annex),
-            prompt: Some(title.into()),
-        });
+        let dialog = crate::ui::path_dialog::pick(
+            cx,
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: matches!(binding, Binding::Annex),
+                prompt: Some(title.into()),
+            },
+        );
         cx.spawn(async move|this,cx|{
             if let Ok(Ok(Some(mut paths)))=dialog.await && let Some(path)=paths.pop(){
                 let _=this.update(cx,|s,cx|{
@@ -353,14 +356,22 @@ impl Studio {
                     s.service(cx,move|a|{
                         let mut pick=imported(a,&project,binding,path,l)?;
                         if dependent {pick.scene=None;}
-                        Ok(pick)
-                    },move|s,mut value,_|{
+                        Ok((pick,source::read(a,&project)))
+                    },move|s,(mut value,entries),cx|{
                         let Some(b)=s.shell.flow.behavior.as_mut() else{return};
+                        b.assets.tree.replace(entries);
+                        if matches!(binding,Binding::Model(0)){b.assets.native=None;b.assets.tgi=None;}
                         if let Some(pic)=value.image.take(){
                             b.assets.images.insert(value.relative.clone(),pic);
                         }
-                        b.mutate(|d|binding.apply(&mut d.data,Some(&value)));
-                        s.failed=value.warning;
+                        if let Binding::Model(n) = binding && n>0 && !b.assets.child && !b.assets.editing_primary {
+                            let mut next=b.draft.data.clone();
+                            binding.apply(&mut next,Some(&value));
+                            s.commit_lod(next["lodModels"].clone(),n,cx);
+                        } else {
+                            b.mutate(|d|binding.apply(&mut d.data,Some(&value)));
+                        }
+                        if value.warning.is_some() {s.failed=value.warning;}
                     });
                 });
             }

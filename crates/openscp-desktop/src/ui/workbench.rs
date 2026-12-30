@@ -4,13 +4,13 @@ use service::asset_build_m1::events::StageEventKind;
 mod tasks;
 use tasks::{TASKS, task_text};
 #[path = "project_capture.rs"]
-mod capture;
+pub(super) mod capture;
 #[path = "project_checks.rs"]
 mod checks;
 #[path = "projects.rs"]
 mod projects;
 #[path = "project_detail.rs"]
-mod repo;
+pub(super) mod repo;
 #[path = "project_stages.rs"]
 mod stages;
 #[derive(Default)]
@@ -26,6 +26,7 @@ pub(super) struct Project {
     pub entries: Vec<CodeTreeNode>,
     pub map: bool,
     pub kind_name: String,
+    origin: Option<String>,
     pub camera: bool,
     task: Option<&'static str>,
     catalog: projects::Catalog,
@@ -53,6 +54,17 @@ impl Studio {
             if self.flow_guard(cx) {
                 return;
             }
+            // A previous editor tab belongs to the old project, even when
+            // the next project selects a different kind of editor.
+            if let Some(i) = self
+                .shell
+                .tabs
+                .iter()
+                .position(|tab| self.is_project_detail(*tab))
+            {
+                self.shell.tabs[i] = page;
+            }
+            self.project_terrain = false;
             self.shell.flow.clear(cx);
             let generation = self.shell.project.generation + 1;
             self.shell.project = Project {
@@ -197,7 +209,7 @@ impl Studio {
                     Ok((
                         entries,
                         tree.truncated,
-                        kind,
+                        (kind, manifest["origin"].as_str().map(str::to_owned)),
                         evidence,
                         jobs,
                         (events, targets),
@@ -205,16 +217,17 @@ impl Studio {
                     ))
                 })
             },
-            move |s, (entries, truncated, kind, evidence, jobs, events, source), cx| {
+            move |s, (entries, truncated, (kind, origin), evidence, jobs, events, source), cx| {
                 let pr = &mut s.shell.project;
                 pr.map = kind == "map";
                 pr.camera = kind == "camera";
                 pr.kind_name = kind;
+                pr.origin = origin;
                 if let Some((summary, readme)) = source {
                     if !pr.outline_loaded {
                         pr.folded = entries
                             .iter()
-                            .filter(|e| e.kind == "folder" && e.relative_path.contains(['/', '\\']))
+                            .filter(|e| e.kind == "folder")
                             .map(|e| e.relative_path.clone())
                             .collect();
                         pr.outline_loaded = true;
@@ -484,41 +497,167 @@ impl Studio {
                     s.jobs(jobs.clone(), cx);
                 }
                 s.focus_catalog_build(pid, jobs, cx);
+                if e.is_none() {
+                    s.toast(toast::Notice::Info("已加入构建队列", "Build queued"), cx);
+                }
                 s.failed = e.map(error_text)
             },
         )
     }
     pub(super) fn actions_view(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let l = self.language;
-        let project = &self.shell.project;
-        let Some(pr) = &project.selected else {
+        let Some(pr) = &self.shell.project.selected else {
             return stack();
         };
-        stack()
-            .flex_1()
-            .gap_3()
+        self.build_actions_panel(pr, false, p, cx)
+    }
+
+    // Both BuildActionsCard and the project Actions tab use BuildActionsPanel.vue.
+    fn build_actions_panel(
+        &self,
+        pr: &ModProjectView,
+        home: bool,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let l = self.language;
+        let project = &self.shell.project;
+        let (kind, count) = if home {
+            (&project.catalog.build_kind, project.catalog.jobs.len())
+        } else {
+            (&project.kind_name, project.jobs.len())
+        };
+        let (hint, caption) = match kind.as_str() {
+            "camera" => (
+                l.t("使用已保存的摄像机曲线、景深和动态模糊设置构建镜头包。", "Build the saved camera curves, depth of field and motion blur settings."),
+                l.t("打包摄像机资源并回读验证","Package and verify camera resources")),
+            "picture_filter" => (
+                l.t("构建已保存的滤镜集合，生成 LUT、菜单档位和中英文词条。", "Build the saved collection into LUTs, menu presets and Chinese/English entries."),
+                l.t("滤镜与菜单打包","Compile filters and menu")),
+            "road" => (
+                l.t("按已保存的横断面和菜单设置构建道路资源包。","Build a road package from the saved cross-section and menu settings."),
+                l.t("构建道路资源包","Compile road package")),
+            "map" => (
+                l.t("地图仅支持 8K 单城。请在 package.json → 基础配置填写作者，保存地形并绘制至少一条含两个控制点的高速公路。",
+                    "Only 8K single-city maps are supported. Enter the author in package.json → General, save terrain and draw a highway with at least two points."),
+                l.t("编译已保存的地图并校验产物","Build and verify the saved map")),
+            "map_resources" => (
+                l.t("将已保存的资源格和风向修改写入地图包或城市存档副本。","Apply saved resource and wind edits to a map package or city save copy."),
+                l.t("写入资源格","Edit resource cells")),
+            _ => (
+                l.t("根据已保存的场景和行为配置构建项目。","Build the project from its saved scene and behavior configuration."),
+                l.t("使用已保存的场景和行为","Saved scene and behaviors")),
+        };
+        let target = pr.clone();
+        let build = row()
+            .id(if home { "studio-build" } else { "build" })
+            .debug_selector(move || {
+                (if home {
+                    "studio-build"
+                } else {
+                    "build-saved-project"
+                })
+                .into()
+            })
+            .flex_none()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .bg(rgb(p.primary))
+            .text_color(rgb(0xffffff))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(move |d| d.bg(rgb(p.brand)))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if home {
+                    s.build_saved_project(target.clone(), true, cx)
+                } else {
+                    s.build_project(cx)
+                }
+            }))
             .child(
                 row()
-                    .child(heading(pr.name.clone()).flex_1())
-                    .child(ctl(
-                        "back-files",
-                        l.t("项目文件", "Files"),
-                        false,
-                        cx,
-                        |s, w, cx| s.go(Page::Files, w, cx),
-                    ))
+                    .rounded(px(4.))
+                    .p_2()
+                    .bg(rgba(0xffffff24))
+                    .child(Icon::default().path("lucide/Hammer.svg").size(px(16.))),
+            )
+            .child(
+                stack()
+                    .child(heading(l.t("构建项目", "Build project")))
+                    .child(div().text_size(px(12.)).child(caption)),
+            );
+        stack()
+            .gap_3()
+            .pt_1()
+            .when(!home, |d| d.flex_1())
+            .when(home, |d| d.flex_none())
+            .child(
+                row()
+                    .p_3()
+                    .rounded(px(4.))
+                    .flex_none()
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .bg(rgb(if p.dark { 0x192641 } else { p.surface }))
                     .child(
-                        ctl(
-                            "build",
-                            l.t("构建已保存的项目", "Build saved project"),
-                            true,
-                            cx,
-                            |s, _, cx| s.build_project(cx),
-                        )
-                        .debug_selector(|| "build-saved-project".into()),
+                        stack()
+                            .flex_1()
+                            .gap_1()
+                            .child(
+                                muted(p, l.t("生产构建", "Production build"))
+                                    .text_color(rgb(p.primary))
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(muted(p, hint)),
+                    )
+                    .child(build),
+            )
+            .child(
+                row()
+                    .flex_none()
+                    .child(
+                        muted(p, l.t("构建任务", "Build jobs"))
+                            .flex_1()
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(
+                        muted(p, count.to_string())
+                            .rounded_full()
+                            .px_2()
+                            .bg(rgb(p.surface))
+                            .border_1()
+                            .border_color(rgb(p.line)),
                     ),
             )
-            .child(self.job_history(pr, false, p, cx))
+            .when(count == 0, |d| {
+                d.child(
+                    stack()
+                        .h(px(96.))
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .bg(rgb(p.surface))
+                        .rounded(px(4.))
+                        .child(
+                            div()
+                                .p_2()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(rgb(p.line))
+                                .text_color(rgb(p.muted))
+                                .child(Icon::default().path("lucide/ListTodo.svg").size(px(17.))),
+                        )
+                        .child(muted(p, l.t("暂无构建任务", "No build jobs yet"))),
+                )
+            })
+            .when(count > 0, |d| {
+                d.child(
+                    stack()
+                        .when(home, |d| d.flex_none().h(px(296.)))
+                        .when(!home, |d| d.flex_1())
+                        .child(self.job_history(pr, home, p, cx)),
+                )
+            })
     }
     fn job_history(&self, pr: &ModProjectView, home: bool, p: Palette, cx: &Context<Self>) -> Div {
         let l = p.language;

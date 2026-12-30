@@ -43,41 +43,36 @@ impl Navigation {
 }
 type Section = (&'static str, &'static str, &'static [(Page, IconName)]);
 const SECTIONS: &[Section] = &[
-    ("", "", &[(Page::Overview, IconName::LayoutDashboard)]),
     (
-        "工作区",
-        "Workspaces",
+        "",
+        "",
         &[
-            (Page::Docs, IconName::GalleryVerticalEnd),
-            (Page::Notes, IconName::File),
+            (Page::Overview, IconName::LayoutDashboard),
+            (Page::Settings, IconName::Settings),
         ],
     ),
     (
         "资源浏览",
         "Resources",
-        &[(Page::Packages, IconName::Inbox)],
-    ),
-    (
-        "模组/资产制作",
-        "Mods / Assets",
         &[
-            (Page::Projects, IconName::Building2),
+            (Page::Packages, IconName::Inbox),
             (Page::Maps, IconName::Map),
-            (Page::Raster, IconName::Palette),
         ],
     ),
     (
-        "管理",
-        "Management",
+        "工作区",
+        "Workspace",
         &[
+            (Page::Projects, IconName::Building2),
             (Page::Runtime, IconName::SquareTerminal),
-            (Page::Settings, IconName::Settings),
         ],
     ),
     (
         "知识库",
         "Knowledge",
         &[
+            (Page::Docs, IconName::GalleryVerticalEnd),
+            (Page::Notes, IconName::File),
             (Page::Knowledge, IconName::File),
             (Page::Rendering, IconName::Frame),
             (Page::Engine, IconName::Globe),
@@ -160,8 +155,13 @@ fn adjacent(tabs: &[Page], page: Page, back: bool) -> Page {
 }
 impl Studio {
     fn changed_tab(&self, page: Page, cx: &App) -> bool {
+        if self.is_project_detail(page) {
+            return self.shell.flow.changed(cx)
+                || (self.project_terrain && self.changed())
+                || (self.shell.project.camera && self.shell.camera.changed(cx));
+        }
         match page {
-            Page::Workflow => self.shell.flow.changed(cx),
+            Page::Develop => self.shell.flow.changed(cx),
             Page::Raster => self.shell.tools.raster_dirty(),
             Page::Editor => self.changed(),
             Page::Camera => self.shell.camera.changed(cx),
@@ -250,7 +250,7 @@ impl Studio {
             ];
             let selected = self.shell.page == page;
             let dirty = self.changed_tab(page, cx);
-            let title = page.title(l);
+            let title = self.route_title(page, l);
             let tip = if dirty {
                 format!("{}  ·  {}", title, l.t("未保存", "Unsaved"))
             } else {
@@ -419,7 +419,7 @@ impl Studio {
                                 .border_l_1()
                                 .border_color(rgb(p.line))
                                 .text_color(rgb(p.muted))
-                                .child(self.shell.page.title(l)),
+                                .child(self.route_title(self.shell.page, l)),
                         )
                     }),
             )
@@ -647,7 +647,6 @@ impl Studio {
                     Page::Packages => "/packages",
                     Page::Projects => "/studio",
                     Page::Maps => "/studio/map",
-                    Page::Raster => "/studio/raster",
                     Page::Runtime => "/runtime-observer",
                     Page::Settings => "/settings",
                     Page::Knowledge => "/knowledge/file-types",
@@ -918,23 +917,37 @@ impl Studio {
 mod tests {
     use super::{Page, adjacent};
     #[test]
-    fn studio_menu_has_only_projects_maps_and_raster() {
-        let pages = super::SECTIONS
+    fn studio_menu_groups_and_palette_share_the_same_destinations() {
+        let groups: Vec<_> = super::SECTIONS
             .iter()
-            .find(|section| section.2.iter().any(|(p, _)| *p == Page::Projects))
-            .unwrap()
-            .2;
+            .map(|(name, _, pages)| (*name, pages.iter().map(|(p, _)| *p).collect::<Vec<_>>()))
+            .collect();
         assert_eq!(
-            pages.iter().map(|(page, _)| *page).collect::<Vec<_>>(),
-            [Page::Projects, Page::Maps, Page::Raster]
+            groups,
+            [
+                ("", vec![Page::Overview, Page::Settings]),
+                ("资源浏览", vec![Page::Packages, Page::Maps]),
+                ("工作区", vec![Page::Projects, Page::Runtime]),
+                (
+                    "知识库",
+                    vec![
+                        Page::Docs,
+                        Page::Notes,
+                        Page::Knowledge,
+                        Page::Rendering,
+                        Page::Engine
+                    ]
+                ),
+                ("支持", vec![Page::Feedback]),
+            ]
         );
     }
     #[test]
     fn tabs_cycle_in_both_directions() {
-        let pages = [Page::Overview, Page::Workflow, Page::Files];
+        let pages = [Page::Overview, Page::Develop, Page::Files];
         assert_eq!(adjacent(&pages, Page::Files, false), Page::Overview);
         assert_eq!(adjacent(&pages, Page::Overview, true), Page::Files);
-        assert_eq!(adjacent(&pages, Page::Workflow, true), Page::Overview);
+        assert_eq!(adjacent(&pages, Page::Develop, true), Page::Overview);
         assert_eq!(adjacent(&[], Page::Overview, false), Page::Overview)
     }
 }

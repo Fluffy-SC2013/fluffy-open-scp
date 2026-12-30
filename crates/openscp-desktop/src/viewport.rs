@@ -62,6 +62,36 @@ mod platform {
             };
             Ok((child, surface))
         }
+        // GPUI paints into the parent HWND. Clip only the toast rectangle
+        // from the DX12 child so the overlay and its close target stay visible.
+        pub fn clip_overlay(&self, clip: Option<[i32; 6]>) -> bool {
+            use windows::Win32::Graphics::Gdi::{
+                CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn,
+            };
+            // SAFETY: the child is owned by this UI thread. Windows takes
+            // ownership of the final region only when SetWindowRgn succeeds.
+            unsafe {
+                let Some([width, height, x0, y0, x1, y1]) = clip else {
+                    return SetWindowRgn(self.0, None, true) != 0;
+                };
+                let visible = CreateRectRgn(0, 0, width, height);
+                if visible.is_invalid() {
+                    return false;
+                }
+                let toast = CreateRectRgn(x0, y0, x1, y1);
+                if toast.is_invalid() {
+                    let _ = DeleteObject(visible.into());
+                    return false;
+                }
+                let ok = CombineRgn(Some(visible), Some(visible), Some(toast), RGN_DIFF).0 != 0;
+                let _ = DeleteObject(toast.into());
+                if !ok || SetWindowRgn(self.0, Some(visible), true) == 0 {
+                    let _ = DeleteObject(visible.into());
+                    return false;
+                }
+                true
+            }
+        }
         pub fn hide(&self) {
             // This child belongs to the GPUI window thread.
             unsafe {
@@ -93,6 +123,9 @@ mod platform {
             Err(anyhow!("viewport.windows"))
         }
         pub fn hide(&self) {}
+        pub fn clip_overlay(&self, _: Option<[i32; 6]>) -> bool {
+            true
+        }
         pub fn place(&self, _: [i32; 4]) -> Result<()> {
             Ok(())
         }
@@ -105,6 +138,7 @@ pub struct Viewport {
     child: platform::Child,
     config: w::SurfaceConfiguration,
     rect: [i32; 4],
+    overlay: Option<[i32; 6]>,
     painter: Painter,
     gpu: Gpu,
 }
@@ -143,11 +177,27 @@ impl Viewport {
             presented: false,
             idle_sample: None,
             rect: [0; 4],
+            overlay: None,
             painter,
             gpu,
         })
     }
     /// Retain the document's uploaded textures and geometry when a tab is hidden.
+    pub fn overlay(&mut self, bounds: Option<Bounds<Pixels>>, scale: f32) {
+        let clip = bounds.and_then(|r| {
+            let [x, y, w, h] = self.rect;
+            if x == i32::MIN {
+                return None;
+            }
+            let [left, top, right, bottom] = [r.left(), r.top(), r.right(), r.bottom()]
+                .map(|p| (f32::from(p) * scale).round() as i32);
+            (left < x + w && top < y + h && right > x && bottom > y)
+                .then(|| [w, h, left - x, top - y, right - x, bottom - y])
+        });
+        if clip != self.overlay && self.child.clip_overlay(clip) {
+            self.overlay = clip;
+        }
+    }
     pub fn hide(&mut self) {
         self.child.hide();
         self.rect[0] = i32::MIN;

@@ -2,37 +2,19 @@
 use super::*;
 use studio_tools::scope;
 
-pub(super) fn terrain_sources(
-    app: &Services,
-    dir: Option<PathBuf>,
-) -> Result<Vec<PathBuf>, CommandError> {
-    let directory = match dir {
-        Some(path) => path.display().to_string(),
-        None => app
-            .block_on(settings_get(&app.state))?
-            .game_data_path
-            .unwrap_or_default(),
-    };
-    if directory.is_empty() {
-        return Ok(vec![]);
-    }
-    scope::acquire(app, directory, true, |scope| {
-        Ok(scope
-            .packages
-            .iter()
-            .map(|v| PathBuf::from(&v.path))
-            .filter(|path| {
-                let name = path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_ascii_lowercase();
-                name.strip_prefix("simcity_")
-                    .unwrap_or(&name)
-                    .starts_with("regionterrain")
-                    && name.ends_with(".package")
-            })
-            .collect())
+// MapResourceWorkbench.vue terrainPackages. Derive from the project scope
+// at presentation and selection, never retain package handles between scans.
+pub(super) fn terrain_sources(paths: &[String]) -> impl Iterator<Item = &str> {
+    paths.iter().map(String::as_str).filter(|path| {
+        let name = path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        name.strip_prefix("simcity_")
+            .unwrap_or(&name)
+            .starts_with("regionterrain")
+            && name.ends_with(".package")
     })
 }
 pub(super) fn city_name(
@@ -72,13 +54,19 @@ impl Studio {
             |s, (file, regions), _| {
                 let f = &mut s.shell.flow.fields;
                 f.package = Some(file);
+                f.selected_region = (regions.len() == 1).then_some(0);
                 f.regions = regions;
             },
         );
     }
 }
 impl Fields {
-    pub(super) fn source_setup(&self, p: Palette, cx: &Context<Studio>) -> Div {
+    pub(super) fn source_setup(
+        &self,
+        packages: &[String],
+        p: Palette,
+        cx: &Context<Studio>,
+    ) -> Div {
         let l = p.language;
         let mut card=panel(p).w(px(420.)).max_w_full().flex_none().gap_3()
        .child(Icon::default().path("lucide/Map.svg").size(px(26.)).text_color(rgb(p.brand)))
@@ -88,54 +76,57 @@ impl Fields {
        .child(item("resource-advanced",false,cx,|s,_,cx|{
            let f=&mut s.shell.flow.fields;
            f.advanced=!f.advanced;cx.notify();
-       }).child(if self.advanced{"⌄"}else{"›"}).child(l.t("高级来源","Advanced sources")));
+       }).debug_selector(||"studio-resource-advanced".into()).child(if self.advanced{"⌄"}else{"›"}).child(l.t("高级来源","Advanced sources")));
         if self.advanced {
-            card = card
-                .child(scope::menu(
-                    "terrain-loaded",
-                    self.loaded
-                        .iter()
-                        .map(|v| {
-                            v.file_name()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .into_owned()
-                        })
-                        .collect(),
-                    None,
-                    l.t("选择已加载的地形包", "Choose a loaded terrain package"),
-                    cx,
-                    |s, i, _, cx| {
-                        if let Some(path) = s.shell.flow.fields.loaded.get(i).cloned() {
-                            s.list_terrain(path, cx)
-                        }
-                    },
-                ))
-                .child(
-                    row()
-                        .flex_wrap()
-                        .child(ctl(
-                            "terrain-game-folder",
-                            l.t("游戏目录", "Game directory"),
-                            false,
-                            cx,
-                            |s, _, cx| s.pick_field_path(3, cx),
-                        ))
-                        .child(ctl(
+            if terrain_sources(packages).next().is_some() {
+                card = card
+                    .child(muted(p, l.t("已加载的地形包", "Loaded terrain packages")))
+                    .child(scope::menu(
+                        "terrain-loaded",
+                        terrain_sources(packages)
+                            .map(|v| {
+                                std::path::Path::new(v)
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .into_owned()
+                            })
+                            .collect(),
+                        terrain_sources(packages)
+                            .position(|v| self.package.as_deref() == Some(std::path::Path::new(v))),
+                        l.t("选择已加载的地形包", "Choose a loaded terrain package"),
+                        cx,
+                        |s, i, _, cx| {
+                            let selection = terrain_sources(s.editor_packages())
+                                .nth(i)
+                                .map(PathBuf::from);
+                            if let Some(path) = selection {
+                                s.list_terrain(path, cx)
+                            }
+                        },
+                    ));
+            }
+            card = card.child(
+                row()
+                    .flex_wrap()
+                    .child(
+                        ctl(
                             "terrain-open",
                             l.t("选择地形包", "Choose package"),
                             false,
                             cx,
                             |s, _, cx| s.pick_field_path(0, cx),
-                        ))
-                        .child(ctl(
-                            "terrain-save",
-                            l.t("选择区域存档", "Choose region save"),
-                            false,
-                            cx,
-                            |s, _, cx| s.pick_field_path(1, cx),
-                        )),
-                );
+                        )
+                        .debug_selector(|| "studio-resource-package".into()),
+                    )
+                    .child(ctl(
+                        "terrain-save",
+                        l.t("选择区域存档", "Choose region save"),
+                        false,
+                        cx,
+                        |s, _, cx| s.pick_field_path(1, cx),
+                    )),
+            );
             if let Some(path) = &self.save_directory {
                 card = card.child(muted(p, path.display().to_string())).child(ctl(
                     "remove-save",
@@ -148,9 +139,51 @@ impl Fields {
                     },
                 ));
             }
+            if let Some(file) = &self.package {
+                card = card.child(
+                    muted(
+                        p,
+                        file.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned(),
+                    )
+                    .truncate(),
+                );
+            }
+            if !self.regions.is_empty() {
+                card = card
+                    .child(muted(p, l.t("地区", "Region")))
+                    .child(scope::menu(
+                        "source-region",
+                        self.regions
+                            .iter()
+                            .map(|r| {
+                                let name = if l.0 {
+                                    r.display_name_en.as_ref()
+                                } else {
+                                    r.display_name.as_ref()
+                                };
+                                name.or(r.display_name.as_ref())
+                                    .or(r.display_name_en.as_ref())
+                                    .unwrap_or(&r.numeric_id)
+                                    .clone()
+                            })
+                            .collect(),
+                        self.selected_region,
+                        l.t("选择地区", "Select a region"),
+                        cx,
+                        |s, i, _, cx| {
+                            let f = &mut s.shell.flow.fields;
+                            f.selected_region = (i < f.regions.len()).then_some(i);
+                            cx.notify()
+                        },
+                    ));
+            }
         }
+        let mut actions = row().justify_end();
         if self.choosing {
-            card = card.child(ctl(
+            actions = actions.child(ctl(
                 "cancel-source",
                 l.t("取消", "Cancel"),
                 false,
@@ -159,11 +192,25 @@ impl Fields {
                     if !s.shell.working {
                         let f = &mut s.shell.flow.fields;
                         f.choosing = false;
+                        f.package = None;
+                        f.selected_region = None;
+                        f.regions.clear();
                         f.save_directory = None;
                         cx.notify()
                     }
                 },
             ));
+        }
+        if self.package.is_some() {
+            actions=actions.child(ctl("open-region",l.t("打开地区","Open region"), self.selected_region.is_some(),cx,|s,_,cx|{
+                let f=&s.shell.flow.fields;
+                let Some(region)=f.selected_region.and_then(|i|f.regions.get(i)) else{return;};
+                let source=json!({"packagePath":f.package,"group":format!("{:08X}",region.group),"saveDirectory":f.save_directory});
+                s.source_fields(source,cx);
+            }).when(self.selected_region.is_none(),|d|d.opacity(0.48).cursor_default()).debug_selector(||"studio-resource-open-region".into()));
+        }
+        if self.package.is_some() || self.choosing {
+            card = card.child(actions);
         }
         stack().flex_1().child(
             scroll("resource-setup")
@@ -175,6 +222,40 @@ impl Fields {
     }
 }
 
+fn back(p: Palette, cx: &Context<Studio>) -> Div {
+    row().child(
+        ctl(
+            "resource-back",
+            p.language.t("返回地图", "Return to map"),
+            false,
+            cx,
+            |s, _, cx| {
+                s.shell.flow.fields.overview = None;
+                cx.notify()
+            },
+        )
+        .border_0()
+        .bg(rgb(p.bg))
+        .flex_row_reverse()
+        .child(Icon::default().path("lucide/ArrowLeft.svg").size(px(15.)))
+        .debug_selector(|| "studio-resource-back".into()),
+    )
+}
+pub(super) fn empty(p: Palette, cx: &Context<Studio>) -> Div {
+    stack()
+        .flex_1()
+        .p_6()
+        .gap_4()
+        .child(back(p, cx))
+        .child(muted(
+            p,
+            p.language.t(
+                "打开区域后可查看城市与资源。",
+                "Open a region to see cities and resources.",
+            ),
+        ))
+}
+#[derive(Default)]
 pub(super) struct Summary(Vec<[Option<(f32, bool)>; 7]>);
 impl Summary {
     pub(super) fn new(doc: &Document) -> Self {
@@ -302,18 +383,22 @@ impl Summary {
         stack().flex_1().child(
             scroll("resource-summary")
                 .gap_3()
-                .child(row().child(ctl(
-                    "resource-back",
-                    l.t("返回地图", "Return to map"),
-                    false,
-                    cx,
-                    |s, _, cx| {
-                        s.shell.flow.fields.overview = None;
-                        cx.notify()
-                    },
-                )))
+                .child(back(p, cx))
                 .child(header)
                 .child(cards),
         )
     }
+}
+
+#[::core::prelude::v1::test]
+fn studio_map_resource_scope_sieves_terrain_only() {
+    let paths = [
+        r"D:\SimCityData\SimCity_RegionTerrain0.package",
+        "D:/Data/RegionTerrainDLC.PACKAGE",
+        "D:/Data/Graphics.package",
+        "D:/Data/ModifiedRegionTerrain0.package",
+        "D:/Data/RegionTerrain0.package.bak",
+    ]
+    .map(String::from);
+    assert_eq!(terrain_sources(&paths).collect::<Vec<_>>(), &paths[..2]);
 }

@@ -28,8 +28,8 @@ pub(in crate::ui::shell) fn field_name(key: &str, l: Locale) -> Option<&'static 
         "relief" => ("高差 (m)", "Relief (m)"),
         "threshold" => ("湖面阈值 (m)", "Lake threshold (m)"),
         "ep1" => ("未来之城扩展包", "Cities of Tomorrow"),
-        "air" => ("航空门户", "Air portal"),
-        "autoShore" => ("自动岸线", "Automatic shoreline"),
+        "air" => ("航空（机场门户）", "Air travel (Air Portal)"),
+        "autoShore" => ("自动近岸航线", "Automatic nearshore routes"),
         _ => return None,
     };
     Some(l.t(zh, en))
@@ -241,6 +241,7 @@ impl Studio {
     }
     pub(super) fn scan_map_sources(&mut self, dir: Option<PathBuf>, cx: &mut Context<Self>) {
         let l = self.language;
+        let dir = dir.or_else(|| self.editor_directory().map(PathBuf::from));
         let a = active(self);
         let project = a.project.clone();
         let mut payload = json!({"language":a.recipe["language"],"sources":a.recipe["sources"],"shared_sources":a.recipe["shared_sources"]});
@@ -273,12 +274,15 @@ impl Studio {
             Choice::File(..) => l.t("选择资源包", "Select a package"),
         };
         let project = active(self).project.clone();
-        let dialog = cx.prompt_for_paths(PathPromptOptions {
-            files: !directory,
-            directories: directory,
-            multiple: false,
-            prompt: Some(prompt.into()),
-        });
+        let dialog = crate::ui::path_dialog::pick(
+            cx,
+            PathPromptOptions {
+                files: !directory,
+                directories: directory,
+                multiple: false,
+                prompt: Some(prompt.into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut paths))) = dialog.await
                 && let Some(path) = paths.pop()
@@ -610,16 +614,16 @@ pub(super) fn details(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
 
 pub(super) fn welcome(p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
-    let card = panel(p)
+    let card = panel(p).items_center().text_center().p_8()
         .w(px(420.))
         .max_w_full()
         .gap_3()
         .flex_none()
         .child(
-            Icon::default()
+            row().size(px(44.)).justify_center().rounded_md().bg(rgb(p.active)).child(Icon::default()
                 .path("lucide/Map.svg")
                 .size(px(22.))
-                .text_color(rgb(p.brand)),
+                .text_color(rgb(p.brand))),
         )
         .child(heading(l.t("创建地图地形", "Create map terrain")))
         .child(muted(
@@ -628,14 +632,14 @@ pub(super) fn welcome(p: Palette, cx: &Context<Studio>) -> Div {
                 "选择真实地形生成连片平原与山地，或导入灰度图。",
                 "Generate connected plains and uplands or import a heightmap.",
             ),
-        ))
+        ).w(px(216.)).max_w_full())
         .child(muted(
             p,
             l.t(
-                "先生成地形或导入灰度图，即可在「3D 地形与路网」添加高速公路。",
-                "Generate terrain or import a heightmap to add a highway in 3D terrain and routes.",
+                "先生成地形或导入灰度图，即可在「组件库 → 交通规划」添加高速公路。",
+                "Generate terrain or import a heightmap to add a highway in Component library → Transport planning.",
             ),
-        ))
+        ).w(px(216.)).max_w_full())
         .child(
             ctl(
                 "start-landscape",
@@ -644,6 +648,7 @@ pub(super) fn welcome(p: Palette, cx: &Context<Studio>) -> Div {
                 cx,
                 |s, _, cx| s.mutate_map(cx, |a| set_mode(&mut a.draft, "landscape")),
             )
+            .flex_row_reverse().child(Icon::default().path("lucide/SlidersHorizontal.svg").size(px(13.)))
             .debug_selector(|| "studio-landscape".into()),
         )
         .child(ctl(
@@ -654,4 +659,53 @@ pub(super) fn welcome(p: Palette, cx: &Context<Studio>) -> Div {
             |s, _, cx| s.choose_map_input(Choice::Height, cx),
         ));
     stack().flex_1().items_center().justify_center().child(card)
+}
+
+impl Studio {
+    pub(super) fn map_project_tree(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let l = p.language;
+        let mut files = scroll("map-project-files").gap_0();
+        let package = self
+            .shell
+            .project
+            .entries
+            .iter()
+            .find(|f| f.relative_path == "package.json");
+        files = files.child(
+            item("map-package-file", false, cx, |s, _, cx| {
+                s.city_tab(Tab::Package, false, cx)
+            })
+            .debug_selector(|| "studio-map-file-package".into())
+            .child(muted(p, "{}"))
+            .child(div().flex_1().child("package.json"))
+            .when_some(package.and_then(|f| f.size), |v, n| {
+                v.child(muted(p, format!("{}K", n.div_ceil(1024))))
+            }),
+        );
+        for (i, f) in self.shell.project.entries.iter().enumerate() {
+            if f.relative_path == "package.json" || f.kind == "folder" {
+                continue;
+            }
+            let path = f.relative_path.clone();
+            files = files.child(
+                item(("map-asset", i), false, cx, move |s, w, cx| {
+                    s.open_project_view(&path, w, cx)
+                })
+                .child(div().flex_1().truncate().child(f.relative_path.clone())),
+            );
+        }
+        stack()
+            .flex_none()
+            .w(px(236.))
+            .border_r_1()
+            .border_color(rgb(p.line))
+            .bg(rgb(p.surface))
+            .child(
+                muted(p, l.t("项目文件", "Project files"))
+                    .p_2()
+                    .border_b_1()
+                    .border_color(rgb(p.line)),
+            )
+            .child(files)
+    }
 }

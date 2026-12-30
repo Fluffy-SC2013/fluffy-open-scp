@@ -264,7 +264,7 @@ impl Studio {
         if self.shell.browser.workspace.default_import {
             return self.load_package_tree(None, cx);
         }
-        let paths = cx.prompt_for_paths(PathPromptOptions {
+        let paths = crate::ui::path_dialog::pick(cx, PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,

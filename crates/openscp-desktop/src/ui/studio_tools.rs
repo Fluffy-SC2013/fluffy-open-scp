@@ -1,5 +1,7 @@
 use super::*;
 use std::path::Path;
+#[path = "studio_tools/editor_packages.rs"]
+mod editor_packages;
 #[path = "studio_tools/raster.rs"]
 mod raster;
 #[path = "studio_tools/region.rs"]
@@ -10,6 +12,7 @@ use gpui_component::switch::Switch;
 use service::raster_edit::{RasterOverlay, save_raster_pixels};
 pub(super) const RASTER: u32 = 0x2f4e681c;
 pub(super) struct Tools {
+    project_packages: editor_packages::Packages,
     map: region::Panel,
     raster: raster::Panel,
     pub group: Entity<InputState>,
@@ -19,6 +22,7 @@ pub(super) struct Tools {
 impl Tools {
     pub fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
         Self {
+            project_packages: Default::default(),
             map: region::Panel::new(cx),
             raster: raster::Panel::new(w, cx),
             group: field(w, cx, "00000000"),
@@ -84,7 +88,8 @@ impl Studio {
         if self.busy || self.raster_target(cx).is_none() {
             return;
         }
-        let path = cx.prompt_for_new_path(
+        let path = crate::ui::path_dialog::save(
+            cx,
             &std::env::current_dir().unwrap_or_default(),
             Some("Raster.package"),
         );

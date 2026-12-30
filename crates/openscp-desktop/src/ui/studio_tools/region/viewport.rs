@@ -29,6 +29,67 @@ fn label(
     let origin = point - gpui::point(line.width * 0.5, px(font_size * 0.65));
     let _ = line.paint(origin, px(font_size * 1.3), w, cx);
 }
+// Store exact screen-space rectangles for the frame being painted. A compact
+// resource inspector can project two different sites onto the same line.
+#[derive(Default, Clone)]
+struct Labels(Rc<std::cell::RefCell<Vec<(usize, Vec2, Vec2)>>>);
+impl Labels {
+    fn hit(&self, p: Vec2) -> Option<usize> {
+        self.0
+            .borrow()
+            .iter()
+            .find(|(_, center, half)| (p - *center).abs().cmple(*half).all())
+            .and_then(|(i, ..)| (*i != usize::MAX).then_some(*i))
+    }
+    fn reserve(&self, index: usize, p: Vec2, low: Vec2, high: Vec2, half: Vec2) -> Option<Vec2> {
+        let mut used = self.0.borrow_mut();
+        if ((high - low) * 0.5).cmplt(half).any() {
+            return None;
+        }
+        let center = p.clamp(low + half, high - half);
+        for offset in [0., -1., 1., -2., 2., -3., 3., -4., 4.] {
+            let q = center + Vec2::Y * (offset * half.y * 2.);
+            if q.y - half.y < low.y || q.y + half.y > high.y {
+                continue;
+            }
+            if used
+                .iter()
+                .all(|(_, c, h)| (q - *c).abs().cmpge(*h + half).any())
+            {
+                used.push((index, q, half));
+                return Some(q);
+            }
+        }
+        None
+    }
+    fn place(
+        &self,
+        index: usize,
+        text: &str,
+        p: Point<Pixels>,
+        bounds: Bounds<Pixels>,
+        font_size: f32,
+        w: &mut Window,
+    ) -> Option<Point<Pixels>> {
+        let text: SharedString = text.replace(['\n', '\r'], " ").into();
+        let run = TextRun {
+            len: text.len(),
+            font: w.text_style().font(),
+            color: rgb(0xffffff).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = w
+            .text_system()
+            .shape_line(text, px(font_size), &[run], None);
+        let half = Vec2::new(f32::from(line.width) * 0.5 + 3., font_size * 0.65 + 1.5);
+        let low = xy(bounds.origin);
+        let high = low + Vec2::new(bounds.size.width.into(), bounds.size.height.into());
+        let q = self.reserve(index, xy(p), low, high, half)?;
+        Some(point(px(q.x), px(q.y)))
+    }
+}
 struct Mark {
     pos: Vec3,
     gw: bool,
@@ -72,7 +133,16 @@ fn gem_faces(center: Vec3, eye: Vec3) -> impl Iterator<Item = ([Vec3; 3], u32)> 
     })
 }
 impl Overlay {
-    fn paint(&self, b: Bounds<Pixels>, shot: Shot, w: &mut Window, cx: &mut App, l: Locale) {
+    fn paint(
+        &self,
+        labels: &Labels,
+        b: Bounds<Pixels>,
+        shot: Shot,
+        w: &mut Window,
+        cx: &mut App,
+        l: Locale,
+    ) {
+        labels.0.borrow_mut().clear();
         let aspect = shot.aspect();
         let project = |p| {
             shot.camera
@@ -134,23 +204,23 @@ impl Overlay {
                     && let Some(p) = project(a + tick * 320.)
                     && b.contains(&p)
                 {
-                    label(&format!("{:.0}m", offset + d), p, blue, 10., w, cx);
+                    let text = format!("{:.0}m", offset + d);
+                    if let Some(q) = labels.place(usize::MAX, &text, p, b, 10., w) {
+                        label(&text, q, blue, 10., w, cx);
+                    }
                 }
             }
         }
         if let Some(p) = project(corner + Vec3::Z * (height * 0.5 + 200.) + Vec3::Y * 380.)
             && b.contains(&p)
         {
-            label(
-                &format!("{} {:.0} m", l.t("高", "Height"), height),
-                p,
-                blue,
-                11.,
-                w,
-                cx,
-            );
+            let text = format!("{} {:.0} m", l.t("高", "Height"), height);
+            if let Some(q) = labels.place(usize::MAX, &text, p, b, 11., w) {
+                label(&text, q, blue, 11., w, cx);
+            }
         }
-        for mark in &self.marks {
+        let mut captions = Vec::new();
+        for (i, mark) in self.marks.iter().enumerate() {
             let color = if mark.selected {
                 0x40ffff
             } else if mark.gw {
@@ -194,9 +264,22 @@ impl Overlay {
                 } else {
                     0xffe9a8
                 };
-                label(&mark.text, p + point(px(1.), px(1.)), 0x101419, 12., w, cx);
-                label(&mark.text, p, color, 12., w, cx);
+                if let Some(q) = labels.place(i, &mark.text, p, b, 12., w) {
+                    if (xy(q) - xy(p)).length() > 11. {
+                        let mut line = PathBuilder::stroke(px(1.));
+                        line.move_to(p);
+                        line.line_to(q);
+                        if let Ok(path) = line.build() {
+                            w.paint_path(path, rgb(color));
+                        }
+                    }
+                    captions.push((&mark.text, q, color));
+                }
             }
+        }
+        for (text, p, color) in captions {
+            label(text, p + point(px(1.), px(1.)), 0x101419, 12., w, cx);
+            label(text, p, color, 12., w, cx);
         }
     }
 }
@@ -328,13 +411,15 @@ impl Panel {
             sea: data.sea,
             peak: data.peak,
         };
+        let hit_labels = Labels::default();
+        let painted = hit_labels.clone();
         let graphics = canvas(
             |_, _, _| (),
             move |b, _, w, cx| {
                 bounds.set(b);
                 if let Some((shot, img)) = frame {
                     let _ = w.paint_image(b, Corners::default(), img, 0, false);
-                    overlay.paint(b, shot, w, cx, l);
+                    overlay.paint(&painted, b, shot, w, cx, l);
                 }
                 let viewport = w.viewport_size();
                 let stacked =
@@ -399,6 +484,7 @@ impl Panel {
                 cx.notify();
             }));
         for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+            let labels = hit_labels.clone();
             stage = stage
                 .on_mouse_down(
                     button,
@@ -433,19 +519,7 @@ impl Panel {
                         let b = m.bounds.get();
                         let uv = (pos - xy(b.origin))
                             / Vec2::new(b.size.width.into(), b.size.height.into());
-                        let label = data.sites.iter().position(|site| {
-                            let center = orbit::anchor(site, data.sea)
-                                + Vec3::Z * if site.kind == "greatwork" { 430. } else { 180. };
-                            shot.camera
-                                .project(center, shot.aspect())
-                                .is_some_and(|position| {
-                                    let delta = (uv - position).abs();
-                                    delta.y * f32::from(b.size.height) < 8.
-                                        && delta.x * f32::from(b.size.width)
-                                            < site_name(s.language, site).chars().count() as f32
-                                                * 5.
-                                })
-                        });
+                        let label = labels.hit(pos);
                         if let Some(index) = label
                             .or_else(|| shot.camera.hit(uv, shot.aspect(), &data.sites, data.sea))
                         {
@@ -547,4 +621,24 @@ mod tests {
         assert_eq!(visible(flags, None, true), flags);
         assert_eq!(visible(flags, None, false), [true, true, false, true]);
     }
+}
+
+#[::core::prelude::v1::test]
+fn studio_map_labels_avoid_collisions_and_pick_the_visible_site() {
+    let labels = Labels::default();
+    let p = Vec2::new(80., 90.);
+    let reserve = |i| {
+        labels
+            .reserve(i, p, Vec2::ZERO, Vec2::splat(200.), Vec2::new(43., 10.))
+            .unwrap()
+    };
+    let a = reserve(7);
+    let b = reserve(9);
+    let c = reserve(11);
+    assert_eq!(a, p);
+    assert!(b.distance(c) >= 20.);
+    assert_eq!(labels.hit(a), Some(7));
+    assert_eq!(labels.hit(b), Some(9));
+    assert_eq!(labels.hit(c), Some(11));
+    assert_eq!(labels.hit(Vec2::ZERO), None);
 }

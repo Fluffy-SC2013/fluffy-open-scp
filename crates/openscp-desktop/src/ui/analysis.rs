@@ -3,6 +3,9 @@ use std::io::Read;
 pub(super) struct Analysis {
     log_filter: Entity<InputState>,
     pub(super) units: Vec<u32>,
+    pub(super) picker: Option<&'static str>,
+    pub(super) inventory: workbench::capture::Inventory,
+    sample_cache: Option<(std::sync::Weak<Vec<String>>, Vec<u32>)>,
     pub(super) metric: &'static str,
     pub log: Option<(PathBuf, Arc<Vec<String>>)>,
     saved: Arc<Vec<String>>,
@@ -27,6 +30,9 @@ impl Analysis {
         Self {
             log_filter,
             units: Vec::new(),
+            picker: None,
+            inventory: Default::default(),
+            sample_cache: None,
             metric: "",
             log: None,
             saved: Default::default(),
@@ -59,6 +65,13 @@ impl Analysis {
     // A 32 MiB JSONL log should not be normalized or parsed on every hover.
     pub(super) fn filter_logs(&mut self, cx: &mut Context<Studio>) {
         self.log_page = 0;
+        self.picker = None;
+        if !self.sample_cache.as_ref().is_some_and(|(last, ids)| {
+            ids == &self.units && std::ptr::eq(last.as_ptr(), Arc::as_ptr(self.lines()))
+        }) {
+            self.sample_cache = Some((Arc::downgrade(self.lines()), self.units.clone()));
+            self.inventory = workbench::capture::Inventory::read(self.lines(), &self.units);
+        }
         self.selected_line = None;
         self.log_generation += 1;
         let generation = self.log_generation;
@@ -188,6 +201,53 @@ impl Studio {
             },
         )
     }
+    fn export_log(&mut self, cx: &mut Context<Self>) {
+        let data = &self.shell.analysis;
+        let filtered = !val(&data.log_filter, cx).trim().is_empty()
+            || !data.units.is_empty()
+            || !data.metric.is_empty();
+        if data.filtering {
+            return;
+        }
+        let indices = filtered.then(|| data.log_matches.clone());
+        let lines = data.lines().clone();
+        let folder = data
+            .log
+            .as_ref()
+            .and_then(|(p, _)| p.parent().map(|p| p.to_owned()))
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let prompt = crate::ui::path_dialog::save(cx, &folder, Some("OpenSCP.jsonl"));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = prompt.await else {
+                return;
+            };
+            let task = cx.background_executor().spawn(async move {
+                use std::io::Write;
+                let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
+                if let Some(indices) = indices {
+                    for i in indices {
+                        if let Some(text) = lines.get(i) {
+                            writeln!(file, "{text}")?;
+                        }
+                    }
+                } else {
+                    for text in lines.iter() {
+                        writeln!(file, "{text}")?;
+                    }
+                }
+                file.flush()
+            });
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                match result {
+                    Ok(()) => s.toast(toast::Notice::Success("已导出日志", "Log exported"), cx),
+                    Err(e) => s.failed = Some(e.to_string()),
+                }
+                cx.notify()
+            });
+        })
+        .detach();
+    }
     pub(super) fn logs_view(&self, p: Palette, cx: &Context<Self>) -> Div {
         let a = &self.shell.analysis;
         let l = self.language;
@@ -209,12 +269,15 @@ impl Studio {
                 a.log.is_some(),
                 cx,
                 |s, _, cx| {
-                    let q = cx.prompt_for_paths(PathPromptOptions {
-                        files: true,
-                        directories: false,
-                        multiple: false,
-                        prompt: Some(s.language.t("读取日志", "Read log").into()),
-                    });
+                    let q = crate::ui::path_dialog::pick(
+                        cx,
+                        PathPromptOptions {
+                            files: true,
+                            directories: false,
+                            multiple: false,
+                            prompt: Some(s.language.t("读取日志", "Read log").into()),
+                        },
+                    );
                     cx.spawn(async move |this, cx| {
                         if let Ok(Ok(Some(mut paths))) = q.await
                             && let Some(path) = paths.pop()
@@ -242,6 +305,8 @@ impl Studio {
             l.t("已保存的游戏事件", "Saved game events").to_owned()
         };
         let mut list = scroll("log-file").gap_0();
+        let project = self.repo_active();
+        let console = if p.dark { 0x090a0c } else { p.surface };
         let mut selected = None;
         for i in a.log_page * PAGE..count.min((a.log_page + 1) * PAGE) {
             let idx = if filtered { a.log_matches[i] } else { i };
@@ -292,6 +357,54 @@ impl Studio {
                     "Select an event to inspect its contents.",
                 ),
             ));
+        }
+        if project {
+            let mut logs = stack().flex_1().gap_2().bg(rgb(console)).p_3().child(
+                row()
+                    .flex_none()
+                    .gap_2()
+                    .child(Icon::default().path("lucide/Terminal.svg").size(px(15.)))
+                    .child(muted(p, source.clone()).truncate().flex_1())
+                    .child(muted(p, format!("{count} {}", l.t("条记录", "records"))))
+                    .when(count > 0, |d| {
+                        d.child(ctl(
+                            "export-log",
+                            l.t("导出日志", "Export log"),
+                            false,
+                            cx,
+                            |s, _, cx| s.export_log(cx),
+                        ))
+                    }),
+            );
+            if count == 0 {
+                return stack()
+                    .flex_1()
+                    .gap_2()
+                    .child(tools)
+                    .child(logs.child(muted(
+                        p,
+                        if a.filtering {
+                            l.t("筛选中…", "Filtering…")
+                        } else if filtered {
+                            l.t("无匹配事件", "No matching events")
+                        } else {
+                            l.t(
+                                "打开已有的日志文件后，记录会出现在这里。",
+                                "Open an existing log to see its records here.",
+                            )
+                        },
+                    )));
+            }
+            logs = logs.child(pager(p, cx, a.log_page, count)).child(list);
+            return stack().flex_1().gap_2().child(tools).child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_2()
+                    .child(logs)
+                    .when(selected.is_some(), |d| d.child(details)),
+            );
         }
         let view = div()
             .flex()

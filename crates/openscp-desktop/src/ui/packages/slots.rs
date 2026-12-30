@@ -137,8 +137,7 @@ impl Studio {
             return;
         }
         if blend {
-            let prompt = cx.prompt_for_new_path(
-                &std::env::current_dir().unwrap_or_default(),
+            let prompt = crate::ui::path_dialog::save(cx, &std::env::current_dir().unwrap_or_default(),
                 Some(&format!("{name}.blend")),
             );
             cx.spawn(async move |this, cx| {
@@ -169,7 +168,7 @@ impl Studio {
             })
             .detach();
         } else {
-            let prompt = cx.prompt_for_paths(PathPromptOptions {
+            let prompt = crate::ui::path_dialog::pick(cx, PathPromptOptions {
                 files: false,
                 directories: true,
                 multiple: false,

@@ -620,8 +620,7 @@ impl Studio {
             .browser
             .selected()
             .map_or("asset".to_owned(), |(_, v)| format!("0x{:08X}", v.instance));
-        let prompt = cx.prompt_for_new_path(
-            &std::env::current_dir().unwrap_or_default(),
+        let prompt = crate::ui::path_dialog::save(cx, &std::env::current_dir().unwrap_or_default(),
             Some(&format!("{name}-render.png")),
         );
         cx.spawn(async move |this, cx| {

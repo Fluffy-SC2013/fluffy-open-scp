@@ -68,12 +68,15 @@ fn directory(
                         return;
                     }
                     let entity = entity.clone();
-                    let q = cx.prompt_for_paths(PathPromptOptions {
-                        directories: true,
-                        files: false,
-                        multiple: false,
-                        prompt: Some(label.into()),
-                    });
+                    let q = crate::ui::path_dialog::pick(
+                        cx,
+                        PathPromptOptions {
+                            directories: true,
+                            files: false,
+                            multiple: false,
+                            prompt: Some(label.into()),
+                        },
+                    );
                     cx.spawn_in(w, async move |this, cx| {
                         if let Ok(Ok(Some(mut files))) = q.await
                             && let Some(path) = files.pop()
@@ -349,6 +352,8 @@ pub(super) fn build(
 pub(super) struct Config {
     pub(super) project: String,
     status: dist::DistributionStatus,
+    local_expanded: bool,
+    autosave: Option<uuid::Uuid>,
     version: Entity<InputState>,
     directory: Entity<InputState>,
     saves: Entity<InputState>,
@@ -359,11 +364,33 @@ pub(super) struct Config {
 impl Config {
     fn params(&self, cx: &App) -> Value {
         json!({"enabled":self.enabled,"project":self.project,"revision":self.status.revision,
-        "deploymentDirectory":val(&self.directory,cx),"saveDirectory":val(&self.saves,cx),
-        "version":val(&self.version,cx),"presentation":self.art.json(cx)})
+        "deploymentDirectory":val(&self.directory,cx).trim(),"saveDirectory":val(&self.saves,cx).trim(),
+        "version":val(&self.version,cx).trim(),"presentation":self.art.json(cx)})
     }
     pub(super) fn changed(&self, cx: &App) -> bool {
         self.params(cx) != self.baseline
+    }
+    fn validation(&self, l: Locale, cx: &App) -> Option<&'static str> {
+        if semver::Version::parse(val(&self.version, cx).trim()).is_err() {
+            return Some(l.t(
+                "请输入有效版本号，例如 1.2.0 或 1.2.0-beta.1。",
+                "Enter a valid version such as 1.2.0 or 1.2.0-beta.1.",
+            ));
+        }
+        for input in [&self.directory, &self.saves] {
+            let text = val(input, cx);
+            let text = text.trim();
+            if !text.is_empty()
+                && (text.chars().any(|c| c < ' ')
+                    || !(std::path::Path::new(text).is_absolute() || text.starts_with('/')))
+            {
+                return Some(l.t(
+                    "请输入完整的绝对目录，留空则使用全局目录。",
+                    "Enter an absolute directory or leave it blank to use the configured folder.",
+                ));
+            }
+        }
+        None
     }
     fn create(
         project: String,
@@ -375,6 +402,8 @@ impl Config {
         let mut result = Self {
             project,
             enabled: status.enabled,
+            local_expanded: false,
+            autosave: None,
             version: field(w, cx, status.version.clone()),
             directory: field(w, cx, status.deployment_directory.clone()),
             saves: field(w, cx, status.save_directory.clone()),
@@ -382,6 +411,10 @@ impl Config {
             art: art::Artwork::mount(art, w, cx),
             baseline: Value::Null,
         };
+        for input in [&result.version, &result.directory, &result.saves] {
+            Studio::watch_distribution_input(input, w, cx);
+        }
+        result.art.watch_captions(w, cx);
         result.baseline = result.params(cx);
         result
     }
@@ -506,16 +539,111 @@ impl Studio {
             },
         )
     }
+    fn current_distribution_project(&self) -> bool {
+        self.shell
+            .support
+            .library
+            .project
+            .as_ref()
+            .is_some_and(|d| {
+                self.shell
+                    .project
+                    .selected
+                    .as_ref()
+                    .is_some_and(|pr| pr.rel_path == d.project)
+            })
+    }
+    pub(in crate::ui::shell) fn distribution_installable(&self, cx: &App) -> bool {
+        self.current_distribution_project()
+            && self
+                .shell
+                .support
+                .library
+                .project
+                .as_ref()
+                .is_some_and(|d| {
+                    d.status.installable && d.status.artifact.is_some() && !d.changed(cx)
+                })
+    }
+    pub(super) fn watch_distribution_input(
+        input: &Entity<InputState>,
+        w: &mut Window,
+        cx: &mut Context<Studio>,
+    ) {
+        use gpui_component::input::InputEvent;
+        cx.subscribe_in(input, w, |s, _, event: &InputEvent, w, cx| {
+            if matches!(event, InputEvent::Change) {
+                s.schedule_distribution_save(w, cx);
+            }
+        })
+        .detach();
+    }
+    pub(super) fn schedule_distribution_save(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.current_distribution_project() {
+            return;
+        }
+        let l = self.language;
+        let Some(d) = library(self).project.as_mut() else {
+            return;
+        };
+        d.autosave = None;
+        if !d.changed(cx) || d.validation(l, cx).is_some() {
+            cx.notify();
+            return;
+        }
+        let ticket = uuid::Uuid::new_v4();
+        d.autosave = Some(ticket);
+        cx.spawn_in(w, async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(300))
+                .await;
+            let _ = this.update_in(cx, |s, w, cx| {
+                if !s.current_distribution_project()
+                    || !s
+                        .shell
+                        .support
+                        .library
+                        .project
+                        .as_ref()
+                        .is_some_and(|d| d.autosave == Some(ticket) && d.changed(cx))
+                {
+                    return;
+                }
+                if s.shell.working {
+                    s.schedule_distribution_save(w, cx);
+                } else {
+                    s.save_distribution_config(w, cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
     fn save_distribution_config(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.shell.working {
+        if self.shell.working || !self.current_distribution_project() {
+            return;
+        }
+        if let Some(d) = &mut library(self).project {
+            d.autosave = None;
+        }
+        if let Some(error) = self
+            .shell
+            .support
+            .library
+            .project
+            .as_ref()
+            .and_then(|d| d.validation(self.language, cx))
+        {
+            self.failed = Some(error.into());
+            cx.notify();
             return;
         }
         let l = self.language;
         if self.shell.text_changed(cx) || self.shell.flow.changed(cx) || self.changed() {
             self.failed = Some(
                 l.t(
-                    "请先保存文件、工作流和场景编辑。",
-                    "Save file, workflow and scene edits first.",
+                    "请先保存文件、项目和场景编辑。",
+                    "Save file, project and scene edits first.",
                 )
                 .into(),
             );
@@ -527,20 +655,16 @@ impl Studio {
         };
         let params = d.params(cx);
         let project = d.project.clone();
+        let mut saved = params.clone();
         self.distribution_job(
             w,
             cx,
             move |a| {
                 let request = serde_json::from_value(params).map_err(invalid)?;
                 let status = a.block_on(dist::distribution_save(&a.state, request))?;
-                let images = art::read(
-                    a,
-                    &project,
-                    &serde_json::to_value(&status.presentation).map_err(invalid)?,
-                );
-                Ok((project, status, images))
+                Ok((project, status))
             },
-            |s, (project, status, images), w, cx| {
+            move |s, (project, status), w, cx| {
                 if s.shell
                     .project
                     .selected
@@ -549,12 +673,29 @@ impl Studio {
                 {
                     s.shell.flow.clear(cx)
                 }
-                library(s).project = Some(Config::create(project, status, images, w, cx));
-                s.saved = true
+                if let Some(d) = &mut library(s).project
+                    && d.project == project
+                {
+                    saved["revision"] = json!(status.revision);
+                    d.baseline = saved;
+                    d.status = status;
+                    if d.changed(cx) {
+                        s.schedule_distribution_save(w, cx);
+                    } else {
+                        s.saved = true;
+                    }
+                }
             },
         )
     }
-    fn install_project_copy(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui::shell) fn install_project_copy(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shell.working || !self.current_distribution_project() {
+            return;
+        }
         let Some(d) = &self.shell.support.library.project else {
             return;
         };
@@ -590,6 +731,21 @@ impl Studio {
         cx.spawn(async move |this, cx| {
             if let Ok(1) = answer.await {
                 let _ = this.update(cx, |s, cx| {
+                    if s.shell.working
+                        || !s.current_distribution_project()
+                        || !s
+                            .shell
+                            .support
+                            .library
+                            .project
+                            .as_ref()
+                            .is_some_and(|d| d.project == project && !d.changed(cx))
+                        || s.shell.flow.changed(cx)
+                        || s.shell.text_changed(cx)
+                        || s.changed()
+                    {
+                        return;
+                    }
                     s.service(
                         cx,
                         move |a| {
@@ -629,30 +785,129 @@ impl Studio {
     ) -> Div {
         let l = p.language;
         let busy = self.shell.working;
-        let mut top = row().flex_none().flex_wrap().child(ctl(
-            "dist-projects",
-            l.t("选择项目", "Choose project"),
-            false,
-            cx,
-            |s, w, cx| s.go(Page::Projects, w, cx),
-        ));
+        let header = stack().flex_none().gap_1().border_b_1().border_color(rgb(p.line)).pb_4()
+            .child(heading(l.t("打包与安装","Packaging and installation")))
+            .child(muted(p,l.t("配置分发包版本与展示信息，安装位置由目标游戏实例决定。","Set the package version and presentation. The target game instance determines the installation folders.")));
         let Some(d) = &self.shell.support.library.project else {
-            return panel(p).child(top).child(muted(
+            return panel(p).child(header).child(muted(
                 p,
-                l.t(
-                    "选择工作台项目后打开项目分发。",
-                    "Select a workbench project to edit its distribution settings.",
-                ),
+                if busy {
+                    l.t("正在加载…", "Loading…")
+                } else {
+                    l.t(
+                        "选择工作台项目后打开项目分发。",
+                        "Choose a project to edit its distribution settings.",
+                    )
+                },
             ));
         };
-        let same = self
-            .shell
-            .project
-            .selected
-            .as_ref()
-            .is_some_and(|v| v.rel_path == d.project);
-        top = top
-            .child(heading(d.project.clone()))
+        let same = self.current_distribution_project();
+        let blocked = busy || !same;
+        let changed = d.changed(cx);
+        let largetext = |text: &'static str| heading(text).text_size(px(12.));
+        let toggle = row()
+            .justify_between()
+            .flex_none()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(rgb(p.line))
+            .bg(rgb(p.bg))
+            .px_3()
+            .py_2()
+            .child(
+                stack()
+                    .flex_1()
+                    .gap_1()
+                    .child(largetext(l.t("打包为 .scmod", "Package as .scmod")))
+                    .child(muted(
+                        p,
+                        l.t(
+                            "每次构建完成后生成分发用的 .scmod 安装包。",
+                            "Create a .scmod installer after each build.",
+                        ),
+                    )),
+            )
+            .child(
+                div().debug_selector(|| "studio-dist-toggle".into()).child(
+                    Switch::new("dist-enabled")
+                        .checked(d.enabled)
+                        .disabled(blocked)
+                        .on_click(cx.listener(|s, v: &bool, w, cx| {
+                            if !s.shell.working
+                                && s.current_distribution_project()
+                                && let Some(project) = &mut library(s).project
+                            {
+                                project.enabled = *v;
+                                s.schedule_distribution_save(w, cx);
+                            }
+                        })),
+                ),
+            );
+        let mut form=scroll("dist-settings").gap_4().child(header).child(toggle)
+          .child(stack().gap_1().flex_none().child(largetext(l.t("安装位置（随目标游戏实例解析）","Install location (target game instance)")))
+            .child(muted(p,l.t("资源包安装到所选实例的 SimCityData，存档导入该实例指定的存档根目录。安装器根据包内的目标声明定位，无需沿用作者的磁盘路径。","Packages go into the selected instance’s SimCityData folder. Saves go into its configured save folder. The installer resolves the destinations without using the author’s local paths."))))
+          .child(row().flex_none().child(row().id("dist-local").cursor_pointer().debug_selector(||"studio-dist-local".into())
+           .child(gpui_component::Icon::default().path(if d.local_expanded{"lucide/ChevronDown.svg"}else{"lucide/ChevronRight.svg"}).size(px(14.)))
+           .child(largetext(l.t("本机试装目录（可选）","Local test installation folders (optional)")))
+           .on_click(cx.listener(|s,_,_,cx|{
+               if let Some(d)=&mut library(s).project {
+                   d.local_expanded=!d.local_expanded;
+                   cx.notify()
+               }
+           }))));
+        if d.local_expanded {
+            form=form.child(muted(p,l.t("仅用于在本机试装，不写入 SCMOD 安装清单。通过启动器安装时，使用启动器所选游戏实例的目录。留空也可以构建和分发。","For local testing only. These folders stay out of the SCMOD manifest. The launcher uses the selected game instance. You can build and distribute with these fields empty.")))
+            .child(row().flex_wrap().flex_none().gap_4()
+              .child(directory(l.t("本机试装 SimCityData","Local SimCityData"),"dist-deploy",&d.directory,blocked,p,cx).flex_1().min_w(px(270.)).debug_selector(||"studio-dist-deploy".into()))
+              .child(directory(l.t("本机试装存档根目录","Local save folder"),"dist-saves",&d.saves,blocked,p,cx).flex_1().min_w(px(270.))));
+        }
+        if d.status.requires_save_directory {
+            form = form.child(muted(
+                p,
+                l.t(
+                    "该构建包含存档，请在安装前设置存档目录。",
+                    "Set the save directory before installing this build.",
+                ),
+            ))
+        }
+        let invalid = d.validation(l, cx);
+        form=form.child(stack().flex_none().gap_1().w(relative(0.5)).min_w(px(235.)).max_w_full()
+          .child(largetext(l.t("模组版本号","Mod version"))).child(Input::new(&d.version).disabled(blocked))
+          .child(muted(p,l.t("使用语义版本号，例如 1.2.0。自动保存到 package.json，重新构建后写入 SCMOD。更新版本不会改变模组 ID。","Use a semantic version such as 1.2.0. It saves to package.json automatically and appears in SCMOD after rebuilding. Updating the version keeps the mod ID."))))
+          .when_some(invalid,|v,msg|v.child(muted(p,msg).text_color(rgb(p.danger))))
+          .child(d.art.view(true,p,blocked,cx));
+        if let Some(name) = &d.status.artifact {
+            form = form.child(detail(p, l.t("最近构建", "Latest build"), name.clone()))
+        }
+        let mut footer = row()
+            .border_t_1()
+            .border_color(rgb(p.line))
+            .pt_3()
+            .flex_none()
+            .flex_wrap()
+            .child(
+                muted(
+                    p,
+                    if !same {
+                        l.t(
+                            "当前项目已切换，请重新加载。",
+                            "The selected project changed. Reload settings.",
+                        )
+                    } else if busy {
+                        l.t("正在保存…", "Saving…")
+                    } else if changed && d.autosave.is_some() {
+                        l.t("有待自动保存的更改…", "Pending automatic save…")
+                    } else if changed {
+                        l.t("有未保存的更改。", "There are unsaved changes.")
+                    } else {
+                        l.t(
+                            "修改后自动保存，图片更新后需重新构建 SCMOD。",
+                            "Changes save automatically. Rebuild SCMOD after updating images.",
+                        )
+                    },
+                )
+                .flex_1(),
+            )
             .child(ctl(
                 "dist-reload",
                 if same {
@@ -664,78 +919,135 @@ impl Studio {
                 cx,
                 |s, w, cx| s.load_distribution_config(true, w, cx),
             ))
-            .child(ctl(
-                "dist-save",
-                l.t("保存设置", "Save settings"),
-                true,
-                cx,
-                |s, w, cx| s.save_distribution_config(w, cx),
-            ));
-        if same {
-            top = top.child(ctl("dist-actions", "Actions", false, cx, |s, w, cx| {
-                s.go(Page::Actions, w, cx)
-            }))
-        }
-        if d.status.installable {
-            top = top.child(ctl(
+            .when(changed && same && invalid.is_none(), |v| {
+                v.child(ctl(
+                    "dist-save",
+                    l.t("保存设置", "Save settings"),
+                    true,
+                    cx,
+                    |s, w, cx| s.save_distribution_config(w, cx),
+                ))
+            });
+        if self.distribution_installable(cx) {
+            footer = footer.child(ctl(
                 "dist-install-project",
                 l.t("安装构建产物…", "Install build…"),
                 false,
                 cx,
                 |s, w, cx| s.install_project_copy(w, cx),
-            ))
-        }
-        let mut form = scroll("dist-settings")
-            .gap_3()
-            .child(
-                row()
-                    .child(
-                        Switch::new("dist-enabled")
-                            .checked(d.enabled)
-                            .disabled(busy)
-                            .on_click(cx.listener(|s, v: &bool, _, cx| {
-                                if !s.shell.working
-                                    && let Some(project) = &mut library(s).project
-                                {
-                                    project.enabled = *v;
-                                    cx.notify()
-                                }
-                            })),
-                    )
-                    .child(l.t("构建时生成 .scmod", "Create a .scmod when building")),
-            )
-            .child(input_block(l.t("版本", "Version"), &d.version, busy, p))
-            .child(directory(
-                l.t("部署目录", "Deployment directory"),
-                "dist-deploy",
-                &d.directory,
-                busy,
-                p,
-                cx,
-            ))
-            .child(directory(
-                l.t("存档目录", "Save directory"),
-                "dist-saves",
-                &d.saves,
-                busy,
-                p,
-                cx,
             ));
-        if d.status.requires_save_directory {
-            form = form.child(muted(
-                p,
-                l.t(
-                    "该构建包含存档，请在安装前设置存档目录。",
-                    "Set the save directory before installing this build.",
-                ),
-            ))
         }
-        if let Some(name) = &d.status.artifact {
-            form = form.child(detail(p, l.t("最近构建", "Latest build"), name.clone()))
-        }
-        panel(p)
-            .flex_1()
-            .child(top)
-            .child(form.child(d.art.view(true, p, busy, cx)))
+        panel(p).flex_1().p_4().child(form.child(footer))
     }
+}
+
+#[cfg(all(
+    test,
+    feature = "overview-tests",
+    feature = "shell-smoke",
+    debug_assertions
+))]
+#[::core::prelude::v1::test]
+fn studio_distribution_settings_collapse_autosave_and_project_guard() {
+    use gpui::{AppContext, TestAppContext, VisualTestContext};
+    use std::fs;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tmp/studio-map-edge-20261230")
+        .join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    drop(sc_store::Store::open(root.join("openscp.db")).unwrap());
+    let app = Arc::new(
+        Services::open(service::Paths {
+            local: root.clone(),
+            roaming: root.clone(),
+            resources: root.clone(),
+        })
+        .unwrap(),
+    );
+    let item = app
+        .block_on(mod_project_create(
+            &app.state,
+            ModProjectCreateRequest {
+                name: "Studio distribution".into(),
+                author: Some("OpenSCP".into()),
+                description: None,
+                group_id: None,
+                mod_type: Some("road".into()),
+            },
+        ))
+        .unwrap();
+    let name = item.rel_path.clone();
+    let read = || {
+        app.block_on(dist::distribution_status(&app.state, name.clone()))
+            .unwrap()
+    };
+    let before = read();
+    let mut platform = TestAppContext::single();
+    platform.update(|cx| {
+        gpui_component::init(cx);
+        apply_controls(Palette::new(Locale(false), true), cx);
+    });
+    let timer = platform.executor();
+    let mut view = None;
+    let (_, cx) = platform.add_window_view(|w, cx| {
+        let state = cx.new(|cx| {
+            let mut s = Studio::new(w, cx);
+            s.smoke = true;
+            s.shell.compact = true;
+            s.shell.services = Some(app.clone());
+            s.shell.project.selected = Some(item);
+            s.shell.project.kind_name = "road".into();
+            s.shell.page = Page::Files;
+            s
+        });
+        view = Some(state.clone());
+        gpui_component::Root::new(state, w, cx)
+    });
+    let view = view.unwrap();
+    cx.simulate_resize(gpui::size(px(1440.), px(960.)));
+    cx.run_until_parked();
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let b = cx.debug_bounds(id).expect(id);
+        cx.simulate_click(b.center(), Default::default());
+        cx.run_until_parked();
+    };
+    click(cx, "repo-settings");
+    assert!(cx.debug_bounds("studio-dist-deploy").is_none());
+    click(cx, "studio-dist-local");
+    assert!(cx.debug_bounds("studio-dist-deploy").is_some());
+    click(cx, "studio-dist-toggle");
+    timer.advance_clock(std::time::Duration::from_millis(299));
+    cx.run_until_parked();
+    assert_eq!(read().enabled, before.enabled);
+    timer.advance_clock(std::time::Duration::from_millis(2));
+    cx.run_until_parked();
+    assert_ne!(read().enabled, before.enabled);
+    assert!(cx.debug_bounds("studio-dist-deploy").is_some());
+    let edit = |cx: &mut VisualTestContext, value: &str| {
+        cx.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                let field = library(s).project.as_ref().unwrap().version.clone();
+                replace(&field, value.into(), w, cx);
+            })
+        });
+        cx.run_until_parked();
+        timer.advance_clock(std::time::Duration::from_millis(301));
+        cx.run_until_parked();
+    };
+    edit(cx, "1.2");
+    assert_eq!(read().version, before.version);
+    edit(cx, "1.2.3-beta.4");
+    assert_eq!(read().version, "1.2.3-beta.4");
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            s.change_language(cx);
+            let d = library(s).project.as_mut().unwrap();
+            d.status.installable = true;
+            d.status.artifact = Some("temporary.scmod".into());
+            assert!(s.distribution_installable(cx));
+            s.shell.project.selected.as_mut().unwrap().rel_path = "Other project".into();
+            assert!(!s.distribution_installable(cx));
+        })
+    });
 }

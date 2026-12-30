@@ -7,7 +7,7 @@ pub(super) fn controls(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
         row()
             .flex_wrap()
             .child(button(
-                l.t("平滑", "Smooth"),
+                l.t("地形柔化", "Smooth terrain"),
                 ed.tool == Tool::Smooth,
                 Action::Select(Tool::Smooth),
                 cx,

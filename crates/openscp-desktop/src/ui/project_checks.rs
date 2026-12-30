@@ -146,7 +146,7 @@ pub(super) async fn read(
     let mut env = Value::Null;
     if let Some(action) = match k.as_str() {
         "map" => Some("map-editor-check-saved"),
-        "assets" if doc.is_object() => Some("asset-editor-check-ground"),
+        "assets" => Some("asset-editor-check-ground"),
         _ => None,
     } {
         match code_flow(
@@ -160,7 +160,12 @@ pub(super) async fn read(
         .await
         {
             Ok(value) => env = value,
-            Err(err) => e.errors.push(error_text(err)),
+            Err(err) => {
+                if k == "assets" {
+                    env = serde_json::json!({"required":true});
+                }
+                e.errors.push(error_text(err));
+            }
         }
     }
     if let Some(err) = env["draftError"].as_str() {

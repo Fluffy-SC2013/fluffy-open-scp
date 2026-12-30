@@ -320,3 +320,16 @@ mod tests {
         assert_eq!(v["menu"]["custom"], 8);
     }
 }
+
+pub(super) fn target_name(entry: &Value, l: Locale) -> String {
+    let code = entry["categoryInstance"].as_str().unwrap_or_default();
+    let list: &[Target] = if entry["dimension"] == "development" {
+        &DEVELOPMENT
+    } else {
+        &CITY
+    };
+    list.iter()
+        .find(|t| t.0.eq_ignore_ascii_case(code))
+        .map(|&(_, zh, en)| format!("{} ({code})", l.t(zh, en)))
+        .unwrap_or_else(|| code.to_owned())
+}

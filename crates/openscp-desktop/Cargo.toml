@@ -11,6 +11,8 @@ overview-tests = ["gpui/test-support"]
 
 [dependencies]
 chrono = "0.4"
+futures-channel = "0.3"
+semver = "1"
 sha2 = "0.10"
 sc-audio = { path = "../sc-audio" }
 sc-exporter = { path = "../sc-exporter" }
@@ -21,6 +23,7 @@ gpui-component-assets = "=0.5.1"
 gpui-component = { version = "=0.5.1", default-features = false, features = ["tree-sitter-languages"] }
 markdown = "1.0"
 meshopt = "=0.7.0"
+ryu-js = "1.0.4"
 dbpf = { path = "../dbpf" }
 rw4 = { path = "../rw4" }
 openscp-app = { path = "../openscp-app" }
@@ -38,6 +41,11 @@ wgpu = "29"
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
 raw-window-handle = "0.6"
+tree-sitter = "=0.25.10"
+tree-sitter-javascript = "=0.23.1"
 
 [target.'cfg(windows)'.dependencies]
+# Only the offscreen native panel preview shares WebView2's COM ABI.
+webview2-com = "=0.38.2"
+panel-windows = { package = "windows", version = "=0.61.3", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
 windows = { version = "0.62", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_Media_Multimedia"] }

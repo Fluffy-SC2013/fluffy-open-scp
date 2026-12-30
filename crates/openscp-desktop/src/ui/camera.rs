@@ -36,6 +36,9 @@ struct EditorForm {
     chart: FocusHandle,
     preview: FocusHandle,
     precise: Entity<InputState>,
+    precise_value: Option<(u32, u32, usize, u32)>,
+    batch: bool,
+
     drag: Option<Drag>,
     pose: Pose,
     base_strength: f32,
@@ -73,7 +76,7 @@ fn parse(text: &str) -> Option<Vec<f32>> {
 }
 fn title(hash: u32, l: Locale) -> String {
     match hash {
-        0x00fc5228 => l.t("缩放距离 (m)", "Zoom distance (m)"),
+        0x00fc5228 => l.t("镜头距离", "Zoom distance (m)"),
         0x00fc6857 => l.t("视野角 (°)", "Field of view (°)"),
         0x00fc7047 => l.t("近裁剪面 (m)", "Near clip (m)"),
         0x00fc704c => l.t("远裁剪面 (m)", "Far clip (m)"),
@@ -136,7 +139,26 @@ impl CameraDesk {
     }
 }
 impl Studio {
+    pub(super) fn camera_packages_changed(&mut self, cx: &mut Context<Self>) {
+        let path = self
+            .editor_packages()
+            .iter()
+            .find(|path| path.to_ascii_lowercase().ends_with("simcity_app.package"))
+            .cloned();
+        self.shell.camera.cached = path.clone();
+        self.shell.camera.stage.reset(cx);
+        if let Some(path) = path
+            && self.shell.camera.form.is_none()
+            && !self.shell.working
+        {
+            self.read_camera(path, cx);
+        }
+    }
     pub(super) fn mount_camera(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(f) = &mut self.shell.camera.form {
+            f.reflect_point(w, cx);
+        }
+
         let Some(value) = self.shell.camera.pending.take() else {
             return;
         };
@@ -221,6 +243,34 @@ impl Studio {
             .first()
             .and_then(|p| p["instance"].as_u64())
             .unwrap_or_default() as u32;
+        let precise = field(w, cx, "");
+        cx.subscribe_in(
+            &precise,
+            w,
+            |s, field, e: &gpui_component::input::InputEvent, w, cx| {
+                if !s.shell.working
+                    && matches!(
+                        e,
+                        gpui_component::input::InputEvent::PressEnter { .. }
+                            | gpui_component::input::InputEvent::Blur
+                    )
+                    && let Some(f) = &mut s.shell.camera.form
+                    && f.precise == *field
+                {
+                    let raw = val(field, cx);
+                    if let Ok(next) = raw.trim().parse::<f32>()
+                        && next.is_finite()
+                        && f.precise_value
+                            .is_some_and(|(_, _, _, prev)| prev != next.to_bits())
+                    {
+                        f.edit_point(next, w, cx);
+                    }
+                    f.precise_value = None;
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
         let mut form = EditorForm {
             source_path: value["sourcePath"].as_str().unwrap_or_default().into(),
             revision: source["revision"].as_str().unwrap_or_default().into(),
@@ -235,7 +285,9 @@ impl Studio {
             drag: None,
             chart: cx.focus_handle(),
             preview: cx.focus_handle(),
-            precise: field(w, cx, ""),
+            precise,
+            precise_value: None,
+            batch: false,
             pose: Pose::new(cx),
         };
         if let Some(previous) =
@@ -252,6 +304,7 @@ impl Studio {
         } else {
             form.sync(w, cx);
         }
+        form.reflect_point(w, cx);
         camera.form = Some(form)
     }
     fn camera_confirm(
@@ -347,16 +400,19 @@ impl Studio {
  },|s,v,_|s.shell.camera.pending=Some(v))
     }
     fn camera_picker(&self, w: &mut Window, cx: &mut Context<Self>) {
-        let q = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(
-                self.language
-                    .t("选择相机资源包", "Choose camera package")
-                    .into(),
-            ),
-        });
+        let q = crate::ui::path_dialog::pick(
+            cx,
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some(
+                    self.language
+                        .t("选择相机资源包", "Choose camera package")
+                        .into(),
+                ),
+            },
+        );
         cx.spawn_in(w, async move |this, cx| {
             if let Ok(Ok(Some(mut paths))) = q.await
                 && let Some(path) = paths.pop()
@@ -395,16 +451,19 @@ impl Studio {
                 },
             );
         } else {
-            let q = cx.prompt_for_paths(PathPromptOptions {
-                files: false,
-                directories: true,
-                multiple: false,
-                prompt: Some(
-                    self.language
-                        .t("选择导出目录", "Choose export folder")
-                        .into(),
-                ),
-            });
+            let q = crate::ui::path_dialog::pick(
+                cx,
+                PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: Some(
+                        self.language
+                            .t("选择导出目录", "Choose export folder")
+                            .into(),
+                    ),
+                },
+            );
             cx.spawn(async move |this, cx| {
                 if let Ok(Ok(Some(mut paths))) = q.await
                     && let Some(path) = paths.pop()

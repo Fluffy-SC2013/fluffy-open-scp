@@ -250,6 +250,13 @@ impl Studio {
     pub(super) fn special_view(&self, p: Palette, cx: &Context<Self>, top: Div) -> Div {
         let d = self.shell.flow.special.as_ref().unwrap();
         let l = self.language;
+        if matches!(d.kind, Kind::Road) {
+            return stack().flex_1().min_h_0().child(top).child(d.road_view(
+                p,
+                cx,
+                self.shell.working,
+            ));
+        }
         let top = top
             .child(ctl(
                 "reload-tool",

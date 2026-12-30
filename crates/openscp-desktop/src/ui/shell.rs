@@ -2,6 +2,8 @@ use super::*;
 #[cfg(all(feature = "shell-smoke", debug_assertions))]
 #[path = "smoke.rs"]
 mod smoke;
+#[path = "toast.rs"]
+pub(super) mod toast;
 #[cfg(all(feature = "shell-smoke", debug_assertions, windows))]
 #[path = "window_smoke.rs"]
 mod window_smoke;
@@ -43,10 +45,10 @@ mod numeric_labels;
 mod packages;
 #[path = "resources.rs"]
 mod resources;
-#[path = "special.rs"]
-mod special;
 #[path = "slider.rs"]
 pub(super) mod slider;
+#[path = "special.rs"]
+mod special;
 #[path = "startup.rs"]
 mod startup;
 use startup::startup_loading;
@@ -191,6 +193,8 @@ fn apply_controls(p: Palette, cx: &mut App) {
     cx.set_global(p);
 }
 pub fn init(cx: &mut App) {
+    // Never allow GPUI's platform-specific native prompt fallback.
+    cx.set_prompt_builder(toast::confirm);
     let saved = preferences()
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|v| serde_json::from_slice::<serde_json::Value>(&v).ok())
@@ -224,7 +228,7 @@ pub(super) enum Page {
     Notes,
     Packages,
     Projects,
-    Workflow,
+    Develop,
     Files,
     Actions,
     Editor,
@@ -251,7 +255,7 @@ impl Page {
             Self::Docs => l.t("文档工作区", "Document workspace"),
             Self::Notes => l.t("笔记工作区", "Notes workspace"),
             Self::Projects => l.t("开发工作台", "Development studio"),
-            Self::Workflow => l.t("项目工作流", "Project workflow"),
+            Self::Develop => l.t("项目详情", "Project details"),
             Self::Files => l.t("项目文件", "Project files"),
             Self::Actions => "Actions",
             Self::Editor => l.t("场景与地图", "Scene & map"),
@@ -340,10 +344,10 @@ impl Shell {
         self.buffer.as_ref().is_some_and(|b| b.changed(cx)) || self.desk.documents_changed(cx)
     }
 }
-fn stack() -> Div {
+pub(super) fn stack() -> Div {
     div().flex().flex_col().min_w_0().min_h_0()
 }
-fn panel(p: Palette) -> Div {
+pub(super) fn panel(p: Palette) -> Div {
     stack()
         .bg(rgb(p.surface))
         .border_1()
@@ -352,19 +356,19 @@ fn panel(p: Palette) -> Div {
         .p_4()
         .gap_3()
 }
-fn heading(label: impl Into<SharedString>) -> Div {
+pub(super) fn heading(label: impl Into<SharedString>) -> Div {
     div()
         .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(14.))
         .child(label.into())
 }
-fn muted(p: Palette, label: impl Into<SharedString>) -> Div {
+pub(super) fn muted(p: Palette, label: impl Into<SharedString>) -> Div {
     div()
         .text_size(px(12.))
         .text_color(rgb(p.muted))
         .child(label.into())
 }
-fn ctl(
+pub(super) fn ctl(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     primary: bool,
@@ -390,7 +394,7 @@ fn ctl(
         .child(label.into())
         .on_click(cx.listener(move |s, _, w, cx| act(s, w, cx)))
 }
-fn item(
+pub(super) fn item(
     id: impl Into<ElementId>,
     active: bool,
     cx: &Context<Studio>,
@@ -546,6 +550,11 @@ impl Studio {
         .detach();
         cx.notify()
     }
+    pub(super) fn opening_project_terrain(&self) -> bool {
+        self.shell.page == Page::Develop
+            && self.shell.project.kind_name == "map"
+            && self.shell.flow.cities.is_some()
+    }
     pub(super) fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
         if page != Page::Feedback {
             self.cancel_feedback_login();
@@ -561,6 +570,16 @@ impl Studio {
             if let Some(view) = &mut self.viewport {
                 view.hide()
             }
+        }
+        // The original project/detail.vue owns one route and changes only the selected subtab.
+        if self.is_project_detail(page)
+            && let Some(i) = self
+                .shell
+                .tabs
+                .iter()
+                .position(|tab| self.is_project_detail(*tab))
+        {
+            self.shell.tabs[i] = page;
         }
         if !self.shell.tabs.contains(&page) {
             self.shell.tabs.push(page)
@@ -612,7 +631,7 @@ impl Studio {
             Page::Overview => self.load_dashboard(cx),
             Page::Maps | Page::Raster => self.list_sources(cx),
             Page::Camera | Page::Knowledge | Page::Rendering | Page::Engine => {}
-            Page::Workflow => self.load_flow(cx),
+            Page::Develop => self.load_flow(cx),
             Page::Files => self.fetch_files(cx),
             Page::Actions => self.fetch_jobs(cx),
             Page::Packages => self.scan_packages(cx),
@@ -623,7 +642,7 @@ impl Studio {
     }
     fn content(&self, p: Palette, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let page = self.shell.page;
-        if page == Page::Editor {
+        if page == Page::Editor && (!self.repo_active() || self.focus_view) {
             return self.editor_view(cx);
         }
         let l = self.language;
@@ -639,7 +658,7 @@ impl Studio {
             Page::Docs | Page::Notes => self.library_view(p, w, cx),
             Page::Files => self.repo_body(p, w, cx),
             Page::Projects => self.projects_view(p, cx),
-            Page::Workflow => {
+            Page::Develop => {
                 self.flow_view(p, cx)
                     .on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| {
                         if (e.keystroke.modifiers.control || e.keystroke.modifiers.platform)
@@ -654,13 +673,21 @@ impl Studio {
             Page::Actions => self.actions_view(p, cx),
             Page::Packages => self.packages_view(p, w, cx),
             Page::Activity => self.activity_view(p, cx),
-            Page::Editor => unreachable!(),
+            Page::Editor => self.editor_view(cx),
         };
         let repo = self.repo_active();
         stack()
             .flex_1()
             .when(repo, |d| {
-                d.px_4().py_2().gap_2().child(self.repo_header(p, cx))
+                d.px_4()
+                    .py_3()
+                    .gap_4()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(self.repo_header(p, cx))
+                    .when(matches!(page, Page::Develop | Page::Camera), |d| {
+                        d.child(self.editor_actions(p, cx))
+                    })
             })
             .when(
                 !repo
@@ -686,13 +713,18 @@ impl Studio {
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_size(px(18.))
-                                    .child(page.title(l)),
+                                    .child(if page == Page::Projects {
+                                        l.t("项目", "Projects")
+                                    } else {
+                                        page.title(l)
+                                    }),
                             )
                             .when(
                                 !matches!(
                                     page,
-                                    Page::Camera
-                                        | Page::Workflow
+                                    Page::Projects
+                                        | Page::Camera
+                                        | Page::Develop
                                         | Page::Knowledge
                                         | Page::Rendering
                                         | Page::Engine
@@ -714,29 +746,6 @@ impl Studio {
                 },
             )
             .child(body)
-            .when(
-                page != Page::Overview
-                    && !self.project_dialog_open()
-                    && !self.document_dialog_open()
-                    && self.failed.is_some(),
-                |d| {
-                    d.child(
-                        div()
-                            .id("error")
-                            .max_h(px(120.))
-                            .overflow_y_scroll()
-                            .text_color(rgb(p.danger))
-                            .child(format!(
-                                "{} · {}",
-                                l.t("操作失败", "Operation failed"),
-                                self.failed.as_deref().unwrap_or_default()
-                            )),
-                    )
-                },
-            )
-            .when(self.saved && page != Page::Docs, |d| {
-                d.child(muted(p, l.t("已保存", "Saved")))
-            })
     }
 }
 impl Render for Studio {
@@ -751,9 +760,13 @@ impl Render for Studio {
             self.project_placeholders(w, cx);
         }
         self.mount_camera(w, cx);
+        self.mount_editor_packages(cx);
         self.mount_filters(w, cx);
         self.mount_road(w, cx);
         self.mount_variant(w, cx);
+        let paths = super::path_dialog::show(self, w, cx);
+        self.modal = super::path_dialog::active(cx) || toast::confirming(w, cx);
+        let toasts = self.toast_layer(w, cx);
         let p = *cx.global::<Palette>();
         let l = self.language;
         let tabs = self.tabs_view(p, cx);
@@ -787,6 +800,9 @@ impl Render for Studio {
             .bg(rgb(p.bg))
             .text_color(rgb(p.ink))
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                if super::path_dialog::key(s, e, w, cx) {
+                    return;
+                }
                 if s.shell.startup.dismiss() {
                     cx.notify();
                 }
@@ -816,6 +832,11 @@ impl Render for Studio {
                 }
                 if s.shell.navigation.searching {
                     s.command_key(&e.keystroke.key, w, cx);
+                    return;
+                }
+                if e.keystroke.key == "escape" && s.shell.analysis.picker.take().is_some() {
+                    cx.stop_propagation();
+                    cx.notify();
                     return;
                 }
                 if s.asset_viewer_open() {
@@ -859,12 +880,10 @@ impl Render for Studio {
                     && (s.focus.is_focused(w) || s.coordinate.is_some())
                 {
                     s.editor_key(e, w, cx)
-                } else if s.shell.page == Page::Workflow && s.focus.is_focused(w) {
-                    s.graph_key(e, cx)
                 }
             }));
         let frame = if self.asset_viewer_open() {
-            if !self.focus.is_focused(w) {
+            if !self.modal && !self.focus.is_focused(w) {
                 self.focus.focus(w)
             }
             frame.child(self.package_model(p, cx))
@@ -909,6 +928,8 @@ impl Render for Studio {
             .when_some(self.rw4_section_overlay(p, w, cx), |d, sheet| {
                 d.child(sheet)
             })
+            .children(toasts)
+            .children(paths)
             .when_some(mark, |d, mark| {
                 d.capture_any_mouse_down(cx.listener(|s, _, _, cx| {
                     if s.shell.startup.dismiss() {

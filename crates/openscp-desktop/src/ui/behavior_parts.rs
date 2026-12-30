@@ -23,10 +23,14 @@ pub(super) struct Library {
     auto: prop_layout::Layout,
     missed: bool,
 }
-fn catalog(a: &Services) -> Result<(Vec<Value>, Vec<Value>), CommandError> {
-    let dir = a
-        .block_on(service::settings::settings_get(&a.state))?
-        .game_data_path
+fn catalog(
+    a: &Services,
+    selected: Option<String>,
+) -> Result<(Vec<Value>, Vec<Value>), CommandError> {
+    let dir = selected
+        .or(a
+            .block_on(service::settings::settings_get(&a.state))?
+            .game_data_path)
         .unwrap_or_default();
     studio_tools::scope::acquire(a, dir, false, |scope| {
         let props = a.block_on(package_service::list_prop_bin_catalog(&a.state))?;
@@ -68,10 +72,16 @@ fn catalog(a: &Services) -> Result<(Vec<Value>, Vec<Value>), CommandError> {
         Ok((array(&props).to_vec(), out))
     })
 }
-fn decal(a: &Services, row: Value, l: Locale) -> Result<Value, CommandError> {
-    let dir = a
-        .block_on(service::settings::settings_get(&a.state))?
-        .game_data_path
+fn decal(
+    a: &Services,
+    row: Value,
+    l: Locale,
+    selected: Option<String>,
+) -> Result<Value, CommandError> {
+    let dir = selected
+        .or(a
+            .block_on(service::settings::settings_get(&a.state))?
+            .game_data_path)
         .unwrap_or_default();
     studio_tools::scope::acquire(a, dir, false, |_| {
         let request = serde_json::from_value(row.clone()).map_err(support::invalid)?;
@@ -273,14 +283,19 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             false,
             cx,
             |s, _, cx| {
-                s.service(cx, catalog, |s, (props, decals), cx| {
-                    s.edit_behavior(cx, |b, _| {
-                        let lib = &mut b.assets.parts;
-                        lib.props = props;
-                        lib.decals = decals;
-                        lib.loaded = true;
-                    })
-                });
+                let selected = s.editor_directory();
+                s.service(
+                    cx,
+                    move |a| catalog(a, selected),
+                    |s, (props, decals), cx| {
+                        s.edit_behavior(cx, |b, _| {
+                            let lib = &mut b.assets.parts;
+                            lib.props = props;
+                            lib.decals = decals;
+                            lib.loaded = true;
+                        })
+                    },
+                );
             },
         ));
     } else {
@@ -318,9 +333,10 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                         return choose(s, cx, prop(&entry));
                     }
                     let pick = entry.clone();
+                    let selected = s.editor_directory();
                     s.service(
                         cx,
-                        move |a| decal(a, pick, l),
+                        move |a| decal(a, pick, l, selected),
                         |s, template, cx| choose(s, cx, template),
                     );
                 },
@@ -387,12 +403,12 @@ mod tests {
             },
         ))
         .unwrap();
-        let (props, decals) = catalog(&a).unwrap();
+        let (props, decals) = catalog(&a, None).unwrap();
         eprintln!("{} props {} decals", props.len(), decals.len());
         let p = prop(&props[0]);
         let mut chosen = None;
         for entry in decals.iter().take(24) {
-            if let Ok(unit) = decal(&a, entry.clone(), Locale(false)) {
+            if let Ok(unit) = decal(&a, entry.clone(), Locale(false), None) {
                 chosen = Some(unit);
                 break;
             }

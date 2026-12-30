@@ -157,47 +157,120 @@ impl Artwork {
     }
     pub(super) fn view(&self, project: bool, p: Palette, busy: bool, cx: &Context<Studio>) -> Div {
         let l = p.language;
-        let mut panel = stack().gap_2().flex_none().child(
+        let mut lead = stack().flex_none().gap_1();
+        if project {
+            lead=lead.border_t_1().border_color(rgb(p.line)).pt_4()
+            .child(heading(l.t("模组展示信息","Mod presentation")))
+            .child(muted(p,l.t("可选图标及最多 32 张图库图片。支持 PNG、JPG、WebP，单张不超过 8 MiB、4096×4096。图片、顺序及说明自动保存，重新构建后随 SCMOD 打包。名称、作者及介绍使用本项目的 package.json。","Add an optional icon and up to 32 gallery images. PNG, JPG and WebP files can be up to 8 MiB and 4096×4096 each. Images, captions and order save automatically. Rebuild to include them in SCMOD. The name, author and description come from package.json.")));
+        }
+        let mut icon = stack()
+            .w(px(200.))
+            .max_w_full()
+            .gap_2()
+            .flex_none()
+            .child(heading(l.t("模组图标", "Mod icon")).text_size(px(12.)));
+        let image_box = row()
+            .size(px(88.))
+            .justify_center()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(p.line))
+            .bg(rgb(p.bg));
+        if let Some(image) = &self.avatar {
+            icon = icon
+                .child(image_box.child(tile(image, p).size_full()))
+                .child(muted(p, filename(&image.path).to_owned()).truncate());
+        } else {
+            icon = icon.child(
+                image_box.child(
+                    gpui_component::Icon::default()
+                        .path("lucide/Image.svg")
+                        .size(px(20.))
+                        .text_color(rgb(p.muted)),
+                ),
+            );
+        }
+        let mut upload = row().flex_wrap().child(
+            ctl(
+                "dist-avatar",
+                l.t("上传图标", "Upload icon"),
+                false,
+                cx,
+                move |s, w, cx| s.artwork_files(project, true, w, cx),
+            )
+            .debug_selector(|| "studio-dist-icon".into()),
+        );
+        if self.avatar.is_some() {
+            upload = upload.child(ctl(
+                "dist-no-avatar",
+                l.t("移除图标", "Remove icon"),
+                false,
+                cx,
+                move |s, w, cx| {
+                    if !s.shell.working {
+                        active(s, project).avatar = None;
+                        if project {
+                            s.schedule_distribution_save(w, cx);
+                        }
+                        cx.notify()
+                    }
+                },
+            ));
+        }
+        icon = icon.child(upload);
+        let full = self.gallery.len() >= 32;
+        let mut panel = stack().gap_2().flex_1().child(
             row()
                 .flex_wrap()
-                .child(heading(l.t("展示图片", "Artwork")))
-                .child(ctl(
-                    "dist-avatar",
-                    l.t("上传头像", "Choose avatar"),
-                    false,
-                    cx,
-                    move |s, w, cx| s.artwork_files(project, true, w, cx),
-                ))
-                .child(ctl(
-                    "dist-gallery",
-                    l.t("添加画廊图片", "Add to gallery"),
-                    false,
-                    cx,
-                    move |s, w, cx| s.artwork_files(project, false, w, cx),
-                )),
-        );
-        if let Some(avatar) = &self.avatar {
-            panel = panel.child(
-                row()
-                    .child(tile(avatar, p))
-                    .child(
-                        muted(p, filename(&avatar.path).to_owned())
-                            .flex_1()
-                            .truncate(),
-                    )
-                    .child(ctl(
-                        "dist-no-avatar",
-                        l.t("移除", "Remove"),
+                .child(
+                    heading(format!(
+                        "{} ({}/32)",
+                        l.t("图库", "Gallery"),
+                        self.gallery.len()
+                    ))
+                    .text_size(px(12.))
+                    .flex_1(),
+                )
+                .child(
+                    ctl(
+                        "dist-gallery",
+                        l.t("添加图库图片", "Add gallery images"),
                         false,
                         cx,
-                        move |s, _, cx| {
-                            if !s.shell.working {
-                                active(s, project).avatar = None;
-                                cx.notify()
+                        move |s, w, cx| {
+                            if !full {
+                                s.artwork_files(project, false, w, cx)
                             }
                         },
+                    )
+                    .flex_row_reverse()
+                    .child("+")
+                    .when(full || busy, |d| d.opacity(0.45).cursor_default())
+                    .debug_selector(|| "studio-dist-gallery".into()),
+                ),
+        );
+        if self.gallery.is_empty() {
+            panel = panel.child(
+                stack()
+                    .flex_none()
+                    .h(px(110.))
+                    .gap_2()
+                    .items_center()
+                    .justify_center()
+                    .border_1()
+                    .rounded_md()
+                    .border_color(rgb(p.line))
+                    .child(
+                        gpui_component::Icon::default()
+                            .path("lucide/Image.svg")
+                            .size(px(18.))
+                            .text_color(rgb(p.muted)),
+                    )
+                    .child(muted(
+                        p,
+                        l.t("尚未添加图库图片。", "No gallery images yet."),
                     )),
-            )
+            );
         }
         for (i, slide) in self.gallery.iter().enumerate() {
             let mut controls = row().flex_none().child(
@@ -215,9 +288,12 @@ impl Artwork {
                     if j == 0 { "↑" } else { "↓" },
                     false,
                     cx,
-                    move |s, _, cx| {
+                    move |s, w, cx| {
                         if !s.shell.working {
                             active(s, project).gallery.swap(i, target);
+                            if project {
+                                s.schedule_distribution_save(w, cx);
+                            }
                             cx.notify()
                         }
                     },
@@ -228,9 +304,12 @@ impl Artwork {
                 l.t("移除", "Remove"),
                 false,
                 cx,
-                move |s, _, cx| {
+                move |s, w, cx| {
                     if !s.shell.working {
                         active(s, project).gallery.remove(i);
+                        if project {
+                            s.schedule_distribution_save(w, cx);
+                        }
                         cx.notify()
                     }
                 },
@@ -261,7 +340,27 @@ impl Artwork {
                 ),
             )
         }
-        panel
+        lead.child(
+            row()
+                .items_start()
+                .gap_4()
+                .flex_wrap()
+                .mt_3()
+                .child(icon)
+                .child(panel.min_w(px(250.)).max_w_full()),
+        )
+    }
+    pub(super) fn watch_captions(&self, w: &mut Window, cx: &mut Context<Studio>) {
+        for slide in &self.gallery {
+            slide.watch(w, cx);
+        }
+    }
+}
+impl Slide {
+    fn watch(&self, w: &mut Window, cx: &mut Context<Studio>) {
+        for input in [&self.zh, &self.en] {
+            Studio::watch_distribution_input(input, w, cx);
+        }
     }
 }
 impl Studio {
@@ -277,12 +376,15 @@ impl Studio {
         }
         let l = self.language;
         let owner = project.then(|| library(self).project.as_ref().unwrap().project.clone());
-        let q = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: !avatar,
-            prompt: Some(l.t("选择图片", "Select artwork").into()),
-        });
+        let q = crate::ui::path_dialog::pick(
+            cx,
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: !avatar,
+                prompt: Some(l.t("选择图片", "Select artwork").into()),
+            },
+        );
         cx.spawn_in(w, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = q.await {
                 let _ = this.update_in(cx, |s, w, cx| {
@@ -338,8 +440,15 @@ impl Studio {
                                 if avatar {
                                     art.avatar = Some(item)
                                 } else if !art.gallery.iter().any(|g| g.image.path == item.path) {
-                                    art.gallery.push(Slide::new(item, w, cx))
+                                    let slide = Slide::new(item, w, cx);
+                                    if project {
+                                        slide.watch(w, cx);
+                                    }
+                                    art.gallery.push(slide)
                                 }
+                            }
+                            if project {
+                                s.schedule_distribution_save(w, cx);
                             }
                         },
                     );

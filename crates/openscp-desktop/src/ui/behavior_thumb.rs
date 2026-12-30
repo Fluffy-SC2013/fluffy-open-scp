@@ -103,7 +103,7 @@ pub(in super::super) fn view(
     index: usize,
     p: Palette,
     cx: &Context<Studio>,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
     let l = p.language;
     let path = item["model"].as_str().unwrap_or_default().to_owned();
     let key = item["project"].as_str().map(str::to_string);
@@ -123,6 +123,12 @@ pub(in super::super) fn view(
             }));
     }
     match b.assets.planner.thumbs.get(&path) {
+        Some(Some(v)) if item["overview"] == true => card.child(
+            img(v.pic.clone())
+                .w_full()
+                .h(px(150.))
+                .object_fit(ObjectFit::Contain),
+        ),
         Some(Some(v)) => card
             .child(
                 img(v.pic.clone())

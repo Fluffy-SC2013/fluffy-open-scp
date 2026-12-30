@@ -4,12 +4,17 @@ mod light_controls;
 mod lot_controls;
 #[path = "ui/opening.rs"]
 mod opening;
+#[path = "ui/path_dialog.rs"]
+pub(crate) mod path_dialog;
 #[path = "ui/route_controls.rs"]
 mod route_controls;
 #[path = "ui/scene_controls.rs"]
 mod scene_controls;
 mod shell;
+
 pub(crate) use opening::Opening;
+#[path = "ui/map_palette.rs"]
+mod map_palette;
 #[path = "ui/terrain_controls.rs"]
 mod terrain_controls;
 use super::{
@@ -44,6 +49,10 @@ enum Action {
     Strength(i32),
     Ink([u8; 4]),
     Channel(u32),
+    MapTab(usize),
+    MapBrush(Option<usize>),
+    MapLayer(usize, bool),
+    Transport(bool, bool),
     Route(crate::edit::RouteAction),
     Nudge(Vec3),
     CycleUnit(i32),
@@ -85,12 +94,16 @@ pub struct Studio {
     bounds: Bounds<Pixels>,
     drag: Option<Vec2>,
     pub(super) focus_view: bool,
+    pub(crate) map_visibility: [bool; 4],
     navigation_drag: Option<(MouseButton, Vec2)>,
     shell_test: bool,
     busy: bool,
     loading: bool,
     closing: bool,
     failed: Option<String>,
+    project_terrain: bool,
+    modal: bool,
+    toasts: shell::toast::Host,
     saved: bool,
     discard: bool,
     smoke: bool,
@@ -132,12 +145,16 @@ impl Studio {
             bounds: Default::default(),
             drag: None,
             focus_view: false,
+            map_visibility: [true; 4],
             navigation_drag: None,
             shell_test: false,
             busy: false,
             loading: false,
             closing: false,
             failed: None,
+            project_terrain: false,
+            modal: false,
+            toasts: Default::default(),
             saved: false,
             discard: false,
             smoke_frames: 0,
@@ -286,6 +303,9 @@ impl Studio {
         }
         self.busy = true;
         self.loading = true;
+        if !keep {
+            self.project_terrain = self.opening_project_terrain();
+        }
         self.navigate(Page::Editor, cx);
         self.failed = None;
         self.saved = false;
@@ -342,6 +362,10 @@ impl Studio {
                                 if s.prepared.is_some() {
                                     ed.dirty = None;
                                     ed.geometry_dirty = false
+                                }
+                                if ed.map().is_some() {
+                                    ed.map_layers = s.map_visibility;
+                                    ed.geometry_dirty = true;
                                 }
                                 s.editor = Some(ed)
                             }
@@ -409,12 +433,15 @@ impl Studio {
             }
             Action::Language => self.change_language(cx),
             Action::Open(mode) => {
-                let dialog = cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: false,
-                    prompt: Some(l.t("打开文件", "Open file").into()),
-                });
+                let dialog = crate::ui::path_dialog::pick(
+                    cx,
+                    PathPromptOptions {
+                        files: true,
+                        directories: false,
+                        multiple: false,
+                        prompt: Some(l.t("打开文件", "Open file").into()),
+                    },
+                );
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(mut paths))) = dialog.await
                         && let Some(path) = paths.pop()
@@ -461,8 +488,11 @@ impl Studio {
                 } else {
                     "edited.png"
                 };
-                let path = cx
-                    .prompt_for_new_path(&std::env::current_dir().unwrap_or_default(), Some(name));
+                let path = crate::ui::path_dialog::save(
+                    cx,
+                    &std::env::current_dir().unwrap_or_default(),
+                    Some(name),
+                );
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(path))) = path.await {
                         let _ = this.update(cx, |s, cx| s.save(Some(path), cx));
@@ -502,7 +532,29 @@ impl Studio {
                             self.failed = Some(e)
                         }
                     }
+                    Action::MapLayer(index, on) => {
+                        self.map_visibility[index] = on;
+                        ed.map_layers = self.map_visibility;
+                        ed.geometry_dirty = true;
+                    }
+                    Action::Transport(air, on) => ed.transport(air, on),
+                    Action::MapTab(tab) => ed.map_tab = tab,
+                    Action::MapBrush(layer) => {
+                        ed.switch_flatten(Tool::Paint);
+                        ed.map_tab = 4;
+                        ed.choose_resource(layer);
+                    }
                     Action::Select(t) => {
+                        if ed.map().is_some() {
+                            if !matches!(t, Tool::Pan | Tool::Orbit) {
+                                ed.channel = 0;
+                            }
+                            if t == Tool::Route {
+                                ed.map_tab = 0;
+                            } else if t.brush() || t == Tool::Sample {
+                                ed.map_tab = 4;
+                            }
+                        }
                         ed.switch_flatten(t);
                         if ed.tool == Tool::Route || t == Tool::Route {
                             ed.geometry_dirty = true
@@ -719,7 +771,8 @@ impl Studio {
         cx.notify()
     }
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) -> anyhow::Result<()> {
-        if self.shell.navigation.searching || self.shell.notices.open || self.loading {
+        if self.modal || self.shell.navigation.searching || self.shell.notices.open || self.loading
+        {
             if let Some(view) = &mut self.viewport {
                 view.hide()
             }
@@ -819,7 +872,7 @@ fn tools(
         .p_4()
         .border_l_1()
         .border_color(rgb(p.line))
-        .w(px(224.))
+        .w(px(if ed.map().is_some() { 372. } else { 224. }))
         .flex_none()
         .bg(rgb(p.surface));
     let b = |t: Tool, label: &'static str| button(label, ed.tool == t, Action::Select(t), cx);
@@ -849,6 +902,9 @@ fn tools(
         );
     }
     match &ed.doc.content {
+        Content::Height {
+            project: Some(map), ..
+        } => side = side.child(map_palette::controls(ed, map, l, cx)),
         Content::Height {
             project, ground, ..
         } => {
@@ -1015,7 +1071,10 @@ fn tools(
                 Action::Strength(1),
             ),
         ] {
-            if ed.tool == Tool::Flatten || (ed.doc.lot.is_some() && id == 1) {
+            if ed.tool == Tool::Flatten
+                || (ed.doc.lot.is_some() && id == 1)
+                || (ed.map().is_some() && (ed.map_tab != 4 || (ed.tool == Tool::Erase && id == 1)))
+            {
                 continue;
             }
             side = side.child(
@@ -1026,7 +1085,13 @@ fn tools(
                     .child(
                         row()
                             .child(button("−", false, dec, cx))
-                            .child(format!("{n}"))
+                            .child(if ed.map().is_some() && id == 0 {
+                                format!("{:.0} m", n as f32 * ed.doc.extent / ed.doc.size[0] as f32)
+                            } else if ed.map().is_some() && ed.tool == Tool::Paint {
+                                format!("{:.0}%", n as f32 * 100. / 16.)
+                            } else {
+                                format!("{n}")
+                            })
                             .child(button("+", false, inc, cx)),
                     ),
             );
@@ -1586,6 +1651,10 @@ impl Studio {
                     "[" => Action::Radius(-2),
                     "]" => Action::Radius(2),
                     "b" if ed.doc.lot.is_some() => Action::Select(Tool::Paint),
+                    "e" if ed.map().is_some() => Action::MapBrush(None),
+                    "b" if ed.map().is_some() => {
+                        Action::MapBrush(Some(ed.map().unwrap().field_layer()))
+                    }
                     "e" if ed.doc.lot.is_some() => Action::Select(Tool::Erase),
                     "i" if ed.doc.lot.is_some()
                         || matches!(ed.doc.content, Content::Height { .. }) =>

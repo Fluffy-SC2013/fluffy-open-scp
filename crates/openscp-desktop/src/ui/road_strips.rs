@@ -110,16 +110,38 @@ pub(super) fn strip_row(
                 .min_w(px(44.))
                 .w(relative((width / total.max(0.001)) as f32))
                 .h_full()
-                .bg(rgb(color))
-                .text_color(rgb(0xffffff))
+                .bg(rgb(p.surface))
+                .text_color(rgb(p.ink))
                 .items_center()
                 .justify_center()
                 .border_2()
                 .border_color(rgb(if i == selected { 0x7ac8ff } else { p.side }))
                 .cursor_pointer()
-                .child(div().text_size(px(20.)).child(mark))
+                .child(
+                    div()
+                        .h(px(34.))
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(19.))
+                        .bg(rgb(match part["kind"].as_str() {
+                            Some("walk" | "margin") => p.bg,
+                            Some("forward" | "backward") => 0xb8c0ca,
+                            _ => color,
+                        }))
+                        .when(
+                            matches!(part["kind"].as_str(), Some("forward" | "backward")),
+                            |v| v.text_color(rgb(0x1f2937)),
+                        )
+                        .child(mark),
+                )
                 .child(div().truncate().text_size(px(11.)).child(label))
-                .child(div().text_size(px(11.)).child(format!("{width:.2} m")))
+                .child(div().text_size(px(11.)).child(if l.0 {
+                    format!("{width} m")
+                } else {
+                    format!("{width} 米")
+                }))
                 .child(gap(i, false, p, cx))
                 .child(gap(i, true, p, cx))
                 .on_click(cx.listener(move |s, _, _, cx| s.road(Pick(i), cx)))

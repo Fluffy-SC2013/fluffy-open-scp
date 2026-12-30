@@ -102,7 +102,7 @@ impl Studio {
         state.saved = false;
         state.error = None;
         state.picking = true;
-        let picker = cx.prompt_for_paths(PathPromptOptions {
+        let picker = crate::ui::path_dialog::pick(cx, PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,

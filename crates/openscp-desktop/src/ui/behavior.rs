@@ -9,6 +9,7 @@ use workflow::{BehaviorReport, BehaviorSource};
 mod assets;
 #[path = "behavior_graph.rs"]
 mod graph;
+#[cfg(test)]
 #[path = "behavior_wiring.rs"]
 mod wiring;
 use graph::*;
@@ -87,7 +88,6 @@ pub(in crate::ui::shell) struct Behaviors {
     project: String,
     base: BehaviorSource,
     draft: Draft,
-    board: wiring::Board,
     undo: Vec<Draft>,
     redo: Vec<Draft>,
     edit: Option<fields::Edit>,
@@ -193,7 +193,7 @@ impl Studio {
         false
     }
     pub(in crate::ui::shell) fn open_behavior(&mut self, cx: &mut Context<Self>) {
-        self.open_asset_target(None, assets::Section::Model, cx);
+        self.open_asset_target(None, assets::Section::Scene, cx);
     }
     fn asset_project(&self) -> Option<&str> {
         self.shell
@@ -245,7 +245,6 @@ impl Studio {
                 s.shell.flow.behavior = Some(Behaviors {
                     project,
                     draft: Draft::new(base.authored.clone()),
-                    board: wiring::Board::new(cx),
                     base,
                     undo: vec![],
                     redo: vec![],
@@ -296,13 +295,16 @@ impl Studio {
             })
         })
     }
-    fn close_behavior(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    fn close_behavior(&mut self, _w: &mut Window, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
         }
         if self.shell.flow.changed(cx) {
-            return self.discard_flow(w, cx);
+            return self.review_after(true, true, cx);
         }
+        self.return_overview(cx)
+    }
+    fn return_overview(&mut self, cx: &mut Context<Self>) {
         if self
             .shell
             .flow
@@ -312,13 +314,32 @@ impl Studio {
         {
             return self.open_asset_target(None, assets::Section::Annex, cx);
         }
-        self.shell.flow.behavior = None;
-        self.load_flow(cx)
+        if let Some(b) = self.shell.flow.behavior.as_mut() {
+            b.assets.show_overview();
+        }
+        cx.notify()
     }
     pub(super) fn save_behavior(&mut self, cx: &mut Context<Self>) {
         self.review_behavior(true, cx)
     }
     fn review_behavior(&mut self, save: bool, cx: &mut Context<Self>) {
+        self.review_after(save, false, cx)
+    }
+    fn review_after(&mut self, save: bool, returning: bool, cx: &mut Context<Self>) {
+        self.review_asset(save, returning, None, cx)
+    }
+    // ModAssetWorkbench.commitLod: publish the proposed paths and selected
+    // level only after the scene revision was written successfully.
+    fn commit_lod(&mut self, levels: Value, inspect: usize, cx: &mut Context<Self>) {
+        self.review_asset(true, false, Some((levels, inspect)), cx)
+    }
+    fn review_asset(
+        &mut self,
+        save: bool,
+        returning: bool,
+        lod: Option<(Value, usize)>,
+        cx: &mut Context<Self>,
+    ) {
         if self.block_behavior(cx) {
             return;
         }
@@ -334,6 +355,47 @@ impl Studio {
             cx.notify();
             return;
         }
+        // PackageProjectForm.save writes package.json first with its original
+        // revision. A rejected write leaves the entire draft untouched.
+        if save {
+            let request = match b.assets.manifest.request(&project, l, cx) {
+                Ok(request) => request,
+                Err(message) => {
+                    self.failed = Some(message);
+                    cx.notify();
+                    return;
+                }
+            };
+            if let Some(request) = request {
+                return self.service(
+                    cx,
+                    move |a| a.block_on(code_write_text(&a.state, request)),
+                    move |s, doc, cx| {
+                        if s.asset_project() != Some(project.as_str()) {
+                            return;
+                        }
+                        let Some(b) = s.shell.flow.behavior.as_mut() else {
+                            return;
+                        };
+                        let metadata = b.assets.manifest.saved(doc, cx);
+                        let more = lod.is_some() || b.changed(cx);
+                        if !b.assets.child
+                            && let Some(state) = s.shell.flow.doc.as_mut()
+                        {
+                            state.metadata = metadata;
+                        }
+                        if more {
+                            s.review_asset(true, returning, lod, cx)
+                        } else {
+                            s.saved = true;
+                            if returning {
+                                s.return_overview(cx);
+                            }
+                        }
+                    },
+                );
+            }
+        }
         let panel_request = if save {
             b.assets
                 .panel
@@ -343,7 +405,10 @@ impl Studio {
             None
         };
         let source = b.base.clone();
-        let data = b.draft.data.clone();
+        let mut data = b.draft.data.clone();
+        if let Some((levels, _)) = lod.as_ref() {
+            data["lodModels"] = levels.clone()
+        }
         self.service(
             cx,
             move |a| {
@@ -366,11 +431,29 @@ impl Studio {
                         )),
                     }
                 }
+                // A Blender or lamp placement may contain non-integral f64
+                // transforms. Continue from the decoded bytes after persistence
+                // so the next edit sees exactly what reopening the scene sees.
+                if save && !next.revision.is_empty() {
+                    let (disk, _) = workflow::load_behavior(a, &project)
+                        .map_err(|e| support::invalid(message(e, l)))?;
+                    if disk.revision == next.revision {
+                        next = disk;
+                    }
+                }
                 let panel = panel_request
                     .map(|request| assets::panels::Config::commit(a, &project, request));
-                Ok((project, next, report, concerns, panel))
+                let metadata = if save {
+                    Some((
+                        assets::manifest::read(a, &project).ok(),
+                        assets::source::read(a, &project),
+                    ))
+                } else {
+                    None
+                };
+                Ok((project, next, report, concerns, panel, metadata))
             },
-            move |s, (project, next, report, conflicts, panel), _| {
+            move |s, (project, next, report, conflicts, panel, metadata), cx| {
                 if s.asset_project() != Some(project.as_str()) {
                     return;
                 }
@@ -422,6 +505,26 @@ impl Studio {
                         b.undo.clear();
                         b.redo.clear();
                     }
+                    if let Some((_, index)) = lod {
+                        b.mutate(|draft| {
+                            draft.data["lodModels"] = next.authored["lodModels"].clone()
+                        });
+                        b.assets.show_level(index);
+                    }
+                    if b.draft.data != next.authored {
+                        b.draft.data = next.authored.clone();
+                    }
+                    if let Some((doc, entries)) = metadata {
+                        b.assets.tree.replace(entries);
+                        if let Some(doc) = doc {
+                            let value = b.assets.manifest.saved(doc, cx);
+                            if !b.assets.child
+                                && let Some(state) = s.shell.flow.doc.as_mut()
+                            {
+                                state.metadata = value;
+                            }
+                        }
+                    }
                     b.base = next;
                     s.saved = true;
                     if let (Some(panel), Some(c)) = (panel, b.assets.panel.as_mut()) {
@@ -442,7 +545,10 @@ impl Studio {
                     }
                 }
                 b.report = Some(report);
-                b.conflicts = conflicts
+                b.conflicts = conflicts;
+                if returning && s.saved {
+                    s.return_overview(cx)
+                }
             },
         )
     }

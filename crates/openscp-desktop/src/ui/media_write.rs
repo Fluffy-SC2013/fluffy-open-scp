@@ -36,7 +36,7 @@ impl Studio {
             t.tgi.instance,
             t.media_id.unwrap_or(t.tgi.instance)
         );
-        let q = cx.prompt_for_new_path(&std::env::current_dir().unwrap_or_default(), Some(&name));
+        let q = crate::ui::path_dialog::save(cx, &std::env::current_dir().unwrap_or_default(), Some(&name));
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(path))) = q.await {
                 let _ = this.update(cx, |s, cx| {

@@ -158,6 +158,10 @@ fn exercise(index: usize) {
     );
     if matches!(kind, "map" | "map_resources" | "assets") {
         click(cx, "repo-capture");
+        click(cx, "capture-metric-picker");
+        cx.simulate_keystrokes("escape");
+        cx.update(|_, cx| assert!(view.read(cx).shell.analysis.picker.is_none()));
+        click(cx, "capture-metric-picker");
         click(cx, "capture-filter-1");
         cx.update(|_, cx| {
             assert_eq!(
@@ -165,9 +169,29 @@ fn exercise(index: usize) {
                 if kind == "assets" { "vehicles" } else { "coal" }
             )
         });
+        click(cx, "capture-metric-picker");
         click(cx, "capture-filter-0");
     }
     click(cx, "repo-code");
+    let bounds = cx
+        .debug_bounds("project-file-list")
+        .expect("Source files must be visible");
+    assert!(bounds.size.height >= px(32.));
+    let row = cx
+        .debug_bounds("project-manifest-entry")
+        .expect("package.json entry");
+    assert!(row.size.width > px(120.) && row.size.height >= px(30.));
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert_eq!(
+            s.shell
+                .tabs
+                .iter()
+                .filter(|&&page| s.is_project_detail(page))
+                .count(),
+            1
+        );
+    });
     if kind == "camera" {
         let readme = manifest.with_file_name("README.md");
         if !readme.exists() {
@@ -189,7 +213,7 @@ fn exercise(index: usize) {
             if kind == "camera" {
                 Page::Camera
             } else {
-                Page::Workflow
+                Page::Develop
             }
         );
     });

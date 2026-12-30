@@ -351,6 +351,8 @@ impl ResourcePreview {
         let bounds = self.bounds.clone();
         let owner = cx.weak_entity();
         let frame = self.frame.clone();
+        let hit_labels = Labels::default();
+        let painted = hit_labels.clone();
         let canvas = canvas(
             |_, _, _| (),
             move |b, _, w, cx| {
@@ -360,12 +362,12 @@ impl ResourcePreview {
                 }
                 if let Some((shot, image)) = frame {
                     let _ = w.paint_image(b, Corners::default(), image, 0, false);
-                    overlay.paint(b, shot, w, cx, l);
+                    overlay.paint(&painted, b, shot, w, cx, l);
                 }
                 let size = dimensions(b, w.scale_factor());
                 cx.defer(move |cx| {
                     let _ = owner.update(cx, |s, cx| {
-                        if s.shell.page == Page::Workflow
+                        if s.shell.page == Page::Develop
                             && let Some(doc) = s.shell.flow.fields.doc.as_ref()
                             && let Some(v) = s
                                 .shell
@@ -421,6 +423,7 @@ impl ResourcePreview {
                 }
             }));
         for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+            let labels = hit_labels.clone();
             stage = stage
                 .on_mouse_down(
                     button,
@@ -460,9 +463,10 @@ impl ResourcePreview {
                             let b = v.bounds.get();
                             let uv = (xy(e.position) - xy(b.origin))
                                 / Vec2::new(b.size.width.into(), b.size.height.into());
-                            v.selected =
+                            v.selected = labels.hit(xy(e.position)).or_else(|| {
                                 shot.camera
-                                    .hit(uv, shot.aspect(), &v.data.sites, v.data.sea);
+                                    .hit(uv, shot.aspect(), &v.data.sites, v.data.sea)
+                            });
                             if let Some(city) = v.selected.and_then(|i| v.data.sites.get(i))
                                 && let Some((_, i)) =
                                     v.layers.iter().find(|(uid, _)| uid == &city.uid).cloned()

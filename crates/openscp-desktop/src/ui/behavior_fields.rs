@@ -416,8 +416,6 @@ pub(super) struct Edit {
     input: Entity<InputState>,
 }
 impl Edit {
-    #[cfg(all(test, feature="overview-tests"))]
-    pub(super) fn text(&self,cx:&App)->String{ val(&self.input,cx) }
     pub(super) fn changed(&self, cx: &App) -> bool {
         val(&self.input, cx) != self.original
     }
@@ -573,4 +571,40 @@ pub(super) fn form(b: &Behaviors, k: &str, busy: bool, p: Palette, cx: &Context<
         result = result.child(line)
     }
     result
+}
+
+/// ProjectConfigOverview reuses the editor's field order, labels and default choices.
+pub(super) fn overview(k: &str, v: &Value, l: Locale) -> Vec<(Text, String)> {
+    specs(k, v, l)
+        .into_iter()
+        .map(|spec| {
+            let value = get(v, spec.key);
+            let text = match spec.fmt {
+                Format::Switch(default) => if value.as_bool().unwrap_or(default) {
+                    l.t("开启", "On")
+                } else {
+                    l.t("关闭", "Off")
+                }
+                .to_owned(),
+                Format::Choice(options) => {
+                    let current = value.as_str().unwrap_or(if spec.key.ends_with(".mode") {
+                        "inherit"
+                    } else if spec.key == "composition" {
+                        "shared"
+                    } else {
+                        ""
+                    });
+                    options
+                        .iter()
+                        .find(|o| o.0 == current)
+                        .map(|&(_, zh, en)| l.t(zh, en))
+                        .unwrap_or(current)
+                        .to_owned()
+                }
+                _ if value.is_object() => String::new(),
+                _ => display(value),
+            };
+            (spec.title, text)
+        })
+        .collect()
 }

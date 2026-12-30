@@ -18,6 +18,8 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
 #[test]
 fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     let (folder, services, project) = super::super::tests::isolated();
+    std::fs::create_dir_all(folder.join("documents/reference")).unwrap();
+    std::fs::write(folder.join("documents/reference/readme.txt"), "sample").unwrap();
     let selected = services
         .block_on(mod_project_list(&services.state))
         .unwrap()
@@ -55,14 +57,96 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     click(cx, "repo-develop");
     cx.update(|_, cx| {
         let s = view.read(cx);
-        assert_eq!(s.shell.page, Page::Workflow, "{:?}", s.failed);
+        assert_eq!(s.shell.page, Page::Develop, "{:?}", s.failed);
         assert_eq!(s.shell.project.kind_name, "assets");
         assert!(s.failed.is_none(), "{:?}", s.failed);
         assert!(s.shell.flow.doc.is_some());
     });
+    assert!(cx.debug_bounds("lod-tab-main").is_some());
+    assert!(cx.debug_bounds("lod-tab-annex").is_some());
+    assert!(cx.debug_bounds("asset-logic").is_none());
+    let first = cx.debug_bounds("asset-behavior").unwrap();
+    assert!(first.size.height >= px(248.));
+    click(cx, "lod-tab-annex");
+    assert!(cx.debug_bounds("asset-behavior").is_some());
     click(cx, "asset-behavior");
     let file = folder.join("asset.lot.json");
     assert!(!file.exists());
+    assert!(
+        cx.debug_bounds("asset-folder-documents/reference")
+            .is_some()
+    );
+    for expected in [false, true] {
+        click(cx, "asset-folder-documents");
+        cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx)
+                    .shell
+                    .flow
+                    .behavior
+                    .as_ref()
+                    .unwrap()
+                    .assets
+                    .tree
+                    .expanded
+                    .contains("documents"),
+                expected
+            )
+        });
+    }
+    click(cx, "asset-folder-documents/reference");
+    assert!(
+        cx.debug_bounds("asset-file-documents/reference/readme.txt")
+            .is_some()
+    );
+    click(cx, "asset-package");
+    assert!(cx.debug_bounds("asset-summary-menu-label").is_some());
+    for expected in [true, false] {
+        click(cx, "asset-summary-toggle-0");
+        cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx)
+                    .shell
+                    .flow
+                    .behavior
+                    .as_ref()
+                    .unwrap()
+                    .assets
+                    .summary_toggles[0],
+                expected
+            )
+        });
+    }
+    let edit_manifest = |cx: &mut VisualTestContext, index: usize, text: &str| {
+        cx.update(|w, cx| {
+            let input = super::manifest::test_field(
+                view.read(cx).shell.flow.behavior.as_ref().unwrap(),
+                index,
+            );
+            input.update(cx, |v, cx| v.set_value(text.to_owned(), w, cx))
+        });
+        cx.run_until_parked();
+    };
+    click(cx, "asset-basic");
+    edit_manifest(cx, 3, "OpenSCP Studio");
+    click(cx, "asset-save-config");
+    let manifest = || {
+        serde_json::from_slice::<Value>(&std::fs::read(folder.join("package.json")).unwrap())
+            .unwrap()
+    };
+    assert_eq!(manifest()["author"], "OpenSCP Studio");
+    assert!(!file.exists());
+    click(cx, "asset-advanced");
+    let mut next = manifest();
+    edit_manifest(cx, 4, "{");
+    click(cx, "asset-save-config");
+    assert_eq!(manifest(), next);
+    cx.update(|_, cx| assert!(view.read(cx).failed.is_some()));
+    click(cx, "asset-json-reset");
+    next["description"] = json!("GPUI asset regression");
+    edit_manifest(cx, 4, &next.to_string());
+    click(cx, "asset-save-config");
+    assert_eq!(manifest(), next);
     click(cx, "asset-menu");
     click(cx, "label");
     cx.update(|w, cx| {
@@ -90,6 +174,7 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
         })
     });
     cx.run_until_parked();
+    click(cx, "asset-parts");
     click(cx, "asset-paths");
     click(cx, "asset-add-path");
     let canvas = cx.debug_bounds("asset-path-board").unwrap();
@@ -113,6 +198,7 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     click(cx, "asset-panels");
     assert!(cx.debug_bounds("panel-custom").is_some());
     super::panels::exercise_canvas(&view, cx);
+    click(cx, "asset-parts");
     super::trial::check_coordinates(&view, cx);
     click(cx, "asset-material");
     click(cx, "asset-logic");
@@ -130,6 +216,10 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
         assert!(s.failed.is_none(), "{:?}", s.failed);
         assert!(!s.shell.flow.changed(cx));
         let b = s.shell.flow.behavior.as_ref().unwrap();
+        let (persisted, _) =
+            super::workflow::load_behavior(s.shell.services.as_ref().unwrap(), &b.project).unwrap();
+        assert_eq!(b.base.revision, persisted.revision);
+        assert_eq!(b.base.authored, persisted.authored);
         assert!(
             b.report.as_ref().unwrap().errors.is_empty(),
             "{:?}",
@@ -137,6 +227,11 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
         );
     });
     click(cx, "behavior-back");
+    assert!(cx.debug_bounds("lod-tab-main").is_some());
+    cx.update(|_, cx| {
+        let assets = &view.read(cx).shell.flow.behavior.as_ref().unwrap().assets;
+        assert!(!assets.editing_primary && !assets.child);
+    });
     click(cx, "asset-behavior");
     assert!(cx.debug_bounds("asset-scene").is_some());
     assert!(cx.debug_bounds("asset-ground").is_some());
@@ -163,7 +258,21 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
             })
         })
     });
+    cx.run_until_parked();
     click(cx, "behavior-save");
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.failed.is_none(), "{:?}", s.failed);
+        assert!(
+            !s.shell.flow.changed(cx),
+            "Editor still dirty after saving light units, {:?}",
+            s.failed
+        );
+        assert_eq!(
+            s.shell.flow.behavior.as_ref().unwrap().base.authored["lightUnits"][0]["diffuse"],
+            1.125
+        );
+    });
     let scene: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
     let light = scene["units"]
         .as_array()
@@ -206,4 +315,22 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     let compiled = service::asset_build_m1::workbench_logic::compile(&scene, &|_| false).unwrap();
     assert_eq!(compiled.menu.unwrap()["title"], "New park");
     assert!(compiled.behaviors.iter().any(|b| b["type"] == "park"));
+    // A concurrent edit after the form opened must survive a stale save.
+    click(cx, "asset-package");
+    click(cx, "asset-basic");
+    edit_manifest(cx, 3, "Pending change");
+    let mut external = manifest.clone();
+    external["description"] = json!("Other editor");
+    let bytes = serde_json::to_vec_pretty(&external).unwrap();
+    let path = folder.join("package.json");
+    std::fs::write(&path, &bytes).unwrap();
+    click(cx, "asset-save-config");
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.failed.is_some());
+        assert!(s.shell.flow.changed(cx));
+        let b = s.shell.flow.behavior.as_ref().unwrap();
+        assert_eq!(b.assets.manifest.current(cx)["author"], "Pending change");
+    });
 }

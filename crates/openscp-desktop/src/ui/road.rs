@@ -22,7 +22,7 @@ const STRIPS: [(&str, &str, &str, f64, u32, &str); 7] = [
     ("forward", "正向车道", "Forward", 3.2, 0x435371, "↑"),
     ("backward", "反向车道", "Backward", 3.2, 0x435371, "↓"),
     ("walk", "人行道", "Sidewalk", 3., 0x64748b, "⋮"),
-    ("margin", "路肩", "Shoulder", 1., 0x475569, "┊"),
+    ("margin", "路缘空间", "Curb space", 1., 0x475569, "−"),
     ("median", "中央分隔带", "Median", 2., 0x887446, "┃"),
     ("trees", "绿化带", "Trees", 2., 0x287858, "●"),
     ("rail", "轨道", "Rail", 6., 0x635a86, "║"),

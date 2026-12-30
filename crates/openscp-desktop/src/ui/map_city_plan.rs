@@ -115,7 +115,9 @@ impl Plan {
         }
     }
     pub(super) fn add_plot(&mut self, d: &Value) {
-        self.plots = Self::new(d).plots;
+        let next = Self::new(d);
+        self.plots = next.plots;
+        self.routes = next.routes;
     }
     pub(super) fn release(&mut self, cx: &mut Context<Studio>) {
         if let Some(old) = self.image.take() {
@@ -146,32 +148,51 @@ impl Plan {
         })
         .detach()
     }
-    pub(super) fn show(&self, a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
+    pub(super) fn show(
+        &self,
+        a: &Layout,
+        visible: [bool; 4],
+        p: Palette,
+        cx: &Context<Studio>,
+    ) -> Div {
         let brush = matches!(a.tab, Tab::Brush(_));
         let width = meters(&a.draft, "sideMeters");
-        let marks: Vec<_> = if let Tab::Brush(i) = a.tab {
-            let kind = paint::kinds().nth(i).unwrap().0;
-            a.draft["strokes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .rev()
-                .filter(|stroke| stroke["kind"] == kind || stroke["kind"] == "erase")
-                .take(512)
-                .map(|stroke| {
-                    (
-                        to_plan(meters(stroke, "x"), meters(stroke, "y"), width),
-                        meters(stroke, "radius") / width,
-                        stroke["kind"] == "erase",
-                    )
-                })
-                .collect()
+        let tiles = a
+            .raster
+            .as_ref()
+            .filter(|_| !matches!(a.tab, Tab::Resources(_)))
+            .map(|v| v.images.clone());
+        let cursor = if brush && a.tab != Tab::Brush(8) {
+            a.paint.hover.map(|q| {
+                (
+                    q,
+                    a.paint.sliders[0].read(cx).value().start() / width,
+                    a.tab == Tab::Brush(10),
+                )
+            })
         } else {
-            vec![]
+            None
         };
+        let mut arrows = vec![];
+        if a.tab == Tab::Brush(8) {
+            for city in self.plots.iter() {
+                let angle = a.draft["strokes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .rev()
+                    .find(|s| {
+                        s["kind"] == "wind"
+                            && city.contains(to_plan(meters(s, "x"), meters(s, "y"), width))
+                    })
+                    .map(|s| meters(s, "strength"))
+                    .unwrap_or(90.);
+                arrows.push((city.center, angle.to_radians()));
+            }
+        }
         let l = p.language;
         let selected = a.tab;
-        let exits = if selected == Tab::Exits {
+        let exits = if visible[3] && selected == Tab::Exits {
             a.exits.marks(&a.draft)
         } else {
             vec![]
@@ -182,6 +203,11 @@ impl Plan {
             self.routes.clone(),
             self.image.clone(),
         );
+        let route_draft = a
+            .drawing
+            .as_ref()
+            .filter(|_| a.tab == Tab::Components)
+            .map(|r| r.points.clone());
         let drawing = canvas(
             |_, _, _| (),
             move |b, _, w, _| {
@@ -198,7 +224,20 @@ impl Plan {
                 };
                 let rect = Bounds::new(at(Vec2::ZERO), gpui::size(px(side), px(side)));
                 w.paint_quad(fill(rect, rgb(p.bg)));
-                if let Some(img) = &image {
+                if let Some(tiles) = &tiles {
+                    let n = raster::TILES;
+                    for (i, tile) in tiles.iter().enumerate() {
+                        let start = Vec2::new((i % n) as f32, (i / n) as f32);
+                        let pos = |q: Vec2| (origin + side * q / n as f32).round();
+                        let from = pos(start);
+                        let wh = pos(start + Vec2::ONE) - from;
+                        let bounds = Bounds::new(
+                            point(px(from.x), px(from.y)),
+                            gpui::size(px(wh.x), px(wh.y)),
+                        );
+                        let _ = w.paint_image(bounds, Corners::default(), tile.clone(), 0, false);
+                    }
+                } else if let Some(img) = &image {
                     let _ = w.paint_image(rect, Corners::default(), img.clone(), 0, false);
                 } else {
                     for i in 1..8 {
@@ -214,7 +253,32 @@ impl Plan {
                     }
                 }
                 w.paint_quad(outline(rect, rgb(p.line), BorderStyle::Solid));
-                for route in routes.iter() {
+                if let Some(points) = &route_draft {
+                    let mut path = PathBuilder::stroke(px(2.));
+                    for (i, &q) in points.iter().enumerate() {
+                        if i == 0 {
+                            path.move_to(at(q));
+                        } else {
+                            path.line_to(at(q));
+                        }
+                        w.paint_quad(
+                            fill(
+                                Bounds::new(
+                                    at(q - Vec2::splat(4. / side)),
+                                    gpui::size(px(8.), px(8.)),
+                                ),
+                                rgb(0x50ceff),
+                            )
+                            .corner_radii(px(4.)),
+                        );
+                    }
+                    if points.len() > 1
+                        && let Ok(line) = path.build()
+                    {
+                        w.paint_path(line, rgb(0x50ceff));
+                    }
+                }
+                for route in routes.iter().filter(|_| visible[3]) {
                     let mut line = PathBuilder::stroke(px(1.5));
                     line.move_to(at(route[0]));
                     for q in &route[1..] {
@@ -234,18 +298,36 @@ impl Plan {
                         w.paint_path(line, rgb(if i == 0 { 0x59acf8 } else { 0xffc55a }));
                     }
                 }
-                for (q, radius, erase) in marks.iter().rev() {
-                    let r = radius * side;
-                    let rect = Bounds::new(
-                        at(*q - Vec2::splat(*radius)),
+                if let Some((q, radius, erase)) = cursor {
+                    let r = (radius * side).max(2.);
+                    let target = Bounds::new(
+                        at(q - Vec2::splat(r / side)),
                         gpui::size(px(2. * r), px(2. * r)),
                     );
                     w.paint_quad(
-                        fill(rect, rgba(if *erase { 0xf06b604f } else { 0x85c3ff5f }))
-                            .corner_radii(px(r)),
+                        outline(
+                            target,
+                            rgb(if erase { 0xff534a } else { 0xffff88 }),
+                            BorderStyle::Solid,
+                        )
+                        .border_widths(px(2.))
+                        .corner_radii(px(r)),
                     );
                 }
-                for (i, c) in plots.iter().enumerate() {
+                for (q, angle) in &arrows {
+                    let dir = Vec2::new(angle.cos(), -angle.sin()) * (32. / side);
+                    let mut arrow = PathBuilder::stroke(px(3.));
+                    arrow.move_to(at(*q - dir));
+                    arrow.line_to(at(*q + dir));
+                    for sign in [-1., 1.] {
+                        arrow.move_to(at(*q + dir));
+                        arrow.line_to(at(*q + dir * 0.6 + dir.perp() * sign * 0.4));
+                    }
+                    if let Ok(path) = arrow.build() {
+                        w.paint_path(path, rgb(0xffff88));
+                    }
+                }
+                for (i, c) in plots.iter().enumerate().filter(|_| visible[0]) {
                     let rect = Bounds::new(
                         at(c.center - c.extent / 2.),
                         gpui::size(px(side * c.extent.x), px(side * c.extent.y)),
@@ -301,13 +383,16 @@ impl Plan {
                     .debug_selector(|| "map-plan".into())
                     .cursor_crosshair()
                     .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
-                        if brush
-                            && e.dragging()
-                            && let Some(a) = &s.shell.flow.cities
-                        {
+                        if brush && let Some(a) = &mut s.shell.flow.cities {
                             let (origin, side) = a.plan.bounds.get();
                             if side > 0. {
-                                s.map_stamp((xy(e.position) - origin) / side, false, cx)
+                                let uv = (xy(e.position) - origin) / side;
+                                let inside = uv.min_element() >= 0. && uv.max_element() <= 1.;
+                                a.paint.hover = inside.then_some(uv);
+                                if e.dragging() && inside {
+                                    s.map_stamp(uv, false, cx);
+                                }
+                                cx.notify();
                             }
                         }
                     }))
@@ -330,7 +415,7 @@ impl Plan {
                     .child(drawing)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                        cx.listener(move |s, e: &MouseDownEvent, w, cx| {
                             let Some(a) = s.shell.flow.cities.as_ref() else {
                                 return;
                             };
@@ -341,7 +426,10 @@ impl Plan {
                             } else if side > 0. && matches!(a.tab, Tab::Brush(_)) {
                                 s.focus.focus(w);
                                 s.map_stamp((xy(e.position) - origin) / side, true, cx);
+                            } else if side > 0. && a.tab == Tab::Components && a.drawing.is_some() {
+                                s.route_point((xy(e.position) - origin) / side, cx);
                             } else if side > 0.
+                                && visible[0]
                                 && let Some(i) =
                                     hit(&a.plan.plots, (xy(e.position) - origin) / side)
                             {
@@ -437,7 +525,15 @@ impl Preview {
         if a.draft["generation"]["mode"] == "empty" {
             return;
         }
-        let mut draft = a.draft.clone();
+        // Resource stamps do not affect generator fields. Keep their hot path out of
+        // JSON cloning, terrain generation and the delayed worker ticket entirely.
+        let mut draft = json!({});
+        for (key, value) in a.draft.as_object().into_iter().flatten() {
+            if key != "strokes" {
+                draft[key] = value.clone();
+            }
+        }
+        draft["strokes"] = Value::Array(a.paint.terrain.clone());
         let tab = a.tab;
         if a.form.changed(cx) {
             let mut form = a.form.clone();
@@ -453,7 +549,7 @@ impl Preview {
             );
         }
         let target = match tab {
-            Tab::Resources(_) | Tab::Brush(_) => tab,
+            Tab::Resources(_) => tab,
             _ => Tab::Generation,
         };
         if !force
@@ -499,7 +595,12 @@ impl Preview {
                 a.plan.release(cx);
                 a.plan = Plan::new(&a.draft);
                 match result {
-                    Ok((image, stats, routes)) => {
+                    Ok((image, stats, routes, live)) => {
+                        if let Some(mut old) = a.raster.take() {
+                            old.release(cx);
+                        }
+                        a.raster = live;
+                        a.render_layers(s.map_visibility, cx);
                         a.stats = stats;
                         a.exits.resolve(routes);
                         a.plan.image = Some(image);
@@ -530,7 +631,15 @@ fn draft_image(
     draft: Value,
     tab: Tab,
     l: Locale,
-) -> Result<(Arc<RenderImage>, Option<(f64, f64)>, Value), CommandError> {
+) -> Result<
+    (
+        Arc<RenderImage>,
+        Option<(f64, f64)>,
+        Value,
+        Option<raster::Raster>,
+    ),
+    CommandError,
+> {
     let data = command(
         app,
         &project,
@@ -557,38 +666,18 @@ fn draft_image(
     let png = base64::engine::general_purpose::STANDARD
         .decode(raster.as_str().unwrap_or_default())
         .map_err(support::invalid)?;
-    let mut image = image::load_from_memory(&png)
+    let image = image::load_from_memory(&png)
         .map_err(support::invalid)?
         .into_rgba8();
-    if let Tab::Brush(i) = tab
-        && let Some((_, _, _, id)) = paint::kinds().nth(i)
-        && let Some(map) = data["staticLayers"]["sources"][0]["maps"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|m| m["id"] == id)
-        && let Some(values) = map["values"].as_array()
-    {
-        let (width, height) = image.dimensions();
-        if values.len() == (width * height) as usize {
-            for (x, y, px) in image.enumerate_pixels_mut() {
-                let v = values[((height - 1 - y) * width + x) as usize]
-                    .as_i64()
-                    .unwrap_or_default()
-                    .clamp(0, 65535) as u32;
-                let c = px[0] as u32;
-                px.0 = [
-                    (c + (255 - c) * v / 65535) as u8,
-                    (c + (224 - c.min(224)) * v / 65535) as u8,
-                    (c * (65535 - v) / 65535) as u8,
-                    255,
-                ];
-            }
-        }
-    }
+    let live = if matches!(tab, Tab::Resources(_)) {
+        None
+    } else {
+        Some(raster::Raster::from_preview(&data, &image)?)
+    };
     Ok((
         Arc::new(RenderImage::new(vec![Frame::new(image)])),
         stats,
         data["resolvedRoutes"].clone(),
+        live,
     ))
 }

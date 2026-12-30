@@ -172,7 +172,7 @@ fn key(t: &Tgi) -> String {
 }
 impl Studio {
     pub(super) fn pick_package(&self, cx: &mut Context<Self>) {
-        let q = cx.prompt_for_paths(PathPromptOptions {
+        let q = crate::ui::path_dialog::pick(cx, PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
@@ -371,7 +371,7 @@ impl Studio {
             tgi.type_id, tgi.group, tgi.instance
         );
         let path =
-            cx.prompt_for_new_path(&std::env::current_dir().unwrap_or_default(), Some(&name));
+            crate::ui::path_dialog::save(cx, &std::env::current_dir().unwrap_or_default(), Some(&name));
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(file))) = path.await {
                 let req = package::ExportRequest {

@@ -551,7 +551,7 @@ impl Studio {
         };
         let name = format!("0x{:08X}-{number}.{ext}", tgi.instance);
         let pick =
-            cx.prompt_for_new_path(&std::env::current_dir().unwrap_or_default(), Some(&name));
+            crate::ui::path_dialog::save(cx, &std::env::current_dir().unwrap_or_default(), Some(&name));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = pick.await else {
                 return;

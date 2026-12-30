@@ -2,6 +2,8 @@
 //! Only compiled into debug builds with the opt-in shell-smoke feature.
 use super::*;
 use special::road::RoadAction;
+#[path = "studio_parity.rs"]
+mod studio_parity;
 fn isolated() -> (Arc<Services>, PathBuf) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
         "../../tmp/shell-smoke-{}-{}",
@@ -30,6 +32,10 @@ impl Studio {
         self.shell_test = true;
         let (app, root) = isolated();
         self.shell.services = Some(app);
+        if let Ok(page) = std::env::var("OPENSCP_STUDIO_PARITY") {
+            self.studio_parity(page, w, cx);
+            return;
+        }
         #[cfg(windows)]
         if std::env::var_os("OPENSCP_DOCUMENT_SMOKE").is_some() {
             self.document_window(&root, w, cx);
@@ -323,36 +329,18 @@ impl Studio {
                                 s.shell.author=field(w,cx,"Author");
                                 s.create_project("assets",cx)
                             }
-                            61=>s.go(Page::Workflow,w,cx),
-                            62=>{
-                                let g=&s.shell.flow.doc.as_ref().unwrap().graph;
-                                let i=g.nodes.iter().position(|n|n.kind=="building-asset").unwrap();
-                                s.choose_flow_node(i,cx)
-                            }
-                            63=>{
-                                let g=&s.shell.flow.doc.as_ref().unwrap().graph;
-                                let target=g.nodes[s.shell.flow.selected].id.clone();
-                                s.flow_link("texture-input-1",&target,Some(4),true,cx)
-                            }
-                            64=>{
-                                let g=&s.shell.flow.doc.as_ref().unwrap().graph;
-                                assert_eq!(s.shell.flow.form.value["slot4"],"texture-input-1");
-                                let i=g.nodes.iter().position(|n|n.kind=="output").unwrap();
-                                s.choose_flow_node(i,cx)
-                            }
-                            65=>s.shell.flow.form.select("/file".into(),w,cx,s.language).unwrap(),
-                            66=>{
-                                s.shell.flow.form.set_text("out.package",w,cx);
-                                assert!(s.shell.other_changed(cx));
-                                s.save_flow(cx)
-                            }
+                            61=>s.go(Page::Develop,w,cx),
+                            62=>assert!(s.shell.flow.behavior.is_some()),
+                            63=>s.show_tab(workbench::repo::Tab::Code,w,cx),
+                            64=>assert_eq!(s.repo_tab(),workbench::repo::Tab::Code),
+                            65=>s.show_tab(workbench::repo::Tab::Develop,w,cx),
+                            66=>assert!(s.shell.flow.behavior.is_some()),
                             67=>{
-                                assert_eq!(s.shell.flow.form.value["file"],"out.package");
                                 assert!(!s.shell.flow.changed(cx));
                                 s.shell.target=field(w,cx,"Native world");
                                 s.create_project("map",cx)
                             }
-                            68=>s.go(Page::Workflow,w,cx),
+                            68=>s.go(Page::Develop,w,cx),
                             69=>s.studio_map_landscape(cx),
                             70=>s.show_artwork(cx),
                             71=>{
@@ -390,7 +378,7 @@ impl Studio {
                                 s.shell.target=field(w,cx,"Native roads");
                                 s.create_project("road",cx)
                             }
-                            84=>s.go(Page::Workflow,w,cx),
+                            84=>s.go(Page::Develop,w,cx),
                             85=>s.road(RoadAction::Create(0,false),cx),
                             86=>s.road(RoadAction::Recipe(1),cx),
                             87=>s.road(RoadAction::Width(0.1),cx),
@@ -412,7 +400,7 @@ impl Studio {
                                 s.shell.target=field(w,cx,"Native numeric");
                                 s.create_project("numeric_tuning",cx)
                             }
-                            94=>s.go(Page::Workflow,w,cx),
+                            94=>s.go(Page::Develop,w,cx),
                             95=>s.numeric_begin("00B1B104:09878A01:1A90129D","Coal plant",w,cx),
                             96=>s.numeric_update(false,cx),
                             97=>{
@@ -434,7 +422,7 @@ impl Studio {
                                 s.shell.target=field(w,cx,"Native filters");
                                 s.create_project("picture_filter",cx)
                             }
-                            103=>s.go(Page::Workflow,w,cx),
+                            103=>s.go(Page::Develop,w,cx),
                             104=>s.save_flow(cx),
                             105=>{
                                 assert!(s.shell.flow.filters.as_ref().unwrap().collection.is_some());
@@ -469,7 +457,7 @@ impl Studio {
                                 s.shell.target=field(w,cx,"Native EcoMaps");
                                 s.create_project("map_resources",cx)
                             }
-                            116=>s.go(Page::Workflow,w,cx),
+                            116=>s.go(Page::Develop,w,cx),
                             117=>{
                                 let terrain=PathBuf::from(std::env::var("OPENSCP_DESKTOP_GRAPHICS").unwrap()).with_file_name("SimCity_RegionTerrain0.package");
                                 s.source_fields(serde_json::json!({"packagePath":terrain,"group":"A0B60DDE"}),cx)
@@ -560,7 +548,7 @@ impl Studio {
                                 s.shell.target=field(w,cx,"Native variant");
                                 s.create_project("vanilla_variant",cx)
                             }
-                            140=>s.go(Page::Workflow,w,cx),
+                            140=>s.go(Page::Develop,w,cx),
                             141=>s.variant_select("1A90129D",cx),
                             142=>s.register_variant(cx),
                             143=>{
@@ -814,9 +802,9 @@ impl Studio {
                             }
                             195=>{
                                 assert!(s.editor.as_ref().unwrap().doc.project());
-                                s.go(Page::Workflow,w,cx)
+                                s.go(Page::Develop,w,cx)
                             }
-                            196=>s.open_behavior(cx),
+                            196=>assert!(s.shell.flow.behavior.is_some()),
                             197=>{
                                 assert!(s.shell.flow.behavior.is_some() && !s.shell.flow.changed(cx));
                                 s.add_behavior("building-info",cx);

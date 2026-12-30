@@ -35,7 +35,7 @@ pub(super) struct Fields {
     pub doc: Option<Document>,
     pub modified: bool,
     package: Option<PathBuf>,
-    loaded: Vec<PathBuf>,
+    selected_region: Option<usize>,
     choosing: bool,
     advanced: bool,
     overview: Option<overview::Summary>,
@@ -112,6 +112,7 @@ impl Fields {
         self.modified = changed;
         self.regions.clear();
         self.package = None;
+        self.selected_region = None;
         self.save_directory = None;
         self.controls.clear();
         self.set_layer(0, 0, cx)
@@ -209,17 +210,15 @@ impl Studio {
         self.service(
             cx,
             move |a| {
-                let loaded = overview::terrain_sources(a, None).unwrap_or_default();
                 resources::open(a, &project)
-                    .map(|doc| (project, doc, loaded))
+                    .map(|doc| (project, doc))
                     .map_err(|e| error(e, l))
             },
-            |s, (project, doc, loaded), cx| {
+            |s, (project, doc), cx| {
                 let fields = &mut s.shell.flow.fields;
                 fields.release(cx);
                 *fields = Fields {
                     project,
-                    loaded,
                     ..Default::default()
                 };
                 if let Some(doc) = doc {
@@ -253,15 +252,17 @@ impl Studio {
         let title = match pick {
             0 => l.t("选择地区地形包", "Choose a terrain package"),
             1 => l.t("选择区域存档目录", "Choose a region save folder"),
-            3 => l.t("选择游戏目录", "Select game directory"),
             _ => l.t("打开 EGB 快照", "Open an EGB snapshot"),
         };
-        let q = cx.prompt_for_paths(PathPromptOptions {
-            files: pick != 1 && pick != 3,
-            directories: pick == 1 || pick == 3,
-            multiple: false,
-            prompt: Some(title.into()),
-        });
+        let q = crate::ui::path_dialog::pick(
+            cx,
+            PathPromptOptions {
+                files: pick != 1,
+                directories: pick == 1,
+                multiple: false,
+                prompt: Some(title.into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut files))) = q.await
                 && let Some(file) = files.pop()
@@ -273,11 +274,6 @@ impl Studio {
                     }
                     match pick {
                         0 => s.list_terrain(file, cx),
-                        3 => s.service(
-                            cx,
-                            move |app| overview::terrain_sources(app, Some(file)),
-                            |s, loaded, _| s.shell.flow.fields.loaded = loaded,
-                        ),
                         1 => {
                             f.save_directory = Some(file);
                             cx.notify()
@@ -584,19 +580,21 @@ impl Studio {
         }
         cx.notify()
     }
-    pub(super) fn fields_view(&self, p: Palette, cx: &Context<Self>, mut top: Div) -> Div {
+    pub(super) fn fields_view(&self, p: Palette, cx: &Context<Self>, _top: Div) -> Div {
+        let mut top = row().flex_none().flex_wrap();
+        let page = stack()
+            .gap_2()
+            .min_h_0()
+            .flex_1()
+            .child(self.editor_packages_bar(p, cx));
         let l = p.language;
         let f = &self.shell.flow.fields;
         let busy = self.shell.working;
-        if let Some(summary) = &f.overview
-            && let Some(doc) = &f.doc
-        {
-            return stack().flex_1().gap_2().child(top).child(summary.show(
-                doc,
-                f.terrain.as_deref(),
-                p,
-                cx,
-            ));
+        if let Some(summary) = &f.overview {
+            return page.child(match &f.doc {
+                Some(doc) => summary.show(doc, f.terrain.as_deref(), p, cx),
+                None => overview::empty(p, cx),
+            });
         }
         if f.doc.is_some() && !f.choosing {
             if f.terrain.is_none()
@@ -646,117 +644,68 @@ impl Studio {
                 ));
             }
         }
-        top = top
-            .child(ctl(
-                "reload-grid",
-                l.t("重新加载", "Reload"),
-                false,
-                cx,
-                |s, w, cx| s.discard_flow(w, cx),
-            ))
-            .when(f.modified, |v| {
-                v.child(ctl(
+        let mut out = page;
+        if f.doc.is_none() || f.choosing {
+            if f.doc.is_none() {
+                out = out.child(
+                    row().child(
+                        ctl(
+                            "resource-package",
+                            l.t("package.json 项目概览", "package.json overview"),
+                            false,
+                            cx,
+                            |s, _, cx| {
+                                s.shell.flow.fields.overview = Some(overview::Summary::default());
+                                cx.notify();
+                            },
+                        )
+                        .debug_selector(|| "studio-resource-empty-overview".into()),
+                    ),
+                );
+            }
+            return out.child(f.source_setup(self.editor_packages(), p, cx));
+        }
+        if f.doc.is_some() && !f.choosing {
+            top = top.child(
+                ctl(
                     "save-grid",
-                    l.t("保存资源", "Save resources"),
-                    true,
+                    l.t("保存", "Save"),
+                    f.modified,
                     cx,
                     |s, _, cx| s.save_fields(cx),
-                ))
-            });
-        let mut out = stack().gap_2().min_h_0().flex_1().child(top);
-        if (f.doc.is_none() || f.choosing) && f.package.is_none() {
-            return out.child(f.source_setup(p, cx));
-        }
-        if let Some(dir) = &f.save_directory {
-            out = out.child(
-                row()
-                    .child(muted(p, dir.display().to_string()).truncate())
-                    .child(ctl("unset-save", "×", false, cx, |s, _, cx| {
-                        s.shell.flow.fields.save_directory = None;
-                        cx.notify()
-                    })),
-            )
-        }
-        if let Some(path) = &f.package {
-            let mut list = scroll("source-regions");
-            for (i, r) in f.regions.iter().enumerate() {
-                let name = if l.0 {
-                    &r.display_name_en
-                } else {
-                    &r.display_name
-                };
-                let source = json!({"packagePath":path,"group":format!("{:08X}",r.group),"saveDirectory":f.save_directory});
-                list = list.child(
-                    item(("source-region", i), false, cx, move |s, _, cx| {
-                        s.source_fields(source.clone(), cx)
-                    })
-                    .child(div().child(name.clone().unwrap_or_else(|| r.numeric_id.clone())))
-                    .child(muted(p, format!("{:08X}", r.group))),
                 )
-            }
-            return out.child(
-                panel(p)
-                    .flex_1()
-                    .child(
-                        row()
-                            .child(heading(l.t("选择地区", "Select a region")))
-                            .child(ctl(
-                                "map-change-terrain",
-                                l.t("返回", "Back"),
-                                false,
-                                cx,
-                                |s, _, cx| {
-                                    if !s.shell.working {
-                                        s.shell.flow.fields.package = None;
-                                        cx.notify();
-                                    }
-                                },
-                            )),
-                    )
-                    .child(muted(p, path.display().to_string()))
-                    .child(list),
+                .when(!f.modified || busy, |d| d.opacity(0.48).cursor_default()),
             );
+            out = out.child(top);
         }
         let Some(doc) = &f.doc else { return out };
         let city = &doc.sites[f.city];
-        let mut cities = scroll("city-list");
         let layer = f.layer;
-        for (i, v) in doc.sites.iter().enumerate() {
-            cities = cities.child(
-                item(("city", i), i == f.city, cx, move |s, _, cx| {
-                    s.choose_grid(i, layer, Mode::Inspect, cx)
-                })
-                .child(div().truncate().child(overview::city_name(
-                    v,
-                    f.terrain.as_deref(),
-                    l,
-                ))),
-            )
-        }
-        let left = panel(p)
-            .w(px(175.))
-            .flex_none()
-            .child(heading(l.t("城市地块", "City sites")))
-            .child(muted(
-                p,
-                doc.source["group"].as_str().unwrap_or_default().to_owned(),
-            ))
-            .child(cities);
+        let city_index = f.city;
+        let layers: Vec<_> = (0..LAYERS.len())
+            .filter(|i| f.available(city_index, *i))
+            .collect();
         let mut right = scroll("brush-controls")
             .gap_2()
-            .child(heading(l.t("资源图层", "Resource layers")));
-        let city_index = f.city;
-        for (i, (_, zh, en, color)) in LAYERS.iter().enumerate() {
-            if f.available(f.city, i) {
-                right = right.child(
-                    item(("layer", i), i == f.layer, cx, move |s, _, cx| {
-                        s.choose_grid(city_index, i, Mode::Inspect, cx)
-                    })
-                    .child(div().w(px(9.)).h(px(9.)).rounded_sm().bg(rgb(*color)))
-                    .child(div().child(l.t(zh, en))),
-                )
-            }
-        }
+            .child(heading(l.t("资源图层", "Resource layers")))
+            .child(studio_tools::scope::menu(
+                "resource-layer",
+                layers
+                    .iter()
+                    .map(|i| l.t(LAYERS[*i].1, LAYERS[*i].2).to_owned())
+                    .collect(),
+                layers.iter().position(|i| *i == layer),
+                l.t("选择资源图层", "Select resource layer"),
+                cx,
+                |s, i, _, cx| {
+                    let f = &s.shell.flow.fields;
+                    if let Some(layer) =
+                        (0..LAYERS.len()).filter(|j| f.available(f.city, *j)).nth(i)
+                    {
+                        s.choose_grid(f.city, layer, Mode::Inspect, cx);
+                    }
+                },
+            ));
         let (id, zh, en, _) = LAYERS[f.layer];
         let mut actions = row().flex_wrap();
         for (i, (caption, mode)) in [
@@ -788,7 +737,7 @@ impl Studio {
                 .debug_selector(move || format!("studio-grid-mode-{i}").into()),
             )
         }
-        right = right.child(heading(l.t("笔刷", "Brush"))).child(actions);
+        right = right.child(actions);
         for (i, caption) in [
             l.t("半径（米）", "Radius (m)"),
             l.t("资源量", "Amount"),
@@ -812,23 +761,86 @@ impl Studio {
                 )
                 .child(Slider::new(&f.controls[i]).disabled(busy));
         }
+        if f.mode != Mode::Inspect || id == WIND {
+            right = right.child(muted(
+                p,
+                if id == WIND {
+                    l.t(
+                        "在城市范围内单击，放置设定角度的风向。",
+                        "Click in the city to place wind at the selected angle.",
+                    )
+                } else {
+                    l.t(
+                        "在城市范围内单击或拖动以绘制资源。",
+                        "Click or drag inside the city to paint resources.",
+                    )
+                },
+            ));
+        }
         right = right
-            .child(heading(l.t("城市信息", "City details")))
+            .child(
+                row()
+                    .flex_wrap()
+                    .child(
+                        ctl(
+                            "undo-field",
+                            l.t("撤销", "Undo"),
+                            false,
+                            cx,
+                            |s, _, cx| s.field_history(false, cx),
+                        )
+                        .when(doc.count() == 0 || busy, |d| {
+                            d.opacity(0.48).cursor_default()
+                        }),
+                    )
+                    .when(doc.can_redo(), |d| {
+                        d.child(ctl(
+                            "redo-field",
+                            l.t("重做", "Redo"),
+                            false,
+                            cx,
+                            |s, _, cx| s.field_history(true, cx),
+                        ))
+                    })
+                    .child(muted(p, format!("{} / 4096", doc.count()))),
+            )
+            .child(
+                heading(l.t("城市信息", "City details"))
+                    .mt_2()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(rgb(p.line)),
+            )
+            .child(studio_tools::scope::menu(
+                "resource-city",
+                doc.sites
+                    .iter()
+                    .map(|site| overview::city_name(site, f.terrain.as_deref(), l))
+                    .collect(),
+                Some(city_index),
+                l.t("选择城市", "Select city"),
+                cx,
+                |s, i, _, cx| {
+                    s.choose_grid(i, s.shell.flow.fields.layer, Mode::Inspect, cx);
+                },
+            ))
             .child(muted(
                 p,
                 format!("{}  {:08X}", l.t("环境", "Environment"), city.environment),
             ));
         if doc.source["egbFile"].is_null() {
             let [x0, y0, x1, y1] = city.bounds;
-            right = right.child(muted(
-                p,
-                format!(
-                    "{}  {:.0}, {:.0}",
-                    l.t("坐标", "Coordinates"),
-                    (x0 + x1) * 0.5,
-                    (y0 + y1) * 0.5
-                ),
-            ));
+            right = right
+                .child(muted(p, format!("{}  {}", l.t("城市", "City"), city.uid)))
+                .child(muted(
+                    p,
+                    format!(
+                        "{}  {:.0}, {:.0}",
+                        l.t("坐标", "Coordinates"),
+                        (x0 + x1) * 0.5,
+                        (y0 + y1) * 0.5
+                    ),
+                ));
         }
         right = right.child(muted(
             p,
@@ -852,33 +864,11 @@ impl Studio {
         } else if let Some(w) = city.wind.filter(|_| id == WIND) {
             stats.push_str(&format!("   ·   {w}°"))
         }
-        let stage = panel(p)
+        let stage = stack()
+            .gap_2()
             .flex_1()
             .min_w_0()
-            .child(
-                row()
-                    .flex_wrap()
-                    .child(heading(l.t(zh, en)))
-                    .child(muted(p, format!("{} / 4096", doc.count())))
-                    .when(doc.count() > 0, |v| {
-                        v.child(ctl(
-                            "undo-field",
-                            l.t("撤销", "Undo"),
-                            false,
-                            cx,
-                            |s, _, cx| s.field_history(false, cx),
-                        ))
-                    })
-                    .when(doc.can_redo(), |v| {
-                        v.child(ctl(
-                            "redo-field",
-                            l.t("重做", "Redo"),
-                            false,
-                            cx,
-                            |s, _, cx| s.field_history(true, cx),
-                        ))
-                    }),
-            )
+            .when(f.terrain.is_none(), |d| d.child(heading(l.t(zh, en))))
             .child(if let Some(preview) = &f.terrain {
                 preview.show(p, cx, f.mode, doc)
             } else {
@@ -892,7 +882,6 @@ impl Studio {
                 .min_h_0()
                 .flex()
                 .gap_2()
-                .child(left)
                 .child(stage)
                 .child(panel(p).w(px(240.)).flex_none().child(right)),
         )

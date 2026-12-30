@@ -2,9 +2,17 @@
 //! library, ownership checks and content-addressed schema as the builder.
 use super::*;
 use service::asset_build_m1::panel::{Component, commands, components};
+#[path = "behavior_panel_native.rs"]
+mod native;
+#[path = "behavior_panel_canvas.rs"]
+mod native_canvas;
+#[cfg(test)]
+#[path = "behavior_panel_tests.rs"]
+mod parity;
 
 fn label(id: &str, l: Locale) -> String {
     match id {
+        "power" => l.t("设施开关", "Facility power"),
         "maintenance" => l.t("维护费用", "Maintenance"),
         "feedback" => l.t("运行反馈", "Operating feedback"),
         "profit" => l.t("每日利润（财务账本）", "Daily profit (financial ledger)"),
@@ -131,7 +139,9 @@ fn available(v: &Value) -> Vec<Component> {
 pub(in crate::ui::shell::flow::behavior) struct Config {
     saved: Value,
     schema: Value,
-    library: Option<Value>,
+    library: Option<Arc<Value>>,
+    canvas: native_canvas::Canvas,
+    collapsed: std::collections::HashSet<String>,
     mode: &'static str,
     closed: bool,
     zoom: f32,
@@ -148,6 +158,8 @@ impl Config {
             saved,
             schema,
             library: None,
+            canvas: Default::default(),
+            collapsed: Default::default(),
             mode: "click",
             closed: false,
             zoom: 1.,
@@ -187,7 +199,7 @@ impl Config {
                 "schema":self.schema,
                 "schemaRevision":self.saved["schemaRevision"],
                 "original":self.saved["dependency"],
-                "dependency":self.library.as_ref().unwrap_or(&self.saved)["dependency"],
+                "dependency":self.library.as_deref().unwrap_or(&self.saved)["dependency"],
             })
         })
     }
@@ -251,7 +263,7 @@ fn custom(s: &mut Studio, cx: &mut Context<Studio>) {
         cx,
         move |a| {
             let source = a.block_on(commands::panel_library(&a.state, project))?;
-            Ok(json!({"schema":source["schema"],"dependency":source["dependency"]}))
+            Ok(Arc::new(source))
         },
         |s, lib, cx| {
             update(s, cx, |c| {
@@ -266,7 +278,12 @@ fn custom(s: &mut Studio, cx: &mut Context<Studio>) {
 impl Config {
     fn insert_component(&mut self, key: &str, at: usize) {
         let mode = self.mode;
-        if key == "power" || key.is_empty() {
+        if key == "power" {
+            self.mutate(|v| v["power"] = json!(true));
+            self.selected = Some(key.into());
+            return;
+        }
+        if key.is_empty() {
             return;
         }
         self.mutate(|schema| {
@@ -318,41 +335,9 @@ fn gap(index: usize, p: Palette, cx: &Context<Studio>) -> Stateful<Div> {
             update(s, cx, |c| c.insert_component(&data.id, index))
         }))
 }
-// PanelCanvas.vue and panel-editor/native/fixture.js createComboData.
-// This is preview-only data. It is never serialized in panel_project_save.
-fn fixture(key: &str, closed: bool, fusion: usize) -> Option<(&'static str, Option<f32>)> {
-    if closed {
-        return None;
-    }
-    Some(match key {
-        "maintenance" => ("§450", None),
-        "residents" => ("40 / 60", Some(40. / 60.)),
-        "workers" => ("25 / 34", Some(25. / 34.)),
-        "shoppers" => ("14 / 175", Some(14. / 175.)),
-        "hotel-guests" | "hotel-occupancy" => ("12 / 68", Some(12. / 68.)),
-        "students" => ("50 / 250", Some(0.2)),
-        "profit-index" => ("60 / 58", None),
-        "density-profit" | "density-happiness" => ("60%", Some(0.6)),
-        "tourists" => ("8 · 4 · 2", None),
-        "workers-by-wealth" => ("80/100 · 32/50 · 0/0", None),
-        "park-visitors" => ("9 · 3 · 1", None),
-        "fusion-charge" => match fusion {
-            1 => ("220,000 / 400,000", Some(0.55)),
-            2 => ("400,000 / 400,000", Some(1.)),
-            _ => ("0 / 400,000", Some(0.)),
-        },
-        "fusion-generation" => {
-            if fusion == 2 {
-                ("13,334", Some(1.))
-            } else {
-                ("0", Some(0.))
-            }
-        }
-        _ => return None,
-    })
-}
 fn group_name(key: &str, l: Locale) -> &str {
     match key {
+        "building-stats" => l.t("全楼统计", "Building statistics"),
         "common" => l.t("通用", "Common"),
         "park" => l.t("公园", "Park"),
         "residence" => l.t("住宅", "Residence"),
@@ -405,22 +390,28 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             .debug_selector(|| "panel-custom".into()),
         );
     if !c.undo.is_empty() {
-        tools = tools.child(ctl(
-            "panel-undo",
-            l.t("撤销", "Undo"),
-            false,
-            cx,
-            |s, _, cx| update(s, cx, |c| c.history(false)),
-        ))
+        tools = tools.child(
+            ctl(
+                "panel-undo",
+                l.t("撤销", "Undo"),
+                false,
+                cx,
+                |s, _, cx| update(s, cx, |c| c.history(false)),
+            )
+            .debug_selector(|| "panel-undo".into()),
+        )
     }
     if !c.redo.is_empty() {
-        tools = tools.child(ctl(
-            "panel-redo",
-            l.t("重做", "Redo"),
-            false,
-            cx,
-            |s, _, cx| update(s, cx, |c| c.history(true)),
-        ))
+        tools = tools.child(
+            ctl(
+                "panel-redo",
+                l.t("重做", "Redo"),
+                false,
+                cx,
+                |s, _, cx| update(s, cx, |c| c.history(true)),
+            )
+            .debug_selector(|| "panel-redo".into()),
+        )
     }
     if !on {
         return card.child(tools).child(muted(
@@ -435,12 +426,15 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         ("click", l.t("点击面板", "Click panel")),
         ("hover", l.t("悬停面板", "Hover panel")),
     ] {
-        tools = tools.child(ctl(mode, name, mode == c.mode, cx, move |s, _, cx| {
-            update(s, cx, |c| {
-                c.mode = mode;
-                c.selected = None
+        tools = tools.child(
+            ctl(mode, name, mode == c.mode, cx, move |s, _, cx| {
+                update(s, cx, |c| {
+                    c.mode = mode;
+                    c.selected = None
+                })
             })
-        }));
+            .debug_selector(move || format!("panel-mode-{mode}")),
+        );
     }
     card = card.child(tools).child(
         row()
@@ -466,30 +460,13 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let catalog = available(&b.draft.data);
     let mode = c.mode;
     let rows = array(&c.schema[mode]);
+    let manifest = b.assets.manifest.current(cx);
     let title = b.draft.data["menu"]["label"]
         .as_str()
         .filter(|s| !s.is_empty())
+        .or_else(|| manifest["name"].as_str())
         .unwrap_or_else(|| l.t("建筑面板", "Building panel"));
-    let mut preview = panel(p).flex_1().child(
-        row()
-            .justify_between()
-            .child(heading(title.to_owned()))
-            .child(muted(
-                p,
-                if c.closed {
-                    l.t("已关闭", "Closed")
-                } else {
-                    l.t("运行中", "Operating")
-                },
-            )),
-    );
-    preview = preview.child(muted(
-        p,
-        l.t(
-            "模拟统计仅用于面板预览。",
-            "Sample statistics are for panel preview only.",
-        ),
-    ));
+    let mut preview = panel(p).p_1().gap_1().flex_1().min_w_0();
     if !c.closed
         && rows
             .iter()
@@ -504,13 +481,16 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         .into_iter()
         .enumerate()
         {
-            statuses = statuses.child(ctl(
-                ("fusion-stage", i),
-                name,
-                c.fusion == i,
-                cx,
-                move |s, _, cx| update(s, cx, |c| c.fusion = i),
-            ))
+            statuses = statuses.child(
+                ctl(
+                    ("fusion-stage", i),
+                    name,
+                    c.fusion == i,
+                    cx,
+                    move |s, _, cx| update(s, cx, |c| c.fusion = i),
+                )
+                .debug_selector(move || format!("panel-stage-{i}")),
+            )
         }
         preview = preview.child(statuses)
     }
@@ -520,143 +500,223 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         (1, 1.2, "+"),
         (2, 0., l.t("适应画布", "Fit")),
     ] {
-        scale = scale.child(ctl(("panel-zoom", i), name, false, cx, move |s, _, cx| {
-            update(s, cx, |c| {
-                c.zoom = if factor == 0. {
-                    1.
-                } else {
-                    (c.zoom * factor).clamp(0.25, 3.)
-                }
+        scale = scale.child(
+            ctl(("panel-zoom", i), name, false, cx, move |s, _, cx| {
+                update(s, cx, |c| c.zoom_by(factor, None))
             })
-        }));
-    }
-    let mut canvas = stack()
-        .id("panel-viewport")
-        .overflow_y_scroll()
-        .max_h(px(380.))
-        .w_full()
-        .gap_0()
-        .on_scroll_wheel(cx.listener(|s, e: &ScrollWheelEvent, _, cx| {
-            if e.modifiers.control {
-                cx.stop_propagation();
-                update(s, cx, |c| {
-                    let amount = f32::from(e.delta.pixel_delta(px(20.)).y);
-                    c.zoom = (c.zoom * (amount * 0.0015).exp()).clamp(0.25, 3.)
-                })
-            }
-        }));
-    preview = preview.child(scale.child(muted(p, format!("{:.0}%", 100. * c.zoom))));
-    for (index, v) in rows.iter().enumerate() {
-        let key = v.as_str().unwrap_or_default();
-        let ok = catalog.iter().any(|c| c.id == key);
-        let mut line = row().flex_wrap().child(
-            div()
-                .min_w_0()
-                .flex_1()
-                .text_color(rgb(if ok { p.ink } else { p.danger }))
-                .child(label(key, l)),
+            .debug_selector(move || format!("panel-zoom-{i}")),
         );
-        if ok && let Some((caption, progress)) = fixture(key, c.closed, c.fusion) {
-            let mut meter = stack().gap_1().child(muted(p, caption));
-            if let Some(n) = progress {
-                meter = meter.child(
-                    div()
-                        .w_full()
-                        .h(px(4.))
-                        .rounded(px(2.))
-                        .bg(rgb(p.line))
-                        .child(div().h_full().w(relative(n)).bg(rgb(p.primary))),
-                )
-            }
-            line = line.child(meter)
+    }
+    if let Some(key) = c.selected.clone().filter(|k| {
+        if k == "power" {
+            c.schema["power"] == true
+        } else {
+            rows.iter().any(|v| v == k)
         }
-        for (slot, dest, icon) in [
-            (0, index.checked_sub(1), "↑"),
-            (1, (index + 1 < rows.len()).then_some(index + 1), "↓"),
-            (2, None, "×"),
-        ] {
-            if slot < 2 && dest.is_none() {
-                continue;
-            }
-            line = line.child(ctl(
-                ("panel-slot", 3 * index + slot),
-                icon,
-                false,
-                cx,
-                move |s, _, cx| {
-                    update(s, cx, |c| {
-                        c.mutate(|v| {
-                            if let Some(rows) =
-                                v[mode].as_array_mut().filter(|rows| index < rows.len())
-                            {
-                                if let Some(dest) = dest.filter(|dest| *dest < rows.len()) {
-                                    rows.swap(index, dest)
-                                } else {
-                                    rows.remove(index);
-                                }
-                            }
-                        })
-                    })
-                },
-            ));
-        }
-        let module = Slot {
-            id: key.to_owned(),
-            name: label(key, l),
-            color: p.primary,
-        };
-        let selected = c.selected.as_deref() == Some(key);
-        let pick = module.id.clone();
-        let id = module.id.clone();
-        let control = line
-            .id(("panel-component", index))
-            .debug_selector(move || format!("panel-component-{index}"))
-            .focusable()
-            .cursor_pointer()
-            .flex_none()
-            .min_h(px(36. * c.zoom))
-            .text_size(px((14. * c.zoom).clamp(9., 32.)))
-            .when(selected, |v| v.bg(rgb(p.active)))
-            .on_drag(module, drag)
-            .on_drop(cx.listener(move |s, slot: &Slot, _, cx| {
-                update(s, cx, |c| c.insert_component(&slot.id, index))
-            }))
-            .on_click(
-                cx.listener(move |s, _, _, cx| update(s, cx, |c| c.selected = Some(pick.clone()))),
-            )
-            .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
-                match e.keystroke.key.as_str() {
-                    "up" => update(s, cx, |c| c.insert_component(&id, index.saturating_sub(1))),
-                    "down" => update(s, cx, |c| c.insert_component(&id, index + 2)),
-                    "enter" | "space" => update(s, cx, |c| c.selected = Some(id.clone())),
-                    "delete" | "backspace" => update(s, cx, |c| {
-                        c.mutate(|v| {
-                            if let Some(rows) = v[mode].as_array_mut() {
-                                rows.retain(|v| v != &id)
-                            }
-                        });
-                        c.selected = None
-                    }),
-                    _ => return,
+    }) {
+        let mut actions = row().flex_wrap();
+        if let Some(at) = rows.iter().position(|v| v == &key) {
+            for (i, allowed, to, caption) in [
+                (0usize, at > 0, at.saturating_sub(1), l.t("上移", "Move up")),
+                (1, at + 1 < rows.len(), at + 2, l.t("下移", "Move down")),
+            ] {
+                if allowed {
+                    let k = key.clone();
+                    actions = actions.child(ctl(
+                        ("panel-order", i),
+                        caption,
+                        false,
+                        cx,
+                        move |s, _, cx| update(s, cx, |c| c.insert_component(&k, to)),
+                    ));
                 }
-                w.prevent_default();
-                cx.stop_propagation()
-            }));
-        canvas = canvas.child(gap(index, p, cx)).child(control);
+            }
+        }
+        scale = scale.child(muted(p, label(&key, l))).child(
+            actions.child(
+                ctl(
+                    "panel-remove",
+                    l.t("删除控件", "Remove block"),
+                    false,
+                    cx,
+                    move |s, _, cx| update(s, cx, |c| c.delete(&key)),
+                )
+                .debug_selector(|| "panel-remove".into()),
+            ),
+        );
     }
-    preview = preview.child(canvas.child(gap(rows.len(), p, cx)));
+    preview = preview.child(scale.child(muted(p, format!("{:.0}%", 100. * c.zoom))));
+    if c.schema["shell"].is_string() {
+        preview = preview.child(native_canvas::draw(b, c, title, p, cx));
+    } else {
+        // Keep invalid legacy schemas editable even without an identifiable shell.
+        let mut canvas = stack()
+            .id("panel-viewport")
+            .overflow_y_scroll()
+            .max_h(px(380.))
+            .w_full()
+            .gap_0()
+            .on_scroll_wheel(cx.listener(|s, e: &ScrollWheelEvent, _, cx| {
+                if e.modifiers.control {
+                    cx.stop_propagation();
+                    update(s, cx, |c| {
+                        let amount = f32::from(e.delta.pixel_delta(px(20.)).y);
+                        c.zoom = (c.zoom * (amount * 0.0015).exp()).clamp(0.25, 3.)
+                    })
+                }
+            }));
+
+        for (index, v) in rows.iter().enumerate() {
+            let key = v.as_str().unwrap_or_default();
+            let ok = catalog.iter().any(|c| c.id == key);
+            let mut line = row().flex_wrap().child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .text_color(rgb(if ok { p.ink } else { p.danger }))
+                    .child(label(key, l)),
+            );
+            for (slot, dest, icon) in [
+                (0, index.checked_sub(1), "↑"),
+                (1, (index + 1 < rows.len()).then_some(index + 1), "↓"),
+                (2, None, "×"),
+            ] {
+                if slot < 2 && dest.is_none() {
+                    continue;
+                }
+                line = line.child(ctl(
+                    ("panel-slot", 3 * index + slot),
+                    icon,
+                    false,
+                    cx,
+                    move |s, _, cx| {
+                        update(s, cx, |c| {
+                            c.mutate(|v| {
+                                if let Some(rows) =
+                                    v[mode].as_array_mut().filter(|rows| index < rows.len())
+                                {
+                                    if let Some(dest) = dest.filter(|dest| *dest < rows.len()) {
+                                        rows.swap(index, dest)
+                                    } else {
+                                        rows.remove(index);
+                                    }
+                                }
+                            })
+                        })
+                    },
+                ));
+            }
+            let module = Slot {
+                id: key.to_owned(),
+                name: label(key, l),
+                color: p.primary,
+            };
+            let selected = c.selected.as_deref() == Some(key);
+            let pick = module.id.clone();
+            let id = module.id.clone();
+            let control = line
+                .id(("panel-component", index))
+                .debug_selector(move || format!("panel-component-{index}"))
+                .focusable()
+                .cursor_pointer()
+                .flex_none()
+                .min_h(px(36. * c.zoom))
+                .text_size(px((14. * c.zoom).clamp(9., 32.)))
+                .when(selected, |v| v.bg(rgb(p.active)))
+                .on_drag(module, drag)
+                .on_drop(cx.listener(move |s, slot: &Slot, _, cx| {
+                    update(s, cx, |c| c.insert_component(&slot.id, index))
+                }))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    update(s, cx, |c| c.selected = Some(pick.clone()))
+                }))
+                .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
+                    match e.keystroke.key.as_str() {
+                        "up" => update(s, cx, |c| c.insert_component(&id, index.saturating_sub(1))),
+                        "down" => update(s, cx, |c| c.insert_component(&id, index + 2)),
+                        "enter" | "space" => update(s, cx, |c| c.selected = Some(id.clone())),
+                        "delete" | "backspace" => update(s, cx, |c| {
+                            c.mutate(|v| {
+                                if let Some(rows) = v[mode].as_array_mut() {
+                                    rows.retain(|v| v != &id)
+                                }
+                            });
+                            c.selected = None
+                        }),
+                        _ => return,
+                    }
+                    w.prevent_default();
+                    cx.stop_propagation()
+                }));
+            canvas = canvas.child(gap(index, p, cx)).child(control);
+        }
+        preview = preview.child(canvas.child(gap(rows.len(), p, cx)));
+    }
     let mut library = panel(p)
-        .flex_1()
+        .p_1()
+        .gap_1()
+        .w(relative(0.36))
+        .min_w(px(106.))
+        .max_w(px(270.))
+        .flex_none()
+        .id("panel-library")
+        .max_h(px(520.))
+        .overflow_y_scroll()
         .child(heading(l.t("控件组件库", "Component library")));
-    let mut groups = Vec::new();
-    for component in &catalog {
-        if !groups.contains(&component.group.as_str()) {
-            groups.push(component.group.as_str())
+    let leaves = nodes(&b.draft.data)
+        .iter()
+        .filter(|n| n["kind"] == "behavior-leaf" && attached(&b.draft.data, n))
+        .map(|n| kind(&b.draft.data, n))
+        .collect::<Vec<_>>();
+    let mapped = |component: &Component| -> String {
+        match component.id.as_str() {
+            "tower-business-profit" | "workers-by-wealth" => "building-stats".into(),
+            "profit-index" if leaves.contains(&"commercial") => "commercial".into(),
+            _ => component.group.clone(),
+        }
+    };
+    let metrics =
+        serde_json::from_str::<Value>(include_str!("../../../../src/lib/panel-messages.json"))
+            .unwrap_or_default();
+    let mut groups = vec![String::from("common")];
+    for &key in &leaves {
+        if !groups.iter().any(|k| k == key) {
+            groups.push(key.to_owned());
         }
     }
-    for group in groups {
-        library = library.child(muted(p, group_name(group, l).to_owned()));
-        for (i, component) in catalog.iter().enumerate().filter(|(_, c)| c.group == group) {
+    for component in &catalog {
+        if !groups.contains(&mapped(component)) {
+            groups.push(mapped(component))
+        }
+    }
+    for (n, group) in groups.into_iter().enumerate() {
+        let open = !c.collapsed.contains(&group);
+        let name = group.clone();
+        library = library.child(ctl(
+            ("panel-group", n),
+            format!("{} {}", if open { "▾" } else { "▸" }, group_name(&group, l)),
+            false,
+            cx,
+            move |s, _, cx| {
+                update(s, cx, |c| {
+                    if open {
+                        c.collapsed.insert(name.clone());
+                    } else {
+                        c.collapsed.remove(&name);
+                    }
+                })
+            },
+        ));
+        if !open {
+            continue;
+        }
+        let mut empty = true;
+        for (i, component) in catalog
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| mapped(c) == group)
+        {
+            empty = false;
             let id = component.id.clone();
             let present = rows.iter().any(|v| v == &id);
             let title = label(&id, l);
@@ -668,19 +728,54 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             library = library.child(
                 item(("panel-add", i), present, cx, move |s, _, cx| {
                     update(s, cx, |c| {
-                        c.mutate(|v| {
-                            if let Some(rows) = v[mode].as_array_mut()
-                                && rows.len() < 48
-                                && !rows.iter().any(|v| v == &id)
-                            {
-                                rows.push(json!(id));
-                            }
-                        })
+                        if present {
+                            c.selected = Some(id.clone())
+                        } else {
+                            c.insert_component(&id, usize::MAX)
+                        }
                     })
                 })
+                .debug_selector(move || format!("panel-library-{i}"))
                 .on_drag(module, drag)
                 .child(format!("{} {title}", if present { "✓" } else { "+" })),
             );
+            let hint = match component.id.as_str() {
+                "profit" => "dailyProfitHint",
+                "profit-index" => "profitIndexHint",
+                "tourism-profit" => "tourismProfitHint",
+                "tourism-revenue" => "tourismRevenueHint",
+                "tower-business-profit" => "sharedBusinessProfitHint",
+                "workers-by-wealth" => "buildingWorkersHint",
+                _ => "",
+            };
+            if let Some(message) = metrics[l.t("zh-CN", "en-US")][hint].as_str() {
+                library = library.child(muted(p, message.to_owned()));
+            }
+        }
+        if group == "common" {
+            let name = label("power", l);
+            library = library.child(
+                item("add-power", c.schema["power"] == true, cx, |s, _, cx| {
+                    update(s, cx, |c| c.insert_component("power", 0))
+                })
+                .on_drag(
+                    Slot {
+                        id: "power".into(),
+                        name: name.clone(),
+                        color: p.primary,
+                    },
+                    drag,
+                )
+                .child(name),
+            );
+        } else if empty {
+            library = library.child(muted(
+                p,
+                l.t(
+                    "此行为没有独立的面板控件。",
+                    "This behavior has no separate panel component.",
+                ),
+            ));
         }
     }
     if ["hover", "click"].iter().any(|&mode| {
@@ -690,7 +785,8 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     }) {
         card=card.child(muted(p,l.t("部分控件缺少所需行为，请移除它们或恢复行为。","Some controls require missing behaviors. Remove those controls or restore the behaviors.")).text_color(rgb(p.danger)));
     }
-    card.child(div().flex().gap_3().child(preview).child(library))
+    card.child(div().flex().w_full().gap_1().child(preview).child(library))
+        .child(muted(p,l.t("预览使用本机游戏包与模拟统计。画布缩放不改变游戏面板尺寸。","The preview uses local packages and simulated statistics. Canvas zoom does not affect in-game dimensions.")))
         .child(muted(
             p,
             l.t(
@@ -706,15 +802,6 @@ mod tests {
 
     #[test]
     fn studio_panel_follows_attached_building_behaviors_and_history() {
-        assert_eq!(
-            super::fixture("fusion-charge", false, 1).unwrap().1,
-            Some(0.55)
-        );
-        assert_eq!(
-            super::fixture("fusion-generation", false, 2).unwrap().0,
-            "13,334"
-        );
-        assert!(super::fixture("fusion-charge", true, 2).is_none());
         for c in components() {
             assert_ne!(
                 label(&c.id, Locale(true)),
