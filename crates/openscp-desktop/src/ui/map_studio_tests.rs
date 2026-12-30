@@ -345,6 +345,50 @@ fn studio_height_import_preserves_waterline_and_calibration() {
     assert!(draft["generation"]["realistic"].is_null());
     assert_eq!(draft["generation"]["asset"], "b.png");
 }
+#[test]
+fn studio_map_gray_calibration_caps_and_independent_sea_level() {
+    let mut draft =
+        json!({"seaLevel":-812.0,"generation":{"mode":"noise","offset":31.,"maxElevation":125.}});
+    config::imported(
+        &mut draft,
+        "Heightmaps_test_520m.png",
+        &json!({"asset":"ridge.png","lakeCutoff":0.25}),
+    );
+    let mut form = config::fields(&draft);
+    assert!(form["maxElevation"].is_null());
+    assert_eq!(draft["generation"]["offset"], 0.);
+    for n in [-1024., 0., 1024.] {
+        assert_eq!(
+            config::elevation_input(&draft, &form, "/maxElevation", n),
+            Ok(None)
+        );
+    }
+    for n in [-1024.001, 1024.001, f64::NAN] {
+        assert!(config::elevation_input(&draft, &form, "/maxElevation", n).is_err());
+    }
+    assert!(config::elevation_input(&draft, &form, "/grayView/threshold", 520.).is_err());
+    assert!(config::elevation_input(&draft, &form, "/grayView/threshold", -1.).is_err());
+    assert!(config::elevation_input(&draft, &form, "/grayView/relief", 10001.).is_err());
+    let level = config::elevation_input(&draft, &form, "/grayView/relief", 260.)
+        .unwrap()
+        .unwrap();
+    assert_eq!(level, 65.);
+    form["grayView"]["zoom"] = json!(2.0);
+    form["grayView"]["x"] = json!(42.);
+    form["grayView"]["y"] = json!(66.);
+    form["grayView"]["relief"] = json!(260.);
+    form["grayView"]["threshold"] = json!(level);
+    config::update(&mut draft, &form);
+    assert_eq!(config::fields(&draft)["grayView"], form["grayView"]);
+    assert_eq!(draft["generation"]["grayView"]["lake"]["threshold"], 130.);
+    assert_eq!(draft["seaLevel"], -812.);
+    draft["generation"]["grayView"]["coast"]["relative"] = json!(false);
+    assert!(config::elevation_input(&draft, &form, "/grayView/relief", 65.).is_err());
+    assert_eq!(
+        config::elevation_input(&draft, &form, "/grayView/relief", 170.),
+        Ok(None)
+    );
+}
 fn build_saved(app: &Services, root: &str) {
     let request = app
         .enqueue(root.to_owned(), Some("Studio map".into()))

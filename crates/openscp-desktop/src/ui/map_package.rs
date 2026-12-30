@@ -710,6 +710,18 @@ impl Studio {
         let path = format!("{base}/{key}");
         let l = p.language;
         let label = match key {
+            "maxElevation" => l
+                .t(
+                    "最高高程（游戏坐标，米）",
+                    "Maximum elevation (game coordinates, m)",
+                )
+                .into(),
+            "relief" if base == "/grayView" => {
+                l.t("原图高差（米）", "Source elevation range (m)").into()
+            }
+            "threshold" if base == "/grayView" => {
+                l.t("水陆分界（米）", "Water threshold (m)").into()
+            }
             "sourceWidth" => l.t("原图覆盖宽度（公里）", "Source width (km)").to_owned(),
             "terrainOffset" => l.t("地形整体升降（米）", "Terrain offset (m)").to_owned(),
             "seaLevel" => l.t("海平面（米）", "Sea level (m)").to_owned(),
@@ -880,6 +892,21 @@ impl RenderOnce for ConfigInput {
                             }
                             if a.form.value.pointer(&path) == Some(&value) {
                                 return;
+                            }
+                            if let Some(n)=value.as_f64() {
+                                match config::elevation_input(&a.draft,&a.form.value,&path,n) {
+                                    Ok(Some(threshold))=>a.form.replace("/grayView/threshold",json!(threshold)),
+                                    Ok(None)=>{},
+                                    Err(())=>{
+                                        if matches!(event,InputEvent::Blur){
+                                            if path=="/maxElevation"{
+                                                s.failed=Some(s.language.t("最高高程须为 −1024～1024 米之间的数值。","Maximum elevation must be a number between −1024 and 1024 m.").into());
+                                            }
+                                            cx.notify();
+                                        }
+                                        return
+                                    }
+                                }
                             }
                             a.form.replace(&path, value);
                             s.saved = false;

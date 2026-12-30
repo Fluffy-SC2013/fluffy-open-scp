@@ -172,6 +172,49 @@ pub(super) fn fields(d: &Value) -> Value {
     }
     f
 }
+/// Bounds from MapGrayView.vue and MapMaximumElevation.vue. Reject
+/// out-of-range input before it reaches previews or the saved draft.
+pub(super) fn elevation_input(
+    draft: &Value,
+    form: &Value,
+    path: &str,
+    value: f64,
+) -> Result<Option<f64>, ()> {
+    let view = &form["grayView"];
+    match path {
+        "/maxElevation" => (-1024.0..=1024.0)
+            .contains(&value)
+            .then_some(None)
+            .ok_or(()),
+        "/grayView/threshold" => (0.0..=view["relief"].as_f64().ok_or(())? - 0.001)
+            .contains(&value)
+            .then_some(None)
+            .ok_or(()),
+        "/grayView/relief" => {
+            let relative = draft["generation"]["grayView"]["coast"]["relative"] == true;
+            let threshold = view["threshold"].as_f64().ok_or(())?;
+            let min = if relative {
+                1.
+            } else {
+                (threshold + 0.001).max(1.)
+            };
+            if !(min..=10000.).contains(&value) {
+                return Err(());
+            }
+            let rescaled = if relative {
+                let relief = view["relief"].as_f64().ok_or(())?;
+                if relief <= 0. {
+                    return Err(());
+                }
+                Some((threshold * value / relief * 10000.).round() / 10000.)
+            } else {
+                None
+            };
+            Ok(rescaled)
+        }
+        _ => Ok(None),
+    }
+}
 pub(super) fn update(d: &mut Value, f: &Value) {
     let initial = fields(d);
     let g = &mut d["generation"];
@@ -393,7 +436,7 @@ pub(super) fn controls(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
             .child(muted(p, g["asset"].as_str().unwrap_or_default().to_owned()).truncate())
             .child(
                 Switch::new("map-protect")
-                    .label(l.t("保护海岸线", "Protect coastline"))
+                    .label(l.t("保护沿海低地", "Protect coastal lowlands"))
                     .checked(!g["grayView"]["coast"].is_null())
                     .on_click(cx.listener(|s, on: &bool, _, cx| {
                         s.mutate_map(cx, |a| {
@@ -415,7 +458,7 @@ pub(super) fn controls(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
         if g["grayView"]["lake"].is_object() && g["grayView"]["coast"].is_object() {
             content = content.child(ctl(
                 "restore-lake",
-                l.t("恢复湖面", "Restore lake level"),
+                l.t("恢复估算值", "Restore estimate"),
                 false,
                 cx,
                 |s, _, cx| {
@@ -435,7 +478,7 @@ pub(super) fn controls(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
     {
         content = content.child(
             Switch::new("map-ceiling")
-                .label(l.t("限制最高海拔", "Limit maximum elevation"))
+                .label(l.t("限制地图最高高程", "Limit maximum elevation"))
                 .checked(!g["maxElevation"].is_null())
                 .on_click(cx.listener(|s, on: &bool, _, cx| {
                     s.mutate_map(cx, |a| {
@@ -451,6 +494,22 @@ pub(super) fn controls(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
                     })
                 })),
         );
+        if let Some(max) = a.form.value["maxElevation"].as_f64() {
+            let height =
+                ((max - a.draft["seaLevel"].as_f64().unwrap_or_default()) * 100.).round() / 100.;
+            let text = if l.0 {
+                format!(
+                    "{height} m above the current sea level. Later sea-level changes do not reshape terrain."
+                )
+            } else {
+                format!("比当前海平面高 {height} 米。之后改变海平面不会改变地形。")
+            };
+            content = content.child(muted(p, text).flex_none());
+        }
+        content=content.child(muted(p,l.t(
+            "启用后按游戏公式反算灰度上限，将地形平滑缩放到指定峰值；笔刷也不能超过该上限。预览和打包使用同一组调整后的样本。",
+            "Uses the inverse game formula to scale terrain samples smoothly to this peak. Brushes respect the same ceiling. Preview and package share the adjusted samples."
+        )).flex_none());
     }
     stack().flex_1().child(content)
 }
@@ -476,7 +535,13 @@ pub(super) fn details(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
         }
         m["map_editor"] = a.draft.clone();
         m["map_recipe"] = a.recipe.clone();
-        return stack().min_w_0().min_h_0().flex_1().child(super::package::ManifestView(serde_json::to_string_pretty(&m).unwrap_or_default()));
+        return stack()
+            .min_w_0()
+            .min_h_0()
+            .flex_1()
+            .child(super::package::ManifestView(
+                serde_json::to_string_pretty(&m).unwrap_or_default(),
+            ));
     } else if a.tab == Tab::Sources {
         view=view.child(heading(l.t("准备地图制作所需的游戏文件","Prepare the game files for map creation")))
        .child(muted(p,l.t("选择游戏安装目录或 SimCityData 文件夹，检查通过后将更新源文件路径。","Select the installation folder or SimCityData. Paths update when all required packages are found.")))
@@ -507,12 +572,21 @@ pub(super) fn details(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
                 }
             }
         }
-        view=view.child(item("map-files-advanced",false,cx,|s,_,cx|{
-            let a=active(s);
-            a.advanced_sources=!a.advanced_sources;
-            cx.notify()
-        }).child(if a.advanced_sources{"▾"}else{"▸"}).child(l.t("高级：手动指定单个资源文件（通常无需修改）","Advanced: select individual files (usually unnecessary)")));
-        if !a.advanced_sources {return panel(p).flex_1().child(view);}
+        view = view.child(
+            item("map-files-advanced", false, cx, |s, _, cx| {
+                let a = active(s);
+                a.advanced_sources = !a.advanced_sources;
+                cx.notify()
+            })
+            .child(if a.advanced_sources { "▾" } else { "▸" })
+            .child(l.t(
+                "高级：手动指定单个资源文件（通常无需修改）",
+                "Advanced: select individual files (usually unnecessary)",
+            )),
+        );
+        if !a.advanced_sources {
+            return panel(p).flex_1().child(view);
+        }
         for (group, keys) in [
             ("sources", &["app", "ep1", "game", "terrain", "locale"][..]),
             ("shared_sources", &["launcher", "panel"][..]),
@@ -548,7 +622,7 @@ pub(super) fn details(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
             }
         }
     } else {
-        return super::package::overview(a,p,cx);
+        return super::package::overview(a, p, cx);
     }
     panel(p).flex_1().child(view)
 }
