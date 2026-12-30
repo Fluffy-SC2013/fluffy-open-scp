@@ -40,14 +40,14 @@ pub(super) struct Desk {
 #[derive(Clone)]
 pub(super) enum File {
     Markdown,
-    Code(String),
+    Readme(String),
     Note(ResourceAnnotation),
 }
 impl File {
     fn page(&self) -> Page {
         match self {
             Self::Markdown => Page::Docs,
-            Self::Code(_) => Page::Files,
+            Self::Readme(_) => Page::Files,
             Self::Note(_) => Page::Notes,
         }
     }
@@ -68,12 +68,12 @@ impl Draft {
             file: File::Note(n),
         }
     }
-    fn code(project: String, d: CodeTextDocument) -> Self {
+    fn readme(project: String, d: CodeTextDocument) -> Self {
         Self {
             path: d.relative_path,
             text: d.content,
             revision: d.revision,
-            file: File::Code(project),
+            file: File::Readme(project),
         }
     }
     fn doc(d: MarkdownDocument) -> Self {
@@ -113,19 +113,9 @@ impl Studio {
         for d in drafts {
             self.shell.desk.preview = false;
             let input = cx.new(|cx| {
-                let state = InputState::new(w, cx);
-                let state = match d.file {
-                    File::Code(_) => state
-                        .code_editor(if d.path.ends_with(".json") {
-                            "json"
-                        } else {
-                            "text"
-                        })
-                        .line_number(true)
-                        .soft_wrap(false),
-                    _ => state.multi_line(true),
-                };
-                state.default_value(d.text.clone())
+                InputState::new(w, cx)
+                    .multi_line(true)
+                    .default_value(d.text.clone())
             });
             let title = field(w, cx, d.path.clone());
             let topic = field(
@@ -383,70 +373,22 @@ impl Studio {
         })
         .detach()
     }
-    fn open_text(&mut self, path: String, project: Option<String>, cx: &mut Context<Self>) {
-        self.service(
-            cx,
-            move |a| {
-                a.block_on(async {
-                    if let Some(project) = project {
-                        let doc = code_read_text(
-                            &a.state,
-                            CodePathRequest {
-                                project: project.clone(),
-                                relative_path: path,
-                            },
-                        )
-                        .await?;
-                        Ok(Draft::code(project, doc))
-                    } else {
-                        workspace_read_markdown(
-                            &a.state,
-                            RelativePathRequest {
-                                relative_path: path,
-                            },
-                        )
-                        .await
-                        .map(Draft::doc)
-                    }
-                })
-            },
-            |s, d, _| s.shell.desk.pending = Some(d),
-        )
-    }
     pub(super) fn open_note(&mut self, n: ResourceAnnotation, cx: &mut Context<Self>) {
         self.shell.desk.pending = Some(Draft::note(n));
         self.navigate(Page::Notes, cx);
         self.read_desk(cx)
     }
+    #[cfg(all(feature = "shell-smoke", debug_assertions))]
     pub(super) fn create_entry(&mut self, folder: bool, cx: &mut Context<Self>) {
         self.create_entry_at(folder, val(&self.shell.name, cx), cx)
     }
     fn create_entry_at(&mut self, folder: bool, mut relative_path: String, cx: &mut Context<Self>) {
-        let project = self
-            .shell
-            .project
-            .selected
-            .as_ref()
-            .filter(|_| self.shell.page == Page::Files)
-            .map(|p| p.rel_path.clone());
         self.service(
             cx,
             move |a| {
                 a.block_on(async {
                     let s = &a.state;
-                    if let Some(project) = project {
-                        let doc = code_write_text(
-                            s,
-                            CodeWriteTextRequest {
-                                project: project.clone(),
-                                relative_path,
-                                content: String::new(),
-                                expected_revision: None,
-                            },
-                        )
-                        .await?;
-                        Ok(Some(Draft::code(project, doc)))
-                    } else if folder {
+                    if folder {
                         workspace_create_folder(s, RelativePathRequest { relative_path }).await?;
                         Ok(None)
                     } else {
@@ -498,17 +440,17 @@ impl Studio {
                 Ok(a.block_on(async {
                     let s = &a.state;
                     match file {
-                        File::Code(project) => code_write_text(
+                        File::Readme(project) => code_write_text(
                             s,
                             CodeWriteTextRequest {
                                 project: project.clone(),
-                                relative_path,
+                                relative_path: "README.md".into(),
                                 content,
                                 expected_revision,
                             },
                         )
                         .await
-                        .map(|d| Draft::code(project, d)),
+                        .map(|d| Draft::readme(project, d)),
                         File::Markdown => workspace_write_markdown(
                             s,
                             WriteMarkdownRequest {
@@ -572,6 +514,11 @@ impl Studio {
                     {
                         b.original = d
                     }
+                } else if matches!(d.file, File::Readme(_)) {
+                    s.shell.buffer = None;
+                    if s.shell.page == Page::Files {
+                        s.fetch_files(cx);
+                    }
                 } else if let Some(b) = &mut s.shell.buffer {
                     b.original = d
                 }
@@ -622,6 +569,13 @@ impl Studio {
         }
         if page == Page::Notes {
             return self.notes_view(p, w, cx);
+        }
+        // README creation is the only text draft owned by the source tab.
+        if self.shell.buffer.as_ref().is_some_and(|b| {
+            matches!(&b.original.file, File::Readme(root)
+                if self.shell.project.selected.as_ref().is_some_and(|pr| &pr.rel_path == root))
+        }) {
+            return self.text_panel(p, w, cx);
         }
         let entries = &self.shell.project.entries;
         let files = entries.iter().filter(|entry| entry.kind == "file").count();
@@ -682,90 +636,57 @@ impl Studio {
             .overflow_y_scroll()
             .gap_0()
             .flex_none();
-        {
-            let project = self
-                .shell
-                .project
-                .selected
-                .as_ref()
-                .filter(|_| page == Page::Files);
-            let entries: Vec<_> = if project.is_some() {
-                self.shell
-                    .project
-                    .entries
-                    .iter()
-                    .map(|d| (&d.relative_path, d.kind))
-                    .collect()
-            } else {
-                self.shell
-                    .desk
-                    .docs
-                    .iter()
-                    .map(|d| (&d.relative_path, d.kind))
-                    .collect()
-            };
-            for (i, (path, kind)) in entries.into_iter().enumerate() {
-                let depth = path.matches(['/', '\\']).count();
-                let folded = &self.shell.project.folded;
-                if path
-                    .match_indices(['/', '\\'])
-                    .any(|(i, _)| folded.contains(&path[..i]))
-                {
-                    continue;
-                }
-                let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
-                if kind == "folder" {
-                    let folder = path.clone();
-                    let closed = folded.contains(path);
-                    list = list.child(
-                        item(("project-folder", i), false, cx, move |s, _, cx| {
-                            let set = &mut s.shell.project.folded;
-                            if !set.remove(&folder) {
-                                set.insert(folder.clone());
-                            }
-                            cx.notify()
-                        })
-                        .pl(px(5. + depth as f32 * 12.))
-                        .child(
-                            Icon::new(if closed {
-                                IconName::ChevronRight
-                            } else {
-                                IconName::ChevronDown
-                            })
-                            .size(px(12.)),
-                        )
-                        .child(div().flex_1().truncate().child(name)),
-                    );
-                    continue;
-                }
-                let manifest = path == "package.json";
-                let file = path.clone();
-                let root = project.map(|v| v.rel_path.clone());
+        // ProjectRepoFileTree.vue: only directories can be toggled.
+        for (i, entry) in entries.iter().enumerate() {
+            let path = &entry.relative_path;
+            let depth = path.matches(['/', '\\']).count();
+            let folded = &self.shell.project.folded;
+            if path
+                .match_indices(['/', '\\'])
+                .any(|(i, _)| folded.contains(&path[..i]))
+            {
+                continue;
+            }
+            let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
+            if entry.kind == "folder" {
+                let folder = path.clone();
+                let closed = folded.contains(path);
                 list = list.child(
-                    item(
-                        ("file", i),
-                        self.shell.buffer.as_ref().is_some_and(|b| {
-                            b.original.file.page() == page && b.original.path == *path
-                        }),
-                        cx,
-                        move |s, w, cx| {
-                            let path = file.clone();
-                            let root = root.clone();
-                            if root.is_some()
-                                && (path.ends_with(".png")
-                                    || path.ends_with(".rw4")
-                                    || path.ends_with("asset.lot.json")
-                                    || path.ends_with(".package"))
-                            {
-                                return s.open_project_view(&path, w, cx);
-                            }
-                            s.guard(w, cx, move |s, _, cx| s.open_text(path, root, cx))
-                        },
+                    item(("project-folder", i), false, cx, move |s, _, cx| {
+                        let set = &mut s.shell.project.folded;
+                        if !set.remove(&folder) {
+                            set.insert(folder.clone());
+                        }
+                        cx.notify()
+                    })
+                    .pl(px(5. + depth as f32 * 12.))
+                    .child(
+                        Icon::new(if closed {
+                            IconName::ChevronRight
+                        } else {
+                            IconName::ChevronDown
+                        })
+                        .size(px(12.)),
                     )
-                    .when(manifest, |d| {
+                    .child(div().flex_1().truncate().child(name)),
+                );
+                continue;
+            }
+            list = list.child(
+                row()
+                    .id(("file", i))
+                    .w_full()
+                    .h(px(32.))
+                    .flex_none()
+                    .overflow_hidden()
+                    .pl(px(12. + depth as f32 * 12.))
+                    .pr_2()
+                    .when(path == "package.json", |d| {
                         d.debug_selector(|| "project-manifest-entry".into())
                     })
-                    .pl(px(12. + depth as f32 * 12.))
+                    .when(path != "package.json", |d| {
+                        d.debug_selector(move || format!("project-file-{i}"))
+                    })
                     .child(
                         Icon::default()
                             .path("lucide/FileText.svg")
@@ -773,17 +694,8 @@ impl Studio {
                             .text_color(rgb(if p.dark { 0x82e68b } else { 0x005d43 })),
                     )
                     .child(div().flex_1().truncate().child(name))
-                    .when_some(
-                        self.shell
-                            .project
-                            .entries
-                            .get(i)
-                            .and_then(|node| node.size)
-                            .map(|size| format!("{size} B")),
-                        |d, size| d.child(muted(p, size)),
-                    ),
-                )
-            }
+                    .when_some(entry.size, |d, size| d.child(muted(p, format!("{size} B")))),
+            );
         }
         let visible = entries
             .iter()
@@ -800,33 +712,7 @@ impl Studio {
                 .flex_basis(px(height))
                 .debug_selector(|| "project-file-list".into()),
         );
-        if self
-            .shell
-            .buffer
-            .as_ref()
-            .is_some_and(|b| matches!(b.original.file, File::Code(_)))
-        {
-            div()
-                .flex()
-                .gap_2()
-                .min_h_0()
-                .flex_1()
-                .child(
-                    side.w(px(285.))
-                        .flex_none()
-                        .child(Input::new(&self.shell.name))
-                        .child(ctl(
-                            "new-file",
-                            l.t("新建文件", "New file"),
-                            true,
-                            cx,
-                            |s, w, cx| s.guard(w, cx, |s, _, cx| s.create_entry(false, cx)),
-                        )),
-                )
-                .child(self.text_panel(p, w, cx))
-        } else {
-            self.project_readme(side, p, w, cx)
-        }
+        self.project_readme(side, p, w, cx)
     }
     fn text_panel(&self, p: Palette, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let page = self.shell.page;
@@ -873,9 +759,7 @@ impl Studio {
             } else {
                 bar = bar.child(heading(b.original.path.clone()).flex_1().truncate())
             }
-            let can_preview =
-                page != Page::Files || b.original.path.to_ascii_lowercase().ends_with(".md");
-            let preview = self.shell.desk.preview && can_preview;
+            let preview = self.shell.desk.preview;
             if page == Page::Files {
                 bar = bar.child(ctl(
                     "close-code",
@@ -890,26 +774,24 @@ impl Studio {
                     },
                 ));
             }
-            if can_preview {
-                bar = bar.child(ctl(
-                    "preview",
-                    if preview {
-                        l.t("编辑", "Edit")
-                    } else {
-                        l.t("预览", "Preview")
-                    },
-                    false,
-                    cx,
-                    |s, _, cx| {
-                        s.shell.desk.preview = !s.shell.desk.preview;
-                        cx.notify()
-                    },
-                ))
-            }
+            bar = bar.child(ctl(
+                "preview",
+                if preview {
+                    l.t("编辑", "Edit")
+                } else {
+                    l.t("预览", "Preview")
+                },
+                false,
+                cx,
+                |s, _, cx| {
+                    s.shell.desk.preview = !s.shell.desk.preview;
+                    cx.notify()
+                },
+            ));
             let content = if preview {
                 let key = match &b.original.file {
                     File::Note(n) => format!("note-{}", n.id),
-                    File::Code(project) => format!("project-{project}/{}", b.original.path),
+                    File::Readme(project) => format!("project-{project}/{}", b.original.path),
                     File::Markdown => b.original.path.clone(),
                 };
                 preview::render(p, &key, b.input.read(cx).value(), w, cx).into_any_element()

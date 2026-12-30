@@ -157,7 +157,7 @@ impl Studio {
     fn changed_tab(&self, page: Page, cx: &App) -> bool {
         if self.is_project_detail(page) {
             return self.shell.flow.changed(cx)
-                || (self.project_terrain && self.changed())
+                || (self.is_project_detail(Page::Editor) && self.changed())
                 || (self.shell.project.camera && self.shell.camera.changed(cx));
         }
         match page {

@@ -1,4 +1,4 @@
-//! Project detail routes share the file editor, saved build queue and distribution form.
+//! Project detail routes share the source tree, saved build queue and distribution form.
 use super::*;
 use checks::State;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -106,7 +106,7 @@ impl Studio {
             && match page {
                 Page::Files | Page::Actions | Page::Develop => true,
                 Page::Camera => self.shell.project.camera,
-                Page::Editor => self.project_terrain,
+                Page::Editor => self.project_terrain || self.shell.project.canvas,
                 _ => false,
             }
     }
@@ -128,7 +128,9 @@ impl Studio {
         }
     }
     pub(in crate::ui::shell) fn develop_project(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.shell.project.camera {
+        if self.shell.project.canvas && self.changed() {
+            self.go(Page::Editor, w, cx)
+        } else if self.shell.project.camera {
             self.open_camera_project(w, cx)
         } else {
             self.go(Page::Develop, w, cx)
@@ -288,7 +290,7 @@ impl Studio {
                 |s, w, cx| {
                     if s.shell.page == Page::Camera {
                         s.open_camera_project(w, cx)
-                    } else if s.shell.page == Page::Editor {
+                    } else if s.shell.page == Page::Editor && s.project_terrain {
                         s.map_config_tab(false, cx)
                     } else {
                         s.discard_flow(w, cx)

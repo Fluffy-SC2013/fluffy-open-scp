@@ -181,8 +181,55 @@ fn exercise(index: usize) {
         .debug_bounds("project-manifest-entry")
         .expect("package.json entry");
     assert!(row.size.width > px(120.) && row.size.height >= px(30.));
+    click(cx, "project-manifest-entry");
+    if kind == "assets" {
+        // Exercise each previously special-cased source type, including the
+        // asset scene that used to open a second top-level tab.
+        let entries = cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                let entries = std::mem::take(&mut s.shell.project.entries);
+                for path in [
+                    "asset.lot.json",
+                    "file.rw4",
+                    "file.png",
+                    "file.package",
+                    "result.json",
+                ] {
+                    let mut entry = entries.iter().find(|e| e.kind == "file").unwrap().clone();
+                    entry.name = path.into();
+                    entry.relative_path = path.into();
+                    s.shell.project.entries.push(entry);
+                }
+                cx.notify();
+                entries
+            })
+        });
+        cx.run_until_parked();
+        for id in [
+            "project-file-0",
+            "project-file-1",
+            "project-file-2",
+            "project-file-3",
+            "project-file-4",
+        ] {
+            click(cx, id);
+            assert!(cx.debug_bounds("project-file-list").is_some());
+            cx.update(|_, cx| assert!(view.read(cx).shell.buffer.is_none()));
+        }
+        cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                s.shell.project.entries = entries;
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    }
     cx.update(|_, cx| {
         let s = view.read(cx);
+        assert_eq!(s.shell.page, Page::Files);
+        assert!(s.shell.buffer.is_none());
+        assert!(!s.shell.tabs.contains(&Page::Editor));
+        assert!(s.editor.is_none() && !s.busy);
         assert_eq!(
             s.shell
                 .tabs
@@ -195,8 +242,13 @@ fn exercise(index: usize) {
     if kind == "camera" {
         let readme = manifest.with_file_name("README.md");
         if !readme.exists() {
+            check_readme_layout(cx);
             click(cx, "add-readme");
+            cx.simulate_resize(size(px(1360.), px(1000.)));
+            cx.run_until_parked();
             click(cx, "save-project-text");
+            assert!(cx.debug_bounds("project-file-list").is_some());
+            cx.update(|_, cx| assert!(view.read(cx).shell.buffer.is_none()));
             assert!(
                 fs::read_to_string(readme)
                     .unwrap()
@@ -217,6 +269,23 @@ fn exercise(index: usize) {
             }
         );
     });
+    if kind == "assets" {
+        cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                let count = s.shell.tabs.len();
+                s.navigate(Page::Editor, cx);
+                assert!(s.repo_active());
+                assert_eq!(s.shell.tabs.len(), count);
+                assert_eq!(
+                    s.route_title(Page::Editor, s.language),
+                    s.route_title(Page::Files, s.language)
+                );
+                s.navigate(Page::Develop, cx);
+                assert!(!s.shell.tabs.contains(&Page::Editor));
+            })
+        });
+        cx.run_until_parked();
+    }
     click(cx, "repo-actions");
     assert!(cx.debug_bounds("build-saved-project").is_some());
     click(cx, "repo-settings");
@@ -287,4 +356,30 @@ fn studio_entry_map_resources() {
 #[test]
 fn studio_entry_road() {
     exercise(5)
+}
+
+fn check_readme_layout(cx: &mut VisualTestContext) {
+    for (width, height) in [(1360., 1000.), (960., 600.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.run_until_parked();
+        let card = cx.debug_bounds("readme-empty-card").unwrap();
+        let header = cx.debug_bounds("readme-header").unwrap();
+        let hint = cx.debug_bounds("readme-hint").unwrap();
+        let button = cx.debug_bounds("add-readme").unwrap();
+        assert_eq!(header.size.height, px(38.));
+        for item in [hint, button] {
+            assert!((item.center().x - card.center().x).abs() <= px(1.));
+        }
+        let center = (hint.top() + button.bottom()) / 2.;
+        let body_center = (header.bottom() + card.bottom()) / 2.;
+        assert!(
+            (center - body_center).abs() <= px(1.),
+            "{card:?} {hint:?} {button:?}"
+        );
+        assert!(hint.top() >= header.bottom() && hint.bottom() < button.top());
+        assert!(
+            button.bottom() <= card.bottom().min(px(height)),
+            "{button:?}"
+        );
+    }
 }

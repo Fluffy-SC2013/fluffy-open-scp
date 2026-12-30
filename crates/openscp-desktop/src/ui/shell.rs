@@ -304,7 +304,7 @@ impl Page {
             Self::Develop => l.t("项目详情", "Project details"),
             Self::Files => l.t("项目文件", "Project files"),
             Self::Actions => "Actions",
-            Self::Editor => l.t("场景与地图", "Scene & map"),
+            Self::Editor => l.t("编辑器", "Editor"),
             Self::Packages => l.t("源文件解析", "Package explorer"),
             Self::Activity => l.t("活动记录", "Activity"),
             Self::Settings => l.t("设置", "Settings"),
@@ -637,6 +637,12 @@ impl Studio {
             if let Some(view) = &mut self.viewport {
                 view.hide()
             }
+        }
+        // A project tool replaces the current editor in the same project tab.
+        // A file supplied on the command line has no owning project.
+        if page == Page::Editor && self.shell.page == Page::Develop && self.repo_active() {
+            self.shell.tabs.retain(|tab| *tab != Page::Editor);
+            self.shell.project.canvas = true;
         }
         // The original project/detail.vue owns one route and changes only the selected subtab.
         if self.is_project_detail(page)

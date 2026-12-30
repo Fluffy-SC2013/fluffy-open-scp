@@ -16,6 +16,7 @@ mod stages;
 #[derive(Default)]
 pub(super) struct Project {
     pub(super) map_scene: map_cities::scene::Workspace,
+    pub(super) canvas: bool,
     section: repo::Tab,
     pub(super) source: Option<service::mod_project_repo::ModProjectRepoSummary>,
     pub(super) readme: Option<String>,
@@ -53,6 +54,17 @@ impl Studio {
     fn choose_project_page(&mut self, p: ModProjectView, page: Page, cx: &mut Context<Self>) {
         if self.shell.project.selected.as_ref().map(|v| v.id) != Some(p.id) {
             if self.flow_guard(cx) {
+                return;
+            }
+            if self.shell.project.canvas && self.changed() {
+                self.navigate(Page::Editor, cx);
+                self.toast(
+                    toast::Notice::Warning(
+                        "请先保存或放弃当前编辑。",
+                        "Save or discard the current edits first.",
+                    ),
+                    cx,
+                );
                 return;
             }
             // A previous editor tab belongs to the old project, even when

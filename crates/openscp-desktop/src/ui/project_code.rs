@@ -1,4 +1,4 @@
-//! Code tab, sharing the Markdown renderer, text editor and revision checks.
+//! Read-only project tree, README and project summary.
 use super::*;
 impl Studio {
     pub(super) fn reveal_project_file(&mut self, path: Option<String>, cx: &mut Context<Self>) {
@@ -187,14 +187,6 @@ impl Studio {
             row()
                 .gap_2()
                 .flex_wrap()
-                .child(Input::new(&self.shell.name))
-                .child(ctl(
-                    "new-file",
-                    l.t("新建文件", "New file"),
-                    false,
-                    cx,
-                    |s, w, cx| s.guard(w, cx, |s, _, cx| s.create_entry(false, cx)),
-                ))
                 .child(
                     ctl(
                         "remove-project",
@@ -208,9 +200,11 @@ impl Studio {
         );
         let mut docs = panel(p).flex_1().p_0().rounded(px(4.)).child(
             row()
+                .debug_selector(|| "readme-header".into())
                 .w_full()
                 .px_3()
                 .h(px(38.))
+                .flex_none()
                 .border_b_1()
                 .border_color(rgb(p.line))
                 .child(Icon::default().path("lucide/BookOpen.svg").size(px(14.)))
@@ -227,13 +221,19 @@ impl Studio {
         } else {
             let path = project.rel_path.clone();
             let text = format!("# {}\n\n", project.name);
-            docs = docs
+            let empty = stack()
+                .flex_1()
                 .items_center()
+                .justify_center()
                 .gap_3()
-                .child(muted(
-                    p,
-                    l.t("项目还没有说明文档。", "This project has no README."),
-                ))
+                .child(
+                    muted(
+                        p,
+                        l.t("项目还没有说明文档。", "This project has no README."),
+                    )
+                    .text_center()
+                    .debug_selector(|| "readme-hint".into()),
+                )
                 .child(
                     ctl(
                         "add-readme",
@@ -244,7 +244,7 @@ impl Studio {
                             let (project, content) = (path.clone(), text.clone());
                             s.guard(w, cx, move |s, _, cx| {
                                 s.shell.desk.pending = Some(Draft {
-                                    file: File::Code(project),
+                                    file: File::Readme(project),
                                     text: content,
                                     path: "README.md".into(),
                                     revision: String::new(),
@@ -255,6 +255,11 @@ impl Studio {
                     )
                     .debug_selector(|| "add-readme".into()),
                 );
+            docs = docs
+                .debug_selector(|| "readme-empty-card".into())
+                .gap_0()
+                .min_h(px(112.))
+                .child(empty);
         }
         div()
             .flex()
@@ -262,7 +267,15 @@ impl Studio {
             .gap_3()
             .min_w_0()
             .min_h_0()
-            .child(stack().flex_1().gap_4().child(tree.flex_none()).child(docs))
+            .child(
+                stack()
+                    .id("project-code-column")
+                    .flex_1()
+                    .gap_4()
+                    .when(pr.readme.is_none(), |d| d.overflow_y_scroll())
+                    .child(tree.flex_none())
+                    .child(docs),
+            )
             .child(about)
     }
 }
