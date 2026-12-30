@@ -97,6 +97,9 @@ pub(in crate::ui::shell) struct Behaviors {
     conflicts: Vec<String>,
 }
 impl Behaviors {
+    pub(in crate::ui::shell) fn leaf_sheet_open(&self) -> bool {
+        self.assets.sheet.is_some()
+    }
     #[cfg(all(feature = "shell-smoke", debug_assertions))]
     pub(in crate::ui::shell) fn authored(&self) -> &Value {
         &self.base.authored

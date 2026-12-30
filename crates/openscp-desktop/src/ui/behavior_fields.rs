@@ -38,12 +38,32 @@ const COMMERCIAL: &[Choice] = &[
     ("ground-commercial-w3-v1", "商业 W3", "Retail W3"),
 ];
 const RESIDENCE: &[Choice] = &[
-    ("ground-residence-w1-v1", "住宅 W1", "Residential W1"),
-    ("ground-residence-w1-d3-v1", "高密度 W1", "Dense W1"),
-    ("ground-residence-w2-v1", "住宅 W2", "Residential W2"),
-    ("ground-residence-w3-v1", "住宅 W3", "Residential W3"),
-    ("copan-residence-v1", "科潘", "Copan"),
-    ("megatower-residence-v1", "巨塔", "MegaTower"),
+    (
+        "ground-residence-w1-v1",
+        "低收入住宅 ($)",
+        "Low-wealth residence ($)",
+    ),
+    (
+        "ground-residence-w2-v1",
+        "中收入住宅 ($$)",
+        "Medium-wealth residence ($$)",
+    ),
+    (
+        "ground-residence-w3-v1",
+        "高收入住宅 ($$$)",
+        "High-wealth residence ($$$)",
+    ),
+    (
+        "ground-residence-w1-d3-v1",
+        "低收入高密住宅 ($)",
+        "High-density low-wealth residence ($)",
+    ),
+    ("copan-residence-v1", "科潘大厦", "Copan Building"),
+    (
+        "megatower-residence-v1",
+        "超级巨塔 § 公寓",
+        "MegaTower § apartment",
+    ),
 ];
 fn specs(k: &str, v: &Value, l: Locale) -> Vec<Spec> {
     use Format::*;
@@ -116,13 +136,21 @@ fn specs(k: &str, v: &Value, l: Locale) -> Vec<Spec> {
             ] {
                 modes.push(spec(mode, title, Choice(MODES)));
                 if v[kind]["mode"] == "explicit" {
-                    modes.push(spec(amount, l.t("每次用量", "Amount per cycle"), Amount));
+                    let amount_label = if kind == "garbage" {
+                        l.t("垃圾生成量", "Garbage generation amount")
+                    } else {
+                        l.t("单次消费量", "Consumption per cycle")
+                    };
+                    modes.push(spec(amount, amount_label, Amount));
                     if kind == "garbage" {
                         continue;
                     }
                     modes.push(spec(
                         rate,
-                        l.t("间隔（模拟分钟）", "Interval (ticks)"),
+                        l.t(
+                            "消费间隔（游戏分钟）",
+                            "Consumption interval (game minutes)",
+                        ),
                         Integer(1, 16_777_216),
                     ))
                 }
@@ -185,7 +213,7 @@ fn specs(k: &str, v: &Value, l: Locale) -> Vec<Spec> {
         "residence" => vec![
             spec(
                 "residenceProfile",
-                l.t("住宅模板", "Residence profile"),
+                l.t("入住配方", "Move-in recipe"),
                 Choice(RESIDENCE),
             ),
             spec("population", l.t("人口", "Population"), Integer(1, 100_000)),
@@ -436,6 +464,129 @@ impl Edit {
         Ok(updated)
     }
 }
+// UtilityConsumerFields / GarbageBehaviorFields use inline numeric inputs.
+// Share the pending edit with save, tab changes, undo and close protection.
+#[derive(IntoElement)]
+struct UtilityInput {
+    owner: gpui::WeakEntity<Studio>,
+    project: String,
+    node: String,
+    spec: Spec,
+    text: String,
+    hint: Text,
+    busy: bool,
+    editing: bool,
+}
+impl gpui::RenderOnce for UtilityInput {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        use gpui::Focusable;
+        use gpui_component::input::InputEvent;
+        let Self {
+            owner,
+            project,
+            node,
+            spec,
+            text,
+            hint,
+            busy,
+            editing,
+        } = self;
+        let key = spec.key;
+        let id: gpui::SharedString = format!("behavior-utility/{project}/{node}/{key}").into();
+        let target = owner.clone();
+        let input = w
+            .use_keyed_state(id, cx, |w, cx| {
+                let field = cx.new(|cx| {
+                    if !hint.is_empty() {
+                        cx.observe_global_in::<Palette>(w, |v: &mut InputState, w, cx| {
+                            let l = cx.global::<Palette>().language;
+                            v.set_placeholder(
+                                l.t("留空沿用原版间隔", "Leave blank for the native interval"),
+                                w,
+                                cx,
+                            )
+                        })
+                        .detach();
+                    }
+                    InputState::new(w, cx)
+                        .default_value(text.clone())
+                        .placeholder(hint)
+                });
+                cx.subscribe(
+                    &field,
+                    move |_: &mut Entity<InputState>, input, event: &InputEvent, cx| {
+                        if !matches!(
+                            event,
+                            InputEvent::Change | InputEvent::Blur | InputEvent::PressEnter { .. }
+                        ) {
+                            return;
+                        }
+                        let _ = target.update(cx, |s, cx| {
+                            let Some(b) = s.shell.flow.behavior.as_mut() else {
+                                return;
+                            };
+                            if b.project != project || b.draft.selected != node || s.shell.working {
+                                return;
+                            }
+                            let own = b.edit.as_ref().is_some_and(|e| e.input == input);
+                            if matches!(event, InputEvent::Change) {
+                                let original =
+                                    display(get(&b.draft.data["logic"]["params"][&node], key));
+                                if val(&input, cx) == original {
+                                    if own {
+                                        b.edit = None;
+                                        s.failed = None;
+                                    }
+                                    return;
+                                }
+                                if !own && b.edit.is_some() {
+                                    return;
+                                }
+                                b.edit = Some(Edit {
+                                    spec,
+                                    original,
+                                    input,
+                                });
+                                s.saved = false;
+                                cx.notify();
+                            } else if own {
+                                s.edit_behavior(cx, |_, _| {});
+                            }
+                        });
+                    },
+                )
+                .detach();
+                field
+            })
+            .read(cx)
+            .clone();
+        if !editing
+            && !input.read(cx).focus_handle(cx).is_focused(w)
+            && input.read(cx).value().as_ref() != text
+        {
+            input.update(cx, |v, cx| v.set_value(text, w, cx));
+        }
+
+        div()
+            .w_full()
+            .debug_selector(move || format!("behavior-field-{key}"))
+            .capture_any_mouse_down(move |_, _, cx| {
+                // A pointer transfer may precede the previous InputState's Blur.
+                // Never let the next editor replace a pending numeric edit.
+                let _ = owner.update(cx, |s, cx| {
+                    let pending = s.shell.flow.behavior.as_ref().and_then(|b| b.edit.as_ref());
+                    if pending.is_some_and(|e| e.spec.key != key) {
+                        s.edit_behavior(cx, |_, _| {});
+                        if s.failed.is_some() {
+                            cx.stop_propagation();
+                        }
+                    }
+                });
+            })
+            .child(Input::new(&input).disabled(busy).w_full())
+    }
+}
+
 fn patch(s: &mut Studio, cx: &mut Context<Studio>, key: &str, value: Value) {
     s.edit_behavior(cx, |b, _| {
         b.mutate(|d| set(&mut d.data["logic"]["params"][&d.selected], key, value))
@@ -468,7 +619,8 @@ pub(super) fn form(b: &Behaviors, k: &str, busy: bool, p: Palette, cx: &Context<
             ),
         ))
     }
-    for (i, spec) in specs(k, params, l).into_iter().enumerate() {
+    let fields = specs(k, params, l);
+    for (i, spec) in fields.iter().copied().enumerate() {
         let key = spec.key;
         if k == CORE && key == "composition" && !params["composition"].is_string() {
             continue;
@@ -534,19 +686,43 @@ pub(super) fn form(b: &Behaviors, k: &str, busy: bool, p: Palette, cx: &Context<
             } else {
                 l.t("只调整基底的消费量和间隔；水电库存上限按单次量的三倍派生。消费间隔沿用原版模拟时钟。","Changes consumption on the base only. Utility storage is three times the amount per cycle. Intervals use the native simulation clock.")
             };
-            result = result.child(
-                panel(p)
-                    .p_2()
-                    .gap_1()
-                    .flex_none()
-                    .child(heading(spec.title).text_size(px(12.)))
-                    .child(
-                        div()
-                            .debug_selector(move || format!("asset-utility-{key}"))
-                            .child(select),
-                    )
-                    .child(muted(p, hint)),
-            );
+            let mut card = panel(p)
+                .p_2()
+                .gap_2()
+                .flex_none()
+                .child(heading(spec.title).text_size(px(12.)))
+                .child(
+                    div()
+                        .debug_selector(move || format!("asset-utility-{key}"))
+                        .child(select),
+                );
+            let prefix = key.trim_end_matches("mode");
+            for &number in fields[i + 1..]
+                .iter()
+                .take_while(|f| f.key.starts_with(prefix))
+            {
+                let hint = if number.key.ends_with(".rate") {
+                    l.t("留空沿用原版间隔", "Leave blank for the native interval")
+                } else {
+                    ""
+                };
+                card = card.child(stack().gap_1().flex_none().child(number.title).child(
+                    UtilityInput {
+                        owner: cx.weak_entity(),
+                        project: b.project.clone(),
+                        node: b.draft.selected.clone(),
+                        spec: number,
+                        text: display(get(params, number.key)),
+                        hint,
+                        busy,
+                        editing: b.edit.as_ref().is_some_and(|e| e.spec.key == number.key),
+                    },
+                ));
+            }
+            result = result.child(card.child(muted(p, hint)));
+            continue;
+        }
+        if k == CORE && key.contains('.') {
             continue;
         }
         let line = row()

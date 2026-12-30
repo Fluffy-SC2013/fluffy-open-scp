@@ -194,10 +194,12 @@ impl Studio {
         let p = *cx.global::<Palette>();
         let l = self.language;
         let width = (w.viewport_size().width - px(36.)).min(px(380.));
+        // Leave Apply / Cancel reachable while a save notification is visible.
+        let footer = self.shell.flow.behavior.as_ref().is_some_and(|b| b.leaf_sheet_open());
         let mut host = stack()
             .absolute()
             .right(px(18.))
-            .bottom(px(18.))
+            .bottom(px(if footer { 72. } else { 18. }))
             .w(width)
             .gap(px(8.));
         for (id, item) in &self.toasts.items {

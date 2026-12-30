@@ -160,4 +160,115 @@ fn studio_behavior_form_automatic_links_undo_redo_save_and_reopen() {
         click(cx, selector);
     }
     assert_eq!(snapshot(cx)["logic"], with_park["logic"]);
+    // Explicit amounts belong to the matching fieldset; garbage has no rate.
+    cx.simulate_resize(size(px(1500.), px(2200.)));
+    let core = cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            let b = s.shell.flow.behavior.as_mut().unwrap();
+            let key = id(nodes(&b.draft.data)
+                .iter()
+                .find(|n| n["kind"] == super::CORE)
+                .unwrap())
+            .to_owned();
+            b.draft.selected = key.clone();
+            b.mutate(|d| {
+                for k in ["power", "water", "garbage"] {
+                    d.data["logic"]["params"][&key][k] =
+                        serde_json::json!({"mode":"explicit","amount":null,"rate":null});
+                }
+            });
+            cx.notify();
+            key
+        })
+    });
+    cx.run_until_parked();
+    for name in [
+        "behavior-field-power.amount",
+        "behavior-field-power.rate",
+        "behavior-field-water.amount",
+        "behavior-field-water.rate",
+        "behavior-field-garbage.amount",
+    ] {
+        assert!(cx.debug_bounds(name).is_some(), "{name}");
+    }
+    assert!(cx.debug_bounds("behavior-field-garbage.rate").is_none());
+    click(cx, "behavior-field-power.amount");
+    cx.simulate_input("35");
+    cx.run_until_parked();
+    click(cx, "behavior-field-water.amount");
+    assert_eq!(
+        snapshot(cx)["logic"]["params"][&core]["power"]["amount"],
+        35.
+    );
+    cx.simulate_input("2");
+    cx.run_until_parked();
+    click(cx, "behavior-field-garbage.amount");
+    assert_eq!(
+        snapshot(cx)["logic"]["params"][&core]["water"]["amount"],
+        2.
+    );
+    cx.simulate_input("9");
+    cx.run_until_parked();
+    click(cx, "behavior-field-water.rate");
+    assert_eq!(
+        snapshot(cx)["logic"]["params"][&core]["garbage"]["amount"],
+        9.
+    );
+    click(cx, "behavior-undo");
+    assert!(snapshot(cx)["logic"]["params"][&core]["garbage"]["amount"].is_null());
+    click(cx, "behavior-redo");
+    assert_eq!(
+        snapshot(cx)["logic"]["params"][&core]["garbage"]["amount"],
+        9.
+    );
+    click(cx, "behavior-field-water.rate");
+    cx.simulate_input("0");
+    cx.run_until_parked();
+    click(cx, "behavior-field-power.rate");
+    cx.update(|_, cx| assert!(view.read(cx).failed.is_some()));
+    assert!(snapshot(cx)["logic"]["params"][&core]["water"]["rate"].is_null());
+    click(cx, "behavior-field-water.rate");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("5");
+    cx.run_until_parked();
+    click(cx, "behavior-field-power.rate");
+    assert_eq!(snapshot(cx)["logic"]["params"][&core]["water"]["rate"], 5);
+    click(cx, "logic-add-residence");
+    click(cx, "leaf-edit-leaf-residence-1");
+    assert!(cx.debug_bounds("asset-residence-profile").is_some());
+    click(cx, "leaf-field-residentWorkers");
+    cx.simulate_input("31");
+    cx.run_until_parked();
+    click(cx, "leaf-field-residentShoppers");
+    cx.simulate_input("15");
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let sheet = view
+            .read(cx)
+            .shell
+            .flow
+            .behavior
+            .as_ref()
+            .unwrap()
+            .assets
+            .sheet
+            .as_ref()
+            .unwrap();
+        assert_eq!(sheet.input("residentWorkers").read(cx).value().as_ref(), "");
+        assert_eq!(
+            sheet.input("residentShoppers").read(cx).value().as_ref(),
+            "15"
+        );
+    });
+    click(cx, "asset-leaf-apply");
+    cx.update(|_, cx| {
+        let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+        assert!(
+            !b.leaf_sheet_open(),
+            "Apply must remain clickable after saving"
+        );
+    });
+    let residential = &snapshot(cx)["logic"]["params"]["leaf-residence-1"];
+    assert_eq!(residential["residentShoppers"], 15);
+    assert!(residential["residentWorkers"].is_null());
 }

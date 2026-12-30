@@ -26,12 +26,69 @@ impl Leaf {
         sheet
     }
     fn rebuild(&mut self, w: &mut Window, cx: &mut Context<Studio>, l: Locale) {
+        let defaults = templates::fallback(&self.k, &self.draft, &Value::Null);
         self.inputs = specs(&self.k, &self.draft, l)
             .into_iter()
             .filter(|s| !matches!(s.fmt, Format::Choice(_) | Format::Switch(_)))
             .map(|s| {
                 let text = display(get(&self.draft, s.key));
-                (s.key, field(w, cx, text.clone()), text)
+                let input = field(w, cx, text.clone());
+                if self.k == "residence" {
+                    let placeholder = display(get(&defaults, s.key));
+                    input.update(cx, |state, cx| state.set_placeholder(placeholder, w, cx));
+                    let name = s.key;
+                    cx.subscribe_in(
+                        &input,
+                        w,
+                        move |studio, input, event: &gpui_component::input::InputEvent, w, cx| {
+                            if !matches!(event, gpui_component::input::InputEvent::Change) {
+                                return;
+                            }
+                            let Some(leaf) = studio
+                                .shell
+                                .flow
+                                .behavior
+                                .as_mut()
+                                .and_then(|b| b.assets.sheet.as_mut())
+                            else {
+                                return;
+                            };
+                            let Some((_, _, old)) = leaf.inputs.iter_mut().find(|v| v.1 == *input)
+                            else {
+                                return;
+                            };
+                            let text = val(&input, cx);
+                            if *old == text {
+                                return;
+                            }
+                            let Ok(value) = s.parse(&text, studio.language) else {
+                                return;
+                            };
+                            *old = text;
+                            set(&mut leaf.draft, name, value);
+                            // Editing either capacity clears the opposite override. Keep
+                            // the cleared input and its calculated placeholder in sync.
+                            let other = match name {
+                                "residentWorkers" => "residentShoppers",
+                                "residentShoppers" => "residentWorkers",
+                                _ => "",
+                            };
+                            let defaults =
+                                templates::fallback("residence", &leaf.draft, &Value::Null);
+                            for (field_name, field, initial) in &mut leaf.inputs {
+                                let hint = display(get(&defaults, field_name));
+                                if *field_name == other {
+                                    initial.clear();
+                                    field.update(cx, |v, cx| v.set_value("", w, cx));
+                                }
+                                field.update(cx, |v, cx| v.set_placeholder(hint, w, cx));
+                            }
+                            cx.notify();
+                        },
+                    )
+                    .detach();
+                }
+                (s.key, input, text)
             })
             .collect();
     }
@@ -178,6 +235,55 @@ pub(in super::super) fn overlay(
         }
         let mut cell = stack().gap_1().flex_none().child(muted(p, spec.title));
         match spec.fmt {
+            Format::Choice(options) if key == "residenceProfile" => {
+                use gpui_component::{
+                    button::Button,
+                    menu::{DropdownMenu, PopupMenuItem},
+                };
+                let current = v.as_str().unwrap_or("");
+                let legacy = l.t("旧版住宅", "Legacy residence");
+                let owner = cx.weak_entity();
+                let selected = options.iter().position(|o| o.0 == current);
+                let label = selected.map_or(legacy, |i| l.t(options[i].1, options[i].2));
+                let show_legacy = current.is_empty();
+                let picker = Button::new("asset-residence-profile")
+                    .w_full()
+                    .label(label)
+                    .dropdown_caret(true)
+                    .dropdown_menu(move |mut menu, _, _| {
+                        if show_legacy {
+                            menu = menu.item(PopupMenuItem::new(legacy).checked(true));
+                        }
+                        for (i, &(choice, zh, en)) in options.iter().enumerate() {
+                            let owner = owner.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(l.t(zh, en))
+                                    .checked(selected == Some(i))
+                                    .on_click(move |_, w, cx| {
+                                        let _ = owner.update(cx, |s, cx| {
+                                            patch(s, key, json!(choice), w, cx)
+                                        });
+                                    }),
+                            );
+                        }
+                        menu
+                    });
+                group = group.child(
+                    row()
+                        .w_full()
+                        .gap_2()
+                        .flex_none()
+                        .child(muted(p, spec.title).w(px(112.)).flex_none())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .debug_selector(|| "asset-residence-profile".into())
+                                .child(picker),
+                        ),
+                );
+                continue;
+            }
             Format::Choice(options) => {
                 let mut buttons = row().gap_1().flex_wrap();
                 for (j, &(choice, zh, en)) in options.iter().enumerate() {
