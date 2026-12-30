@@ -1,5 +1,5 @@
 use super::*;
-use scmod::{Limits, Manifest, OperationContext, manifest::Target};
+use scmod::{Manifest, OperationContext, manifest::Target};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Serialize)]
@@ -41,7 +41,7 @@ pub(super) fn inspect(path: &Path) -> Result<ArchivePreview, CommandError> {
     let path = source_path(path)?;
     let archive = scmod::verify(
         fs::File::open(&path).map_err(error)?,
-        &Limits::default(),
+        &managed::limits(),
         &OperationContext::default(),
     )
     .map_err(error)?;
@@ -119,6 +119,7 @@ pub struct InstalledFile {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledMod {
+    pub version: String,
     pub id: String,
     pub directory: String,
     pub archive_sha256: String,
@@ -135,7 +136,7 @@ pub struct LibraryOverview {
     pub warnings: Vec<String>,
 }
 
-pub(super) fn read_inventory(directory: &Path) -> Result<Vec<InstalledMod>, CommandError> {
+fn legacy_inventory(directory: &Path) -> Result<Vec<InstalledMod>, CommandError> {
     let file = directory.join(".openscp-installations.json");
     if !file.exists() {
         return Ok(vec![]);
@@ -199,12 +200,16 @@ pub(super) fn read_inventory(directory: &Path) -> Result<Vec<InstalledMod>, Comm
             .map(|v| serde_json::from_value::<Manifest>(v.clone()).map_err(error))
             .transpose()?;
         if let Some(manifest) = &manifest {
-            manifest.validate(&Limits::default()).map_err(error)?;
+            manifest.validate(&managed::limits()).map_err(error)?;
             if manifest.id != *id {
                 return Err(error("inventory_identity_mismatch"));
             }
         }
         result.push(InstalledMod {
+            version: manifest
+                .as_ref()
+                .map(|m| m.version.clone())
+                .unwrap_or_default(),
             id: id.clone(),
             directory: directory.to_string_lossy().into_owned(),
             archive_sha256: record["archive_sha256"].as_str().unwrap_or("").into(),
@@ -216,6 +221,10 @@ pub(super) fn read_inventory(directory: &Path) -> Result<Vec<InstalledMod>, Comm
     }
     Ok(result)
 }
+
+#[path = "receipts.rs"]
+mod receipts;
+pub(super) use receipts::{commit, read_inventory};
 
 pub(super) fn overview(store: &sc_store::Store) -> Result<LibraryOverview, CommandError> {
     let directory = store

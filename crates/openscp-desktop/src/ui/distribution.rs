@@ -16,14 +16,19 @@ mod tests;
 enum PageTab {
     Library,
     Convert,
-    Settings,
 }
+type InstallTask = std::sync::Arc<
+    dyn Fn(&Services, dist::InstallReview) -> Result<Value, CommandError> + Send + Sync,
+>;
 struct Candidate {
     path: String,
     preview: Result<Value, String>,
 }
 pub(super) struct Library {
     tab: PageTab,
+    narrow: bool,
+    loaded: bool,
+    dragging: bool,
     installed: Vec<Value>,
     candidates: Vec<Candidate>,
     confirmed: HashSet<String>,
@@ -60,7 +65,16 @@ fn locale(v: &Value, l: Locale) -> &str {
         .unwrap_or_default()
 }
 fn installed_at(raw: &str, l: Locale) -> String {
-    let Ok(stamp) = chrono::DateTime::parse_from_rfc3339(raw) else {
+    let Some(stamp) = chrono::DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .map(|v| v.to_utc())
+        .or_else(|| {
+            raw.trim()
+                .parse::<i64>()
+                .ok()
+                .and_then(chrono::DateTime::from_timestamp_millis)
+        })
+    else {
         return l.t("未知", "Unknown").to_string();
     };
     let local = stamp.with_timezone(&chrono::Local);
@@ -71,6 +85,14 @@ fn installed_at(raw: &str, l: Locale) -> String {
             "%Y年%-m月%-d日 %H:%M"
         })
         .to_string()
+}
+fn installed_version(doc: &Value, l: Locale) -> String {
+    [&doc["manifest"]["version"], &doc["version"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .find(|v| !v.trim().is_empty())
+        .map(|v| format!("v{v}"))
+        .unwrap_or_else(|| l.t("版本未知", "Unknown version").to_owned())
 }
 fn filename(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
@@ -87,6 +109,31 @@ fn localized_error(raw: &str, l: Locale) -> String {
     let detail = raw.split(" · ").last().unwrap_or(raw);
     let key = detail.split_whitespace().next().unwrap_or_default();
     let reason = match key {
+        "dependency_unsatisfiable" => l.t(
+            "缺少兼容依赖或版本冲突。请先导入需要的 SCMOD。",
+            "A dependency is missing or incompatible. Import the required SCMOD files first.",
+        ),
+        "game_incompatible:" => l.t(
+            "游戏版本或已安装的资料片不满足模组要求。",
+            "Your game build or installed expansions do not meet this mod’s requirements.",
+        ),
+        "instance_busy" | "instance_busy:" => l.t(
+            "正在安装其他内容，请稍后重试。",
+            "Another installation is in progress. Try again shortly.",
+        ),
+        "archive_changed" | "scmod_hash_mismatch" => l.t(
+            "所选文件已变更，请重新导入。",
+            "The selected file changed. Import it again.",
+        ),
+        "graphics_file_changed" | "graphics_backup_changed" => l.t(
+            "图形插件或备份已变化，已停止安装。",
+            "The graphics plug-in or backup changed. Installation stopped.",
+        ),
+        "installed_integrity:" => l.t(
+            "已安装文件与记录不一致，请核对安装目录。",
+            "Installed files no longer match their receipts. Check the installation folder.",
+        ),
+
         "convert.invalidId" | "invalid_distribution_id" => l.t(
             "请使用有效的反向域名标识。",
             "Enter a valid reverse-domain mod ID.",
@@ -149,7 +196,7 @@ fn heading_for(doc: &Value, l: Locale) -> String {
 }
 fn inspect(a: &Services, path: String) -> Candidate {
     let preview = a
-        .block_on(dist::distribution_inspect_file(path.clone()))
+        .block_on(dist::import_candidate(&a.state, path.clone()))
         .and_then(|v| serde_json::to_value(v).map_err(invalid))
         .map_err(error_text);
     Candidate { path, preview }
@@ -158,6 +205,9 @@ impl Library {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
         Self {
             tab: PageTab::Library,
+            narrow: false,
+            loaded: false,
+            dragging: false,
             installed: vec![],
             candidates: vec![],
             confirmed: HashSet::new(),
@@ -252,6 +302,7 @@ impl Studio {
                     .position(|v| v["id"] == old["id"] && v["directory"] == old["directory"])
             });
         }
+        d.loaded = true;
         d.installed = files;
         d.reset_details();
         d.warnings = warnings;
@@ -266,56 +317,136 @@ impl Studio {
         })
     }
     pub(in crate::ui::shell) fn project_mods(&self, p: Palette, cx: &Context<Self>) -> Div {
+        self.scmod_card(true, p, cx)
+    }
+    // ScmodLibraryCard.vue and forms.css. Both routes mount this same card.
+    fn scmod_card(&self, embedded: bool, p: Palette, cx: &Context<Self>) -> Div {
         let d = &self.shell.support.library;
-        let convert = d.tab == PageTab::Convert;
         let l = p.language;
-        let mut tabs = row().flex_none().flex_wrap();
+        let busy = self.shell.working;
+        let convert = d.tab == PageTab::Convert;
+        let mut head=row().flex_none().flex_wrap().justify_between().p(px(16.)).gap(px(16.))
+            .border_b_1().border_color(rgb(p.line))
+            .child(row().flex_1().min_w(px(196.)).gap(px(12.))
+                .child(row().size(px(28.)).flex_none().justify_center().rounded(px(10.))
+                    .bg(Hsla::from(rgb(p.primary)).opacity(0.12)).border_1().border_color(Hsla::from(rgb(p.primary)).opacity(0.25))
+                    .child(glyph("Package",18.,p.primary)))
+                .child(stack().flex_1().gap(px(4.)).child(heading("SCMOD").line_height(px(18.)))
+                    .child(muted(p,l.t("安装 .scmod，或把社区现存的 .package / .egb 打包为 SCMOD。","Install .scmod archives, or package existing community .package / .egb files as SCMOD.")).line_height(px(18.)))));
+        if !convert {
+            head = head.child(
+                ctl(
+                    "dist-refresh",
+                    l.t("刷新", "Refresh"),
+                    false,
+                    cx,
+                    |s, _, cx| {
+                        if !s.shell.working {
+                            s.inventory(cx)
+                        }
+                    },
+                )
+                .debug_selector(|| "scmod-refresh".into())
+                .flex_row_reverse()
+                .gap(px(6.))
+                .px(px(9.))
+                .text_size(px(11.))
+                .bg(rgb(if p.dark { 0x182640 } else { p.surface }))
+                .child(glyph("RefreshCw", 13., p.ink))
+                .when(busy, |d| d.cursor_default().opacity(0.45)),
+            );
+        }
+        let mut tabs = row()
+            .flex_none()
+            .gap(px(2.))
+            .px(px(12.))
+            .border_b_1()
+            .border_color(rgb(p.line))
+            .flex_wrap();
         for (id, tab, label) in [
             (
                 "scmod-install-tab",
                 PageTab::Library,
-                l.t("安装模组", "Install mods"),
+                l.t("安装 SCMOD", "Install SCMOD"),
             ),
             (
                 "scmod-convert-tab",
                 PageTab::Convert,
-                l.t("转换为 .scmod", "Convert to .scmod"),
+                l.t("转换旧版模组", "Convert legacy mods"),
             ),
         ] {
+            let selected = d.tab == tab;
             tabs = tabs.child(
-                ctl(
-                    id,
-                    label,
-                    convert == (tab == PageTab::Convert),
-                    cx,
-                    move |s, _, cx| {
+                row()
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .flex_none()
+                    .h(px(29.))
+                    .px(px(12.))
+                    .cursor_pointer()
+                    .text_size(px(13.))
+                    .text_color(rgb(p.muted))
+                    .hover(move |v| v.text_color(rgb(p.ink)))
+                    .when(selected, |v| {
+                        v.text_color(rgb(p.ink))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .border_b_2()
+                            .border_color(rgb(p.primary))
+                    })
+                    .child(label)
+                    .on_click(cx.listener(move |s, _, _, cx| {
                         if !s.shell.working {
                             library(s).tab = tab;
                             cx.notify()
                         }
-                    },
-                )
-                .debug_selector(move || id.into()),
+                    })),
             );
         }
-        stack()
-            .h(px(if convert { 630. } else { 375. }))
-            .child(tabs)
-            .flex_none()
-            .gap_2()
-            .debug_selector(|| "studio-library".into())
-            .when_some(d.message.clone(), |v, m| v.child(muted(p, m)))
-            .on_drop(cx.listener(|s, paths: &gpui::ExternalPaths, w, cx| {
-                if !s.shell.working {
-                    let legacy = library(s).tab == PageTab::Convert;
-                    s.add_files(paths.paths().to_vec(), legacy, w, cx)
+        let owner = cx.weak_entity();
+        let narrow = d.narrow;
+        let measure = canvas(
+            |_, _, _| (),
+            move |bounds, _, w, cx| {
+                let next = w.viewport_size().width <= px(760.) || bounds.size.width < px(560.);
+                if next != narrow {
+                    let _ = owner.update(cx, |s, cx| {
+                        library(s).narrow = next;
+                        cx.notify();
+                    });
                 }
-            }))
-            .child(if convert {
-                d.convert.view(p, self.shell.working, cx)
-            } else {
-                d.browser(p, self.shell.working, cx)
-            })
+            },
+        )
+        .absolute()
+        .inset_0();
+        let mut card = stack()
+            .relative()
+            .w_full()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(rgb(p.line))
+            .bg(rgb(p.surface))
+            .when(embedded || !convert, |v| v.flex_none())
+            .when(!embedded && convert, |v| v.flex_1())
+            .debug_selector(|| "studio-library".into())
+            .child(measure)
+            .child(head)
+            .child(tabs);
+        if let Some(message) = &d.message {
+            card = card.child(muted(p, message.clone()).px(px(16.)).pt(px(12.)))
+        }
+        if convert {
+            card.child(
+                stack()
+                    .p(px(16.))
+                    .gap(px(16.))
+                    .when(embedded, |v| v.h(px(690.)))
+                    .when(!embedded, |v| v.flex_1())
+                    .child(d.dropzone(true, p, busy, cx))
+                    .child(d.convert.view(p, busy, cx)),
+            )
+        } else {
+            card.child(d.browser(p, busy, cx))
+        }
     }
     // Like Studio::service, but the result can mount inputs on the live window.
     fn distribution_job<T: Send + 'static>(
@@ -507,6 +638,64 @@ impl Studio {
         })
         .detach()
     }
+    fn reviewed_install(
+        &mut self,
+        operation: InstallTask,
+        review: dist::InstallReview,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let execute = operation.clone();
+        let approvals = review.clone();
+        self.distribution_job(w, cx, move |app| Ok(execute(app, approvals)), move |s, outcome, w, cx| {
+            let l = s.language;
+            let err = match outcome {
+                Ok(result) => {
+                    let d=library(s);
+                    if let Some(hash)=result["archive"].as_str(){
+                        d.confirmed.insert(hash.to_owned());
+                    }
+                    d.message=Some(format!("{}  {}",l.t("已安装到","Installed in"),string(&result["directory"])));
+                    s.inventory(cx);
+                    return;
+                }
+                Err(e)=>e,
+            };
+            let mut review=review;
+            let (prompt,release)=match err.code.as_str() {
+                "scmod_release_review" => {
+                    let Ok(request)=serde_json::from_str::<Value>(&err.message) else {
+                        s.failed=Some(localized_error(&error_text(err),l));return;
+                    };
+                    let contract=string(&request["contract"]).to_owned();
+                    let sha=string(&request["sha"]).to_owned();
+                    if review.approved.contains_key(&contract) || sha.len()!=64 {
+                        s.failed=Some(localized_error(&error_text(err),l));return;
+                    }
+                    let detail=format!("{}\n{contract}\nSHA-256  {sha}",string(&request["id"]));
+                    (w.prompt(PromptLevel::Warning,
+                        l.t("该地图包含新版原生运行库。仅在信任来源时允许加载此版本。","This map includes a new native runtime. Approve it only if you trust its source."),
+                        Some(&detail),&[l.t("取消","Cancel"),l.t("仅本次允许","Allow once")],cx),Some((contract,sha)))
+                }
+                "scmod_graphics_review" if review.preserve.is_none() && review.replace.is_none() => {
+                    let detail=format!("SimCity/d3d9.dll\nSHA-256  {}",err.message);
+                    (w.prompt(PromptLevel::Warning,
+                        l.t("检测到已有图形插件，如何处理？","An existing graphics plug-in was found. How should it be handled?"),
+                        Some(&detail),&[l.t("取消","Cancel"),l.t("保留现有文件","Keep existing"),l.t("备份并替换","Back up and replace")],cx),None)
+                }
+                _=>{s.failed=Some(localized_error(&error_text(err),l));return;}
+            };
+            cx.spawn_in(w,async move |this,cx|{
+                match (prompt.await,release) {
+                    (Ok(1),Some((key,sha)))=>{review.approved.insert(key,sha);}
+                    (Ok(1),None)=>review.preserve=Some(err.message),
+                    (Ok(2),None)=>review.replace=Some(err.message),
+                    _=>return,
+                }
+                let _=this.update_in(cx,|s,w,cx|s.reviewed_install(operation,review,w,cx));
+            }).detach();
+        })
+    }
     fn install_scmod(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
@@ -551,9 +740,9 @@ impl Studio {
             &[l.t("取消", "Cancel"), l.t("确认安装", "Install")],
             cx,
         );
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(w, async move |this, cx| {
             if let Ok(1) = answer.await {
-                let _ = this.update(cx, |s, cx| {
+                let _ = this.update_in(cx, |s, w, cx| {
                     let d = library(s);
                     if d.directory != directory
                         || save.as_ref().is_some_and(|p| *p != d.saves_for(i, cx))
@@ -563,23 +752,20 @@ impl Studio {
                     {
                         return;
                     }
-                    let completed = hash.clone();
-                    s.service(
-                        cx,
-                        move |a| {
-                            a.block_on(dist::distribution_install_file(
-                                &a.state, path, hash, directory, save,
+                    s.reviewed_install(
+                        std::sync::Arc::new(move |a, review| {
+                            a.block_on(dist::install_file_reviewed(
+                                &a.state,
+                                path.clone(),
+                                hash.clone(),
+                                directory.clone(),
+                                save.clone(),
+                                review,
                             ))
-                        },
-                        move |s, result, cx| {
-                            library(s).confirmed.insert(completed);
-                            library(s).message = Some(format!(
-                                "{}  {}",
-                                s.language.t("已安装到", "Installed in"),
-                                string(&result["directory"])
-                            ));
-                            s.inventory(cx)
-                        },
+                        }),
+                        Default::default(),
+                        w,
+                        cx,
                     );
                 });
             }
@@ -587,169 +773,224 @@ impl Studio {
         .detach()
     }
     pub(in crate::ui::shell) fn distribution_view(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let d = &self.shell.support.library;
-        let l = p.language;
-        let mut top = row().flex_none().flex_wrap();
-        for (i, tab, name) in [
-            (0usize, PageTab::Library, l.t("本地模组", "Local mods")),
-            (1, PageTab::Convert, l.t("打包 .scmod", "Create .scmod")),
-            (
-                2,
-                PageTab::Settings,
-                l.t("项目分发", "Project distribution"),
-            ),
-        ] {
-            top = top.child(ctl(
-                ("dist-tab", i),
-                name,
-                d.tab == tab,
-                cx,
-                move |s, w, cx| {
-                    if s.shell.working {
-                        return;
-                    }
-                    library(s).tab = tab;
-                    if tab == PageTab::Settings {
-                        s.load_distribution_config(false, w, cx)
-                    }
-                    cx.notify()
-                },
-            ))
+        let card = self.scmod_card(false, p, cx);
+        if self.shell.support.library.tab == PageTab::Convert {
+            card
+        } else {
+            stack().flex_1().child(scroll("scmod-page").child(card))
         }
-        let mut pane = stack().flex_1().gap_2().child(top);
-        if let Some(message) = &d.message {
-            pane = pane.child(muted(p, message.clone()).truncate())
-        }
-        pane.on_drop(cx.listener(|s, files: &gpui::ExternalPaths, w, cx| {
-            if !s.shell.working {
-                let legacy = library(s).tab == PageTab::Convert;
-                s.add_files(files.paths().to_vec(), legacy, w, cx)
-            }
-        }))
-        .child(match d.tab {
-            PageTab::Library => d.browser(p, self.shell.working, cx),
-            PageTab::Convert => d.convert.view(p, self.shell.working, cx),
-            PageTab::Settings => self.project_distribution_view(p, cx),
-        })
+    }
+}
+fn glyph(name: &str, side: f32, color: u32) -> gpui_component::Icon {
+    gpui_component::Icon::default()
+        .path(format!("lucide/{name}.svg"))
+        .size(px(side))
+        .text_color(rgb(color))
+}
+fn package_count(n: usize, l: Locale) -> String {
+    if !l.0 {
+        format!("{n} 个资源包")
+    } else if n == 1 {
+        "1 package".into()
+    } else {
+        format!("{n} packages")
     }
 }
 fn detail(p: Palette, title: &'static str, text: impl Into<String>) -> Div {
     row()
         .flex_none()
         .items_start()
-        .child(muted(p, title).w(px(105.)).flex_none())
+        .gap(px(12.))
+        .child(muted(p, title).w(px(112.)).flex_none())
         .child(div().flex_1().min_w_0().child(text.into()))
 }
 impl Library {
-    fn browser(&self, p: Palette, busy: bool, cx: &Context<Studio>) -> Div {
+    fn dropzone(&self, legacy: bool, p: Palette, busy: bool, cx: &Context<Studio>) -> Div {
         let l = p.language;
-        let icon = |name: &str| {
-            gpui_component::Icon::default()
-                .path(format!("lucide/{name}.svg"))
-                .size(px(17.))
-                .text_color(rgb(p.muted))
+        let dragging = self.dragging && cx.has_active_drag();
+        let title = match (legacy, dragging) {
+            (true, true) => l.t("松开以加入待打包列表", "Release to add to the package"),
+            (false, true) => l.t("松开以读取 SCMOD", "Release to inspect SCMOD"),
+            (true, false) => l.t("拖入 .package / .egb 文件", "Drop .package / .egb files"),
+            (false, false) => l.t(
+                "拖入 .scmod 文件开始安装",
+                "Drop .scmod files to get started",
+            ),
         };
-        let zone = row()
-            .debug_selector(|| "scmod-dropzone".into())
+        let hint = if legacy {
+            l.t("可加入多个文件，或扫描文件夹；原文件保持不变，打包时逐字节复用。","Add several files or scan a folder. Sources stay untouched and are packaged byte for byte.")
+        } else {
+            l.t(
+                "支持选择文件，或扫描文件夹后逐个确认安装。",
+                "Choose files or scan a folder, then review each installation.",
+            )
+        };
+        let stroke = if dragging {
+            p.primary
+        } else if p.dark {
+            0x18509b
+        } else {
+            0x89b9fc
+        };
+        let dashed = canvas(
+            |_, _, _| (),
+            move |area, _, w, _| {
+                let width = f32::from(area.size.width);
+                let height = f32::from(area.size.height);
+                for (extent, vertical) in [(width, false), (height, true)] {
+                    let mut x = 2.;
+                    while x < extent - 1. {
+                        let n = (extent - x - 1.).min(2.);
+                        for edge in [0., if vertical { width - 1. } else { height - 1. }] {
+                            let (a, b, dx, dy) = if vertical {
+                                (edge, x, 1., n)
+                            } else {
+                                (x, edge, n, 1.)
+                            };
+                            w.paint_quad(fill(
+                                Bounds::new(
+                                    area.origin + point(px(a), px(b)),
+                                    gpui::size(px(dx), px(dy)),
+                                ),
+                                rgb(stroke),
+                            ));
+                        }
+                        x += 4.;
+                    }
+                }
+            },
+        )
+        .absolute()
+        .inset_0();
+        let mut actions = row().flex_wrap().gap(px(8.));
+        for (folder, id, icon, label) in [
+            (
+                true,
+                if legacy {
+                    "dist-legacy-scan"
+                } else {
+                    "dist-folder"
+                },
+                "FolderOpen",
+                l.t("扫描文件夹", "Scan folder"),
+            ),
+            (
+                false,
+                if legacy {
+                    "dist-legacy-add"
+                } else {
+                    "dist-open"
+                },
+                "Plus",
+                l.t("选择文件", "Choose files"),
+            ),
+        ] {
+            actions = actions.child(
+                ctl(id, label, !folder, cx, move |s, w, cx| {
+                    s.select_scmod(folder, legacy, w, cx)
+                })
+                .debug_selector(move || id.into())
+                .flex_row_reverse()
+                .gap(px(6.))
+                .px(px(12.))
+                .text_size(px(12.))
+                .when(folder, |v| {
+                    v.bg(rgb(if p.dark { 0x182640 } else { p.surface }))
+                        .font_weight(FontWeight::NORMAL)
+                })
+                .when(!folder, |v| v.font_weight(FontWeight::SEMIBOLD))
+                .child(glyph(icon, 14., if folder { p.ink } else { 0xffffff }))
+                .when(busy, |v| v.opacity(0.45).cursor_default()),
+            );
+        }
+        row()
+            .relative()
             .flex_none()
             .flex_wrap()
-            .gap_3()
-            .rounded_md()
-            .p_3()
-            .border_1()
-            .border_color(rgb(p.line))
-            .bg(rgb(p.hover))
-            .child(icon("Download"))
+            .justify_between()
+            .gap(px(12.))
+            .rounded(px(4.))
+            .p(px(17.))
+            .bg(Hsla::from(rgb(p.primary)).opacity(if dragging { 0.13 } else { 0.04 }))
+            .debug_selector(|| "scmod-dropzone".into())
+            .on_drag_move::<gpui::ExternalPaths>(cx.listener(
+                |s, e: &DragMoveEvent<gpui::ExternalPaths>, _, cx| {
+                    let inside = e.bounds.contains(&e.event.position);
+                    if library(s).dragging != inside {
+                        library(s).dragging = inside;
+                        cx.notify()
+                    }
+                },
+            ))
+            .on_drop(cx.listener(move |s, paths: &gpui::ExternalPaths, w, cx| {
+                library(s).dragging = false;
+                if !s.shell.working {
+                    s.add_files(paths.paths().to_vec(), legacy, w, cx)
+                }
+            }))
+            .child(dashed)
+            .child(glyph(
+                if legacy { "Package" } else { "Download" },
+                22.,
+                p.primary,
+            ))
             .child(
                 stack()
-                    .flex_1()
-                    .min_w(px(155.))
-                    .gap_1()
-                    .child(heading(
-                        l.t("将 .scmod 文件拖到这里", "Drop .scmod files here"),
-                    ))
-                    .child(muted(
-                        p,
-                        if busy {
-                            l.t("正在检查压缩包…", "Checking archives…")
-                        } else {
-                            l.t(
-                                "也可选择多个文件或扫描目录。",
-                                "Choose multiple files or scan a folder.",
-                            )
-                        },
-                    )),
+                    .flex_basis(px(240.))
+                    .flex_grow()
+                    .gap(px(4.))
+                    .child(heading(title).text_size(px(13.)).line_height(px(18.)))
+                    .child(muted(p, hint).line_height(px(18.))),
             )
-            .child(ctl(
-                "dist-folder",
-                l.t("扫描目录", "Scan folder"),
-                false,
-                cx,
-                |s, w, cx| s.select_scmod(true, false, w, cx),
-            ))
-            .child(ctl(
-                "dist-open",
-                l.t("导入 .scmod", "Open .scmod"),
-                true,
-                cx,
-                |s, w, cx| s.select_scmod(false, false, w, cx),
-            ));
-        let mut body = scroll("scmod-browser").gap_2().child(zone).child(
-            row()
-                .flex_none()
-                .flex_wrap()
-                .child(icon("FolderOpen"))
-                .child(muted(p, l.t("默认安装目录", "Default installation folder")))
-                .when(!self.directory.is_empty(), |v| {
-                    v.child(div().flex_1().min_w_0().child(self.directory.clone()))
-                })
-                .when(self.directory.is_empty(), |v| {
-                    v.child(ctl(
-                        "dist-game-directory",
-                        l.t("设置游戏目录", "Set game directory"),
-                        false,
-                        cx,
-                        |s, w, cx| s.go(Page::Settings, w, cx),
-                    ))
-                })
-                .child(div().flex_1())
-                .child(ctl(
-                    "dist-refresh",
-                    l.t("刷新", "Refresh"),
-                    false,
-                    cx,
-                    |s, _, cx| {
-                        if !s.shell.working {
-                            s.inventory(cx)
-                        }
-                    },
-                )),
-        );
-        for e in &self.warnings {
-            body = body.child(muted(p, e.clone()).text_color(rgb(p.danger)))
-        }
-        if !self.candidates.is_empty() {
-            body = body.child(
+            .child(actions)
+    }
+    fn browser(&self, p: Palette, busy: bool, cx: &Context<Studio>) -> Div {
+        let l = p.language;
+        let icon = |name: &str| glyph(name, 17., p.primary);
+        let directory = if self.directory.is_empty() {
+            l.t(
+                "请先在设置中配置SimCityData 文件夹。",
+                "Configure the SimCityData folder in Settings first.",
+            )
+            .to_owned()
+        } else {
+            self.directory.clone()
+        };
+        let mut body = stack()
+            .flex_none()
+            .gap(px(12.))
+            .p(px(if self.narrow { 12. } else { 16. }))
+            .child(self.dropzone(false, p, busy, cx))
+            .child(
                 row()
                     .flex_none()
-                    .justify_between()
-                    .child(heading(l.t("待安装", "Archives")))
-                    .child(ctl(
-                        "dist-dismiss",
-                        l.t("清空列表", "Clear list"),
-                        false,
-                        cx,
-                        |s, _, cx| {
-                            if s.shell.working {
-                                return;
-                            }
-                            let d = library(s);
-                            d.save_roots.clear();
-                            d.candidates.clear();
-                            d.confirmed.clear();
-                            cx.notify()
-                        },
-                    )),
+                    .flex_wrap()
+                    .gap(px(7.))
+                    .items_start()
+                    .child(glyph("FolderOpen", 13., p.muted))
+                    .child(muted(p, l.t("默认部署目录", "Default deployment folder")))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(px(12.))
+                            .font_family("Consolas")
+                            .child(directory),
+                    ),
+            );
+        for warning in &self.warnings {
+            body = body.child(
+                muted(
+                    p,
+                    format!(
+                        "{}{}",
+                        l.t(
+                            "此目录未能完整读取：",
+                            "This folder could not be fully read: "
+                        ),
+                        warning
+                    ),
+                )
+                .text_color(rgb(p.danger)),
             );
         }
         for (i, candidate) in self.candidates.iter().enumerate() {
@@ -775,9 +1016,15 @@ impl Library {
                             .iter()
                             .filter(|f| f["target"] == "save-family")
                             .count();
-                        format!("{} {n}", l.t("存档", "Saves"))
+                        if !l.0 {
+                            format!("{n} 个存档文件")
+                        } else if n == 1 {
+                            "1 save file".into()
+                        } else {
+                            format!("{n} save files")
+                        }
                     } else {
-                        format!("{} {}", l.t("资源包", "Packages"), v["packageCount"])
+                        package_count(v["packageCount"].as_u64().unwrap_or_default() as usize, l)
                     };
                     let title = heading_for(v, l);
                     text = text
@@ -854,7 +1101,7 @@ impl Library {
             let label = if installed {
                 l.t("已安装", "Installed")
             } else {
-                l.t("安装…", "Install…")
+                l.t("安装", "Install")
             };
             body = body.child(
                 line.child(
@@ -871,106 +1118,140 @@ impl Library {
         body = body.child(
             row()
                 .flex_none()
-                .child(heading(format!(
-                    "{}  {}",
-                    l.t("已安装", "Installed"),
-                    self.installed.len()
-                )))
+                .flex_wrap()
+                .pt(px(4.))
+                .justify_between()
+                .gap(px(8.))
+                .child(
+                    row()
+                        .gap(px(8.))
+                        .child(heading(l.t("已安装模组", "Installed mods")).text_size(px(13.)))
+                        .child(
+                            muted(p, self.installed.len().to_string())
+                                .text_size(px(11.))
+                                .border_1()
+                                .border_color(rgb(p.line))
+                                .rounded_full()
+                                .px(px(7.))
+                                .py(px(1.)),
+                        ),
+                )
                 .child(muted(
                     p,
                     l.t(
-                        "选择模组查看安装文件和版本。",
-                        "Select a mod to see its files and version.",
+                        "来自安装记录 · 文件存在状态",
+                        "Installation records · File presence",
                     ),
                 )),
         );
-        let mut list = scroll("scmod-library");
+        if self.installed.is_empty() {
+            let empty = stack()
+                .border_1()
+                .rounded(px(4.))
+                .border_color(rgb(p.line))
+                .py(px(30.))
+                .px(px(16.))
+                .gap(px(8.))
+                .items_center();
+            return body.child(if busy && !self.loaded {
+                empty.child(muted(
+                    p,
+                    l.t("正在读取安装记录…", "Reading installation records…"),
+                ))
+            } else {
+                empty
+                    .child(glyph("Package", 24., p.muted))
+                    .child(
+                        heading(l.t("尚未安装 SCMOD", "No SCMOD installed yet")).text_size(px(12.)),
+                    )
+                    .child(muted(
+                        p,
+                        l.t(
+                            "拖入文件或选择 .scmod，校验后即可安装。",
+                            "Drop or choose .scmod files to verify and install them.",
+                        ),
+                    ))
+            });
+        }
+        let mut list = scroll("scmod-library")
+            .flex_none()
+            .gap_0()
+            .w_full()
+            .max_h(px(if self.narrow { 260. } else { 430. }));
         for (i, m) in self.installed.iter().enumerate() {
+            let active = self.selected == Some(i);
+            let version = installed_version(m, l);
+            let missing = array(&m["files"]).iter().any(|v| v["present"] == false);
             list = list.child(
-                item(
-                    ("installed", i),
-                    self.selected == Some(i),
-                    cx,
-                    move |s, _, cx| {
+                row()
+                    .id(("installed", i))
+                    .relative()
+                    .flex_none()
+                    .w_full()
+                    .min_h(px(92.))
+                    .p(px(15.))
+                    .gap(px(11.))
+                    .cursor_pointer()
+                    .debug_selector(move || format!("scmod-installed-{i}"))
+                    .when(i > 0, |v| v.border_t_1().border_color(rgb(p.line)))
+                    .hover(move |v| v.bg(rgb(p.hover)))
+                    .when(active, |v| {
+                        v.bg(Hsla::from(rgb(p.primary)).opacity(0.1)).child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .bottom_0()
+                                .w(px(3.))
+                                .bg(rgb(p.primary)),
+                        )
+                    })
+                    .child(glyph("Package", 17., p.ink))
+                    .child(
+                        stack()
+                            .flex_1()
+                            .gap(px(4.))
+                            .line_height(px(18.))
+                            .child(heading(heading_for(m, l)).text_size(px(13.)))
+                            .child(muted(
+                                p,
+                                format!(
+                                    "{version} · {}",
+                                    package_count(array(&m["files"]).len(), l)
+                                ),
+                            ))
+                            .child(muted(p, string(&m["id"]).to_owned()).font_family("Consolas")),
+                    )
+                    .when(missing, |v| {
+                        v.child(
+                            muted(p, l.t("文件缺失", "File missing"))
+                                .flex_none()
+                                .text_color(rgb(p.danger)),
+                        )
+                    })
+                    .when(!missing, |v| v.child(glyph("ChevronRight", 14., p.ink)))
+                    .on_click(cx.listener(move |s, _, _, cx| {
                         let d = library(s);
                         d.selected = (d.selected != Some(i)).then_some(i);
                         d.reset_details();
-                        cx.notify()
-                    },
-                )
-                .debug_selector(move || format!("scmod-installed-{i}"))
-                .h(px(84.))
-                .gap_2()
-                .child(icon("Package"))
-                .child(
-                    stack()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_1()
-                        .child(heading(heading_for(m, l)).truncate())
-                        .child(muted(
-                            p,
-                            format!(
-                                "{} · {} {}",
-                                m["manifest"]["version"]
-                                    .as_str()
-                                    .map(|v| format!("v{v}"))
-                                    .unwrap_or_else(|| l.t("版本未知", "Unknown version").into()),
-                                l.t("资源包", "Packages"),
-                                array(&m["files"]).len()
-                            ),
-                        ))
-                        .child(muted(p, string(&m["id"]).to_owned()).truncate()),
-                )
-                .map(|d| {
-                    if array(&m["files"]).iter().any(|v| v["present"] == false) {
-                        d.child(muted(p, l.t("文件缺失", "Missing")).text_color(rgb(p.danger)))
-                    } else {
-                        d.child(icon("ChevronRight"))
-                    }
-                }),
-            )
-        }
-        if self.installed.is_empty() {
-            return stack().flex_1().min_h_0().child(
-                body.child(
-                    panel(p)
-                        .items_center()
-                        .child(icon("Package"))
-                        .child(heading(l.t("尚无已安装模组。", "No installed mods."))),
-                ),
+                        cx.notify();
+                    })),
             );
         }
-        let sidebar = panel(p).p_2().w(px(292.)).flex_none().child(list);
-        let mut details = panel(p).flex_1().min_w_0();
-        if let Some(v) = self.selected.and_then(|i| self.installed.get(i)) {
-            let manifest = &v["manifest"];
-            let mut actions = row()
-                .flex_wrap()
-                .flex_none()
-                .child(heading(heading_for(v, l)))
-                .child(muted(
-                    p,
-                    manifest["version"]
-                        .as_str()
-                        .map(|v| format!("v{v}"))
-                        .unwrap_or_else(|| l.t("版本未知", "Unknown version").into()),
-                ));
-            if let Some(source) = v["sourceArchive"].as_str().filter(|s| !s.is_empty()) {
-                let path = PathBuf::from(source);
-                actions = actions.child(ctl(
-                    "dist-verify",
-                    l.t("复核来源", "Check source"),
-                    false,
-                    cx,
-                    move |s, w, cx| s.add_files(vec![path.clone()], false, w, cx),
-                ))
-            }
-            let stamp = "archiveSha256";
-            let hash = string(&v[stamp]).to_owned();
-            actions = actions.child(ctl("dist-copy", "SHA-256", false, cx, move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(hash.clone()))
-            }));
+        let sidebar = stack()
+            .flex_none()
+            .border_color(rgb(p.line))
+            .debug_selector(|| "scmod-installed-list".into())
+            .when(self.narrow, |v| v.w_full().border_b_1())
+            .when(!self.narrow, |v| {
+                v.w(relative(0.4)).min_w(px(240.)).border_r_1()
+            })
+            .child(list);
+        let mut details = stack()
+            .debug_selector(|| "scmod-installed-details".into())
+            .when(self.narrow, |v| v.w_full().flex_none())
+            .when(!self.narrow, |v| v.flex_1());
+        if self.selected.and_then(|i| self.installed.get(i)).is_some() {
             // InstalledScmodDetails.vue scrolls one document. Keep metadata as
             // row zero, then measure only visible file cards. Names and digests
             // may wrap to different heights at narrow widths.
@@ -993,43 +1274,53 @@ impl Library {
             })
             .flex_1()
             .w_full();
-            details = details.child(actions).child(
-                div()
+            details = details.p(px(16.)).h(px(430.)).child(
+                stack()
                     .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
                     .debug_selector(|| "scmod-document".into())
                     .child(document),
-            )
+            );
         } else {
             details = details
                 .items_center()
                 .justify_center()
-                .child(icon("Package"))
+                .p(px(30.))
                 .child(muted(
                     p,
                     l.t(
-                        "选择已安装的模组以查看详情。",
-                        "Choose an installed mod to see details.",
+                        "选择一个模组，查看安装详情。",
+                        "Select a mod to view installation details.",
                     ),
                 ));
         }
-        let installed = div()
-            .flex()
-            .gap_2()
-            .flex_none()
-            .h(px(385.))
-            .child(sidebar)
-            .child(details);
-        stack().flex_1().min_h_0().child(body.child(installed))
+        body.child(
+            div()
+                .flex()
+                .flex_none()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .border_1()
+                .rounded(px(4.))
+                .border_color(rgb(p.line))
+                .debug_selector(|| "scmod-installed-layout".into())
+                .when(self.narrow, |v| v.flex_col())
+                .child(sidebar)
+                .child(details),
+        )
     }
 
     fn installed_metadata(v: &Value, p: Palette) -> Div {
         let l = p.language;
         let manifest = &v["manifest"];
-        let stamp = "archiveSha256";
-        let mut meta = stack().w_full().gap_2().pb_2();
+        let version = installed_version(v, l);
+        let mut meta = stack().w_full().gap_2().pb_2().text_size(px(12.)).child(
+            row()
+                .flex_wrap()
+                .pb(px(8.))
+                .child(heading(heading_for(v, l)))
+                .child(muted(p, version)),
+        );
         if !manifest.is_object() {
             let hint = l.t(
                 "旧版安装记录缺少模组清单，仅显示已保存的信息。",
@@ -1037,40 +1328,41 @@ impl Library {
             );
             meta = meta.child(muted(p, hint).debug_selector(|| "scmod-legacy-metadata".into()));
         }
-        for (name, s) in [
-            (
-                "ID",
-                manifest["id"]
-                    .as_str()
-                    .unwrap_or(string(&v["id"]))
-                    .to_owned(),
-            ),
+        let authors = array(&manifest["authors"])
+            .iter()
+            .map(|a| string(&a["name"]))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let unknown = l.t("未知", "Unknown");
+        let hash = string(&v["archiveSha256"]);
+        for (name, text) in [
+            (l.t("模组 ID", "Mod ID"), string(&v["id"]).to_string()),
             (
                 l.t("作者", "Authors"),
-                array(&manifest["authors"])
-                    .iter()
-                    .map(|a| string(&a["name"]))
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                if authors.is_empty() {
+                    unknown.to_string()
+                } else {
+                    authors
+                },
             ),
             (
-                l.t("说明", "Description"),
-                locale(&manifest["description"], l).to_owned(),
+                l.t("安装时间", "Installed"),
+                installed_at(string(&v["installedAt"]), l),
             ),
             (
-                l.t("内容", "Content"),
-                array(&manifest["content_kinds"])
-                    .iter()
-                    .map(string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                l.t("本机试装 SimCityData", "Local test SimCityData"),
+                string(&v["directory"]).to_string(),
             ),
             (
-                l.t("游戏", "Game"),
-                string(&manifest["runtime"]["game"]["id"]).to_owned(),
+                l.t("来源文件", "Source archive"),
+                string(&v["sourceArchive"]).to_string(),
             ),
             (
-                l.t("发行版本", "Builds"),
+                l.t("容器 SHA-256", "Archive SHA-256"),
+                if hash.is_empty() { unknown } else { hash }.to_owned(),
+            ),
+            (
+                l.t("声明的游戏构建", "Declared game builds"),
                 array(&manifest["runtime"]["game"]["build_ids"])
                     .iter()
                     .map(string)
@@ -1078,47 +1370,30 @@ impl Library {
                     .join(", "),
             ),
             (
-                l.t("所需产品", "Products"),
-                array(&manifest["runtime"]["game"]["required_products"])
-                    .iter()
-                    .map(string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            ),
-            (
-                l.t("依赖", "Dependencies"),
+                l.t("声明的依赖", "Declared dependencies"),
                 array(&manifest["runtime"]["requires"])
                     .iter()
                     .map(|a| format!("{} {}", string(&a["id"]), string(&a["version"])))
                     .collect::<Vec<_>>()
                     .join(", "),
             ),
-            (
-                l.t("来源", "Source"),
-                destination(string(&v["sourceArchive"])),
-            ),
-            (
-                l.t("安装位置", "Install location"),
-                string(&v["directory"]).to_owned(),
-            ),
-            (
-                l.t("安装时间", "Installed"),
-                installed_at(string(&v["installedAt"]), l),
-            ),
-            ("SHA-256", string(&v[stamp]).to_owned()),
         ] {
-            if !s.is_empty() {
-                meta = meta.child(detail(p, name, s))
-            } else if name == l.t("作者", "Authors") || name == "SHA-256" {
-                meta = meta.child(detail(p, name, l.t("未知", "Unknown")))
+            if !text.is_empty() {
+                meta = meta.child(detail(p, name, text))
             }
         }
-
         let count = array(&v["files"]).len();
-        meta.child(heading(format!(
-            "{}  {count}",
-            l.t("已安装文件", "Installed files")
-        )))
+        meta.child(
+            muted(
+                p,
+                if l.0 {
+                    format!("Deployed files ({count})")
+                } else {
+                    format!("已部署文件（{count}）")
+                },
+            )
+            .pt(px(12.)),
+        )
     }
     fn installed_file(file: &Value, i: usize, p: Palette) -> Div {
         let l = p.language;
@@ -1150,9 +1425,9 @@ impl Library {
                                 muted(
                                     p,
                                     if missing {
-                                        l.t("文件缺失", "Missing")
+                                        l.t("文件缺失", "File missing")
                                     } else {
-                                        l.t("文件存在", "Present")
+                                        l.t("存在", "Present")
                                     },
                                 )
                                 .flex_none()

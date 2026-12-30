@@ -243,7 +243,42 @@ def cmd_install_scmod(plan):
         os.remove(lock)
 
 
+def retire_scmod_legacy(plan):
+    """Archive pre-SDK orphans only. The SDK already owns the live files."""
+    global GAME_DATA, ARCHIVE, MANIFEST
+    GAME_DATA = _directory(plan["directory"])
+    if _normalized(GAME_DATA) != _normalized(r"D:/ea-games/simcity_offline/SimCity：Cites of Tomorrow/SimCityData"):
+        ARCHIVE = os.path.join(os.path.dirname(GAME_DATA), "test-archive")
+    os.makedirs(ARCHIVE, exist_ok=True)
+    ARCHIVE = _directory(ARCHIVE)
+    MANIFEST = os.path.join(ARCHIVE, "MANIFEST.md")
+    if os.path.lexists(MANIFEST):
+        _regular(MANIFEST)
+    restore = []
+    try:
+        for name, expected in plan["legacy"].items():
+            if os.path.basename(name) != name or not name.endswith(".package") or any(c in name for c in "\\/:\x00"):
+                raise ValueError("unsafe legacy package name")
+            path = os.path.join(GAME_DATA, name)
+            _regular(path)
+            if sha256(path) != expected:
+                raise ValueError(f"installed package modified: {name}")
+            backup = os.path.join(ARCHIVE, f"{name[:-8]}-{expected[:8]}.package")
+            if os.path.lexists(backup):
+                _regular(backup)
+            restore.append((path, backup))
+            cmd_archive(name)
+        _atomic_json(os.path.join(GAME_DATA, ".openscp-installations.json"), plan["inventory"])
+    except BaseException:
+        for path, backup in restore:
+            if not os.path.lexists(path) and os.path.isfile(backup):
+                shutil.copyfile(backup, path)
+        raise
+
+
 def main():
+    if sys.argv[1:] == ["retire-scmod-legacy"]:
+        return retire_scmod_legacy(json.load(sys.stdin))
     if len(sys.argv) == 2 and sys.argv[1] == "install-scmod":
         result = cmd_install_scmod(json.load(sys.stdin))
         print(json.dumps(result, ensure_ascii=False))

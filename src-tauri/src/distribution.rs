@@ -9,12 +9,15 @@ use std::{
 use crate::host::State;
 
 mod install;
+mod managed;
+pub use managed::InstallReview;
 mod library;
 mod map_runtime;
 mod map_ui;
 mod publish;
 mod bundled;
 pub(crate) use publish::finalize_for_installation;
+#[cfg(test)]
 mod standalone;
 pub(crate) mod presentation;
 mod artifacts;
@@ -294,9 +297,16 @@ pub async fn distribution_install(
     project: String,
     expected_artifact: String,
 ) -> Result<Value, CommandError> {
+    install_project_reviewed(state, project, expected_artifact, InstallReview::default()).await
+}
+
+pub async fn install_project_reviewed(
+    state: State<'_, AppState>, project: String, expected_artifact: String, review: InstallReview,
+) -> Result<Value, CommandError> {
     let (root, default) = root_and_default(&state, &project)?;
+    let cache = crate::internal_dirs::persistent_root(&state.app).map_err(error)?.join("scmod-imports");
     crate::host::spawn_blocking(move || {
-        install::install(&root, &default, &expected_artifact)
+        install::project(&root, &default, &expected_artifact, &cache, &review, crate::game_launch::verify_scmod_install)
     })
     .await
     .map_err(error)?
@@ -321,6 +331,18 @@ pub async fn distribution_inspect_file(
         .map_err(error)?
 }
 
+/// Cache only archives explicitly imported through the native library.
+pub async fn import_candidate(
+    state: State<'_, AppState>, path: String,
+) -> Result<library::ArchivePreview, CommandError> {
+    let root = crate::internal_dirs::persistent_root(&state.app).map_err(error)?.join("scmod-imports");
+    crate::host::spawn_blocking(move || {
+        let preview = library::inspect(Path::new(&path))?;
+        managed::cache_candidate(&root, &preview)?;
+        Ok(preview)
+    }).await.map_err(error)?
+}
+
 #[cfg_attr(tauri_host, tauri::command)]
 pub async fn distribution_scan_folder(path: String) -> Result<Vec<String>, CommandError> {
     crate::host::spawn_blocking(move || library::scan_folder(Path::new(&path)))
@@ -335,6 +357,13 @@ pub async fn distribution_install_file(
     expected_sha256: String,
     expected_directory: String,
     save_directory: Option<String>,
+) -> Result<Value, CommandError> {
+    install_file_reviewed(state, path, expected_sha256, expected_directory, save_directory, InstallReview::default()).await
+}
+
+pub async fn install_file_reviewed(
+    state: State<'_, AppState>, path: String, expected_sha256: String,
+    expected_directory: String, save_directory: Option<String>, review: InstallReview,
 ) -> Result<Value, CommandError> {
     let directory = state
         .store
@@ -352,12 +381,8 @@ pub async fn distribution_install_file(
         }
         fs::create_dir_all(&root).map_err(error)?;
         let source = library::source_path(Path::new(&path))?;
-        standalone::install(
-            &root,
-            &directory,
-            &source,
-            &expected_sha256,
-            save_directory.as_deref(),
+        managed::install(
+            &root, &root, &directory, &source, &expected_sha256, None, save_directory.as_deref(), &review,
             crate::game_launch::verify_scmod_install,
         )
     })

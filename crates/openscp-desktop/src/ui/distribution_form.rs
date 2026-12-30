@@ -302,8 +302,8 @@ impl Conversion {
             left = left.child(muted(
                 p,
                 l.t(
-                    "添加或拖入 .package 与 .egb 文件。打包会保留源文件。",
-                    "Add or drop .package and .egb files. Packaging keeps the originals.",
+                    "拖入或选择 .package / .egb 文件后，会列在这里等待打包。",
+                    "Dropped or chosen .package / .egb files are listed here before packaging.",
                 ),
             ))
         }
@@ -311,40 +311,22 @@ impl Conversion {
             .flex_1()
             .child(heading(format!(
                 "{}  {} · {}",
-                l.t("源文件", "Source files"),
+                l.t("待打包文件", "Package contents"),
                 valid.len(),
                 size(valid.iter().map(|s| s.size).sum())
             )))
-            .child(
-                row()
-                    .flex_wrap()
-                    .child(ctl(
-                        "dist-legacy-add",
-                        l.t("添加文件", "Add files"),
-                        false,
-                        cx,
-                        |s, w, cx| s.select_scmod(false, true, w, cx),
-                    ))
-                    .child(ctl(
-                        "dist-legacy-scan",
-                        l.t("扫描目录", "Scan folder"),
-                        false,
-                        cx,
-                        |s, w, cx| s.select_scmod(true, true, w, cx),
-                    ))
-                    .child(ctl(
-                        "dist-legacy-clear",
-                        l.t("清空列表", "Clear list"),
-                        false,
-                        cx,
-                        |s, _, cx| {
-                            if !s.shell.working {
-                                library(s).convert.files.clear();
-                                cx.notify()
-                            }
-                        },
-                    )),
-            )
+            .child(row().flex_wrap().child(ctl(
+                "dist-legacy-clear",
+                l.t("清空", "Clear"),
+                false,
+                cx,
+                |s, _, cx| {
+                    if !s.shell.working {
+                        library(s).convert.files.clear();
+                        cx.notify()
+                    }
+                },
+            )))
             .child(left);
         let mut kind = row().flex_wrap().flex_none();
         for (i, (_, zh, en)) in KINDS.iter().enumerate() {
@@ -859,9 +841,9 @@ impl Studio {
             &[l.t("取消", "Cancel"), l.t("安装", "Install")],
             cx,
         );
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(w, async move |this, cx| {
             if let Ok(1) = answer.await {
-                let _ = this.update(cx, |s, cx| {
+                let _ = this.update_in(cx, |s, w, cx| {
                     if s.shell.working
                         || !s.current_distribution_project()
                         || !s
@@ -877,9 +859,8 @@ impl Studio {
                     {
                         return;
                     }
-                    s.service(
-                        cx,
-                        move |a| {
+                    s.reviewed_install(
+                        std::sync::Arc::new(move |a, review| {
                             let current =
                                 a.block_on(dist::distribution_status(&a.state, project.clone()))?;
                             if !current.installable
@@ -893,16 +874,16 @@ impl Studio {
                                     "Distribution settings changed. Reload the project.",
                                 )));
                             }
-                            a.block_on(dist::distribution_install(&a.state, project, artifact))
-                        },
-                        move |s, result, cx| {
-                            library(s).message = Some(format!(
-                                "{}  {}",
-                                l.t("已安装到", "Installed in"),
-                                string(&result["directory"])
-                            ));
-                            s.inventory(cx)
-                        },
+                            a.block_on(dist::install_project_reviewed(
+                                &a.state,
+                                project.clone(),
+                                artifact.clone(),
+                                review,
+                            ))
+                        }),
+                        Default::default(),
+                        w,
+                        cx,
                     )
                 });
             }

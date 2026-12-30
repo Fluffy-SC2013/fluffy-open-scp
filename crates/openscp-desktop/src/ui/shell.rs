@@ -810,6 +810,7 @@ impl Studio {
                     && !matches!(
                         page,
                         Page::Overview
+                            | Page::Distribution
                             | Page::Docs
                             | Page::Notes
                             | Page::Packages

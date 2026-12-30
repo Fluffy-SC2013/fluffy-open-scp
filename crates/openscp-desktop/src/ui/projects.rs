@@ -40,7 +40,6 @@ pub(super) struct Catalog {
     picker_index: usize,
     picker_scroll: ScrollHandle,
     form_locale: Option<bool>,
-    installed: Option<usize>,
     pub(super) jobs: Vec<BuildJob>,
     pub(super) actions: actions::Panel,
     generation: u64,
@@ -98,17 +97,10 @@ impl Studio {
                 })
             },
             |s, (projects, groups, root, legacy, stats, installed), cx| {
-                let installed = match installed {
-                    Ok(data) => {
-                        let count = data.0.len();
-                        s.apply_inventory(data);
-                        Some(count)
-                    }
-                    Err(e) => {
-                        s.failed = Some(error_text(e));
-                        None
-                    }
-                };
+                match installed {
+                    Ok(data) => s.apply_inventory(data),
+                    Err(e) => s.failed = Some(error_text(e)),
+                }
                 let state = &mut s.shell.project;
                 let c = &mut state.catalog;
                 if let Filter::Group(id) = c.filter
@@ -126,7 +118,6 @@ impl Studio {
                 );
                 c.root = root;
                 c.legacy = legacy;
-                c.installed = installed;
                 c.stats = match stats {
                     Ok(v) => Some(v),
                     Err(e) => {
@@ -661,23 +652,7 @@ impl Studio {
         let c = &self.shell.project.catalog;
         let projects = &self.shell.desk.projects;
         let l = p.language;
-        let mut cards = stack().gap_3().flex_none();
-        let mut library = row().child(heading(Page::Distribution.title(l)));
-        if let Some(count) = c.installed {
-            library = library.child(muted(p, format!("{} {count}", l.t("已安装", "Installed"))))
-        }
-        cards = cards.child(
-            panel(p)
-                .p_3()
-                .child(library.child(div().flex_1()).child(ctl(
-                    "project-mods",
-                    l.t("安装与转换", "Install and convert"),
-                    false,
-                    cx,
-                    |s, w, cx| s.go(Page::Distribution, w, cx),
-                )))
-                .child(self.project_mods(p, cx)),
-        );
+        let cards = stack().flex_none().child(self.project_mods(p, cx));
         let candidates: Vec<_> = projects.iter().filter(|v| v.folder_exists).collect();
         let index = candidates.iter().position(|v| Some(v.id) == c.build_target);
         let project = index.map(|i| candidates[i]);
