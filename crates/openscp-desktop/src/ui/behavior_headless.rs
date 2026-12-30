@@ -261,6 +261,23 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     click(cx, "asset-behavior");
     assert!(cx.debug_bounds("asset-scene").is_some());
     assert!(cx.debug_bounds("asset-ground").is_some());
+    let center = cx.debug_bounds("asset-3d-preview").unwrap().center();
+    let below = center + gpui::point(px(0.), px(18.));
+    let left = gpui::MouseButton::Left;
+    for (from, to, dy) in [(center, below, 18.), (below, center, 0.)] {
+        cx.simulate_mouse_down(from, left, Default::default());
+        cx.simulate_mouse_move(to, left, Default::default());
+        cx.simulate_mouse_up(to, left, Default::default());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+            let camera = b.assets.camera;
+            assert!((camera.pitch + dy * 0.6f32.to_radians()).abs() < 1e-6);
+            assert_eq!(camera.yaw, 0.);
+            assert_eq!(camera.pan, glam::Vec2::ZERO);
+            assert!(!b.changed(cx));
+        });
+    }
     click(cx, "asset-unit-0");
     click(cx, "asset-unit-eye-0");
     cx.update(|_, cx| {

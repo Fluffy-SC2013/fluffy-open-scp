@@ -815,8 +815,11 @@ fn scene_preview(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                     Ok(false) => (),
                 }
                 let camera = &mut b.assets.camera;
-                camera.yaw += f32::from(delta.x) * 0.01;
-                camera.pitch = (camera.pitch + f32::from(delta.y) * 0.01).clamp(-1.45, 1.45);
+                // Match ThreeViewer.orbit and the package preview. Pitch is a
+                // polar angle, so dragging down reduces it.
+                let radians = 0.6f32.to_radians();
+                camera.yaw += f32::from(delta.x) * radians;
+                camera.pitch = (camera.pitch - f32::from(delta.y) * radians).clamp(-1.45, 1.45);
                 b.assets.drag = Some(e.position);
                 cx.notify();
             }
