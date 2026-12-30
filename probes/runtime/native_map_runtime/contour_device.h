@@ -5,6 +5,7 @@
 #ifdef OPENSCP_SDK_PRELOAD
 #include "sdk_device_generation.h"
 #include "sdk_storm.h"
+#include "sdk_wind.h"
 #ifdef OPENSCP_SKYLINE_VULKAN
 #include "sdk_vulkan.h"
 #ifdef OPENSCP_SCENE73
@@ -222,6 +223,7 @@ static void publishVariants(bool changed=true){
 #if defined(OPENSCP_SCENE84) && defined(OPENSCP_SKYLINE_PHOTO) && defined(OPENSCP_SDK_PRELOAD)
 #define OPENSCP_OCEAN_PHASE 1
 #include "sdk_ocean.h"
+#include "sdk_weather_material.h"
 #endif
 static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
     const ULONG remaining = originalShaderRelease.get(shader)(shader);
@@ -397,6 +399,7 @@ static bool compactWater(){
 struct Alternatives {
 #ifdef OPENSCP_OCEAN_PHASE
     DWORD ocean[1600];
+    bool road;
 #endif
     DWORD light[SHADER_WORDS];
 #ifdef OPENSCP_SKYLINE_FOCUS
@@ -420,6 +423,15 @@ static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,u
     if(n>=1496)return 0;
 #ifdef OPENSCP_SCENE74
     if(auto words=lotAtlas::protect(body,n+1,out))return words;
+#endif
+#ifdef OPENSCP_OCEAN_PHASE
+    if(alt && weatherMaterial::road(body,n+1,alt->ocean)){
+        // The stock body remains the fallback if variant creation fails.
+        alt->road=true;
+        out[0]=0xffff0300;
+        memcpy(out+1,body,(n+1)*4);
+        return n+2;
+    }
 #endif
     if(!depth && !sdk_material_candidate(n+1))return 0;
     // Copy under the adapter exception guard before taking any cache lock.
@@ -515,7 +527,7 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
             if(SUCCEEDED(create(device,alt->ocean,&moving)) && moving){
                 bind(moving,2,releaseShader,originalShaderRelease);
                 if((*reinterpret_cast<void***>(moving))[2]==reinterpret_cast<void*>(releaseShader) &&
-                   ocean::track(moving)){
+                   ocean::track(moving,alt->road)){
                     remember(moving,nullptr);
                     resident::keep(device,moving,material,count,headroom);
                     *result=moving;

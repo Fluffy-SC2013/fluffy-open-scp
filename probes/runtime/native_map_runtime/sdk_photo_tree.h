@@ -39,6 +39,16 @@ static HRESULT WINAPI createVertexProgram(Device* d,const DWORD* code,IDirect3DV
         }
     }
 #endif
+#ifdef OPENSCP_OCEAN_PHASE
+    DWORD forestCode[464];
+    if(out && weatherMaterial::tryForest(code,forestCode)){
+        Microsoft::WRL::ComPtr<IDirect3DVertexShader9> vs;
+        if(SUCCEEDED(original(d,forestCode,&vs)) && vs){
+            *out=vs.Detach();
+            return D3D_OK;
+        }
+    }
+#endif
     DWORD corrected[441];
     if(out && treeProgram(code,corrected)){
         IDirect3DVertexShader9* vs=nullptr;

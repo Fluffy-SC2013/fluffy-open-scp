@@ -34,6 +34,9 @@ static void check(const Bytes& stock,Bytes out,unsigned size,bool low){
     restore(102527+60,2);restore(102527+126,2);restore(102527+170,3);
     restore(102527+194,3);restore(102527+268,2);restore(102527+296,1);
     restore(102527+324,8);
+    assert(scalar(stock.data()+78027+300)==1.5f);
+    assert(scalar(out.data()+78027+300)==1.75f);
+    restore(78027+300,1);
     const unsigned shift=low?0:545;
     const unsigned slot=826242+shift,source=827482+shift;
     assert(stock[slot]==8 && scalar(stock.data()+slot+7)==0);
@@ -92,9 +95,10 @@ static void linkWeather(){
     auto first=step(dt);assert(first.cover>first.mist && first.mist>0);
     assert(step(0).cover==first.cover);
     sim16::put(rain+0x44,1u);
-    for(int i=0;i<32;++i){group();step(dt);}
+    // Run past the five-second fill before checking the longer dry tail.
+    for(int i=0;i<48;++i){group();step(dt);}
     auto wet=read(8,2);
-    assert(wet.cover==1 && wet.mist==1 && !read(9,2).cover && !read(8,4).mist);
+    assert(wet.cover==1 && wet.mist==1 && wet.wet==1 && !read(9,2).cover && !read(8,4).mist);
     float sky[24]={0,0,0,1, 0,0,1,.99995703f, .25f,.3f,1,.5f,
                    2,2,2,2, .8f,1.6f,0,0, .15f,2,2.5f,.001f};
     float out[24]={};
@@ -112,6 +116,17 @@ static void linkWeather(){
     assert(!read(8,2).cover && read(8,2).mist>0);
     for(int i=0;i<12;++i)step(dt);
     assert(!read(8,2).mist);
+    auto clearing=read(8,2);
+    assert(clearing.wet>.75f && clearing.clearing>0);
+    sky[6]=1;sky[15]=2;sky[23]=.001f;
+    assert(adjust(sky,6,clearing,out)==out && out[12]>sky[12] && out[13]<out[12]);
+    for(int i=0;i<250;++i)step(dt);
+    assert(!read(8,2).wet && !read(8,2).clearing);
+    sky[4]=1;sky[6]=0;
+    assert(adjust(sky,6,{},out)==out && out[20]>sky[20] && out[21]>sky[21]);
+    assert(dawn(1,0)>dawn(1,.15f) && !dawn(1,.3f) && !dawn(1,-.29f));
+    sky[4]=-1;assert(adjust(sky,6,{},out)==sky);
+    assert(!dawn(-1,0) && !dawn(0,1));
 }
 static int replay(const wchar_t* path){
     linkWeather();
@@ -151,7 +166,7 @@ static int replay(const wchar_t* path){
         }else{assert(stock==out);++other;}
     }
     assert(tiers==7 && other==6);
-    puts("PASS rain: 3 native tiers, 4 rain emitters, native lightning, sound unchanged, 6 untouched collections, modified assets and decode guards");
+    puts("PASS rain: 3 native tiers, dawn, clearing, wetness, smoke, 4 rain emitters, native lightning, sound unchanged, 6 untouched collections, modified assets and decode guards");
     return 0;
 }
 }

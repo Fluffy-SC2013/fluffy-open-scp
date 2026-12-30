@@ -57,6 +57,9 @@ static void lightning(Byte* data,unsigned size){
 static void atmosphere(Byte* data,unsigned size){
     if(!original(data,size))return;
     lightning(data,size);
+    // E345D710 / visual 67 / smoke 149. Use the same native horizontal
+    // wind as rain 201. Keep the buoyancy, drag and lifetime of the plume.
+    keys(data+78027+300,{1.75f});
     auto base=data+101196;  // 198, lower cloud
     auto crown=data+101641; // 199, upper cloud
     auto veil=data+102086;  // 200, distant rain sheets

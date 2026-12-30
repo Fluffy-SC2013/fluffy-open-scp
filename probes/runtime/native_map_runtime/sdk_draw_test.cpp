@@ -605,6 +605,79 @@ static void checkSectionReadback(IDirect3DDevice9* dev);
 #include "sdk_vulkan_test.h"
 #endif
 #if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
+#ifdef OPENSCP_OCEAN_PHASE
+// Length-prefixed SM3 bodies from the stock road and forest collections.
+static void checkWeatherPrograms(IDirect3DDevice9* dev){
+    wchar_t path[MAX_PATH]={};
+    if(!GetEnvironmentVariableW(L"OPENSCP_WEATHER_FIXTURE",path,MAX_PATH))return;
+    namespace wm=contour::weatherMaterial;
+    namespace wave=contour::ocean;
+    const unsigned epoch=unsigned(testRenderEpoch),device=sceneDevice::current();
+    cityWind::Field east{epoch,device,5,0,true};
+    cityWind::Motion wind{};
+    wind.step(east,1);wind.step(east,1.25);
+    float bend[4],waves[4]={};
+    wind.trees(bend);wind.waves(waves);
+    assert(bend[0]>0 && !bend[1] && waves[0]>0 && waves[2]>waves[0]);
+    east.moving=false;wind.step(east,1.5);
+    assert(wind.clock==.25);
+    cityWind::publish(epoch,device,5,0,true);
+    rainSky::latest.store({epoch,device,{1,1,1,0}});
+    city=frameReady=true;
+    const float sentinel[]={.1f,.2f,.3f,.4f};
+    float original[4],vsOriginal[4],got[4];
+    assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,original,1)));
+    assert(SUCCEEDED(dev->GetVertexShaderConstantF(255,vsOriginal,1)));
+    assert(SUCCEEDED(dev->SetPixelShaderConstantF(215,sentinel,1)));
+    assert(SUCCEEDED(dev->SetVertexShaderConstantF(255,sentinel,1)));
+    assert(SUCCEEDED(dev->BeginScene()));
+    assert(SUCCEEDED(dev->GetVertexShaderConstantF(255,got,1)) && got[1]==0);
+    FILE* file=nullptr;
+    assert(!_wfopen_s(&file,path,L"rb") && file);
+    DWORD code[1024],bytes=0,out[1024];
+    unsigned roads=0,trees=0;
+    while(fread(&bytes,4,1,file)==1){
+        assert(bytes<=sizeof(code) && bytes>=8 && fread(code,1,bytes,file)==bytes);
+        const unsigned n=bytes/4-1;
+        if(code[0]==0xffff0300){
+            auto words=wm::road(code+1,n,out);
+            assert(words>n && out[words-1]==0xffff);
+            IDirect3DPixelShader9* ps=nullptr;
+            assert(SUCCEEDED(dev->CreatePixelShader(code,&ps)) && wave::kind(ps)==2);
+            assert(SUCCEEDED(dev->SetPixelShader(ps)));
+            assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,got,1)));
+            assert(got[0]<0 && got[1]>0 && got[2]>0);
+            assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+            assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,got,1)) && !memcmp(got,sentinel,16));
+            ps->Release();
+            code[n-1]^=1;
+            assert(!wm::road(code+1,n,out));
+            ++roads;
+        }else{
+            auto words=wm::forest(code,out);
+            assert(words==n+17 && out[words-1]==0xffff);
+            IDirect3DVertexShader9* vs=nullptr;
+            assert(SUCCEEDED(dev->CreateVertexShader(code,&vs)) && vs);
+            UINT length=sizeof(code);
+            assert(SUCCEEDED(vs->GetFunction(code,&length)) && length==4*words);
+            assert(!memcmp(code,out,length));
+            vs->Release();
+            assert(!wm::forest(code,out));
+            ++trees;
+        }
+    }
+    fclose(file);
+    assert(roads==12 && trees==7);
+    assert(SUCCEEDED(dev->EndScene()));
+    assert(SUCCEEDED(dev->GetVertexShaderConstantF(255,got,1)) && !memcmp(got,sentinel,16));
+    assert(SUCCEEDED(dev->SetPixelShaderConstantF(215,original,1)));
+    assert(SUCCEEDED(dev->SetVertexShaderConstantF(255,vsOriginal,1)));
+    city=frameReady=false;
+    cityWind::field.store({});
+    rainSky::latest.store({});
+    puts("PASS D3D9 weather: 12 road programs, 7 forest programs, lamp, wind, wave and register guards");
+}
+#endif
 static void checkRainSky(IDirect3DDevice9* dev){
     const float sky[]={0,0,1,.99995703f, .25f,.3f,1,.5f, 2,2,2,2,
                        .8f,1.6f,0,0, .15f,2,2.5f,.001f};
@@ -813,6 +886,9 @@ int main(){
     g::install(dev);
 #if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
     checkRainSky(dev);
+#ifdef OPENSCP_OCEAN_PHASE
+    checkWeatherPrograms(dev);
+#endif
     if(GetEnvironmentVariableW(L"OPENSCP_TEST_RAIN_ONLY",nullptr,0)){
         dev->Release();factory->Release();
         return 0;

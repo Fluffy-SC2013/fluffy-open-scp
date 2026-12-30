@@ -116,6 +116,12 @@ static void __fastcall world(Byte* object,void*,float dt,float real,Byte* stats)
         if(clocks){
             pass=begin(*clocks,object,real,stats,city12::epoch(),sceneDevice::current());
             activePass=&pass;
+            // cEffectsWorld::DoUpdate (69392B) saves the global XY wind
+            // before adding local point forces. Never publish the latter.
+            const auto params=reinterpret_cast<const Byte*>(word(object+0x18));
+            if(params && stats && word(object+0x20)<=1)
+                cityWind::publish(city12::epoch(),sceneDevice::current(),
+                    scene::scalar(params+0xbc),scene::scalar(params+0xc0),dt>0);
         }
     }
     nativeWorld(object,dt,real,stats);

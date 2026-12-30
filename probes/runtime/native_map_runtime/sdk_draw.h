@@ -82,6 +82,7 @@ extern "C" bool sdk_draw_vectors(State*,unsigned,const float*,unsigned,bool);
 static thread_local State state;
 #if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
 static thread_local rainSky::Weights weather;
+static thread_local bool skyReady;
 #endif
 static thread_local Device* current;
 static thread_local LONG stamp;
@@ -137,10 +138,33 @@ static HRESULT submitShader(Device* d,IDirect3DPixelShader9* value,SetShader met
 #if defined(OPENSCP_SCENE73) || defined(OPENSCP_SCENE74)
 static bool scenePass(Device* d){return eligible(d);}
 #endif
+#ifdef OPENSCP_OCEAN_PHASE
+// VS c255 is outside all four stock vertex banks (highest constant 248).
+// Restore the previous value only if no intervening client changed it.
+struct Canopy {Device* device;float saved[4],value[4];};
+static thread_local Canopy canopy;
+static void restoreWind(Device* d){
+    if(!d || canopy.device!=d)return;
+    canopy.device=nullptr;
+    float actual[4];
+    if(SUCCEEDED(d->GetVertexShaderConstantF(255,actual,1)) &&
+       !memcmp(actual,canopy.value,sizeof(actual)))d->SetVertexShaderConstantF(255,canopy.saved,1);
+}
+static void bindWind(Device* d){
+    if(!cityWind::active || canopy.device)return;
+    if(FAILED(d->GetVertexShaderConstantF(255,canopy.saved,1)))return;
+    cityWind::motion.trees(canopy.value);
+    if(SUCCEEDED(d->SetVertexShaderConstantF(255,canopy.value,1)))canopy.device=d;
+}
+#endif
 static HRESULT WINAPI begin(Device* d){
     resident::drop();
     current=nullptr;
     invalidate();
+#ifdef OPENSCP_OCEAN_PHASE
+    cityWind::active=false;
+    ocean::wet=0;
+#endif
     HRESULT hr=start.get(d)(d);
 #ifdef OPENSCP_SKYLINE_COMPARE
     // Read the chord once per scene, outside the shader cache lock.
@@ -163,10 +187,18 @@ static HRESULT WINAPI begin(Device* d){
     if(hr==D3D_OK && !disabled && !recording && sdkCityActive()){
 #if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
         weather={};
+        skyReady=sdkCityFrameReady();
 #ifdef OPENSCP_SKYLINE_COMPARE
-        if(!showReference)
+        skyReady=skyReady && !showReference;
 #endif
-        if(sdkCityFrameReady())weather=rainSky::read(unsigned(sdkCityRenderEpoch()),sceneDevice::current());
+        if(skyReady){
+            const unsigned epoch=unsigned(sdkCityRenderEpoch()),device=sceneDevice::current();
+            weather=rainSky::read(epoch,device);
+#ifdef OPENSCP_OCEAN_PHASE
+            ocean::wet=weather.wet;
+            cityWind::begin(epoch,device);
+#endif
+        }
 #endif
         sdk_draw_clear(&state);
         memset(&discrete,0,sizeof(discrete));
@@ -176,12 +208,18 @@ static HRESULT WINAPI begin(Device* d){
         reflection={};
         stamp=generation;
         current=d;
+#ifdef OPENSCP_OCEAN_PHASE
+        bindWind(d);
+#endif
     }
     return hr;
 }
 static HRESULT WINAPI end(Device* d){
 #ifdef OPENSCP_OCEAN_PHASE
     ocean::restore(d);
+    restoreWind(d);
+    cityWind::active=false;
+    ocean::wet=0;
 #endif
 #ifdef OPENSCP_SCENE74
     const bool resolved=composite::end(d);
@@ -285,11 +323,15 @@ static void resume(){
 static HRESULT WINAPI apply(Block* b){
 #ifdef OPENSCP_OCEAN_PHASE
     if(current)ocean::restore(current);
+    restoreWind(current);
 #endif
     if(current)restoreCubeBias(current);
     invalidate();
     HRESULT hr=replay.get(b)(b);
     resume();
+#ifdef OPENSCP_OCEAN_PHASE
+    if(current && !recording && !disabled)bindWind(current);
+#endif
     return hr;
 }
 template<class F> static bool attach(void* obj,unsigned index,F handler,SlotTable<F>& table){
@@ -302,6 +344,7 @@ static void watch(Block** out){
 static HRESULT WINAPI create(Device* d,D3DSTATEBLOCKTYPE kind,Block** out){
 #ifdef OPENSCP_OCEAN_PHASE
     const auto wave=ocean::phase;
+    restoreWind(d);
     ocean::restore(d);
 #endif
     // Captured state must describe the game's request, not the transient
@@ -310,6 +353,7 @@ static HRESULT WINAPI create(Device* d,D3DSTATEBLOCKTYPE kind,Block** out){
     restoreCubeBias(d);
     HRESULT hr=make.get(d)(d,kind,out);
 #ifdef OPENSCP_OCEAN_PHASE
+    if(current==d && !recording)bindWind(d);
     if(wave.device==d && SUCCEEDED(d->SetPixelShaderConstantF(215,wave.value,1)))
         ocean::phase=wave;
 #endif
@@ -331,6 +375,7 @@ static SlotTable<Reset> resets;
 static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
 #ifdef OPENSCP_OCEAN_PHASE
     if(ocean::phase.device==d)ocean::phase={};
+    if(canopy.device==d)canopy={};
 #endif
 #ifdef OPENSCP_SCENE74
     composite::end(d);
@@ -554,8 +599,8 @@ template<bool ps> static HRESULT WINAPI setConstants(Device* d,UINT first,const 
     if(!eligible(d))return send();
 #if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
     // Shadow the values actually sent, including partial dirty uploads.
-    // Allocate scratch only for wet scenes, off the hot dry stack.
-    if(weather.cover || weather.mist){
+    // Dry scenes only need the complete five-register SunSky tail.
+    if(skyReady && (n>=5 || weather.cover || weather.mist || weather.clearing)){
         static thread_local float adjusted[256*4];
         p=rainSky::adjust(p,n,weather,adjusted);
     }

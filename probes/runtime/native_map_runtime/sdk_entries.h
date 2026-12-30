@@ -9,6 +9,7 @@
 #endif
 #include "sdk_device_generation.h"
 #include "sdk_storm.h"
+#include "sdk_wind.h"
 #include "sdk_retail.h"
 #include "sdk_files.h"
 #include "sdk_jobs.h"

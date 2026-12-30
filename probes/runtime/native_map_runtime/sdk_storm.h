@@ -1,20 +1,19 @@
 #pragma once
 #include <atomic>
 
-// EA89. The existing Swarm pass owns the clock. Send only two normalized
-// weights to the D3D scene, never an effect, world or shader pointer.
+#include <cmath>
+// Only numeric, city-scoped values cross from Swarm to the scene.
 namespace rainSky {
-struct Weights {float cover,mist;};
+struct Weights {float cover,mist,wet,clearing;};
 struct Frame {
-    unsigned epoch;
-    unsigned short device;
-    unsigned char cover,mist;
+    unsigned epoch,device;
+    Weights value;
 };
 inline std::atomic<Frame> latest{Frame{}};
 inline Weights read(unsigned epoch,unsigned device){
     Frame f=latest.load(std::memory_order_acquire);
-    if((device&1) || f.epoch!=epoch || f.device!=static_cast<unsigned short>(device))return {};
-    return {f.cover/255.f,f.mist/255.f};
+    if((device&1) || f.epoch!=epoch || f.device!=device)return {};
+    return f.value;
 }
 
 // Rain_Drops has distance keys at 1, 200, 800, 1000, 1200, 2000,
@@ -43,12 +42,28 @@ struct Envelope {
         owner=serial;
         weights.cover=approach(weights.cover,peak,dt/(peak>weights.cover?2.8f:4.5f));
         weights.mist=approach(weights.mist,peak*peak,dt/(peak*peak>weights.mist?3.8f:6.f));
-        if(!weights.cover && !weights.mist)owner=0;
-        latest.store({city,static_cast<unsigned short>(generation),
-            static_cast<unsigned char>(weights.cover*255+.5f),
-            static_cast<unsigned char>(weights.mist*255+.5f)},std::memory_order_release);
+        // Asphalt fills more slowly than cloud cover, and dries well
+        // after the rain veil clears. Distant sheets never wet the camera.
+        const float local=peak>.4f?(peak-.4f)/.6f:0.f;
+        weights.wet=approach(weights.wet,local,dt/(local>weights.wet?5.f:36.f));
+        // Store the strength of the last shower. Direct sun must come
+        // back before the short warm break in the clouds is visible.
+        weights.clearing=peak>0?0:approach(weights.clearing,0,dt/15);
+        if(peak==0 && weights.cover>weights.clearing)weights.clearing=weights.cover;
+        if(!weights.cover && !weights.mist && !weights.wet && !weights.clearing)owner=0;
+        latest.store({city,generation,weights},std::memory_order_release);
     }
 };
+
+// FindSunDirectionFromTime uses x=sin(pi*solarHour/12)*cos(declination).
+// The low sun in the west must not cause a second dawn. At night the game
+// folds elevations below -0.3 back above the horizon, so taper before 0.3.
+inline float smooth(float v){
+    return v<=0?0:v>=1?1:v*v*(3-2*v);
+}
+inline float dawn(float east,float z){
+    return smooth((east-.28f)*3.f)*smooth((z+.24f)/.24f)*(1-smooth(z/.29f));
+}
 
 // cSunSky::FillShaderData (EA 5.6.1, RVA 7EA3EB). Identify the native
 // vectors by the solar disc cosine, unit direction and reciprocal exposure.
@@ -63,7 +78,7 @@ inline bool atmosphere(const float* p){
            p[1]>=1.f && p[1]<=3.f;
 }
 inline const float* adjust(const float* input,unsigned count,Weights w,float* copy){
-    if(!w.cover && !w.mist)return input;
+    if(!w.cover && !w.mist && !w.clearing && count<5)return input;
     bool changed=false;
     auto edit=[&](unsigned at){
         if(!changed)memcpy(copy,input,count*4*sizeof(float));
@@ -72,7 +87,10 @@ inline const float* adjust(const float* input,unsigned count,Weights w,float* co
     };
     for(unsigned i=0;i<count;++i){
         const float* p=input+4*i;
-        if(w.cover && count-i>=3 && sun(p)){
+        if(count-i>=3 && sun(p)){
+            bool full=count-i>=5 && atmosphere(p+16);
+            float lowFog=full?dawn(p[0],p[2])*(1-w.mist):0;
+            if(!lowFog && !w.cover && !w.clearing)continue;
             // Fade toward blue-grey in daylight. Preserve the native
             // exposure and leave emissive windows and night lights alone.
             float day=p[2]<=0?0:p[2]>=.3f?1:p[2]/.3f;
@@ -82,7 +100,14 @@ inline const float* adjust(const float* input,unsigned count,Weights w,float* co
             q[8]*=1-.54f*shade;
             q[9]*=1-.47f*shade;
             q[10]*=1-.37f*shade;
-            if(count-i>=5 && atmosphere(p+16)){
+            float clear=w.clearing*day*(1-w.cover);
+            q[8]*=1+.12f*clear;
+            q[9]*=1+.065f*clear;
+            if(full){
+                q[16]+=.042f*lowFog;
+                q[17]+=.34f*lowFog; // confine mist to the ground
+                q[12]*=1+.05f*clear;
+                q[13]*=1+.08f*clear;
                 q[12]*=1-.18f*shade;
                 q[13]*=1-.28f*shade;
             }
@@ -91,7 +116,7 @@ inline const float* adjust(const float* input,unsigned count,Weights w,float* co
             // low-altitude scattering without flattening the foreground.
             float* q=edit(i);
             q[0]+=w.mist*(.055f+.34f*p[0]);
-            q[1]*=1-.13f*w.mist;
+            q[1]-=.13f*p[1]*w.mist;
         }
     }
     return changed?copy:input;
