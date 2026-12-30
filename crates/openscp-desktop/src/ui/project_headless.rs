@@ -78,6 +78,38 @@ fn exercise(index: usize) {
     cx.update(|w, cx| view.update(cx, |s, cx| s.go(Page::Projects, w, cx)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("studio-library").is_some());
+    if kind == "camera" {
+        click(cx, "project-groups");
+        let b = cx.debug_bounds("group-manager-sheet").unwrap();
+        assert_eq!(b.size.width, px(360.));
+        assert_eq!(b.right(), px(1360.));
+        assert!(cx.debug_bounds("group-empty").is_some());
+        click(cx, "group-create-input");
+        cx.simulate_input("Transit");
+        cx.run_until_parked();
+        click(cx, "group-submit");
+        cx.update(|_, cx| assert_eq!(view.read(cx).shell.desk.groups[0].name, "Transit"));
+        click(cx, "group-rename-0");
+        click(cx, "group-cancel");
+        click(cx, "group-rename-0");
+        click(cx, "group-rename-input");
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("Roads");
+        cx.run_until_parked();
+        click(cx, "group-apply");
+        cx.update(|_, cx| assert_eq!(view.read(cx).shell.desk.groups[0].name, "Roads"));
+        click(cx, "group-remove-0");
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("取消");
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(view.read(cx).shell.desk.groups.len(), 1));
+        click(cx, "group-remove-0");
+        cx.simulate_prompt_answer("删除");
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(view.read(cx).shell.desk.groups.is_empty()));
+        click(cx, "group-finish");
+        cx.update(|_, cx| assert!(!view.read(cx).project_dialog_open()));
+    }
     click(cx, "create-project");
     let sheet = cx.debug_bounds("project-form-sheet").unwrap();
     assert_eq!(sheet.size.width, px(360.));
@@ -358,6 +390,58 @@ fn exercise(index: usize) {
         cx.update(|_, cx| assert!(view.read(cx).shell.project.actions.stage.is_some()));
         click(cx, "studio-step-0");
         cx.update(|_, cx| assert!(view.read(cx).shell.project.actions.stage.is_none()));
+        // Keep the simulated job in memory and export only to the isolated test workspace.
+        let failed = cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                let job = &mut s.shell.project.jobs[0];
+                let failed = job.clone();
+                job.status = super::BuildJobStatus::Finished;
+                job.error = None;
+                job.result =
+                    Some(serde_json::json!({"requiresPanelRuntime":true,"resourceCount":1}));
+                cx.notify();
+                failed
+            })
+        });
+        cx.simulate_resize(size(px(1500.), px(1800.)));
+        cx.run_until_parked();
+        click(cx, "job-panel-runtime");
+        assert!(cx.debug_bounds("path-panel").is_some());
+        let choose = |cx: &mut VisualTestContext, path: &std::path::Path| {
+            cx.update(|w, cx| {
+                view.update(cx, |_, cx| {
+                    crate::ui::path_dialog::test_address(path, w, cx)
+                })
+            });
+            cx.run_until_parked();
+            click(cx, "path-go");
+            click(cx, "path-confirm");
+        };
+        choose(cx, &dir);
+        cx.update(|_, cx| assert!(crate::ui::path_dialog::active(cx)));
+        click(cx, "path-cancel");
+        cx.update(|_, cx| assert!(!crate::ui::path_dialog::active(cx)));
+
+        let output = dir.join(service::asset_build_m1::panel::SHARED_RUNTIME_NAME);
+        click(cx, "job-panel-runtime");
+        choose(cx, &dir);
+        choose(cx, &dir);
+        assert!(!output.exists());
+        assert!(cx.debug_bounds("panel-runtime-failure").is_some());
+        if let Some(source) = std::env::var_os("OPENSCP_STUDIO_PANEL_FIXTURE").map(PathBuf::from) {
+            click(cx, "job-panel-runtime");
+            choose(cx, &source);
+            choose(cx, &dir);
+            assert!(output.metadata().unwrap().len() > 0);
+            assert!(cx.debug_bounds("panel-runtime-path").is_some());
+        }
+        cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                s.shell.project.jobs[0] = failed;
+                cx.notify()
+            })
+        });
+        cx.run_until_parked();
         click(cx, "studio-job-0");
         cx.update(|_, cx| assert!(view.read(cx).shell.project.actions.selected.is_none()));
         click(cx, "repo-back");

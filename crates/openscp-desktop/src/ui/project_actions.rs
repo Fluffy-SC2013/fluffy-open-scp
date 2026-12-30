@@ -10,6 +10,7 @@ pub(super) struct Panel {
     step_log: bool,
     raw_error: bool,
     exported: Option<String>,
+    export_error: Option<String>,
     schema: Option<String>,
     logic: Option<Value>,
     error: Option<String>,
@@ -70,6 +71,7 @@ impl Panel {
         self.step_log = false;
         self.raw_error = false;
         self.exported = None;
+        self.export_error = None;
     }
     fn toggle_stage(&mut self, stage: &str) {
         self.stage = (self.stage.as_deref() != Some(stage)).then(|| stage.to_owned());
@@ -163,6 +165,26 @@ fn status(job: &BuildJob, p: Palette) -> (&'static str, &'static str, u32) {
         BuildJobStatus::Failed => (l.t("失败", "Failed"), "lucide/X.svg", p.danger),
     }
 }
+fn export_failure(l: Locale, code: &str) -> String {
+    let detail = match code {
+        "PANEL_RUNTIME_PATCH_IDENTITY" => l.t("面板补丁的名称、归属或版本无效。", "The panel patch name, owner, or generation is invalid."),
+        "PANEL_RUNTIME_COMPOSITION_CONFLICT" => l.t("多个面板补丁争用同一视图槽位，无法组合共享运行时。", "Multiple panel patches claim the same view slot. The shared runtime cannot be composed."),
+        "PANEL_RUNTIME_PATCH_DEPENDENCY" => l.t("面板补丁缺少前置能力，或加载顺序不正确。", "A panel patch dependency is missing or ordered incorrectly."),
+        "PANEL_RUNTIME_CONTRACT" => l.t("共享面板运行时的兼容清单或内容校验失败。", "The shared panel runtime manifest or content verification failed."),
+        "PANEL_RUNTIME_CAPABILITY" => l.t("已安装的共享面板运行时缺少此建筑需要的兼容能力。", "The installed shared panel runtime lacks a capability required by this building."),
+        "PANEL_RUNTIME_SOURCE" => l.t("共享面板运行时与本机原版脚本不匹配。", "The shared panel runtime does not match the local stock game script."),
+        "PANEL_EXPORT_OUTSIDE_GAME" => l.t("导出保存位置必须在SimCityData 所在的游戏文件夹之外；SimCityData 是读取来源。请重新选择导出文件夹。", "The export destination must be outside the game installation; SimCityData is the source. Choose another export folder."),
+        "PANEL_RUNTIME_EXPORT_CONFLICT" => l.t("导出文件名已被其他文件占用。请选择另一个文件夹。", "The export filename is already in use. Choose another folder."),
+        detail => detail,
+    };
+    l.t("无法导出共享 Uni Panel。{detail}", "Could not export shared Uni Panel. {detail}").replace("{detail}", detail)
+}
+
+fn needs_runtime(result: &Value) -> bool {
+    result["requiresPanelRuntime"] == true
+        || result["panelRuntime"].as_str().is_some_and(|v| !v.trim().is_empty())
+}
+
 fn summary(result: &Value, l: Locale) -> String {
     let hash = result["sha256"]
         .as_str()
@@ -670,11 +692,7 @@ impl Studio {
                         .font_family("Consolas"),
                 );
             }
-            if result["requiresPanelRuntime"] == true
-                || result["panelRuntime"]
-                    .as_str()
-                    .is_some_and(|v| !v.trim().is_empty())
-            {
+            if needs_runtime(result) {
                 out = out.child(self.runtime_notice(home, job.id.clone(), p, cx));
             }
         }
@@ -715,17 +733,36 @@ impl Studio {
     }
     fn runtime_notice(&self, home: bool, job: String, p: Palette, cx: &Context<Self>) -> Div {
         let l = p.language;
-        panel(p).flex_none().gap_2()
-          .child(heading(l.t("需要共享 Uni Panel 运行库","Shared Uni Panel runtime required")))
-          .child(muted(p,l.t("每套游戏安装只加载一份 Uni Panel，供所有自定义建筑面板共用。","Each installation loads one Uni Panel runtime for all custom building panels.")))
-          .child(muted(p,l.t("先选择游戏的 SimCityData 作为读取来源，再选择游戏文件夹以外的目录保存导出包。导出后，关闭游戏并按共享运行库归档流程安装。","Select SimCityData as the source, then save the export outside the game installation. After exporting, close the game and use the shared runtime archive workflow to install it.")))
-          .child(row().child(ctl("job-panel-runtime",l.t("导出共享 Uni Panel","Export shared Uni Panel"),false,cx,move|s,_,cx|s.export_shared_panel(home,job.clone(),cx))))
-          .when_some(self.shell.project.build_ui(home).exported.clone(),|v,path|v.child(muted(p,path)))
+        let ui = self.shell.project.build_ui(home);
+        panel(p)
+            .flex_none().gap_1().my_3().text_size(px(12.)).line_height(px(20.))
+            .child(heading(l.t("需要共享 Uni Panel 运行库", "Shared Uni Panel runtime required")).text_size(px(12.)))
+            .child(muted(p, l.t("每套游戏安装只加载一份 Uni Panel，供所有自定义建筑面板共用。", "Each game installation loads one Uni Panel runtime for all custom building panels.")))
+            .child(muted(p, l.t("先选择游戏的 SimCityData 作为读取来源，再选择SimCityData 所在的游戏文件夹之外的文件夹保存导出包。导出后，关闭游戏并按共享运行库归档流程安装到 SimCityData。", "First select the game’s SimCityData as the source, then choose a folder outside the game installation to save the export. After exporting, close the game and install the runtime into SimCityData through the shared-runtime archive workflow.")))
+            .child(row().mt_1().child(
+                muted(p, l.t("导出共享 Uni Panel", "Export shared Uni Panel"))
+                    .id("job-panel-runtime")
+                    .underline()
+                    .debug_selector(|| "job-panel-runtime".into())
+                    .when(!self.shell.working, |link| link.cursor_pointer()
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.export_shared_panel(home, job.clone(), cx)
+                        }))),
+            ))
+            .when_some(ui.exported.clone(), |v, path| {
+                v.child(muted(p, path).font_family("Consolas").text_size(px(11.))
+                    .my_1().debug_selector(|| "panel-runtime-path".into()))
+            })
+            .when_some(ui.export_error.as_deref(), |v, code| {
+                v.child(muted(p, export_failure(l, code))
+                    .debug_selector(|| "panel-runtime-failure".into()))
+            })
     }
     fn export_shared_panel(&mut self, home: bool, id: String, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
         }
+        self.shell.project.build_ui_mut(home).export_error = None;
         let folder = |title: &'static str| PathPromptOptions {
             files: false,
             directories: true,
@@ -737,7 +774,7 @@ impl Studio {
             cx,
             folder(l.t(
                 "第 1 步：选择游戏的 SimCityData（读取来源）",
-                "Step 1: Select SimCityData as the source",
+                "Step 1: Select the game’s SimCityData (source)",
             )),
         );
         cx.spawn(async move |this, cx| {
@@ -749,8 +786,8 @@ impl Studio {
                 crate::ui::path_dialog::pick(
                     cx,
                     folder(l.t(
-                        "第 2 步：选择游戏安装目录之外的导出文件夹",
-                        "Step 2: Select an export folder outside the game installation",
+                        "第 2 步：选择导出保存位置（SimCityData 所在的游戏文件夹之外）",
+                        "Step 2: Select an export destination outside the game installation",
                     )),
                 )
             }) else {
@@ -767,22 +804,38 @@ impl Studio {
                 s.service(
                     cx,
                     move |a| {
-                        a.block_on(
+                        Ok(a.block_on(
                             service::asset_build_m1::panel::commands::panel_export_shared_runtime(
                                 src.display().to_string(),
                                 dst.display().to_string(),
                             ),
-                        )
+                        ))
                     },
-                    move |s, path, _| {
+                    move |s, result, _| {
                         let ui = s.shell.project.build_ui_mut(home);
                         if ui.selected.as_ref() == Some(&id) {
-                            ui.exported = Some(path)
+                            match result {
+                                Ok(path) => ui.exported = Some(path),
+                                Err(error) => ui.export_error = Some(error.message),
+                            }
                         }
                     },
                 )
             });
         })
         .detach()
+    }
+}
+
+#[cfg(test)]
+mod runtime_tests {
+    use super::needs_runtime;
+    #[test]
+    fn studio_panel_runtime_requirement_preserves_legacy_paths() {
+        use serde_json::json;
+        assert!(needs_runtime(&json!({"requiresPanelRuntime": true})));
+        assert!(needs_runtime(&json!({"panelRuntime": "shared.package"})));
+        assert!(!needs_runtime(&json!({"panelRuntime":"  "})));
+        assert!(!needs_runtime(&json!({"requiresPanelRuntime":false})));
     }
 }

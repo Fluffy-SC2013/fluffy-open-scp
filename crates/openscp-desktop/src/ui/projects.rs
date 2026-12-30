@@ -35,7 +35,7 @@ pub(super) struct Catalog {
     day: Option<i64>,
     calendar_cell_size: Option<u8>,
     groups: bool,
-    rename: Option<i64>,
+    rename: Option<(i64, Entity<InputState>)>,
     picker: Option<forms::Picker>,
     picker_index: usize,
     picker_scroll: ScrollHandle,
@@ -277,7 +277,21 @@ impl Studio {
                     if s.shell.working {
                         return;
                     }
-                    s.shell.group_input = field(w, cx, "");
+                    s.shell.group_input = cx.new(|cx| {
+                        InputState::new(w, cx).placeholder(
+                            s.language
+                                .t("分组名称，例如：交通", "Group name, e.g. Transit"),
+                        )
+                    });
+                    cx.subscribe(
+                        &s.shell.group_input,
+                        |_, _, event: &gpui_component::input::InputEvent, cx| {
+                            if matches!(event, gpui_component::input::InputEvent::Change) {
+                                cx.notify()
+                            }
+                        },
+                    )
+                    .detach();
                     s.shell.project.catalog.groups = true;
                     s.shell.project.catalog.rename = None;
                     cx.notify()
@@ -286,7 +300,8 @@ impl Studio {
             .h(px(36.))
             .px_3()
             .flex_row_reverse()
-            .child(Icon::default().path("lucide/Tag.svg").size(px(13.))),
+            .child(Icon::default().path("lucide/Tag.svg").size(px(13.)))
+            .debug_selector(|| "project-groups".into()),
         )
         .child(
             ctl(
@@ -744,9 +759,6 @@ impl Studio {
     }
     pub(in crate::ui::shell) fn projects_view(&self, p: Palette, cx: &Context<Self>) -> Div {
         let c = &self.shell.project.catalog;
-        if c.groups {
-            return self.manage_groups(p, cx);
-        }
         let mut content = scroll("project-overview")
             .gap_4()
             .child(self.project_toolbar(p, cx));

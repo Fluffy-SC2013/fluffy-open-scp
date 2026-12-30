@@ -151,7 +151,9 @@ impl Studio {
 
     pub(in crate::ui::shell) fn project_dialog_open(&self) -> bool {
         self.shell.page == Page::Projects
-            && (self.shell.project.creating || self.shell.project.editing.is_some())
+            && (self.shell.project.catalog.groups
+                || self.shell.project.creating
+                || self.shell.project.editing.is_some())
     }
     pub(in crate::ui::shell) fn project_placeholders(
         &mut self,
@@ -163,6 +165,16 @@ impl Studio {
             return;
         }
         self.shell.project.catalog.form_locale = Some(l.0);
+        if self.shell.project.catalog.groups {
+            self.shell.group_input.update(cx, |f, cx| {
+                f.set_placeholder(
+                    l.t("分组名称，例如：交通", "Group name, e.g. Transit"),
+                    w,
+                    cx,
+                )
+            });
+            return;
+        }
         self.shell.target.update(cx, |f, cx| {
             f.set_placeholder(l.t("例如：地铁 Mod", "e.g. Metro Mod"), w, cx)
         });
@@ -180,6 +192,8 @@ impl Studio {
         }
         let pr = &mut self.shell.project;
         pr.catalog.picker = None;
+        pr.catalog.groups = false;
+        pr.catalog.rename = None;
         pr.task = None;
         pr.editing = None;
         pr.creating = false;
@@ -220,6 +234,24 @@ impl Studio {
         cx: &mut Context<Self>,
     ) {
         let key = e.keystroke.key.as_str();
+        if self.shell.project.catalog.groups {
+            if key == "escape" {
+                self.close_project_form(w, cx);
+                cx.stop_propagation();
+            } else if key == "enter" {
+                use gpui::Focusable;
+                let rename = self
+                    .shell
+                    .project
+                    .catalog
+                    .rename
+                    .as_ref()
+                    .is_some_and(|(_, input)| input.read(cx).focus_handle(cx).is_focused(w));
+                self.submit_group(rename, w, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
         let picker = self.shell.project.catalog.picker;
         if let Some(which) = picker {
             let task = which == Picker::Task;
@@ -420,6 +452,9 @@ impl Studio {
     }
     pub(in crate::ui::shell) fn project_form(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = p.language;
+        if self.shell.project.catalog.groups {
+            return self.manage_groups(p, cx);
+        }
         let pr = &self.shell.project;
         let create = pr.creating;
         let busy = self.shell.working;
@@ -560,6 +595,15 @@ impl Studio {
                     .when(!submit, |d| d.opacity(0.55)),
                 ),
         );
+        self.studio_sheet(form, "project-form-sheet", p, cx)
+    }
+    fn studio_sheet(
+        &self,
+        form: Div,
+        selector: &'static str,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
         div()
             .absolute()
             .inset_0()
@@ -576,7 +620,7 @@ impl Studio {
             .child(
                 stack()
                     .id("project-form")
-                    .debug_selector(|| "project-form-sheet".into())
+                    .debug_selector(move || selector.into())
                     .h_full()
                     .w(px(360.))
                     .max_w(relative(0.92))
@@ -597,49 +641,130 @@ impl Studio {
             self.confirm_project_removal(project, w, cx)
         }
     }
-    pub(super) fn manage_groups(&self, p: Palette, cx: &Context<Self>) -> Div {
+    fn submit_group(&mut self, rename: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.shell.working {
+            return;
+        }
+        let (id, input) = if rename {
+            let Some((id, input)) = &self.shell.project.catalog.rename else {
+                return;
+            };
+            (Some(*id), input)
+        } else {
+            (None, &self.shell.group_input)
+        };
+        let name = val(input, cx).trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        self.failed = None;
+        let window = w.window_handle();
+        self.service(
+            cx,
+            move |a| {
+                a.block_on(async {
+                    if let Some(id) = id {
+                        mod_group_rename(&a.state, ModGroupRenameRequest { id, name }).await?;
+                    } else {
+                        mod_group_create(&a.state, ModGroupNameRequest { name }).await?;
+                    }
+                    Ok(())
+                })
+            },
+            move |s, _, cx| {
+                if id.is_some() {
+                    s.shell.project.catalog.rename = None;
+                } else {
+                    let input = s.shell.group_input.clone();
+                    cx.defer(move |cx| {
+                        let _ = window.update(cx, |_, w, cx| {
+                            input.update(cx, |v, cx| v.set_value("", w, cx))
+                        });
+                    });
+                }
+                s.refresh(cx);
+            },
+        );
+    }
+    fn manage_groups(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = p.language;
-        let id = self.shell.project.catalog.rename;
-        let mut rows = scroll("group-management").gap_1();
+        let busy = self.shell.working;
+        let mut list = stack().flex_none().gap_1();
+        if self.shell.desk.groups.is_empty() {
+            list = list.child(
+                muted(
+                    p,
+                    l.t(
+                        "还没有分组——用上方输入框创建第一个。",
+                        "No groups yet — create the first one via the input above.",
+                    ),
+                )
+                .debug_selector(|| "group-empty".into()),
+            );
+        }
         for (i, g) in self.shell.desk.groups.iter().enumerate() {
+            let selected = g.id;
+            let name = g.name.clone();
             let count = self
                 .shell
                 .desk
                 .projects
                 .iter()
-                .filter(|v| v.group_id == Some(g.id))
+                .filter(|p| p.group_id == Some(selected))
                 .count();
-            let selected = g.id;
-            let name = g.name.clone();
-            rows = rows.child(
-                row()
-                    .flex_none()
-                    .h(px(40.))
-                    .border_b_1()
-                    .border_color(rgb(p.line))
-                    .child(div().flex_1().truncate().child(g.name.clone()))
-                    .child(muted(p, format!("{count} {}", l.t("个项目", "projects"))))
-                    .child(ctl(
-                        ("group-rename", i),
-                        l.t("重命名", "Rename"),
-                        false,
-                        cx,
-                        move |s, w, cx| {
+            let line = row()
+                .flex_none()
+                .min_h(px(40.))
+                .gap_1()
+                .border_b_1()
+                .border_color(rgb(p.line));
+            if let Some((id, input)) = &self.shell.project.catalog.rename
+                && *id == selected
+            {
+                list = list.child(
+                    line.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(|| "group-rename-input".into())
+                            .child(Input::new(input).disabled(busy)),
+                    )
+                    .child(
+                        ctl("group-apply", "", false, cx, |s, w, cx| {
+                            s.submit_group(true, w, cx)
+                        })
+                        .child(Icon::new(IconName::Check).size(px(14.)))
+                        .debug_selector(|| "group-apply".into()),
+                    )
+                    .child(
+                        ctl("group-cancel", "", false, cx, |s, _, cx| {
+                            s.shell.project.catalog.rename = None;
+                            cx.notify()
+                        })
+                        .child(Icon::new(IconName::Close).size(px(14.)))
+                        .debug_selector(|| "group-cancel".into()),
+                    ),
+                );
+                continue;
+            }
+            list = list.child(
+                line.child(div().flex_1().min_w_0().truncate().child(g.name.clone()))
+                    .child(muted(p, count.to_string()))
+                    .child(
+                        ctl(("group-rename", i), "", false, cx, move |s, w, cx| {
                             if s.shell.working {
                                 return;
                             }
-                            s.shell.project.catalog.rename = Some(selected);
-                            s.shell.group_input = field(w, cx, name.clone());
-                            s.shell.group_input.update(cx, |v, cx| v.focus(w, cx));
+                            let input = field(w, cx, name.clone());
+                            input.update(cx, |v, cx| v.focus(w, cx));
+                            s.shell.project.catalog.rename = Some((selected, input));
                             cx.notify()
-                        },
-                    ))
-                    .child(ctl(
-                        ("group-remove", i),
-                        l.t("删除", "Delete"),
-                        false,
-                        cx,
-                        move |s, w, cx| {
+                        })
+                        .child(Icon::default().path("lucide/Pencil.svg").size(px(14.)))
+                        .debug_selector(move || format!("group-rename-{i}")),
+                    )
+                    .child(
+                        ctl(("group-remove", i), "", false, cx, move |s, w, cx| {
                             if s.shell.working {
                                 return;
                             }
@@ -673,83 +798,64 @@ impl Studio {
                                 }
                             })
                             .detach()
-                        },
-                    )),
-            )
-        }
-        let label = if id.is_some() {
-            l.t("保存名称", "Save name")
-        } else {
-            l.t("新建分组", "New group")
-        };
-        let mut edit = row()
-            .child(
-                div()
-                    .flex_1()
-                    .child(Input::new(&self.shell.group_input).disabled(self.shell.working)),
-            )
-            .child(ctl("group-submit", label, true, cx, move |s, _, cx| {
-                let name = val(&s.shell.group_input, cx).trim().to_owned();
-                if name.is_empty() {
-                    s.failed = Some(l.t("请输入分组名称。", "Enter a group name.").into());
-                    cx.notify();
-                    return;
-                }
-                s.service(
-                    cx,
-                    move |a| {
-                        a.block_on(async {
-                            if let Some(id) = id {
-                                mod_group_rename(&a.state, ModGroupRenameRequest { id, name })
-                                    .await?;
-                            } else {
-                                mod_group_create(&a.state, ModGroupNameRequest { name }).await?;
-                            }
-                            Ok(())
                         })
-                    },
-                    |s, _, cx| {
-                        s.shell.project.catalog.rename = None;
-                        s.refresh(cx)
-                    },
-                )
-            }));
-        if id.is_some() {
-            edit = edit.child(ctl(
-                "group-cancel",
-                l.t("取消", "Cancel"),
-                false,
-                cx,
-                |s, w, cx| {
-                    s.shell.project.catalog.rename = None;
-                    s.shell.group_input = field(w, cx, "");
-                    cx.notify()
-                },
-            ))
+                        .child(Icon::new(IconName::Delete).size(px(14.)))
+                        .debug_selector(move || format!("group-remove-{i}")),
+                    ),
+            );
         }
-        stack().flex_1().items_center().child(
-            panel(p)
-                .flex_1()
-                .max_w(px(700.))
-                .w_full()
-                .child(
-                    row()
-                        .child(heading(l.t("管理分组", "Manage groups")).flex_1())
-                        .child(ctl(
-                            "group-finish",
-                            l.t("完成", "Done"),
-                            false,
+        let ready = !busy && !val(&self.shell.group_input, cx).trim().is_empty();
+        let form = stack()
+            .flex_none()
+            .gap(px(16.))
+            .p(px(16.))
+            .child(
+                row()
+                    .child(heading(l.t("分组管理", "Manage groups")).flex_1())
+                    .child(
+                        ctl("group-finish", "", false, cx, |s, w, cx| {
+                            s.close_project_form(w, cx)
+                        })
+                        .child(Icon::new(IconName::Close).size(px(14.)))
+                        .debug_selector(|| "group-finish".into()),
+                    ),
+            )
+            .child(
+                row()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .debug_selector(|| "group-create-input".into())
+                            .child(Input::new(&self.shell.group_input).disabled(busy)),
+                    )
+                    .child(
+                        ctl(
+                            "group-submit",
+                            l.t("新建分组", "Create group"),
+                            true,
                             cx,
-                            |s, _, cx| {
-                                s.shell.project.catalog.groups = false;
-                                s.failed = None;
-                                cx.notify()
-                            },
-                        )),
-                )
-                .child(edit)
-                .child(rows),
-        )
+                            |s, w, cx| s.submit_group(false, w, cx),
+                        )
+                        .child(Icon::new(IconName::Plus).size(px(13.)))
+                        .flex_row_reverse()
+                        .when(!ready, |d| d.opacity(0.55))
+                        .debug_selector(|| "group-submit".into()),
+                    ),
+            )
+            .when_some(self.failed.clone(), |v, reason| {
+                v.child(muted(p, reason).text_color(rgb(p.danger)))
+            })
+            .child(list)
+            .child(muted(
+                p,
+                l.t(
+                    "删除分组只移除分组本身，不影响项目。",
+                    "Deleting a group only removes the group itself. Projects are untouched.",
+                ),
+            ));
+        self.studio_sheet(form, "group-manager-sheet", p, cx)
     }
 }
 #[cfg(test)]
