@@ -211,7 +211,8 @@ fn model_shader(device: &w::Device, source: &str) -> w::ShaderModule {
         label: Some("RW4"),
         source: w::ShaderSource::Wgsl(
             format!(
-                "{}\n{}\n{}",
+                "{}\n{}\n{}\n{}",
+                include_str!("terrain_skirt.wgsl"),
                 include_str!("prop_transform.wgsl"),
                 include_str!("asset_lights.wgsl"),
                 source
@@ -436,7 +437,9 @@ impl Attachments {
                     format,
                     usage: if sample_depth && format == w::TextureFormat::Depth32Float {
                         w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::TEXTURE_BINDING
-                    } else { w::TextureUsages::RENDER_ATTACHMENT },
+                    } else {
+                        w::TextureUsages::RENDER_ATTACHMENT
+                    },
                     view_formats: &[],
                 })
                 .create_view(&Default::default())
@@ -465,6 +468,7 @@ pub struct Painter {
     last_layers: u16,
     uniform: w::Buffer,
     input: w::Texture,
+    ecology: w::Texture,
     bindings: w::BindGroup,
     targets: Option<Attachments>,
     geometry: Option<(w::Buffer, u32)>,
@@ -519,7 +523,13 @@ impl Painter {
         );
         // Height and Lot documents never coexist in a single pass. Reuse
         // the secondary sampled texture for the shared Lot sheet.
-        let (dims, bytes) = match &doc.content {
+        let (dims, bytes): ([u32; 2], Option<&[u8]>) = match &doc.content {
+            Content::Height {
+                project: Some(p), ..
+            } if p.field_image().is_some() => {
+                let (n, rgba) = p.field_image().unwrap();
+                ([n, n], Some(rgba))
+            }
             Content::Height {
                 ground: Some(data), ..
             } => ([2048, 2048], Some(data)),
@@ -631,7 +641,12 @@ impl Painter {
                     let vertices = d.create_buffer_init(&w::util::BufferInitDescriptor {
                         label: Some("Lot mesh"),
                         contents: bytes,
-                        usage: w::BufferUsages::VERTEX | if instances.start == 0 { w::BufferUsages::COPY_DST } else { w::BufferUsages::empty() },
+                        usage: w::BufferUsages::VERTEX
+                            | if instances.start == 0 {
+                                w::BufferUsages::COPY_DST
+                            } else {
+                                w::BufferUsages::empty()
+                            },
                     });
                     uploaded += bytes.len() as u64;
                     let mut animated_uv = None;
@@ -714,6 +729,7 @@ impl Painter {
             last_layers: 0,
             uniform,
             input,
+            ecology: ground,
             bindings,
             targets: None,
             geometry: None,
@@ -805,6 +821,7 @@ impl Painter {
     // child must still present once even when all camera settings match.
     pub fn changed(&self, ed: &Editor, size: [u32; 2]) -> bool {
         ed.dirty.is_some()
+            || ed.field_dirty.is_some()
             || ed.geometry_dirty
             || self.targets.as_ref().is_none_or(|a| a.size != size)
             || self.last_uniform != Some(uniform(ed, size))
@@ -821,12 +838,22 @@ impl Painter {
         vertices: &[Vertex],
         tangents: Option<(u64, &[[f32; 9]])>,
     ) {
-        let Some(draw) = self.scene.as_ref().and_then(|scene| scene.draws.first())
-            .filter(|draw| draw.instances.start == 0) else { return };
-        gpu.queue.write_buffer(&draw.vertices, (start * size_of::<Vertex>()) as u64,
-            bytemuck::cast_slice(vertices));
+        let Some(draw) = self
+            .scene
+            .as_ref()
+            .and_then(|scene| scene.draws.first())
+            .filter(|draw| draw.instances.start == 0)
+        else {
+            return;
+        };
+        gpu.queue.write_buffer(
+            &draw.vertices,
+            (start * size_of::<Vertex>()) as u64,
+            bytemuck::cast_slice(vertices),
+        );
         if let (Some(buffer), Some((offset, coords))) = (&draw.animated_uv, tangents) {
-            gpu.queue.write_buffer(buffer, offset, bytemuck::cast_slice(coords));
+            gpu.queue
+                .write_buffer(buffer, offset, bytemuck::cast_slice(coords));
         }
         self.shadow.last = None;
     }
@@ -848,6 +875,35 @@ impl Painter {
         target: &w::TextureView,
         offset: [f32; 2],
     ) -> Result<()> {
+        if let Some(r) = ed.field_dirty.take()
+            && let Some((n, bytes)) = ed.map().and_then(|p| p.field_image())
+        {
+            let start = ((r.y * n + r.x) * 4) as usize;
+            gpu.queue.write_texture(
+                w::TexelCopyTextureInfo {
+                    texture: &self.ecology,
+                    mip_level: 0,
+                    origin: w::Origin3d {
+                        x: r.x,
+                        y: r.y,
+                        z: 0,
+                    },
+                    aspect: w::TextureAspect::All,
+                },
+                &bytes[start..],
+                w::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(n * 4),
+                    rows_per_image: None,
+                },
+                w::Extent3d {
+                    width: r.w,
+                    height: r.h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            self.uploaded += u64::from(r.w * r.h * 4);
+        }
         if let Some(region) = ed.dirty.take() {
             self.upload(gpu, &ed.doc, region);
         }
@@ -884,14 +940,8 @@ impl Painter {
                 let markers;
                 let vertices: &[Vertex] = match &ed.doc.content {
                     Content::Mesh(v) => v,
-                    Content::Height { .. } if ed.tool == crate::edit::Tool::Flatten => {
-                        markers = ed.flatten_vertices();
-                        &markers
-                    }
-                    Content::Height {
-                        project: Some(_), ..
-                    } if ed.tool == crate::edit::Tool::Route => {
-                        markers = ed.route_vertices();
+                    Content::Height { .. } => {
+                        markers = ed.map_vertices();
                         &markers
                     }
                     Content::Scene { units, .. } => {
@@ -910,7 +960,12 @@ impl Painter {
             ed.geometry_dirty = false;
         }
         if self.targets.as_ref().is_none_or(|a| a.size != size) {
-            self.targets = Some(Attachments::new(&gpu.device, &self.pipelines, size, self.camera_projection.is_some()));
+            self.targets = Some(Attachments::new(
+                &gpu.device,
+                &self.pipelines,
+                size,
+                self.camera_projection.is_some(),
+            ));
         }
         let attachments = self.targets.as_ref().unwrap();
         let msaa = attachments.multisampled.as_ref();
@@ -985,7 +1040,11 @@ impl Painter {
                     view: &attachments.depth,
                     depth_ops: Some(w::Operations {
                         load: w::LoadOp::Clear(1.),
-                        store: if self.camera_projection.is_some() { w::StoreOp::Store } else { w::StoreOp::Discard },
+                        store: if self.camera_projection.is_some() {
+                            w::StoreOp::Store
+                        } else {
+                            w::StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),
@@ -1001,7 +1060,10 @@ impl Painter {
                 && (self.preview.is_none() || params[20] == 5.)
             {
                 pass.set_pipeline(&self.pipelines.grid);
-                pass.draw(0..2 * (cells + 1), 0..cells);
+                // Four additional strips read exactly the same live height
+                // texture as the surface, including partial brush uploads.
+                let rows = if cells > 1 { cells + 4 } else { cells };
+                pass.draw(0..2 * (cells + 1), 0..rows);
             }
             if let Some(scene) = &self.scene {
                 for mesh in &scene.draws {
@@ -1128,6 +1190,10 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
         ]);
     }
 
+    if mode == 0. {
+        // Slot reserved for Lot materials in the mutually exclusive scene pass.
+        params[28..32].copy_from_slice(&ed.map_layers.map(|v| u8::from(v) as f32));
+    }
     if let Some(palette) = palette {
         params[28..44].copy_from_slice(palette.as_flattened());
         if let Some(lot) = &ed.doc.lot {

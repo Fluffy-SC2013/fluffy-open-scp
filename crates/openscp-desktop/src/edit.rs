@@ -94,6 +94,8 @@ impl Tool {
 }
 #[derive(Clone)]
 enum Change {
+    Resource(openscp_project::FieldChange),
+    Transport((bool, Option<bool>)),
     Style(serde_json::Value, bool),
     Routes(Vec<openscp_project::Route>, routes::Selection),
     Patch(Rect, Vec<u8>),
@@ -125,7 +127,7 @@ pub struct Editor {
     pub white_model: bool,
     pub time_of_day: f32,
     /// Azimuth and elevation in degrees, only in the mesh inspection card.
-    pub preview_light: Option<[f32;2]>,
+    pub preview_light: Option<[f32; 2]>,
     pub powered: bool,
     pub show_building: bool,
     pub show_units: bool,
@@ -153,6 +155,10 @@ pub struct Editor {
     pub changed_units: std::collections::BTreeSet<usize>,
     pub cursor: Option<Vec2>,
     pub channel: u32,
+    pub map_tab: usize,
+    pub map_layers: [bool; 4],
+    pub field_dirty: Option<Rect>,
+    pub resource_limit: bool,
     undo: VecDeque<Stroke>,
     redo: Vec<Stroke>,
     pending: Stroke,
@@ -205,6 +211,10 @@ impl Editor {
             changed_units: Default::default(),
             cursor: None,
             channel: 0,
+            map_tab: 4,
+            map_layers: [true; 4],
+            field_dirty: None,
+            resource_limit: false,
             undo: VecDeque::new(),
             redo: Vec::new(),
             pending: Stroke::default(),
@@ -361,6 +371,84 @@ impl Editor {
     fn invalidate(&mut self, r: Rect) {
         self.dirty = Some(self.dirty.map_or(r, |a| a.merge(r)))
     }
+    pub fn map(&self) -> Option<&openscp_project::MapProject> {
+        if let Content::Height { project, .. } = &self.doc.content {
+            project.as_deref()
+        } else {
+            None
+        }
+    }
+    pub fn choose_resource(&mut self, index: Option<usize>) {
+        let Content::Height {
+            project: Some(p), ..
+        } = &mut self.doc.content
+        else {
+            return;
+        };
+        if let Some(i) = index {
+            if p.field_layer() != i {
+                p.select_field(i);
+                if let Some((n, _)) = p.field_image() {
+                    self.field_dirty = Some(Rect::full([n, n]));
+                }
+            }
+            self.tool = Tool::Paint;
+        } else {
+            self.tool = Tool::Erase;
+        }
+        self.channel = 4;
+        self.geometry_dirty = true;
+    }
+    pub fn transport(&mut self, air: bool, on: bool) {
+        let Content::Height {
+            project: Some(p), ..
+        } = &mut self.doc.content
+        else {
+            return;
+        };
+        let mut settings = p.map_features();
+        if air {
+            settings.0 = on
+        } else {
+            settings.1 = Some(on)
+        }
+        if p.map_features() == settings {
+            return;
+        }
+        p.replace_map_features(&mut settings);
+        self.pending.changes.push(Change::Transport(settings));
+        self.pending.bytes += 32;
+        self.finish()
+    }
+    fn touch_field(&mut self, [x, y, w, h]: [u32; 4]) {
+        let r = Rect { x, y, w, h };
+        self.field_dirty = Some(self.field_dirty.map_or(r, |old| old.merge(r)));
+    }
+    fn mark_resource(&mut self, pt: Vec2) {
+        let Content::Height {
+            project: Some(p), ..
+        } = &mut self.doc.content
+        else {
+            return;
+        };
+        let scale = p.meters() / p.side() as f64;
+        let center = pt.to_array().map(|v| v as f64 * scale - p.meters() * 0.5);
+        let strength = (self.power as f64 * 65534. / 16.).round() as u16;
+        match p.paint_field(
+            center,
+            self.radius as f64 * scale,
+            strength,
+            self.tool == Tool::Erase,
+        ) {
+            Ok(Some(patch)) => {
+                self.touch_field(patch.rect);
+                self.pending.bytes += patch.bytes();
+                self.pending.changes.push(Change::Resource(patch));
+            }
+            Err(_) => self.resource_limit = true,
+            _ => (),
+        }
+    }
     pub fn line(&mut self, from: Vec2, to: Vec2) {
         if self.tool == Tool::Flatten {
             return self.flatten_line(from, to);
@@ -473,6 +561,10 @@ impl Editor {
         let [w, h] = self.doc.size;
         let rad = self.radius.clamp(1, 256) as f32;
         if p.x < 0. || p.y < 0. || p.x >= w as f32 || p.y >= h as f32 {
+            return;
+        }
+        if matches!(self.tool, Tool::Paint | Tool::Erase) && self.map().is_some() {
+            self.mark_resource(p);
             return;
         }
         let (x, y) = ((p.x - rad).floor() as u32, (p.y - rad).floor() as u32);
@@ -635,6 +727,24 @@ impl Editor {
         stroke.changes.reverse();
         for change in &mut stroke.changes {
             match change {
+                Change::Resource(patch) => {
+                    if let Content::Height {
+                        project: Some(p), ..
+                    } = &mut self.doc.content
+                    {
+                        p.swap_field(patch);
+                        self.touch_field(patch.rect);
+                        self.resource_limit = false;
+                    }
+                }
+                Change::Transport(flags) => {
+                    if let Content::Height {
+                        project: Some(p), ..
+                    } = &mut self.doc.content
+                    {
+                        p.replace_map_features(flags);
+                    }
+                }
                 Change::Style(meta, applied) => {
                     let lot = self.doc.lot.as_mut().unwrap();
                     std::mem::swap(meta, &mut lot.meta);

@@ -157,7 +157,8 @@ pub fn open_with_game_data(path: &Path, mode: Open, game_data: Option<&Path>) ->
         } else {
             path.parent().unwrap()
         };
-        let (project, data) = MapProject::open(root).map_err(|e| anyhow!(e))?;
+        let (mut project, data) = MapProject::open(root).map_err(|e| anyhow!(e))?;
+        project.load_fields(&data).map_err(|e| anyhow!(e))?;
         let n = project.side() as u32;
         return Ok(Loaded::Doc(Document {
             name: root

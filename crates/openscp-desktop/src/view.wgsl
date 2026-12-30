@@ -64,7 +64,9 @@ fn altitude(p:vec2<i32>)->f32{
 // (1,1) diagonal and winding, reusing vertices at every interior edge.
 @vertex fn grid(@builtin(vertex_index) idx:u32,@builtin(instance_index) row:u32)->Vary{
     let n=u32(c.settings.y);
-    let cell=vec2u(idx/2u,row+1u-(idx%2u));
+    let cut=row>=n;
+    var cell=vec2u(idx/2u,row+1u-(idx%2u));
+    if cut {cell=cut_cell(row-n,idx/2u,n);}
     let uv=vec2f(cell)/f32(n);
     if c.settings.x==5. {
         let world=c.lot_frame[2].xyz+c.lot_frame[0].xyz*(uv.x-0.5)+c.lot_frame[1].xyz*(uv.y-0.5);
@@ -73,12 +75,27 @@ fn altitude(p:vec2<i32>)->f32{
     let p=(uv-0.5)*c.dims.xy/max(c.dims.x,c.dims.y);
     var z=0.;
     if c.settings.x==0. && n>1 {
-        z=(altitude(vec2i(uv*c.dims.xy))-c.settings.z)/c.dims.w;
+        let h=altitude(vec2i(uv*c.dims.xy));
+        if cut {
+            let upper=(idx%2u)==0u;
+            z=(cut_height(h,-1024.,c.settings.z,upper)-c.settings.z)/c.dims.w;
+            return Vary(c.vp*vec4f(p,z,1.),uv,cut_color(row-n,upper),-2,vec3f(p,z));
+        }
+        z=(h-c.settings.z)/c.dims.w;
     }
     return Vary(c.vp*vec4f(p,z,1.),vec2f(uv.x,select(uv.y,1.-uv.y,c.settings.x==1.)),vec3f(0.),0,vec3f(p,z));
 }
 @vertex fn mesh(@location(0) pos:vec3f,@location(1) normal:vec3f,@location(2) color:vec3f,
                 @builtin(instance_index) instance:u32)->Vary{
+    if c.settings.x==0. && pos.z< -9. {
+        var height=0.;
+        if c.settings.y>1. {
+            height=(altitude(vec2i((pos.xy+0.5)*c.dims.xy))-c.settings.z)/c.dims.w;
+        }
+        var clip=c.vp*vec4f(pos.xy,height,1.);
+        clip.z-=0.0003*clip.w;
+        return Vary(clip,vec2f(-1.),color,-2,vec3f(pos.xy,height));
+    }
     let p=place(instance,pos,normal);
     let key=select(normalize(vec3f(-0.48,0.32,0.82)),vec3f(c.sun.x,-c.sun.z,c.sun.y),c.preview.z>0.);
     let light=0.36+0.64*max(0.,dot(normalize(p.normal),key));
@@ -354,6 +371,7 @@ fn lot_scene(v:Vary,dx:vec2f,dy:vec2f)->vec3f{
     let dx_uv=dpdx(v.uv);
     let dy_uv=dpdy(v.uv);
     let face=cross(dpdy(v.world),dpdx(v.world));
+    if v.prop == -2 {return vec4f(v.color,1.);}
     if v.uv.x<0. {
         let n=face*inverseSqrt(max(dot(face,face),1e-24));
         let lighting=asset_incident(v.world*c.dims.w,n,c.preview.x);
@@ -373,18 +391,23 @@ fn lot_scene(v:Vary,dx:vec2f,dy:vec2f)->vec3f{
         let ed=textureDimensions(ecology);
         if ed.x>1u {
             let uv=clamp(vec2i(v.uv*vec2f(ed)),vec2i(0),vec2i(ed)-1);
-            let fields=vec3f(textureLoad(ecology,uv,0).rgb)/255.;
+            let fields=vec4f(textureLoad(ecology,uv,0))/255.;
             // Grass amount follows the terrain sampler, not the forest channel.
             let grass=sqrt(fields.r*fields.b);
             let base=mix(vec3f(0.67,0.55,0.31),vec3f(0.16,0.35,0.19),grass);
-            land=mix(land,mix(base,vec3f(0.04,0.18,0.08),fields.g),smoothstep(0.,8.,h));
-            if c.settings.w>0. {
-                let strength=fields[u32(c.settings.w)-1u];
-                return vec4f(mix(vec3f(0.018,0.033,0.075),vec3f(0.2,0.72,0.88),strength)*light,1.);
-            }
+            land=mix(land,mix(base,vec3f(0.04,0.18,0.08),fields.g*c.lot[0].z),smoothstep(0.,8.,h));
         }
         let water=mix(vec3f(0.011,0.055,0.12),vec3f(0.055,0.42,0.49),smoothstep(-75.,1.,h));
-        color=select(water*(0.66+light*0.4),land*light,h>=0.);
+        color=select(water*(0.66+light*0.4),land*light,h>=0. || c.lot[0].y<0.5);
+        if ed.x>1u && c.settings.w>0. {
+            let uv=clamp(vec2i(v.uv*vec2f(ed)),vec2i(0),vec2i(ed)-1);
+            let strength=f32(textureLoad(ecology,uv,0)[u32(c.settings.w)-1u])/255.;
+            if c.settings.w==4. {
+                color=mix(color*0.7,vec3f(1.,0.68,0.075),strength);
+            }else{
+                color=mix(vec3f(0.018,0.033,0.075),vec3f(0.2,0.72,0.88),strength)*light;
+            }
+        }
     }else if c.settings.x==3. {
         color=lot_linear(lot_color(i));
     }else if c.settings.x==5. {

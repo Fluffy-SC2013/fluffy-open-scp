@@ -183,6 +183,66 @@ impl Editor {
     }
     /// Draw the editable control polygon in orthographic view. Its screen
     /// coordinates use the same metre origin and positive Y as the height field.
+    pub fn map_vertices(&self) -> Vec<Vertex> {
+        let mut out = if self.tool == Tool::Flatten {
+            self.flatten_vertices()
+        } else {
+            Vec::new()
+        };
+        let Some(map) = self.map() else { return out };
+        let editing = self.tool == Tool::Route && self.map_layers[3];
+        if editing {
+            out.extend(self.route_vertices());
+        }
+        // Re-sample heights in the vertex pass so drags deform the overlay too.
+        let mut edge = |a: Vec2, b: Vec2, color: [f32; 3]| {
+            let dir = b - a;
+            let width = dir.normalize_or_zero().perp() * 0.0016 / self.camera.zoom;
+            let steps = (dir.length() * 128.).ceil().clamp(1., 128.) as usize;
+            for i in 0..steps {
+                let start = a.lerp(b, i as f32 / steps as f32);
+                let end = a.lerp(b, (i + 1) as f32 / steps as f32);
+                for p in [
+                    start - width,
+                    start + width,
+                    end + width,
+                    start - width,
+                    end + width,
+                    end - width,
+                ] {
+                    out.push(Vertex {
+                        pos: p.extend(-10.).into(),
+                        normal: [0., 0., 1.],
+                        color,
+                    })
+                }
+            }
+        };
+        if self.map_layers[0] {
+            for [x, y, w, h] in map.city_boxes() {
+                let c = Vec2::new(x, y) / self.doc.extent;
+                let size = Vec2::new(w, h) / self.doc.extent * 0.5;
+                let r = Vec2::new(size.x, -size.y);
+                for pair in [c - size, c + r, c + size, c - r, c - size].windows(2) {
+                    edge(pair[0], pair[1], [1., 0.82, 0.075]);
+                }
+            }
+        }
+        if self.map_layers[3] && !editing {
+            for (kind, path) in map.routes() {
+                let color = if matches!(kind, "shipping" | "shore") {
+                    [0.2, 0.83, 1.]
+                } else {
+                    [0.91, 0.88, 0.78]
+                };
+                let pos = |p: [f32; 3]| Vec2::new(p[0], p[1]) / self.doc.extent;
+                for pair in path.windows(2) {
+                    edge(pos(pair[0]), pos(pair[1]), color);
+                }
+            }
+        }
+        out
+    }
     pub fn route_vertices(&self) -> Vec<Vertex> {
         let mut out = Vec::new();
         let mut triangle = |a: Vec2, b: Vec2, c: Vec2, color: [f32; 3], z: f32| {

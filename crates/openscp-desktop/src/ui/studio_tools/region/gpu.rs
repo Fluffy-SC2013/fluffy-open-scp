@@ -13,6 +13,9 @@ use glam::Vec2;
 use image::RgbaImage;
 use std::time::Instant;
 use wgpu::{self as w, util::DeviceExt};
+#[cfg(test)]
+#[path = "edge_tests.rs"]
+mod edge_tests;
 #[path = "road_mask.rs"]
 mod vegetation;
 
@@ -260,9 +263,9 @@ struct Forest {
     instances: w::Buffer,
     tiles: Vec<(Vec2, std::ops::Range<u32>)>,
 }
-/// The same 257² procedural lattice is reused at every LOD. Skirts cover
-/// T-junctions between adjacent patches sampled at different intervals.
-fn grid(step: u32) -> Vec<u32> {
+/// 257² procedural lattice with 257, 65 or 17 vertices along an edge.
+/// The last index range is a single independent cut reused at map borders.
+fn grid(step: u32) -> (Vec<u32>, u32) {
     let mut indices = vec![];
     for y in (0..256).step_by(step as usize) {
         for x in (0..256).step_by(step as usize) {
@@ -272,22 +275,50 @@ fn grid(step: u32) -> Vec<u32> {
             let d = c + step;
             indices.extend([a, b, c, b, d, c]);
         }
-        for (a, b) in [
-            (y, y + step),
-            (y + 257 * 256, y + step + 257 * 256),
-            (257 * y, 257 * (y + step)),
-            (257 * y + 256, 257 * (y + step) + 256),
-        ] {
-            indices.extend([a, b, a + 131072, b, b + 131072, a + 131072]);
+    }
+    let count = indices.len() as u32;
+    for a in (0..512).step_by(2 * step as usize) {
+        let b = a + 2 * step;
+        indices.extend([a, b, a + 1, b, b + 1, a + 1]);
+    }
+    (indices, count)
+}
+/// Pack neighbour LODs above the 17-bit lattice index. A fine tile collapses
+/// boundary vertices to its coarser neighbour's *actual* samples. This closes
+/// internal seams without ever extruding walls through the terrain.
+fn stitch(tile: u32, n: u32, lods: &[usize]) -> i32 {
+    let (x, y) = (tile % n, tile / n);
+    let lod = lods[tile as usize];
+    let mut mask = 0;
+    for (side, neighbour) in [
+        (y > 0).then(|| tile - n),
+        (x + 1 < n).then(|| tile + 1),
+        (y + 1 < n).then(|| tile + n),
+        (x > 0).then(|| tile - 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some(other) = neighbour.map(|i| lods[i as usize]).filter(|&l| l > lod) {
+            mask |= (other as i32) << (17 + side * 2);
         }
     }
-    indices
+    mask
+}
+fn border(side: u32, i: u32, n: u32) -> u32 {
+    match side {
+        0 => i,
+        1 => (i + 1) * n - 1,
+        2 => n * n - 1 - i,
+        _ => (n - 1 - i) * n,
+    }
 }
 pub(super) struct Scene {
     gpu: Gpu,
     params: w::Buffer,
     group: w::BindGroup,
     terrain: w::RenderPipeline,
+    edge: w::RenderPipeline,
     lake: w::RenderPipeline,
     model: w::RenderPipeline,
     canopy: w::RenderPipeline,
@@ -299,13 +330,15 @@ pub(super) struct Scene {
     origin: Vec2,
     span: f32,
     sea: f32,
+    height_bias: f32,
+    height_div: f32,
     collision: std::sync::Arc<[u16]>,
     resources: w::TextureView,
     samples: usize,
     pub peak: f32,
     pub water_present: bool,
     palette: Palette,
-    water: [f32; 4],
+    water: [f32; 3],
     start: Instant,
 }
 impl Scene {
@@ -320,7 +353,7 @@ impl Scene {
         };
         let row = |j| fetch(x, j) + (fetch(x + 1, j) - fetch(x, j)) * v.x.fract();
         let height = row(y) + (row(y + 1) - row(y)) * v.y.fract();
-        camera.clearance(height / 32. - 1024. + 30.);
+        camera.clearance(height / self.height_div + self.height_bias + 30.);
     }
     #[cfg(test)]
     pub fn resident_objects(&self) -> (Vec<w::BindGroup>, Vec<w::Buffer>) {
@@ -396,7 +429,14 @@ impl Scene {
         checkpoint("terrain textures + first mip pipeline");
         let shader = d.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("Region preview"),
-            source: w::ShaderSource::Wgsl(include_str!("terrain.wgsl").into()),
+            source: w::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("../../../terrain_skirt.wgsl"),
+                    "\n",
+                    include_str!("terrain.wgsl")
+                )
+                .into(),
+            ),
         });
         let binding = |binding, ty| w::BindGroupLayoutEntry {
             binding,
@@ -589,6 +629,7 @@ impl Scene {
             ],
         );
         let terrain = pipeline("terrain", "land", &[]);
+        let edge = pipeline("edge", "cut_face", &[]);
         let lake = pipeline("lake", "waves", &[]);
         #[cfg(test)]
         checkpoint("pipelines");
@@ -676,17 +717,15 @@ impl Scene {
             params,
             group,
             terrain,
+            edge,
             lake,
             model,
             canopy,
             roads,
             forest,
             grids: [1, 4, 16].map(|step| {
-                let data = grid(step);
-                (
-                    upload(d, w::BufferUsages::INDEX, cast_slice(&data)),
-                    data.len() as u32,
-                )
+                let (data, count) = grid(step);
+                (upload(d, w::BufferUsages::INDEX, cast_slice(&data)), count)
             }),
             identity: upload(d, w::BufferUsages::VERTEX, cast_slice(&[0f32, 0., 0., 1.])),
             target: None,
@@ -698,12 +737,13 @@ impl Scene {
             samples: dto.size as usize,
             water_present,
             sea: dto.water_z,
+            height_bias: dto.height_bias,
+            height_div: dto.height_div,
             palette,
             water: [
                 water.and_then(|w| w.time_step_factor).unwrap_or(5.),
                 water.and_then(|w| w.specular_power).unwrap_or(500.),
                 water.and_then(|w| w.specular_scale).unwrap_or(11.),
-                dto.water_foam_png_base64.is_some() as u8 as f32,
             ],
             start: Instant::now(),
         })
@@ -760,7 +800,7 @@ impl Scene {
         });
         let mut data = [0f32; 40];
         data[..16].copy_from_slice(&shot.camera.matrix(shot.aspect()).to_cols_array());
-        data[16..20].copy_from_slice(&eye.extend(0.).to_array());
+        data[16..20].copy_from_slice(&eye.extend(self.height_bias).to_array());
         data[20..24].copy_from_slice(&[self.origin.x, self.origin.y, self.span, self.sea]);
         data[24..28].copy_from_slice(&[
             shot.resource.map_or(-1., |i| i as f32),
@@ -770,7 +810,8 @@ impl Scene {
         ]);
         data[28..31].copy_from_slice(&linear_color(color));
         data[31] = self.palette.gain;
-        data[32..36].copy_from_slice(&self.water);
+        data[32..35].copy_from_slice(&self.water);
+        data[35] = self.height_div;
         data[36..39].copy_from_slice(&linear_color(self.palette.forest));
         data[39] = self.palette.mix;
         data[32] *= self.start.elapsed().as_secs_f32();
@@ -806,22 +847,40 @@ impl Scene {
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.group, &[]);
+            let lods: Vec<_> = (0..n * n)
+                .map(|i| {
+                    let tile = self.origin
+                        + (Vec2::new((i % n) as f32, (i / n) as f32) + Vec2::splat(0.5))
+                            * (self.span / n as f32);
+                    let distance = tile.extend(0.).distance(eye);
+                    if distance < 5200. {
+                        0
+                    } else if distance < 14000. {
+                        1
+                    } else {
+                        2
+                    }
+                })
+                .collect();
             pass.set_pipeline(&self.terrain);
             for i in 0..n * n {
-                let tile = self.origin
-                    + (Vec2::new((i % n) as f32, (i / n) as f32) + Vec2::splat(0.5))
-                        * (self.span / n as f32);
-                let distance = tile.extend(0.).distance(eye);
-                let lod = if distance < 5200. {
-                    0
-                } else if distance < 14000. {
-                    1
-                } else {
-                    2
-                };
+                let lod = lods[i as usize];
                 let (indices, count) = &self.grids[lod];
                 pass.set_index_buffer(indices.slice(..), w::IndexFormat::Uint32);
-                pass.draw_indexed(0..*count, 0, i..i + 1);
+                pass.draw_indexed(0..*count, stitch(i, n, &lods), i..i + 1);
+            }
+            pass.set_pipeline(&self.edge);
+            for side in 0..4 {
+                for j in 0..n {
+                    let i = border(side, j, n);
+                    let lod = lods[i as usize];
+                    let (indices, count) = &self.grids[lod];
+                    let start = *count;
+                    let end = start + 6 * (256 >> (lod * 2));
+                    let instance = side * n * n + i;
+                    pass.set_index_buffer(indices.slice(..), w::IndexFormat::Uint32);
+                    pass.draw_indexed(start..end, 0, instance..instance + 1);
+                }
             }
             if shot.layers[3] {
                 pass.set_pipeline(&self.model);

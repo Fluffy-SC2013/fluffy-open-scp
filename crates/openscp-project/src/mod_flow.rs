@@ -48,11 +48,15 @@ mod map_route_smoothing;
 mod map_shore;
 
 pub use map_editor::Route;
+#[path = "map_brush.rs"]
+mod map_brush;
+pub use map_brush::{FIELD_NAMES, FieldChange};
 
 /// Host-neutral map session. Retain the authored document and all input
 /// revisions separately from the editable GPU upload buffer.
 #[derive(Clone)]
 pub struct MapProject {
+    fields: Option<map_brush::Grid>,
     root: PathBuf,
     manifest: Value,
     draft: map_editor::Draft,
@@ -144,6 +148,7 @@ impl MapProject {
             revisions.push((asset.clone(), file_digest(&safe_path(root, asset)?)?));
         }
         let project = Self {
+            fields: None,
             root: root.to_owned(),
             manifest,
             draft,

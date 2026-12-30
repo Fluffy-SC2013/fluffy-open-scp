@@ -1,11 +1,11 @@
 // Coordinates stay in game meters (X,Y horizontal, Z elevation).
 struct Params {
     matrix: mat4x4f,
-    eye: vec4f,
+    eye: vec4f,          // world eye, height bias
     map: vec4f,          // world origin, span and water elevation
     flags: vec4f,        // selected resource, opacity, tile count, vegetation
     color: vec4f,        // resource color and biome gain
-    water: vec4f,        // time, power, scale, native foam
+    water: vec4f,        // time, power, scale, height divisor
     forest: vec4f,
 };
 @group(0) @binding(0) var<uniform> u: Params;
@@ -35,19 +35,43 @@ fn sample_uv(uv:vec2f)->vec2f{
 }
 fn height(uv:vec2f)->f32{
     let rg=textureSampleLevel(elevation,sampleClamp,sample_uv(uv),0.).rg;
-    return dot(rg,vec2f(65280.,255.))/32.-1024.;
+    return dot(rg,vec2f(65280.,255.))/u.water.w+u.eye.w;
 }
 fn fog(p:vec3f,c:vec3f)->vec4f{
     return vec4f(mix(c, vec3f(.003347,.004777,.008568),smoothstep(42000.,90000.,distance(p,u.eye.xyz))),1.);
 }
-fn tile_uv(index:u32,tile:u32)->vec2f{
+fn tile_uv(cell:vec2u,tile:u32)->vec2f{
     let n=u32(u.flags.z);
-    return (vec2f(f32(tile%n),f32(tile/n))+vec2f(f32(index%257u),f32(index/257u))/256.)/f32(n);
+    return (vec2f(f32(tile%n),f32(tile/n))+vec2f(cell)/256.)/f32(n);
+}
+fn stitch_coord(i:u32, neighbours:u32, side:u32)->u32{
+    let level=(neighbours>>(side*2u))&3u;
+    let stride=1u<<(level*2u);
+    return ((i+stride/2u)/stride)*stride;
 }
 @vertex fn terrain(@builtin(vertex_index) vertexId:u32,@builtin(instance_index) tile:u32)->Out{
-    let uv=tile_uv(vertexId%131072u,tile);
-    let h=height(uv)-select(0.,300.,vertexId>=131072u);
-    return position(vec3f(u.map.xy+uv*u.map.z,h),uv,vec3f(0.,0.,1.));
+    let index=vertexId&131071u;
+    let neighbours=vertexId>>17u;
+    var cell=vec2u(index%257u,index/257u);
+    if neighbours!=0u {
+        if cell.y==0u {cell.x=stitch_coord(cell.x,neighbours,0u);}
+        else if cell.x==256u {cell.y=stitch_coord(cell.y,neighbours,1u);}
+        else if cell.y==256u {cell.x=stitch_coord(cell.x,neighbours,2u);}
+        else if cell.x==0u {cell.y=stitch_coord(cell.y,neighbours,3u);}
+    }
+    let uv=tile_uv(cell,tile);
+    return position(vec3f(u.map.xy+uv*u.map.z,height(uv)),uv,vec3f(0.,0.,1.));
+}
+@vertex fn edge(@builtin(vertex_index) i:u32,@builtin(instance_index) instance:u32)->Out{
+    let count=u32(u.flags.z)*u32(u.flags.z);
+    let side=instance/count;
+    let upper=(i%2u)==0u;
+    let uv=tile_uv(cut_cell(side,i/2u,256u),instance%count);
+    let h=cut_height(height(uv),u.eye.w,u.map.w,upper);
+    return position(vec3f(u.map.xy+uv*u.map.z,h),uv,cut_color(side,upper));
+}
+@fragment fn cut_face(v:Out)->@location(0) vec4f{
+    return fog(v.p,v.normal);
 }
 
 // terrain-material.ts. Decode using the source-resolution field at all LODs.
