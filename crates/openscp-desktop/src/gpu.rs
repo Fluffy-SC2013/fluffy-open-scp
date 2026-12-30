@@ -205,7 +205,7 @@ struct Pipelines {
     vehicle: OnceLock<materials::Pipeline>,
     facade: OnceLock<materials::Pipeline>,
     mips: [OnceLock<mipmaps::Pipeline>; 2],
-    grid: w::RenderPipeline,
+    grid: OnceLock<w::RenderPipeline>,
     mesh: w::RenderPipeline,
 }
 fn model_shader(device: &w::Device, source: &str) -> w::ShaderModule {
@@ -308,84 +308,25 @@ impl Pipelines {
                 },
             ],
         });
-        let pipe_layout = d.create_pipeline_layout(&w::PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let pipeline = |name: &str, buffers: &[w::VertexBufferLayout]| {
-            d.create_render_pipeline(&w::RenderPipelineDescriptor {
-                label: Some(name),
-                layout: Some(&pipe_layout),
-                vertex: w::VertexState {
-                    module: &shader,
-                    entry_point: Some(name),
-                    compilation_options: Default::default(),
-                    buffers,
-                },
-                primitive: w::PrimitiveState {
-                    topology: if name == "grid" {
-                        w::PrimitiveTopology::TriangleStrip
-                    } else {
-                        w::PrimitiveTopology::TriangleList
-                    },
-                    ..Default::default()
-                },
-                multisample: w::MultisampleState {
-                    count: samples,
-                    ..Default::default()
-                },
-                depth_stencil: Some(w::DepthStencilState {
-                    format: w::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(w::CompareFunction::LessEqual),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                fragment: Some(w::FragmentState {
-                    module: &shader,
-                    entry_point: Some("shade"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(w::ColorTargetState {
-                        format,
-                        blend: (name == "grid").then_some(w::BlendState::ALPHA_BLENDING),
-                        write_mask: w::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        // Route overlays and untextured geometry share this pipeline. Compile
-        // it alongside the terrain grid, before either can block a drag.
-        let make_mesh = || {
-            pipeline(
-                "mesh",
-                &[w::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: w::VertexStepMode::Vertex,
-                    attributes: &w::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3],
-                }],
-            )
-        };
-        let (grid, mesh) = std::thread::scope(|scope| {
-            let worker = std::thread::Builder::new()
-                .name("openscp-grid".into())
-                .spawn_scoped(scope, || pipeline("grid", &[]));
-            let mesh = make_mesh();
-            let grid = match worker {
-                Ok(task) => task.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
-                Err(_) => pipeline("grid", &[]),
-            };
-            (grid, mesh)
-        });
-
+        let mesh = Self::pipeline(
+            d,
+            &layout,
+            &shader,
+            format,
+            samples,
+            "mesh",
+            &[w::VertexBufferLayout {
+                array_stride: std::mem::size_of::<Vertex>() as u64,
+                step_mode: w::VertexStepMode::Vertex,
+                attributes: &w::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3],
+            }],
+        );
         Self {
             layout,
             format,
             samples,
             shader,
-            grid,
+            grid: OnceLock::new(),
             mesh,
             overlays: OnceLock::new(),
             resolve: OnceLock::new(),
@@ -395,6 +336,79 @@ impl Pipelines {
             facade: OnceLock::new(),
             mips: Default::default(),
         }
+    }
+    fn prepare_grid(&self, d: &w::Device) {
+        self.grid.get_or_init(|| {
+            Self::pipeline(
+                d,
+                &self.layout,
+                &self.shader,
+                self.format,
+                self.samples,
+                "grid",
+                &[],
+            )
+        });
+    }
+    fn pipeline(
+        d: &w::Device,
+        layout: &w::BindGroupLayout,
+        shader: &w::ShaderModule,
+        format: w::TextureFormat,
+        samples: u32,
+        name: &str,
+        buffers: &[w::VertexBufferLayout],
+    ) -> w::RenderPipeline {
+        let pipe_layout = d.create_pipeline_layout(&w::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(layout)],
+            immediate_size: 0,
+        });
+        d.create_render_pipeline(&w::RenderPipelineDescriptor {
+            label: Some(name),
+            layout: Some(&pipe_layout),
+            vertex: w::VertexState {
+                module: shader,
+                entry_point: Some(name),
+                compilation_options: Default::default(),
+                buffers,
+            },
+            primitive: w::PrimitiveState {
+                topology: if name == "grid" {
+                    w::PrimitiveTopology::TriangleStrip
+                } else {
+                    w::PrimitiveTopology::TriangleList
+                },
+                ..Default::default()
+            },
+            multisample: w::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            depth_stencil: Some(w::DepthStencilState {
+                format: w::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(w::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            fragment: Some(w::FragmentState {
+                module: shader,
+                entry_point: Some(if name == "grid" {
+                    "shade"
+                } else {
+                    "shade_mesh"
+                }),
+                compilation_options: Default::default(),
+                targets: &[Some(w::ColorTargetState {
+                    format,
+                    blend: (name == "grid").then_some(w::BlendState::ALPHA_BLENDING),
+                    write_mask: w::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
     }
 }
 const FLOATS: usize = 124;
@@ -501,6 +515,17 @@ impl Painter {
     fn from_doc(gpu: &Gpu, format: w::TextureFormat, doc: &Document) -> Result<Self> {
         let d = &gpu.device;
         let pipelines = gpu.for_format(format, doc.has_models());
+        // Project maps always paint their ground through the shared region scene.
+        // Prepare the standalone canvas only for documents that can draw it.
+        if !matches!(
+            doc.content,
+            Content::Height {
+                project: Some(_),
+                ..
+            } | Content::Mesh(_)
+        ) {
+            pipelines.prepare_grid(d);
+        }
         if doc.has_models() {
             pipelines
                 .resolve
@@ -863,6 +888,10 @@ impl Painter {
             .is_some_and(crate::ui::MapScene::streaming)
     }
     #[cfg(test)]
+    pub(crate) fn canvas_grid_compiled(&self) -> bool {
+        self.pipelines.grid.get().is_some()
+    }
+    #[cfg(test)]
     pub(crate) fn map_scene(&self) -> &crate::ui::MapScene {
         self.map_ground.as_ref().unwrap()
     }
@@ -1153,7 +1182,12 @@ impl Painter {
                     // Route controls and CityBox outlines are editor overlays.
                     pass.set_bind_group(0, &self.bindings, &[]);
                 } else {
-                    pass.set_pipeline(&self.pipelines.grid);
+                    pass.set_pipeline(
+                        self.pipelines
+                            .grid
+                            .get()
+                            .expect("canvas prepared in from_doc"),
+                    );
                     let rows = if cells > 1 { cells + 4 } else { cells };
                     stats.draw(&mut pass, Program::Floor, 0..2 * (cells + 1), 0..rows);
                 }

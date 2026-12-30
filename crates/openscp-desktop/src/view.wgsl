@@ -372,16 +372,19 @@ fn lot_scene(v:Vary,dx:vec2f,dy:vec2f)->vec3f{
     }
     return lot_phong(lot_linear(color),n,v.world);
 }
+// The mesh entry point always emits uv = (-1,-1). Keep route overlays and
+// untextured meshes independent of the much larger Lot sampling program.
+@fragment fn shade_mesh(v:Vary)->@location(0) vec4f{
+    let face=cross(dpdy(v.world),dpdx(v.world));
+    if v.prop == -2 {return vec4f(v.color,1.);}
+    let n=face*inverseSqrt(max(dot(face,face),1e-24));
+    let lighting=asset_incident(v.world*c.dims.w,n,c.preview.x);
+    return vec4f(v.color*(1.+lighting),1.);
+}
 @fragment fn shade(v:Vary)->@location(0) vec4f{
     let dx_uv=dpdx(v.uv);
     let dy_uv=dpdy(v.uv);
-    let face=cross(dpdy(v.world),dpdx(v.world));
     if v.prop == -2 {return vec4f(v.color,1.);}
-    if v.uv.x<0. {
-        let n=face*inverseSqrt(max(dot(face,face),1e-24));
-        let lighting=asset_incident(v.world*c.dims.w,n,c.preview.x);
-        return vec4f(v.color*(1.+lighting),1.);
-    }
     let pt=v.uv*c.dims.xy;
     let i=vec2i(pt);
     var color=vec3f(0.);

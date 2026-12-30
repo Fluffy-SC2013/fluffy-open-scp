@@ -258,7 +258,12 @@ mod tests {
         ed.camera.frame_map(&ed.doc);
         let gpu = pollster::block_on(Gpu::new()).unwrap();
         let format = w::TextureFormat::Bgra8UnormSrgb;
+        gpu.precompile_canvas();
         let mut painter = crate::gpu::Painter::new(&gpu, format, &ed).unwrap();
+        assert!(
+            !painter.canvas_grid_compiled(),
+            "project maps must skip the standalone Lot shader"
+        );
         let scene = painter.map_scene();
         assert!(!scene.forest.is_empty());
         assert!(

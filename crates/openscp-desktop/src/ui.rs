@@ -115,12 +115,18 @@ pub struct Studio {
     smoke_frames: u8,
 }
 async fn warm_graphics(models: bool) -> anyhow::Result<Gpu> {
+    #[cfg(all(feature = "shell-smoke", debug_assertions))]
+    let started = std::time::Instant::now();
     let gpu = Gpu::new().await?;
+    #[cfg(all(feature = "shell-smoke", debug_assertions))]
+    eprintln!("OpenSCP GPU device ready {:?}", started.elapsed());
     // A scene can have zero, one or both material families. Let prepare()
     // select them from the decoded document on this same worker pool.
-    // Brush and route canvases can start compiling during the image read.
+    // Map outlines and route controls can compile during the height read.
     if !models {
-        gpu.precompile_canvas()
+        gpu.precompile_canvas();
+        #[cfg(all(feature = "shell-smoke", debug_assertions))]
+        eprintln!("OpenSCP overlay pipeline ready {:?}", started.elapsed());
     }
     Ok(gpu)
 }
