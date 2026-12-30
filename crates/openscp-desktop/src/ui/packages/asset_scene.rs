@@ -293,7 +293,6 @@ fn row(u: &LotUnit) -> Value {
     }
 }
 
-#[cfg(test)]
 pub(super) fn load(
     a: &Services,
     package_id: u64,
