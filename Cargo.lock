@@ -5739,6 +5739,7 @@ dependencies = [
  "bytemuck",
  "chrono",
  "dbpf 0.12.0",
+ "embed-resource",
  "futures-channel",
  "glam",
  "gpui",

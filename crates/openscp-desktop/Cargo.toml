@@ -9,6 +9,9 @@ license.workspace = true
 shell-smoke = []
 overview-tests = ["gpui/test-support"]
 
+[build-dependencies]
+embed-resource = "3"
+
 [dependencies]
 chrono = "0.4"
 futures-channel = "0.3"

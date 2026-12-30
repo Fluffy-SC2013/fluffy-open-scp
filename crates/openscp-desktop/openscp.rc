@@ -1,0 +1,2 @@
+// GPUI loads icon group 1 from the executable when registering the window class.
+1 ICON "../../src-tauri/icons/icon.ico"
