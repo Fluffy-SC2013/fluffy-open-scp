@@ -1019,7 +1019,17 @@ impl Desk {
             }
             let has = !path.is_empty();
             if has {
-                card = card.child(muted(p, path.to_owned()).font_family("Consolas"));
+                card = card.child(
+                    row().flex_none().min_w_0().child(
+                        path_text(
+                            p,
+                            SharedString::from(format!("road-image-path-{key}")),
+                            path,
+                        )
+                        .font_family("Consolas")
+                        .text_color(rgb(p.muted)),
+                    ),
+                );
             } else {
                 card = card.child(muted(
                     p,

@@ -270,12 +270,12 @@ impl Studio {
         };
         let state = project.build_ui(home);
         let busy = self.shell.working;
-        let hint = state
-            .schema
-            .as_ref()
-            .filter(|path| !path.starts_with('<') && !path.is_empty())
-            .map(|path| format!("{} {path}", l.t("使用", "Using")))
-            .unwrap_or_else(|| hint.into());
+        let hint = match state.schema.as_deref().filter(|s| !s.starts_with('<') && !s.is_empty()) {
+            Some(path) => row()
+                .child(muted(p, l.t("使用", "Using")).flex_none())
+                .child(path_text(p, "build-schema", path).text_color(rgb(p.muted))),
+            None => muted(p, hint),
+        };
         let target = pr.clone();
         let build = row()
             .id(if home { "studio-build" } else { "build" })
@@ -353,7 +353,7 @@ impl Studio {
                                     .text_color(rgb(p.primary))
                                     .font_weight(FontWeight::SEMIBOLD),
                             )
-                            .child(muted(p, hint)),
+                            .child(hint),
                     )
                     .child(build.when(busy, |v| v.opacity(0.65))),
             )
@@ -688,8 +688,10 @@ impl Studio {
                 && let Some(path) = result["path"].as_str()
             {
                 out = out.child(
-                    muted(p, format!("{} {path}", l.t("输出文件", "Output file")))
-                        .font_family("Consolas"),
+                    row()
+                        .child(muted(p, l.t("输出文件", "Output file")).flex_none())
+                        .child(path_text(p, "build-output", path)
+                            .font_family("Consolas").text_color(rgb(p.muted))),
                 );
             }
             if needs_runtime(result) {
@@ -749,9 +751,12 @@ impl Studio {
                             s.export_shared_panel(home, job.clone(), cx)
                         }))),
             ))
-            .when_some(ui.exported.clone(), |v, path| {
-                v.child(muted(p, path).font_family("Consolas").text_size(px(11.))
-                    .my_1().debug_selector(|| "panel-runtime-path".into()))
+            .when_some(ui.exported.as_deref(), |v, path| {
+                v.child(row().my_1().child(
+                    path_text(p, "panel-runtime-path", path).font_family("Consolas")
+                        .text_size(px(11.)).text_color(rgb(p.muted))
+                        .debug_selector(|| "panel-runtime-path".into()),
+                ))
             })
             .when_some(ui.export_error.as_deref(), |v, code| {
                 v.child(muted(p, export_failure(l, code))

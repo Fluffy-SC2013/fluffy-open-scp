@@ -248,14 +248,7 @@ impl Studio {
             .py_2()
             .flex_none()
             .overflow_hidden()
-            .child(
-                muted(p, path.clone())
-                    .id("editor-directory")
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx)),
-            )
+            .child(path_text(p, "editor-directory", &path).text_color(rgb(p.muted)))
             .child(muted(p, status).flex_none())
             .child(
                 ctl(

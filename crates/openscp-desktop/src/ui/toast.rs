@@ -49,6 +49,41 @@ pub(super) fn confirm(
     cx.refresh_windows();
     handle.with_view(view, w, cx)
 }
+// The GPUI prompt API supplies plain text. Studio sends one destination per
+// line, optionally preceded by its localized label and two spaces.
+fn prompt_path(line: &str) -> Option<(&str, &str)> {
+    let is_path = |s: &str| {
+        let path = std::path::Path::new(s);
+        path.is_absolute()
+            || [".", ".build", "build", "assets"]
+                .into_iter()
+                .any(|root| path.starts_with(root))
+    };
+    if is_path(line) {
+        return Some(("", line));
+    }
+    line.split_once("  ").filter(|(_, value)| is_path(value))
+}
+
+fn confirm_detail(p: Palette, text: String) -> Div {
+    if !text.lines().any(|line| prompt_path(line).is_some()) {
+        return muted(p, text).flex_none();
+    }
+    let mut body = stack().flex_none().min_w_0().gap_1();
+    for (i, line) in text.lines().enumerate() {
+        body = body.child(if let Some((label, value)) = prompt_path(line) {
+            row()
+                .flex_none()
+                .min_w_0()
+                .when(!label.is_empty(), |d| d.child(muted(p, label.to_owned()).flex_none()))
+                .child(path_text(p, ("confirm-path", i), value))
+        } else {
+            muted(p, line.to_owned()).flex_none()
+        });
+    }
+    body
+}
+
 impl Render for Confirm {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // GPUI prepaints a prompt as its own layout root. There is no parent for
@@ -121,7 +156,7 @@ impl Render for Confirm {
                             .gap_3()
                             .child(heading(self.message.clone()).flex_none())
                             .when_some(self.detail.clone(), |d, text| {
-                                d.child(muted(p, text).flex_none())
+                                d.child(confirm_detail(p, text))
                             }),
                     )
                     .child(controls.flex_none().flex_wrap()),

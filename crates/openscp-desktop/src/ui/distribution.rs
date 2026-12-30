@@ -24,6 +24,10 @@ struct Candidate {
     path: String,
     preview: Result<Value, String>,
 }
+enum Receipt {
+    Installed(String),
+    Created(String),
+}
 pub(super) struct Library {
     tab: PageTab,
     narrow: bool,
@@ -38,7 +42,7 @@ pub(super) struct Library {
     last_save_root: String,
     save_roots: BTreeMap<String, Entity<InputState>>,
     details: gpui::ListState,
-    message: Option<String>,
+    message: Option<Receipt>,
     convert: form::Conversion,
     project: Option<form::Config>,
 }
@@ -432,7 +436,15 @@ impl Studio {
             .child(head)
             .child(tabs);
         if let Some(message) = &d.message {
-            card = card.child(muted(p, message.clone()).px(px(16.)).pt(px(12.)))
+            let (label, path) = match message {
+                Receipt::Installed(path) => (l.t("已安装到", "Installed in"), path),
+                Receipt::Created(path) => (l.t("已生成并校验", "Created and verified"), path),
+            };
+            card = card.child(
+                row().flex_none().px(px(16.)).pt(px(12.))
+                    .child(muted(p, label).flex_none())
+                    .child(path_text(p, "scmod-result-path", path).text_color(rgb(p.muted))),
+            );
         }
         if convert {
             card.child(
@@ -655,7 +667,7 @@ impl Studio {
                     if let Some(hash)=result["archive"].as_str(){
                         d.confirmed.insert(hash.to_owned());
                     }
-                    d.message=Some(format!("{}  {}",l.t("已安装到","Installed in"),string(&result["directory"])));
+                    d.message=Some(Receipt::Installed(string(&result["directory"]).to_owned()));
                     s.inventory(cx);
                     return;
                 }
@@ -796,7 +808,7 @@ fn package_count(n: usize, l: Locale) -> String {
         format!("{n} packages")
     }
 }
-fn detail(p: Palette, title: &'static str, text: impl Into<String>) -> Div {
+fn detail(p: Palette, title: &'static str) -> Div {
     row()
         .w_full()
         .min_w_0()
@@ -804,7 +816,14 @@ fn detail(p: Palette, title: &'static str, text: impl Into<String>) -> Div {
         .items_start()
         .gap(px(12.))
         .child(muted(p, title).w(px(112.)).flex_none())
-        .child(div().flex_1().min_w_0().child(text.into()))
+}
+fn path_detail(p: Palette, title: &'static str, id: &'static str, value: &str) -> Div {
+    let line = detail(p, title);
+    if value.contains(['/', '\\']) {
+        line.child(path_text(p, id, value))
+    } else {
+        line.child(div().flex_1().min_w_0().child(value.to_owned()))
+    }
 }
 impl Library {
     fn dropzone(&self, legacy: bool, p: Palette, busy: bool, cx: &Context<Studio>) -> Div {
@@ -980,21 +999,19 @@ impl Library {
                             .font_family("Consolas"),
                     ),
             );
-        for warning in &self.warnings {
-            body = body.child(
-                muted(
-                    p,
-                    format!(
-                        "{}{}",
-                        l.t(
-                            "此目录未能完整读取：",
-                            "This folder could not be fully read: "
-                        ),
-                        warning
-                    ),
-                )
-                .text_color(rgb(p.danger)),
-            );
+        for (i, warning) in self.warnings.iter().enumerate() {
+            let label = l.t("此目录未能完整读取：", "This folder could not be fully read: ");
+            // distribution::library::overview reports "<location>: <reason>".
+            // Keep the diagnostic visible when a long location is clipped.
+            if let Some((path, reason)) = warning.split_once(": ") {
+                body = body.child(
+                    row().flex_none()
+                        .child(muted(p, label).flex_none().text_color(rgb(p.danger)))
+                        .child(path_text(p, ("scmod-warning-path", i), path).text_color(rgb(p.danger))),
+                ).child(muted(p, reason.to_owned()).text_color(rgb(p.danger)));
+            } else {
+                body = body.child(muted(p, format!("{label}{warning}")).text_color(rgb(p.danger)));
+            }
         }
         for (i, candidate) in self.candidates.iter().enumerate() {
             let name = filename(&candidate.path).to_owned();
@@ -1352,14 +1369,20 @@ impl Library {
                 l.t("安装时间", "Installed"),
                 installed_at(string(&v["installedAt"]), l),
             ),
-            (
-                l.t("本机试装 SimCityData", "Local test SimCityData"),
-                string(&v["directory"]).to_string(),
-            ),
-            (
-                l.t("来源文件", "Source archive"),
-                string(&v["sourceArchive"]).to_string(),
-            ),
+        ] {
+            if !text.is_empty() {
+                meta = meta.child(detail(p, name).child(div().flex_1().min_w_0().child(text)))
+            }
+        }
+        for (name, key) in [
+            (l.t("本机试装 SimCityData", "Local test SimCityData"), "directory"),
+            (l.t("来源文件", "Source archive"), "sourceArchive"),
+        ] {
+            if let Some(path) = v[key].as_str().filter(|s| !s.is_empty()) {
+                meta = meta.child(path_detail(p, name, key, path))
+            }
+        }
+        for (name, text) in [
             (
                 l.t("容器 SHA-256", "Archive SHA-256"),
                 if hash.is_empty() { unknown } else { hash }.to_owned(),
@@ -1382,7 +1405,7 @@ impl Library {
             ),
         ] {
             if !text.is_empty() {
-                meta = meta.child(detail(p, name, text))
+                meta = meta.child(detail(p, name).child(div().flex_1().min_w_0().child(text)))
             }
         }
         let count = array(&v["files"]).len();

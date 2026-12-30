@@ -299,10 +299,17 @@ impl Studio {
         } else {
             lines.len()
         };
-        let source = if let Some((path, _)) = &a.log {
-            path.display().to_string()
-        } else {
-            l.t("已保存的游戏事件", "Saved game events").to_owned()
+        let source = || {
+            if let Some((path, _)) = &a.log {
+                path_text(p, "log-source-path", &path.to_string_lossy())
+                    .text_color(rgb(p.muted))
+                    .into_any_element()
+            } else {
+                muted(p, l.t("已保存的游戏事件", "Saved game events"))
+                    .truncate()
+                    .flex_1()
+                    .into_any_element()
+            }
         };
         let mut list = scroll("log-file").gap_0();
         let project = self.repo_active();
@@ -364,7 +371,7 @@ impl Studio {
                     .flex_none()
                     .gap_2()
                     .child(Icon::default().path("lucide/Terminal.svg").size(px(15.)))
-                    .child(muted(p, source.clone()).truncate().flex_1())
+                    .child(source())
                     .child(muted(p, format!("{count} {}", l.t("条记录", "records"))))
                     .when(count > 0, |d| {
                         d.child(ctl(
@@ -425,7 +432,7 @@ impl Studio {
             .child(
                 row()
                     .child(Icon::default().path("lucide/Activity.svg").size(px(16.)))
-                    .child(muted(p, source).truncate()),
+                    .child(source()),
             )
             .when(count == 0, |d| {
                 d.child(

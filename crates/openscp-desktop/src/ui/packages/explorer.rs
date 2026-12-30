@@ -154,12 +154,11 @@ impl Studio {
                     .flex_1()
                     .overflow_hidden()
                     .child(
-                        div()
-                            .truncate()
-                            .font_family("Consolas")
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(12.))
-                            .child(root.clone()),
+                        row().min_w_0().flex_none().child(
+                            path_text(p, "package-root-path", &root)
+                                .font_family("Consolas")
+                                .font_weight(FontWeight::SEMIBOLD),
+                        ),
                     )
                     .child(muted(p, l.t("本地实时数据", "Live local data")).truncate())
                     .tooltip(move |w, cx| Tooltip::new(root.clone()).build(w, cx)),

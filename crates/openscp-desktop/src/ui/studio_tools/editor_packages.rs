@@ -167,14 +167,7 @@ impl Studio {
             .border_b_1()
             .border_color(rgb(p.line))
             .pb_2()
-            .child(
-                muted(p, label.clone())
-                    .id("studio-packages-path")
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx)),
-            )
+            .child(path_text(p, "studio-packages-path", &label).text_color(rgb(p.muted)))
             .child(
                 muted(p, status)
                     .id("studio-packages-status")

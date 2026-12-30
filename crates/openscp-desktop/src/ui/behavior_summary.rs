@@ -2,18 +2,21 @@
 use super::*;
 use gpui_component::{Icon, IconName};
 
-fn field(p: Palette, key: &'static str, value: impl Into<String>) -> Div {
-    let value = value.into();
+fn field_row(p: Palette, key: &'static str) -> Div {
     row()
         .flex_none()
+        .min_w_0()
         .min_h(px(22.))
         .gap_2()
         .child(muted(p, key).flex_none().w(relative(0.43)))
-        .child(div().min_w_0().flex_1().child(if value.trim().is_empty() {
-            p.language.t("未设置", "Not set").to_owned()
-        } else {
-            value
-        }))
+}
+fn field(p: Palette, key: &'static str, value: impl Into<String>) -> Div {
+    let value = value.into();
+    field_row(p, key).child(div().min_w_0().flex_1().child(if value.trim().is_empty() {
+        p.language.t("未设置", "Not set").to_owned()
+    } else {
+        value
+    }))
 }
 fn scalar(v: &Value, l: Locale) -> String {
     match v {
@@ -60,10 +63,17 @@ fn menu_view(b: &Behaviors, p: Palette) -> Div {
         ("iconPng", l.t("图标", "Icon")),
         ("marqueePng", l.t("背景图", "Marquee")),
     ] {
-        body = body.child(
-            field(p, title, scalar(&m[key], l))
-                .debug_selector(move || format!("asset-summary-menu-{key}")),
-        );
+        let value = scalar(&m[key], l);
+        let line = if matches!(key, "iconPng" | "marqueePng") && !value.trim().is_empty() {
+            field_row(p, title).child(path_text(
+                p,
+                SharedString::from(format!("asset-summary-path-{key}")),
+                &value,
+            ))
+        } else {
+            field(p, title, value)
+        };
+        body = body.child(line.debug_selector(move || format!("asset-summary-menu-{key}")));
     }
     let entries = array(&m["entries"]);
     if entries.is_empty() {

@@ -168,7 +168,7 @@ impl Studio {
             .border_b_1()
             .border_color(rgb(p.line))
             .flex_none()
-            .child(div().flex_1().min_w_0().truncate().child(path.clone()))
+            .child(path_text(p, "map-preview-path", path))
             .child(
                 ctl(
                     "close-map-file",

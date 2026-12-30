@@ -144,23 +144,27 @@ pub(super) fn line(
                 .object_fit(ObjectFit::Contain),
         );
     }
-    line = line.child(
-        muted(
-            p,
-            if path.is_empty() {
-                l.t("未绑定", "Unbound").to_owned()
-            } else {
-                path.to_owned()
-            },
-        )
-        .truncate()
-        .flex_1()
-        .min_w_0(),
-    );
     let id = match binding {
         Binding::Annex => "annex".to_owned(),
         Binding::Model(i) => format!("lod-{i}"),
         Binding::Art(k) | Binding::Slot(k) => k.to_owned(),
+    };
+    line = if path.is_empty() {
+        line.child(
+            muted(p, l.t("未绑定", "Unbound"))
+                .truncate()
+                .flex_1()
+                .min_w_0(),
+        )
+    } else {
+        line.child(
+            path_text(
+                p,
+                SharedString::from(format!("asset-binding-path-{id}")),
+                path,
+            )
+            .text_color(rgb(p.muted)),
+        )
     };
     if enabled {
         line = line.child(ctl(

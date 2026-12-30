@@ -291,7 +291,9 @@ impl Conversion {
                             },
                         )),
                 )
-                .child(muted(p, f.path.clone()).truncate());
+                .child(row().child(
+                    path_text(p, ("scmod-convert-source", i), &f.path).text_color(rgb(p.muted)),
+                ));
             line = line.child(match &f.hash {
                 Ok(hash) => muted(p, hash.clone()).truncate(),
                 Err(e) => muted(p, localized_error(e, l)).text_color(rgb(p.danger)),
@@ -356,14 +358,12 @@ impl Conversion {
         if val(&self.fields[7], cx).trim().is_empty()
             && let Some(dir) = valid.first().and_then(|src| Path::new(&src.path).parent())
         {
-            form = form.child(muted(
-                p,
-                format!(
-                    "{}  {}",
-                    l.t("默认输出目录", "Default output folder"),
-                    dir.display()
-                ),
-            ));
+            form = form.child(
+                row().flex_none()
+                    .child(muted(p, l.t("默认输出目录", "Default output folder")).flex_none())
+                    .child(path_text(p, "scmod-default-output", &dir.to_string_lossy())
+                        .text_color(rgb(p.muted))),
+            );
         }
         if valid
             .iter()
@@ -562,11 +562,7 @@ impl Studio {
             move |s, archive, w, cx| {
                 let d = library(s);
                 d.convert.baseline = params;
-                d.message = Some(format!(
-                    "{}  {}",
-                    l.t("已生成并校验", "Created and verified"),
-                    archive.path
-                ));
+                d.message = Some(Receipt::Created(archive.path.clone()));
                 d.include(vec![archive], w, cx)
             },
         )
@@ -990,7 +986,7 @@ impl Studio {
           .when_some(invalid,|v,msg|v.child(muted(p,msg).text_color(rgb(p.danger))))
           .child(d.art.view(true,p,blocked,cx));
         if let Some(name) = &d.status.artifact {
-            form = form.child(detail(p, l.t("最近构建", "Latest build"), name.clone()))
+            form = form.child(path_detail(p, l.t("最近构建", "Latest build"), "dist-latest-build", name))
         }
         let mut footer = row()
             .border_t_1()

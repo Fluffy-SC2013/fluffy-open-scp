@@ -217,17 +217,8 @@ impl Studio {
             .child(Icon::default().path("lucide/FolderOpen.svg").size(px(15.)))
             .child(muted(p, l.t("项目管理目录", "Mod project root")).flex_none())
             .child(
-                div()
-                    .id("studio-root")
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(12.))
-                    .when(c.root.is_none(), |v| v.text_color(rgb(p.danger)))
-                    .child(root.clone())
-                    .tooltip(move |w, cx| {
-                        gpui_component::tooltip::Tooltip::new(root.clone()).build(w, cx)
-                    }),
+                path_text(p, "studio-root", &root)
+                    .when(c.root.is_none(), |v| v.text_color(rgb(p.danger))),
             );
         if let Some(s) = c
             .legacy

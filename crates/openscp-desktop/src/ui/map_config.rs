@@ -455,8 +455,16 @@ pub(super) fn controls(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
         .child(import)
         .child(options);
     if mode == "grayscale" {
-        content =
-            content.child(muted(p, g["asset"].as_str().unwrap_or_default().to_owned()).truncate());
+        content = content.child(
+            row().flex_none().min_w_0().child(
+                path_text(
+                    p,
+                    "map-grayscale-path",
+                    g["asset"].as_str().unwrap_or_default(),
+                )
+                .text_color(rgb(p.muted)),
+            ),
+        );
         content = gray_controls(content, a, p, cx);
     }
     let content = height_controls(content, a, p, cx);
@@ -616,10 +624,16 @@ pub(super) fn details(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
             .child(ctl("map-directory",l.t("选择 SimCityData 文件夹","Choose SimCityData folder"),true,cx,|s,_,cx|s.choose_map_input(Choice::Directory,cx)))
             .child(ctl("map-rescan",l.t("重新检查","Check again"),false,cx,|s,_,cx|s.scan_map_sources(None,cx))));
         if let Some(found) = &a.discovery {
-            view = view.child(muted(
-                p,
-                found["directory"].as_str().unwrap_or_default().to_owned(),
-            ));
+            view = view.child(
+                row().flex_none().min_w_0().child(
+                    path_text(
+                        p,
+                        "map-source-directory",
+                        found["directory"].as_str().unwrap_or_default(),
+                    )
+                    .text_color(rgb(p.muted)),
+                ),
+            );
             if found["ready"] == true {
                 view = view.child(heading(l.t("源文件齐全", "Sources ready")));
             } else {
@@ -676,7 +690,16 @@ pub(super) fn details(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
                             stack()
                                 .flex_1()
                                 .child(div().child(source_label(key, l)))
-                                .child(muted(p, path)),
+                                .child(
+                                    row().flex_none().min_w_0().child(
+                                        path_text(
+                                            p,
+                                            SharedString::from(format!("map-source-path-{key}")),
+                                            &path,
+                                        )
+                                        .text_color(rgb(p.muted)),
+                                    ),
+                                ),
                         )
                         .child(ctl(
                             key,

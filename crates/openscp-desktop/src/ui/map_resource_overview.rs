@@ -128,27 +128,38 @@ impl Fields {
                     )),
             );
             if let Some(path) = &self.save_directory {
-                card = card.child(muted(p, path.display().to_string())).child(ctl(
-                    "remove-save",
-                    l.t("移除存档", "Remove save"),
-                    false,
-                    cx,
-                    |s, _, cx| {
-                        s.shell.flow.fields.save_directory = None;
-                        cx.notify()
-                    },
-                ));
+                card = card
+                    .child(
+                        row().flex_none().min_w_0().child(
+                            path_text(p, "resource-save-directory", &path.to_string_lossy())
+                                .text_color(rgb(p.muted)),
+                        ),
+                    )
+                    .child(ctl(
+                        "remove-save",
+                        l.t("移除存档", "Remove save"),
+                        false,
+                        cx,
+                        |s, _, cx| {
+                            s.shell.flow.fields.save_directory = None;
+                            cx.notify()
+                        },
+                    ));
             }
             if let Some(file) = &self.package {
                 card = card.child(
-                    muted(
-                        p,
-                        file.file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned(),
-                    )
-                    .truncate(),
+                    row().flex_none().min_w_0().child(
+                        path_text_with(
+                            p,
+                            "resource-terrain-path",
+                            &file.to_string_lossy(),
+                            file.file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned(),
+                        )
+                        .text_color(rgb(p.muted)),
+                    ),
                 );
             }
             if !self.regions.is_empty() {

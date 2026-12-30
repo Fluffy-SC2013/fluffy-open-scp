@@ -436,8 +436,18 @@ pub(super) fn muted(p: Palette, label: impl Into<SharedString>) -> Div {
 }
 /// A single-line path in a flex row. Hover to inspect the full value.
 pub(super) fn path_text(p: Palette, id: impl Into<ElementId>, value: &str) -> Stateful<Div> {
+    path_text_with(p, id, value, value.to_owned())
+}
+pub(super) fn path_text_with(
+    p: Palette,
+    id: impl Into<ElementId>,
+    value: &str,
+    content: impl IntoElement,
+) -> Stateful<Div> {
     let full = value.to_owned();
-    muted(p, full.clone())
+    div()
+        .text_size(px(12.))
+        .child(content)
         .id(id)
         .flex_1()
         .min_w_0()

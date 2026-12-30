@@ -1064,8 +1064,19 @@ impl Studio {
                             .child(
                                 stack()
                                     .gap_1()
+                                    .max_w(relative(0.45))
                                     .child(muted(p, l.t("源包", "Source package")))
-                                    .child(heading(source)),
+                                    .child(
+                                        path_text_with(
+                                            p,
+                                            "camera-source-path",
+                                            &f.source_path,
+                                            source,
+                                        )
+                                        .flex_none()
+                                        .text_size(px(14.))
+                                        .font_weight(FontWeight::SEMIBOLD),
+                                    ),
                             )
                             .child(
                                 stack()
@@ -1090,7 +1101,13 @@ impl Studio {
                         .child(f.viewport(desk, station, p, cx))
                         .child(f.inspector(p, self.shell.working, cx)),
                 )
-                .when_some(desk.output.clone(), |d, path| d.child(muted(p, path))),
+                .when_some(desk.output.as_deref(), |d, path| {
+                    d.child(
+                        row().flex_none().min_w_0().child(
+                            path_text(p, "camera-export-path", path).text_color(rgb(p.muted)),
+                        ),
+                    )
+                }),
         )
     }
 }

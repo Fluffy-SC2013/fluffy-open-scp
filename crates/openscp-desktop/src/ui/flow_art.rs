@@ -426,17 +426,13 @@ impl Studio {
                     .child(
                         row()
                             .justify_between()
-                            .child(
-                                muted(
-                                    p,
-                                    path.unwrap_or_else(|| {
-                                        l.t("使用构建默认图", "Builder default image")
-                                    })
-                                    .to_owned(),
-                                )
-                                .min_w_0()
-                                .truncate(),
-                            )
+                            .when_some(path, |r, path| {
+                                r.child(path_text(p, ("slot-image-path", i), path).text_color(rgb(p.muted)))
+                            })
+                            .when(path.is_none(), |r| {
+                                r.child(muted(p, l.t("使用构建默认图", "Builder default image"))
+                                    .min_w_0().truncate())
+                            })
                             .child(
                                 ctl(
                                     ("clear", i),

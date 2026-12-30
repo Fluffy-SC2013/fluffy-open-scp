@@ -1,6 +1,6 @@
 //! Application-owned path chooser. Keep the same completion contract as GPUI
 //! so a canceled dialog never initiates an import, export or write.
-use super::shell::{ctl, heading, muted, panel, stack};
+use super::shell::{ctl, heading, muted, panel, path_text, stack};
 use super::*;
 use futures_channel::oneshot::{self, Receiver, Sender};
 use gpui_component::{
@@ -478,7 +478,13 @@ pub(super) fn show(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>) -> 
                     .w(px(460.))
                     .max_w_full()
                     .child(heading(l.t("替换现有文件？", "Replace existing file?")))
-                    .child(div().text_size(px(13.)).child(path.display().to_string()))
+                    .child(row().flex_none().child(
+                        path_text(p, "replace-target-path", &path.parent().unwrap_or(path).to_string_lossy())
+                            .text_color(rgb(p.muted)),
+                    ))
+                    .when_some(path.file_name(), |pane, file| {
+                        pane.child(div().text_size(px(13.)).child(file.to_string_lossy().into_owned()))
+                    })
                     .child(muted(
                         p,
                         l.t(
@@ -687,7 +693,13 @@ pub(super) fn show(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>) -> 
             [path] => path.display().to_string(),
             many => format!("{} {}", l.t("已选择", "Selected"), many.len()),
         };
-        pane = pane.child(muted(p, summary).truncate().flex_none());
+        pane = if dlg.selected.len() == 1 || (dlg.selected.is_empty() && dlg.req.folders()) {
+            pane.child(row().flex_none().child(
+                path_text(p, "picker-selected-path", &summary).text_color(rgb(p.muted)),
+            ))
+        } else {
+            pane.child(muted(p, summary).truncate().flex_none())
+        };
     }
     let label = if dlg.req.saving() {
         l.t("保存", "Save")

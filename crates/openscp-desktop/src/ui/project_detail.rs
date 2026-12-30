@@ -493,12 +493,12 @@ impl Studio {
                     .max_by_key(|j| j.submitted_at_ms)
                 {
                     let result = job.result.as_ref().unwrap();
-                    let path = result["path"].as_str().unwrap_or_default().to_owned();
+                    let path = result["path"].as_str().unwrap_or_default();
                     view = view.child(
                         row()
                             .flex_none()
-                            .child(muted(p, l.t("构建产物", "Build output")))
-                            .child(div().flex_1().truncate().child(path))
+                            .child(muted(p, l.t("构建产物", "Build output")).flex_none())
+                            .child(path_text(p, "capture-output", path))
                             .child(ctl(
                                 "capture-jobs",
                                 l.t("查看构建", "View builds"),
@@ -715,7 +715,14 @@ impl Studio {
                     .child(muted(p, tag).flex_1())
                     .child(muted(p, status).text_color(rgb(color))),
             );
-            if !c.detail.is_empty() {
+            if !c.detail.is_empty()
+                && matches!(c.key, "assetModel" | "assetAppearance" | "cameraSource" | "filterSource")
+                && c.detail.contains(['/', '\\'])
+            {
+                item = item.child(row().child(
+                    path_text(p, ("project-check-path", i), &c.detail).text_color(rgb(p.muted)),
+                ));
+            } else if !c.detail.is_empty() {
                 item = item.child(muted(p, c.detail.clone()));
             } else if !hint.is_empty() {
                 item = item.child(muted(p, hint));

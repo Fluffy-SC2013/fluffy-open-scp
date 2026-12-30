@@ -455,7 +455,12 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             ),
     );
     if let Some(path) = c.saved["schemaPath"].as_str() {
-        card = card.child(muted(p, path.to_owned()));
+        card = card.child(
+            row()
+                .flex_none()
+                .min_w_0()
+                .child(path_text(p, "asset-panel-schema-path", path).text_color(rgb(p.muted))),
+        );
     }
     let catalog = available(&b.draft.data);
     let mode = c.mode;

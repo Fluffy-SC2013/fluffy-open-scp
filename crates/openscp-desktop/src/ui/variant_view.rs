@@ -674,23 +674,23 @@ impl Variant {
                         64.,
                     ))
                     .child(
-                        stack().flex_1().gap_1().child(controls).child(
-                            muted(
-                                p,
-                                if path.is_empty() {
-                                    format.to_owned()
-                                } else {
-                                    path.to_owned()
-                                },
-                            )
-                            .truncate(),
+                        stack().flex_1().min_w_0().gap_1().child(controls).child(
+                            if path.is_empty() {
+                                muted(p, format.to_owned()).truncate()
+                            } else {
+                                row().child(path_text(p, ("variant-art-path", index), path)
+                                    .text_color(rgb(p.muted)))
+                            },
                         ),
                     ),
             )
         }
         original = original
             .child(muted(p, format!("Lot   {}", text(&source["lot"]))))
-            .child(muted(p, text(&source["packagePath"]).to_owned()));
+            .child(row().child(
+                path_text(p, "variant-original-package", text(&source["packagePath"]))
+                    .text_color(rgb(p.muted)),
+            ));
         div()
             .flex()
             .gap_2()

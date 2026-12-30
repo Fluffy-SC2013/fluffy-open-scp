@@ -390,6 +390,15 @@ pub(super) fn fields(
             _ => k.clone(),
         };
         let cell = stack().gap_1().child(muted(p, key));
+        if k == "path"
+            && let Some(path) = v.as_str()
+            && path.contains(['/', '\\'])
+        {
+            body = body.child(cell.w_full().child(row().child(
+                path_text_with(p, ("dev-resource-path", i), path, marked(p, v, q)),
+            )));
+            continue;
+        }
         match k.as_str() {
             "resourceEffects" => body = body.child(cell.child(resource_effects(p, v, q))),
             "eligibility" => body = body.child(cell.child(eligibility(p, v, q))),

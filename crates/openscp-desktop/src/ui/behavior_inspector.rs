@@ -577,9 +577,12 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             .as_str()
             .or_else(|| b.draft.data["nativeLotm"].as_str())
             .unwrap_or("");
-        body = body
-            .child(heading(l.t("模型", "Model")))
-            .child(muted(p, path.to_string()));
+        body = body.child(heading(l.t("模型", "Model"))).child(
+            row()
+                .flex_none()
+                .min_w_0()
+                .child(path_text(p, "asset-inspector-model-path", path).text_color(rgb(p.muted))),
+        );
         if state.tab == 1 && !b.assets.locked {
             for (i, label) in ["X", "Y", "Z"].into_iter().enumerate() {
                 body = body.child(text_field(

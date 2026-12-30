@@ -625,20 +625,14 @@ impl Studio {
                         fields = fields
                             .child(muted(p, l.t("灰度图依赖", "Heightmap source")))
                             .child(
-                                div()
+                                row()
                                     .px_2()
                                     .py_1()
                                     .bg(rgb(p.hover))
                                     .min_w_0()
                                     .w_full()
-                                    .overflow_hidden()
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .whitespace_nowrap()
-                                            .overflow_hidden()
-                                            .child(asset.to_owned()),
-                                    ),
+                                    .flex_none()
+                                    .child(path_text(p, "map-package-heightmap", asset)),
                             );
                     }
                     let mut source = row()
@@ -1286,6 +1280,7 @@ pub(super) fn overview(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
         );
         if !closed {
             let mut rows: Vec<(String, String)> = Vec::new();
+            let mut heightmap_row = None;
             match id {
                 0 => {
                     let mode = if g["realistic"] == true {
@@ -1337,6 +1332,7 @@ pub(super) fn overview(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
                         text(&a.draft["seaLevel"]),
                     ));
                     if g["mode"] == "grayscale" {
+                        heightmap_row = Some(rows.len());
                         rows.push((
                             l.t("灰度图依赖", "Heightmap source").into(),
                             text(&g["asset"]),
@@ -1395,17 +1391,22 @@ pub(super) fn overview(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
                     }
                 }
             }
-            for (label, v) in rows {
+            for (index, (label, v)) in rows.into_iter().enumerate() {
                 if label.is_empty() {
                     card = card.child(heading(v));
                 } else {
-                    card = card.child(
-                        row()
-                            .items_start()
-                            .flex_none()
-                            .child(muted(p, label).w(px(144.)).max_w(relative(0.45)))
-                            .child(div().flex_1().min_w_0().child(v)),
-                    );
+                    let line = row()
+                        .items_start()
+                        .min_w_0()
+                        .flex_none()
+                        .child(muted(p, label).w(px(144.)).max_w(relative(0.45)));
+                    card = card.child(if id == 4 {
+                        line.child(path_text(p, ("map-summary-source", index), &v))
+                    } else if heightmap_row == Some(index) {
+                        line.child(path_text(p, "map-summary-heightmap", &v))
+                    } else {
+                        line.child(div().flex_1().min_w_0().child(v))
+                    });
                 }
             }
         }

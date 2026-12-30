@@ -138,16 +138,19 @@ pub(super) fn view(sheet: &Sheet, p: Palette, cx: &Context<Studio>) -> Div {
             ),
         ))
         .child(
-            row().child(muted(p, name).flex_1().truncate()).child(
-                ctl(
-                    "asset-tgi-file",
-                    l.t("选择资源包", "Select package"),
-                    false,
-                    cx,
-                    |s, _, cx| choose(s, cx),
-                )
-                .debug_selector(|| "asset-tgi-file".into()),
-            ),
+            row()
+                .min_w_0()
+                .child(path_text(p, "asset-tgi-path", &name).text_color(rgb(p.muted)))
+                .child(
+                    ctl(
+                        "asset-tgi-file",
+                        l.t("选择资源包", "Select package"),
+                        false,
+                        cx,
+                        |s, _, cx| choose(s, cx),
+                    )
+                    .debug_selector(|| "asset-tgi-file".into()),
+                ),
         )
         .child(Input::new(&sheet.input))
         .child(
