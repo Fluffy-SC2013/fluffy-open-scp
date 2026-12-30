@@ -39,6 +39,14 @@ fn validate_name(name: &str, l: Locale) -> Option<&'static str> {
         None
     }
 }
+impl Project {
+    pub(in crate::ui::shell) fn metadata_changed(&self, cx: &App) -> bool {
+        self.metadata
+            .as_ref()
+            .zip(self.selected.as_ref())
+            .is_some_and(|(draft, project)| draft.changed(project, cx))
+    }
+}
 impl Metadata {
     fn changed(&self, p: &ModProjectView, cx: &App) -> bool {
         self.id == p.id
@@ -135,6 +143,9 @@ impl Studio {
             l.t("分组", "Group"),
             cx,
             |s, i, _, cx| {
+                if s.shell.working {
+                    return;
+                }
                 if let Some(m) = &mut s.shell.project.metadata {
                     m.group = i
                         .checked_sub(1)
@@ -155,6 +166,9 @@ impl Studio {
             l.t("状态", "Status"),
             cx,
             |s, i, _, cx| {
+                if s.shell.working {
+                    return;
+                }
                 if let Some(m) = &mut s.shell.project.metadata
                     && let Some(&status) = STATUSES.get(i)
                 {
@@ -190,17 +204,17 @@ impl Studio {
              .child(pick(l.t("分组","Group"),group))
              .child(pick(l.t("状态","Status"),status)))
             .child(stack().gap_1().flex_none().child(div().child(l.t("描述","Description")))
-               .child(div().h(px(94.)).child(Input::new(&m.description).h_full().disabled(busy))))
+               .child(div().h(px(94.)).debug_selector(||"studio-meta-desc".into()).child(Input::new(&m.description).h_full().disabled(busy))))
             .child(row().pt_3().border_t_1().border_color(rgb(p.line)).flex_wrap()
               .child(muted(p,if dirty{l.t("项目设置尚未保存。","Unsaved project settings.")}else{l.t("项目设置已是最新。","Project settings are up to date.")}).flex_1())
               .when(dirty,|v|v.child(ctl("metadata-discard",l.t("放弃修改","Discard changes"),false,cx,|s,_,cx|{
                  if !s.shell.working{s.shell.project.metadata=None;cx.notify()}
               })))
               .child(ctl("remove-project",l.t("删除项目","Delete project"),false,cx,|s,w,cx|if !s.shell.working{s.remove_selected_project(w,cx)}).text_color(rgb(p.danger)))
-              .child(ctl("metadata-save",l.t("保存项目设置","Save project settings"),true,cx,|s,_,cx|s.commit_metadata(false,cx))
+              .child(ctl("metadata-save",l.t("保存项目设置","Save project settings"),true,cx,move |s,w,cx|if !busy&&dirty&&error.is_none(){s.save_project_metadata(w,cx)})
                .debug_selector(||"studio-save-metadata".into()).when(busy||!dirty||error.is_some(),|v|v.opacity(0.45))))
     }
-    fn commit_metadata(&mut self, about: bool, cx: &mut Context<Self>) {
+    pub(in crate::ui::shell) fn commit_metadata(&mut self, about: bool, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
         }

@@ -31,6 +31,19 @@ fn suggest(name: &str) -> String {
     }
     format!("org.openscp.legacy.{slug}")
 }
+fn valid_id(id: &str) -> bool {
+    let id = id.trim();
+    (2..=128).contains(&id.len())
+        && id.contains('.')
+        && id.split('.').all(|name| {
+            name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                && !name.ends_with('-')
+                && !name.contains("--")
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
 fn replace(input: &Entity<InputState>, text: String, w: &mut Window, cx: &mut Context<Studio>) {
     input.update(cx, |v, cx| v.set_value(text, w, cx))
 }
@@ -116,6 +129,8 @@ pub(super) fn source(a: &Services, path: String) -> Source {
 pub(super) struct Conversion {
     files: Vec<Source>,
     kind: usize,
+    suggested: String,
+    id_touched: bool,
     fields: [Entity<InputState>; 8],
     baseline: Value,
     pub(super) art: art::Artwork,
@@ -126,20 +141,55 @@ impl Conversion {
         let mut d = Self {
             files: vec![],
             kind: 0,
+            suggested: String::new(),
+            id_touched: false,
             fields,
             baseline: Value::Null,
             art: Default::default(),
         };
+        for (index, input) in d.fields.iter().enumerate() {
+            use gpui_component::input::InputEvent;
+            cx.subscribe_in(input, w, move |s, _, ev: &InputEvent, w, cx| {
+                if !matches!(ev, InputEvent::Change) {
+                    return;
+                }
+                let c = &mut library(s).convert;
+                if index == 2 && val(&c.fields[2], cx) != c.suggested {
+                    c.id_touched = true
+                }
+                if index < 2 && !c.id_touched {
+                    let zh = val(&c.fields[0], cx);
+                    let en = val(&c.fields[1], cx);
+                    let next = suggest(if zh.is_empty() { &en } else { &zh });
+                    if next != c.suggested {
+                        c.suggested = next.clone();
+                        replace(&c.fields[2], next, w, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .detach();
+        }
         d.baseline = d.params(cx);
         d
     }
     fn params(&self, cx: &App) -> Value {
         let value = |i: usize| val(&self.fields[i], cx).trim().to_owned();
         let pictures = self.art.json(cx);
+        let localized = |index: usize| {
+            let mut v = json!({});
+            for (i, key) in ["zh-CN", "en-US"].into_iter().enumerate() {
+                let text = val(&self.fields[index + i], cx);
+                if !text.trim().is_empty() {
+                    v[key] = json!(text)
+                }
+            }
+            v
+        };
         json!({
-            "sources":self.files.iter().map(|s|&s.path).collect::<Vec<_>>(),
-            "id":value(2),"version":value(3),"name":{"zh-CN":value(0),"en-US":value(1)},
-            "description":{"zh-CN":value(5),"en-US":value(6)},
+            "sources":self.files.iter().filter(|s|s.hash.is_ok()).map(|s|&s.path).collect::<Vec<_>>(),
+            "id":value(2),"version":value(3),"name":localized(0),
+            "description":localized(5),
             "authors":value(4).split([',','，',';','；']).map(str::trim).filter(|s|!s.is_empty()).collect::<Vec<_>>(),
             "kind":KINDS[self.kind].0,"avatar":pictures["avatar"],"gallery":pictures["gallery"],"destination":value(7),
         })
@@ -150,7 +200,7 @@ impl Conversion {
     pub(super) fn add(
         &mut self,
         items: Vec<Source>,
-        l: Locale,
+        _l: Locale,
         w: &mut Window,
         cx: &mut Context<Studio>,
     ) {
@@ -169,15 +219,48 @@ impl Conversion {
             && let Some(name) = Path::new(&first.path).file_stem().and_then(|s| s.to_str())
         {
             if val(&self.fields[0], cx).is_empty() && val(&self.fields[1], cx).is_empty() {
-                replace(&self.fields[usize::from(l.0)], name.into(), w, cx)
+                for input in &self.fields[..2] {
+                    replace(input, name.into(), w, cx)
+                }
             }
-            if val(&self.fields[2], cx).is_empty() {
-                replace(&self.fields[2], suggest(name), w, cx)
+            if val(&self.fields[2], cx).is_empty() && !self.id_touched {
+                self.suggested = suggest(name);
+                replace(&self.fields[2], self.suggested.clone(), w, cx)
             }
+        }
+    }
+    fn issue(&self, l: Locale, cx: &App) -> Option<&'static str> {
+        if !self.files.iter().any(|f| f.hash.is_ok()) {
+            Some(l.t(
+                "请添加有效的 .package 或 .egb 文件。",
+                "Add a valid .package or .egb file.",
+            ))
+        } else if self.fields[..2]
+            .iter()
+            .all(|f| val(f, cx).trim().is_empty())
+        {
+            Some(l.t(
+                "请至少填写一种语言的名称。",
+                "Enter a name in at least one language.",
+            ))
+        } else if !valid_id(&val(&self.fields[2], cx)) {
+            Some(l.t(
+                "请填写有效的反向域名标识，例如 org.example.mod。",
+                "Enter a reverse-domain ID such as org.example.mod.",
+            ))
+        } else if semver::Version::parse(val(&self.fields[3], cx).trim()).is_err() {
+            Some(l.t(
+                "请输入有效的版本号，例如 1.0.0。",
+                "Enter a valid version such as 1.0.0.",
+            ))
+        } else {
+            None
         }
     }
     pub(super) fn view(&self, p: Palette, busy: bool, cx: &Context<Studio>) -> Div {
         let l = p.language;
+        let issue = self.issue(l, cx);
+        let valid: Vec<_> = self.files.iter().filter(|v| v.hash.is_ok()).collect();
         let mut left = scroll("dist-legacy-files");
         for (i, f) in self.files.iter().enumerate() {
             let mut line = stack()
@@ -229,8 +312,8 @@ impl Conversion {
             .child(heading(format!(
                 "{}  {} · {}",
                 l.t("源文件", "Source files"),
-                self.files.len(),
-                size(self.files.iter().map(|s| s.size).sum())
+                valid.len(),
+                size(valid.iter().map(|s| s.size).sum())
             )))
             .child(
                 row()
@@ -288,6 +371,30 @@ impl Conversion {
                 input_block(label, value, busy, p)
             })
         }
+        if val(&self.fields[7], cx).trim().is_empty()
+            && let Some(dir) = valid.first().and_then(|src| Path::new(&src.path).parent())
+        {
+            form = form.child(muted(
+                p,
+                format!(
+                    "{}  {}",
+                    l.t("默认输出目录", "Default output folder"),
+                    dir.display()
+                ),
+            ));
+        }
+        if valid
+            .iter()
+            .any(|f| f.path.to_ascii_lowercase().ends_with(".egb"))
+        {
+            form = form.child(muted(
+                p,
+                l.t(
+                    "此模组包含存档，安装时需要指定存档根目录。",
+                    "This mod contains saves. Choose a save directory at installation.",
+                ),
+            ));
+        }
         form = form.child(self.art.view(false, p, busy, cx));
         let right = panel(p)
             .flex_1()
@@ -296,14 +403,21 @@ impl Conversion {
                     .flex_wrap()
                     .justify_between()
                     .child(heading(l.t("模组信息", "Mod details")))
-                    .child(ctl(
-                        "dist-archive-build",
-                        l.t("生成 .scmod", "Create .scmod"),
-                        true,
-                        cx,
-                        |s, _, cx| s.build_archive(cx),
-                    )),
+                    .child(
+                        ctl(
+                            "dist-archive-build",
+                            l.t("生成 .scmod", "Create .scmod"),
+                            true,
+                            cx,
+                            |s, w, cx| s.build_archive(w, cx),
+                        )
+                        .debug_selector(|| "scmod-convert-build".into())
+                        .when(busy || issue.is_some(), |b| {
+                            b.opacity(0.45).cursor_default()
+                        }),
+                    ),
             )
+            .when_some(issue, |v, e| v.child(muted(p, e)))
             .child(form);
         div()
             .flex()
@@ -432,21 +546,13 @@ fn read_config(
     Ok((status, pictures))
 }
 impl Studio {
-    fn build_archive(&mut self, cx: &mut Context<Self>) {
+    fn build_archive(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
         }
         let l = self.language;
         let d = &self.shell.support.library.convert;
-        if d.files.is_empty() || d.files.iter().any(|f| f.hash.is_err()) {
-            self.failed = Some(
-                l.t(
-                    "请添加有效的文件并移除无法读取的条目。",
-                    "Add valid sources and remove unreadable entries.",
-                )
-                .into(),
-            );
-            cx.notify();
+        if d.issue(l, cx).is_some() {
             return;
         }
         let params = d.params(cx);
@@ -464,13 +570,14 @@ impl Studio {
             .iter()
             .filter_map(|f| f.hash.clone().ok())
             .collect::<Vec<_>>();
-        self.service(
+        self.distribution_job(
+            w,
             cx,
             move |a| {
                 build(a, request, &hashes, l)
                     .map_err(|e| invalid(localized_error(&error_text(e), l)))
             },
-            move |s, archive, _| {
+            move |s, archive, w, cx| {
                 let d = library(s);
                 d.convert.baseline = params;
                 d.message = Some(format!(
@@ -478,7 +585,7 @@ impl Studio {
                     l.t("已生成并校验", "Created and verified"),
                     archive.path
                 ));
-                d.include(vec![archive])
+                d.include(vec![archive], w, cx)
             },
         )
     }
@@ -619,7 +726,29 @@ impl Studio {
         .detach();
         cx.notify();
     }
+    pub(in crate::ui::shell) fn save_project_metadata(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.current_distribution_project()
+            && self
+                .shell
+                .support
+                .library
+                .project
+                .as_ref()
+                .is_some_and(|d| d.changed(cx))
+        {
+            self.save_distribution_then(w, cx, true)
+        } else {
+            self.commit_metadata(false, cx)
+        }
+    }
     fn save_distribution_config(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.save_distribution_then(w, cx, false)
+    }
+    fn save_distribution_then(&mut self, w: &mut Window, cx: &mut Context<Self>, metadata: bool) {
         if self.shell.working || !self.current_distribution_project() {
             return;
         }
@@ -681,6 +810,8 @@ impl Studio {
                     d.status = status;
                     if d.changed(cx) {
                         s.schedule_distribution_save(w, cx);
+                    } else if metadata && s.current_distribution_project() {
+                        s.commit_metadata(false, cx);
                     } else {
                         s.saved = true;
                     }
@@ -938,8 +1069,15 @@ impl Studio {
                 |s, w, cx| s.install_project_copy(w, cx),
             ));
         }
-        stack().flex_1().child(scroll("dist-settings").gap_4().child(form.child(footer)).child(self.project_metadata_view(p,cx))
-            .when(self.shell.project.kind_name=="picture_filter",|v|v.child(self.filter_settings_view(p,cx))))
+        stack().flex_1().child(
+            scroll("dist-settings")
+                .gap_4()
+                .child(form.child(footer))
+                .child(self.project_metadata_view(p, cx))
+                .when(self.shell.project.kind_name == "picture_filter", |v| {
+                    v.child(self.filter_settings_view(p, cx))
+                }),
+        )
     }
 }
 
@@ -1041,6 +1179,46 @@ fn studio_distribution_settings_collapse_autosave_and_project_guard() {
     assert_eq!(read().version, before.version);
     edit(cx, "1.2.3-beta.4");
     assert_eq!(read().version, "1.2.3-beta.4");
+    cx.simulate_resize(gpui::size(px(1620.), px(2100.)));
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(!view.read(cx).shell.other_changed(cx)));
+    click(cx, "studio-meta-desc");
+    cx.simulate_input("Editor test");
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            assert!(s.shell.other_changed(cx));
+            assert!(!s.close(w, cx));
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("继续编辑");
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(view.read(cx).shell.other_changed(cx)));
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            let f = library(s).project.as_ref().unwrap().version.clone();
+            replace(&f, "1.2.4".into(), w, cx);
+        })
+    });
+    cx.run_until_parked();
+    click(cx, "studio-save-metadata");
+    assert_eq!(read().version, "1.2.4");
+    cx.update(|_, cx| assert!(!view.read(cx).shell.other_changed(cx)));
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx)
+                .shell
+                .project
+                .selected
+                .as_ref()
+                .unwrap()
+                .description
+                .as_deref(),
+            Some("Editor test")
+        )
+    });
     cx.update(|_, cx| {
         view.update(cx, |s, cx| {
             s.change_language(cx);
@@ -1052,4 +1230,209 @@ fn studio_distribution_settings_collapse_autosave_and_project_guard() {
             assert!(!s.distribution_installable(cx));
         })
     });
+}
+
+#[cfg(all(test, feature = "overview-tests"))]
+#[::core::prelude::v1::test]
+fn studio_distribution_convert_gallery_and_library() {
+    struct Fixture(Entity<Studio>);
+    impl Render for Fixture {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let p = *cx.global::<Palette>();
+            self.0.update(cx, |s, cx| {
+                stack().size_full().child(s.distribution_view(p, cx))
+            })
+        }
+    }
+    let mut platform = gpui::TestAppContext::single();
+    platform.update(|cx| {
+        gpui_component::init(cx);
+        apply_controls(Palette::new(Locale(false), true), cx);
+    });
+    let mut owned = None;
+    let (_, cx) = platform.add_window_view(|w, cx| {
+        let owner = cx.new(|cx| {
+            let mut s = Studio::new(w, cx);
+            s.smoke = true;
+            let lib = library(&mut s);
+            lib.tab = PageTab::Convert;
+            lib.convert.add(
+                vec![
+                    Source {
+                        path: "First Road.package".into(),
+                        size: 23,
+                        hash: Ok("hash".into()),
+                    },
+                    Source {
+                        path: "invalid.package".into(),
+                        size: 7,
+                        hash: Err("convert.invalidPackage".into()),
+                    },
+                ],
+                Locale(false),
+                w,
+                cx,
+            );
+            lib.convert.art = art::test_images(w, cx);
+            s
+        });
+        owned = Some(owner.clone());
+        let pane = cx.new(|cx| {
+            cx.observe(&owner, |_, _, cx| cx.notify()).detach();
+            Fixture(owner)
+        });
+        gpui_component::Root::new(pane, w, cx)
+    });
+    let view = owned.unwrap();
+    cx.simulate_resize(gpui::size(px(2100.), px(2000.)));
+    cx.run_until_parked();
+    let click = |id: &'static str, cx: &mut gpui::VisualTestContext| {
+        let b = cx.debug_bounds(id).expect(id);
+        cx.simulate_click(b.center(), Default::default());
+        cx.run_until_parked();
+    };
+    let current = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| view.read(cx).shell.support.library.convert.art.cursor)
+    };
+    let params = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| view.read(cx).shell.support.library.convert.params(cx))
+    };
+    let req = params(cx);
+    assert_eq!(req["sources"], json!(["First Road.package"]));
+    assert_eq!(req["name"]["zh-CN"], "First Road");
+    assert_eq!(req["name"]["en-US"], "First Road");
+    assert_eq!(req["id"], "org.openscp.legacy.first-road");
+    assert_eq!(req["avatar"], "avatar.png");
+    click("studio-dist-remove-icon", cx);
+    assert!(params(cx)["avatar"].is_null());
+    let gallery = cx.debug_bounds("gallery-stage").unwrap();
+    assert!(gallery.size.height > px(70.));
+    let first = cx.debug_bounds("gallery-preview-0").unwrap();
+    assert!(first.size.width > px(90.) && gallery.contains(&first.center()));
+    click("gallery-prev", cx);
+    assert_eq!(current(cx), 2);
+    assert!(gallery.contains(&cx.debug_bounds("gallery-preview-2").unwrap().center()));
+    click("gallery-next", cx);
+    assert_eq!(current(cx), 0);
+    click("gallery-stage", cx);
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    assert_eq!(current(cx), 1);
+    click("gallery-caption-zh-CN", cx);
+    cx.simulate_input("第二张");
+    cx.run_until_parked();
+    click("gallery-caption-en-US", cx);
+    cx.simulate_input("Slide two");
+    cx.run_until_parked();
+    click("gallery-up", cx);
+    assert_eq!(current(cx), 0);
+    let req = params(cx);
+    assert_eq!(req["gallery"][0]["path"], "two.png");
+    assert_eq!(req["gallery"][0]["caption"]["fr-FR"], "autre");
+    assert_eq!(req["gallery"][0]["caption"]["zh-CN"], "第二张");
+    assert_eq!(req["gallery"][0]["caption"]["en-US"], "Slide two");
+    click("gallery-thumb-2", cx);
+    click("gallery-remove", cx);
+    assert_eq!(current(cx), 1);
+    assert_eq!(params(cx)["gallery"].as_array().unwrap().len(), 2);
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            let files=(0..1024).map(|i|json!({
+                "name":format!("sample-{i}.package"),"present":i%2==0,"size":i,"sha256":format!("{i:064x}")
+            })).collect::<Vec<_>>();
+            let installed = json!({"id":"test.legacy","directory":"offline","files":files});
+            s.apply_inventory((vec![installed], vec![], String::new()));
+            library(s).tab = PageTab::Library;
+            cx.notify()
+        })
+    });
+    cx.run_until_parked();
+    click("scmod-installed-0", cx);
+    assert!(cx.debug_bounds("scmod-legacy-metadata").is_some());
+    let viewport = cx.debug_bounds("scmod-document").unwrap();
+    let details = cx.update(|_, cx| view.read(cx).shell.support.library.details.clone());
+    assert_eq!(details.item_count(), 1025);
+    assert!(details.bounds_for_item(1024).is_none());
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: viewport.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-185.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let offset = details.logical_scroll_top();
+    assert!(offset.item_ix > 0 || offset.offset_in_item > px(0.));
+    for (row, target) in [(40, "scmod-file-40"), (1023, "scmod-file-1023")] {
+        cx.update(|_, cx| {
+            view.update(cx, |_, cx| {
+                details.scroll_to(gpui::ListOffset {
+                    item_ix: row,
+                    offset_in_item: px(0.),
+                });
+                cx.notify()
+            })
+        });
+        cx.run_until_parked();
+        let bounds = cx.debug_bounds(target).expect(target);
+        assert!(
+            viewport.contains(&bounds.center()),
+            "{target}: {bounds:?}, {viewport:?}"
+        );
+    }
+    click("scmod-installed-0", cx);
+    cx.update(|_, cx| assert!(view.read(cx).shell.support.library.selected.is_none()));
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            let mut archives = vec![];
+            for path in ["A.scmod", "B.scmod"] {
+                let manifest = json!({"name":{"en-US":path},"files":[{"target":"save-family"}]});
+                let preview = Ok(json!({"sha256":path,"manifest":manifest}));
+                archives.push(Candidate {
+                    path: path.into(),
+                    preview,
+                });
+            }
+            archives.push(Candidate {
+                path: "damaged.scmod".into(),
+                preview: Err("scmod_file_required".into()),
+            });
+            library(s).include(archives, w, cx);
+            cx.notify()
+        })
+    });
+    cx.run_until_parked();
+    let save_path = |i: usize, cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| view.read(cx).shell.support.library.saves_for(i, cx))
+    };
+    let a = cx.debug_bounds("scmod-candidate-0").unwrap();
+    let b = cx.debug_bounds("scmod-candidate-1").unwrap();
+    assert!(b.origin.y >= a.origin.y + a.size.height);
+    assert!(cx.debug_bounds("scmod-install-0").is_some());
+    assert!(cx.debug_bounds("scmod-install-1").is_some());
+    assert!(cx.debug_bounds("scmod-install-2").is_some());
+    click("scmod-install-2", cx);
+    cx.update(|_, cx| assert!(!view.read(cx).shell.working));
+    click("scmod-save-root-0", cx);
+    cx.simulate_input("  isolated-A ");
+    cx.run_until_parked();
+    assert_eq!(save_path(0, cx), "isolated-A");
+    assert_eq!(save_path(1, cx), "");
+    click("scmod-save-root-1", cx);
+    cx.simulate_input("isolated-B");
+    cx.run_until_parked();
+    assert_eq!(save_path(1, cx), "isolated-B");
+    assert_eq!(save_path(0, cx), "isolated-A");
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            let preview = Ok(json!({"manifest":{"files":[{"target":"save-family"}]}}));
+            let batch = vec![Candidate {
+                path: "C.scmod".into(),
+                preview,
+            }];
+            library(s).include(batch, w, cx);
+            assert_eq!(library(s).candidates.len(), 1);
+            cx.notify()
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(save_path(0, cx), "isolated-B");
 }

@@ -22,6 +22,9 @@ struct Slide {
 pub(super) struct Artwork {
     avatar: Option<Image>,
     gallery: Vec<Slide>,
+    pub(super) cursor: usize,
+    strip: ScrollHandle,
+    focus: std::cell::OnceCell<FocusHandle>,
 }
 fn thumbnail(data: &str) -> Preview {
     let bytes = base64::engine::general_purpose::STANDARD
@@ -35,7 +38,7 @@ fn thumbnail(data: &str) -> Preview {
     if width == 0 || height == 0 || width.max(height) > 4096 {
         return None;
     }
-    let decoded = image::load_from_memory(&bytes).ok()?.thumbnail(200, 130);
+    let decoded = image::load_from_memory(&bytes).ok()?.thumbnail(1152, 768);
     let mut out = std::io::Cursor::new(Vec::new());
     decoded.write_to(&mut out, image::ImageFormat::Png).ok()?;
     Some(Arc::new(gpui::Image::from_bytes(
@@ -113,7 +116,7 @@ impl Slide {
             if text.trim().is_empty() {
                 caption.remove(key);
             } else {
-                caption.insert(key.into(), text.trim().to_owned());
+                caption.insert(key.into(), text);
             }
         }
         json!({"path":self.image.path,"caption":caption})
@@ -152,6 +155,18 @@ impl Studio {
         add: Stateful<Div>,
         slides: Vec<Div>,
     ) -> Div {
+        Self::artwork_layout(project, p, busy, avatar, upload, add, slides.len(), slides)
+    }
+    fn artwork_layout(
+        project: bool,
+        p: Palette,
+        busy: bool,
+        avatar: Option<(String, Div)>,
+        upload: Div,
+        add: Stateful<Div>,
+        count: usize,
+        slides: Vec<Div>,
+    ) -> Div {
         let l = p.language;
         let mut lead = stack().flex_none().gap_1();
         if project {
@@ -187,12 +202,12 @@ impl Studio {
             );
         }
         icon = icon.child(upload);
-        let full = slides.len() >= 32;
+        let full = count >= 32;
         let mut panel = stack().gap_2().flex_1().child(
             row()
                 .flex_wrap()
                 .child(
-                    heading(format!("{} ({}/32)", l.t("图库", "Gallery"), slides.len()))
+                    heading(format!("{} ({}/32)", l.t("图库", "Gallery"), count))
                         .text_size(px(12.))
                         .flex_1(),
                 )
@@ -245,6 +260,7 @@ impl Artwork {
                 .into_iter()
                 .map(|im| Slide::new(im, w, cx))
                 .collect(),
+            ..Default::default()
         }
     }
     pub(super) fn json(&self, cx: &App) -> Value {
@@ -262,26 +278,34 @@ impl Artwork {
                 l.t("上传图标", "Upload icon"),
                 false,
                 cx,
-                move |s, w, cx| s.artwork_files(project, true, w, cx),
+                move |s, w, cx| {
+                    if !busy {
+                        s.artwork_files(project, true, w, cx)
+                    }
+                },
             )
+            .when(busy, |v| v.opacity(0.45).cursor_default())
             .debug_selector(|| "studio-dist-icon".into()),
         );
         if self.avatar.is_some() {
-            upload = upload.child(ctl(
-                "dist-no-avatar",
-                l.t("移除图标", "Remove icon"),
-                false,
-                cx,
-                move |s, w, cx| {
-                    if !s.shell.working {
-                        active(s, project).avatar = None;
-                        if project {
-                            s.schedule_distribution_save(w, cx);
+            upload = upload.child(
+                ctl(
+                    "dist-no-avatar",
+                    l.t("移除图标", "Remove icon"),
+                    false,
+                    cx,
+                    move |s, w, cx| {
+                        if !busy && !s.shell.working {
+                            active(s, project).avatar = None;
+                            if project {
+                                s.schedule_distribution_save(w, cx);
+                            }
+                            cx.notify()
                         }
-                        cx.notify()
-                    }
-                },
-            ));
+                    },
+                )
+                .debug_selector(|| "studio-dist-remove-icon".into()),
+            );
         }
         let full = self.gallery.len() >= 32;
         let add = ctl(
@@ -290,83 +314,237 @@ impl Artwork {
             false,
             cx,
             move |s, w, cx| {
-                if !full {
+                if !full && !busy {
                     s.artwork_files(project, false, w, cx)
                 }
             },
         )
         .flex_row_reverse()
         .child("+");
-        let mut slides = Vec::new();
-        for (i, slide) in self.gallery.iter().enumerate() {
-            let mut controls = row().flex_none().child(
-                muted(p, format!("{} · {}", i + 1, filename(&slide.image.path)))
-                    .flex_1()
-                    .truncate(),
-            );
-            for (j, delta) in [-1isize, 1].into_iter().enumerate() {
-                let target = i.saturating_add_signed(delta);
-                if target == i || target >= self.gallery.len() {
-                    continue;
-                }
-                controls = controls.child(ctl(
-                    ("dist-img-order", i * 2 + j),
-                    if j == 0 { "↑" } else { "↓" },
-                    false,
-                    cx,
-                    move |s, w, cx| {
-                        if !s.shell.working {
-                            active(s, project).gallery.swap(i, target);
-                            if project {
-                                s.schedule_distribution_save(w, cx);
-                            }
-                            cx.notify()
-                        }
-                    },
-                ))
-            }
-            controls = controls.child(ctl(
-                ("dist-img-delete", i),
-                l.t("移除", "Remove"),
-                false,
-                cx,
-                move |s, w, cx| {
-                    if !s.shell.working {
-                        active(s, project).gallery.remove(i);
-                        if project {
-                            s.schedule_distribution_save(w, cx);
-                        }
-                        cx.notify()
-                    }
-                },
-            ));
-            slides.push(
-                stack().gap_1().flex_none().child(controls).child(
-                    row().child(tile(&slide.image, p)).child(
-                        stack()
-                            .flex_1()
-                            .gap_1()
-                            .child(
-                                row().child(muted(p, "ZH")).child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(Input::new(&slide.zh).disabled(busy)),
-                                ),
-                            )
-                            .child(
-                                row().child(muted(p, "EN")).child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(Input::new(&slide.en).disabled(busy)),
-                                ),
-                            ),
-                    ),
-                ),
-            )
+        let slides = self.carousel(project, p, busy, cx).into_iter().collect();
+        Studio::artwork_layout(
+            project,
+            p,
+            busy,
+            avatar,
+            upload,
+            add,
+            self.gallery.len(),
+            slides,
+        )
+    }
+    fn select(&mut self, index: usize) {
+        self.cursor = index.min(self.gallery.len().saturating_sub(1));
+        if self.gallery.len() > 1 {
+            self.strip.scroll_to_item(self.cursor);
         }
-        Studio::presentation_layout(project, p, busy, avatar, upload, add, slides)
+    }
+    fn step(&mut self, delta: isize) {
+        let n = self.gallery.len();
+        if n > 1 {
+            self.select((self.cursor as isize + delta).rem_euclid(n as isize) as usize);
+        }
+    }
+    // ModGalleryCarousel.vue. Only navigation wraps. Reordering follows the
+    // image, and removal retains the same slot or the nearest surviving one.
+    fn carousel(&self, project: bool, p: Palette, busy: bool, cx: &Context<Studio>) -> Option<Div> {
+        let l = p.language;
+        let n = self.gallery.len();
+        let i = self.cursor.min(n.saturating_sub(1));
+        let slide = self.gallery.get(i)?;
+        let focus = self.focus.get_or_init(|| cx.focus_handle()).clone();
+        let nav = |delta: isize| {
+            let (name, icon, hint) = if delta < 0 {
+                (
+                    "gallery-prev",
+                    "ChevronLeft",
+                    l.t("上一张", "Previous image"),
+                )
+            } else {
+                ("gallery-next", "ChevronRight", l.t("下一张", "Next image"))
+            };
+            row()
+                .id(name)
+                .debug_selector(move || name.into())
+                .flex_none()
+                .w(px(30.))
+                .h(px(28.))
+                .justify_center()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgb(p.line))
+                .bg(rgb(p.surface))
+                .child(
+                    gpui_component::Icon::default()
+                        .path(format!("lucide/{icon}.svg"))
+                        .size(px(16.)),
+                )
+                .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(hint).build(w, cx))
+                .when(n < 2, |v| v.opacity(0.45))
+                .when(n > 1, |v| {
+                    v.cursor_pointer()
+                        .hover(move |v| v.bg(rgb(p.hover)))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            active(s, project).step(delta);
+                            cx.notify()
+                        }))
+                })
+        };
+        let stage = div()
+            .id("gallery-stage")
+            .debug_selector(|| "gallery-stage".into())
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .max_h(px(430.))
+            .border_1()
+            .rounded(px(4.))
+            .overflow_hidden()
+            .bg(rgb(p.bg))
+            .border_color(rgb(p.line))
+            .track_focus(&focus)
+            .focus(move |v| v.border_color(rgb(p.primary)))
+            .on_click(move |_, w, _| w.focus(&focus))
+            .on_key_down(cx.listener(move |s, event: &KeyDownEvent, w, cx| {
+                let by = match event.keystroke.key.as_str() {
+                    "left" => -1,
+                    "right" => 1,
+                    _ => return,
+                };
+                w.prevent_default();
+                cx.stop_propagation();
+                active(s, project).step(by);
+                cx.notify()
+            }))
+            .child(div().w_full().pb(relative(9. / 16.)))
+            .when_some(slide.image.preview.clone(), |v, pic| {
+                v.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .debug_selector(move || format!("gallery-preview-{i}"))
+                        .child(img(pic).size_full().object_fit(ObjectFit::Contain)),
+                )
+            })
+            .when(slide.image.preview.is_none(), |v| {
+                v.child(
+                    row()
+                        .absolute()
+                        .inset_0()
+                        .justify_center()
+                        .child(muted(p, l.t("预览不可用", "Preview unavailable"))),
+                )
+            });
+        let main = stack()
+            .flex_1()
+            .min_w(px(490.))
+            .max_w_full()
+            .gap_2()
+            .child(row().gap(px(4.)).child(nav(-1)).child(stage).child(nav(1)))
+            .child(
+                row()
+                    .justify_center()
+                    .child(muted(p, format!("{} / {n}", i + 1))),
+            );
+        let mut side = panel(p).flex_1().min_w(px(280.)).max_w_full().gap_2();
+        if n > 1 {
+            let mut strip = row()
+                .id("gallery-strip")
+                .flex_none()
+                .w_full()
+                .overflow_x_scroll()
+                .track_scroll(&self.strip)
+                .p(px(3.))
+                .gap(px(4.));
+            for (j, entry) in self.gallery.iter().enumerate() {
+                strip = strip.child(
+                    row()
+                        .id(("gallery-thumb", j))
+                        .debug_selector(move || format!("gallery-thumb-{j}"))
+                        .flex_none()
+                        .w(px(56.))
+                        .h(px(28.))
+                        .p(px(2.))
+                        .justify_center()
+                        .rounded(px(4.))
+                        .bg(rgb(p.bg))
+                        .border_1()
+                        .border_color(rgb(if j == i { p.primary } else { p.line }))
+                        .cursor_pointer()
+                        .map(|v| {
+                            if let Some(pic) = entry.image.preview.clone() {
+                                v.child(img(pic).size_full().object_fit(ObjectFit::Cover))
+                            } else {
+                                v.child((j + 1).to_string())
+                            }
+                        })
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            active(s, project).select(j);
+                            cx.notify()
+                        })),
+                );
+            }
+            side = side.child(strip)
+        }
+        for (lang, input) in [("zh-CN", &slide.zh), ("en-US", &slide.en)] {
+            side = side.child(
+                stack()
+                    .gap_1()
+                    .child(muted(
+                        p,
+                        if l.0 {
+                            format!("Image {} caption ({lang})", i + 1)
+                        } else {
+                            format!("图片 {} 说明（{lang}）", i + 1)
+                        },
+                    ))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("gallery-caption-{lang}"))
+                            .child(Input::new(input).disabled(busy)),
+                    ),
+            );
+        }
+        let mut actions = row().flex_wrap();
+        for (id, label, delta, enabled) in [
+            ("gallery-up", l.t("上移", "Move up"), -1isize, i > 0),
+            ("gallery-down", l.t("下移", "Move down"), 1, i + 1 < n),
+            ("gallery-remove", l.t("移除", "Remove"), 0, true),
+        ] {
+            actions = actions.child(
+                ctl(id, label, false, cx, move |s, w, cx| {
+                    if busy || !enabled || s.shell.working {
+                        return;
+                    }
+                    let art = active(s, project);
+                    if i >= art.gallery.len() {
+                        return;
+                    }
+                    let target = i.saturating_add_signed(delta);
+                    if delta == 0 {
+                        art.gallery.remove(i);
+                    } else if target < art.gallery.len() {
+                        art.gallery.swap(i, target);
+                    }
+                    art.select(target);
+                    if project {
+                        s.schedule_distribution_save(w, cx)
+                    }
+                    cx.notify()
+                })
+                .debug_selector(move || id.into())
+                .when(!enabled || busy, |v| v.opacity(0.45).cursor_default()),
+            );
+        }
+        Some(
+            row()
+                .items_start()
+                .flex_wrap()
+                .gap(px(16.))
+                .flex_none()
+                .child(main)
+                .child(side.child(actions)),
+        )
     }
     pub(super) fn watch_captions(&self, w: &mut Window, cx: &mut Context<Studio>) {
         for slide in &self.gallery {
@@ -394,7 +572,7 @@ impl Studio {
         }
         let l = self.language;
         let owner = project.then(|| library(self).project.as_ref().unwrap().project.clone());
-        let q = crate::ui::path_dialog::pick(
+        let q = crate::ui::path_dialog::pick_with_extensions(
             cx,
             PathPromptOptions {
                 files: true,
@@ -402,6 +580,7 @@ impl Studio {
                 multiple: !avatar,
                 prompt: Some(l.t("选择图片", "Select artwork").into()),
             },
+            &["png", "jpg", "jpeg", "webp"],
         );
         cx.spawn_in(w, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = q.await {
@@ -421,6 +600,7 @@ impl Studio {
                         cx.notify();
                         return;
                     }
+                    let project_owner = owner.clone();
                     s.distribution_job(
                         w,
                         cx,
@@ -453,6 +633,12 @@ impl Studio {
                             Ok(items)
                         },
                         move |s, items, w, cx| {
+                            if project
+                                && library(s).project.as_ref().map(|v| &v.project)
+                                    != project_owner.as_ref()
+                            {
+                                return;
+                            }
                             let art = active(s, project);
                             for item in items {
                                 if avatar {
@@ -475,4 +661,33 @@ impl Studio {
         })
         .detach()
     }
+}
+
+#[cfg(all(test, feature = "overview-tests"))]
+pub(super) fn test_images(w: &mut Window, cx: &mut Context<Studio>) -> Artwork {
+    fn sample(path: &str, color: [u8; 4]) -> Image {
+        let mut buffer = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(64, 32, image::Rgba(color))
+            .write_to(&mut buffer, image::ImageFormat::Png)
+            .unwrap();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(buffer.into_inner());
+        let preview = thumbnail(&format!("data:image/png;base64,{encoded}")).expect("PNG preview");
+        Image {
+            path: path.into(),
+            caption: BTreeMap::from([("fr-FR".to_owned(), "autre".to_owned())]),
+            preview: Some(preview),
+        }
+    }
+    Artwork::mount(
+        Images {
+            avatar: Some(sample("avatar.png", [40, 70, 100, 255])),
+            gallery: vec![
+                sample("one.png", [190, 52, 35, 255]),
+                sample("two.png", [10, 120, 60, 255]),
+                sample("three.png", [40, 77, 192, 255]),
+            ],
+        },
+        w,
+        cx,
+    )
 }

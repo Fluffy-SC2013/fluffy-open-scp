@@ -203,6 +203,7 @@ impl Shell {
             || self.tools.raster_dirty()
             || self.camera.changed(cx)
             || self.support.library.changed(cx)
+            || self.project.metadata_changed(cx)
             || (self.support.submitted.is_none()
                 && (!val(&self.support.title, cx).is_empty()
                     || !val(&self.support.body, cx).is_empty()
