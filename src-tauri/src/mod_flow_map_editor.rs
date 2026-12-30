@@ -61,6 +61,18 @@ pub(super) fn draft(root: &Path) -> Result<Draft, String> {
 }
 pub(super) fn save(root: &Path, payload: &Value) -> Result<Value, String> {
     let state = super::inspect(root)?;
+    let manifest = prepare_save(root, payload, state)?;
+    save_json(root, "package.json", &manifest, true)?;
+    open(root)
+}
+
+/// Both hosts stage the same content-addressed terrain, editor document and
+/// recipe. The caller controls the final manifest swap and readback.
+pub(super) fn prepare_save(
+    root: &Path,
+    payload: &Value,
+    state: super::FlowState,
+) -> Result<Value, String> {
     if state.revision != payload["revision"] {
         return Err("Project changed; refresh before saving".into());
     }
@@ -127,8 +139,7 @@ pub(super) fn save(root: &Path, payload: &Value) -> Result<Value, String> {
         }
     }
     super::map_project::register(&mut manifest, &schemas);
-    save_json(root, "package.json", &manifest, true)?;
-    open(root)
+    Ok(manifest)
 }
 pub(super) fn inspect_inputs(
     root: &Path,

@@ -172,6 +172,71 @@ pub fn map_layout(a: &Application, project: &str) -> Result<Option<Value>, Strin
         map_editor::from_state(root, state).map(Some)
     })
 }
+/// Persist an already-open map without inspecting the installed build inputs.
+/// A replaced manifest must never trigger initialization from the save path.
+pub fn save_map_layout(
+    a: &Application,
+    project: &str,
+    old: &Value,
+    payload: Value,
+) -> Result<Value, String> {
+    in_project(a, project, |root| {
+        let _guard = FLOW_LOCK.lock().map_err(|_| "Workflow lock failed")?;
+        let current = || -> Result<FlowState, String> {
+            let state = inspect_for(root, Inspection::MapLayout)?;
+            if !engine_manifest(&state.manifest)
+                || state.manifest["mod_type"] != "map"
+                || state.revision != old["revision"]
+                || state.revision != payload["revision"]
+            {
+                return Err("flow.stale".into());
+            }
+            // The revision covers the manifest and recipes, but not edits
+            // made directly to the referenced editor-*.json document.
+            let seed = state
+                .schemas
+                .iter()
+                .find(|s| s.kind == "map-recipe")
+                .and_then(|s| s.config["seed"].as_u64())
+                .unwrap_or(523) as u32;
+            let fresh = map_editor::load(root, &state.manifest, seed)?;
+            if json!(fresh) != old["draft"] {
+                return Err("flow.stale".into());
+            }
+            Ok(state)
+        };
+        let state = current()?;
+        // The writer mirrors nonempty city names into the third district
+        // label. Reject short arrays before indexing the supplied recipe.
+        if let Some([city]) = payload["draft"]["cities"].as_array().map(Vec::as_slice)
+            && let Some(schema) = state.schemas.iter().find(|s| s.kind == "map-recipe")
+        {
+            let recipe = if payload["recipe"].is_object() {
+                &payload["recipe"]
+            } else {
+                &schema.config
+            };
+            for (language, field) in [("zh-CN", "nameZh"), ("en-US", "nameEn")] {
+                if city[field].as_str().is_some_and(|s| !s.trim().is_empty())
+                    && recipe["labels"][language].get(2).is_none()
+                {
+                    return Err("mapEditor.invalidDraft".into());
+                }
+            }
+        }
+        let manifest = map_editor::prepare_save(root, &payload, state)?;
+        // A terrain bake may take time. Recheck changes made by other
+        // programs before replacing the only mutable project pointer.
+        current()?;
+        save_json(root, "package.json", &manifest, true)?;
+        let saved = inspect_for(root, Inspection::MapLayout)?;
+        if !engine_manifest(&saved.manifest) || saved.manifest != manifest {
+            return Err("flow.contentMismatch".into());
+        }
+        map_editor::from_state(root, saved)
+    })
+}
+
 pub fn load(a: &Application, project: &str) -> Result<Snapshot, String> {
     in_project(a, project, |root| {
         Snapshot::from_flow(project.into(), inspect(root)?)

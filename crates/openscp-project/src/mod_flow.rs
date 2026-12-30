@@ -61,6 +61,9 @@ impl Route {
     }
 }
 
+#[path = "mod_flow_draft.rs"]
+mod draft_session;
+
 #[path = "map_brush.rs"]
 mod map_brush;
 pub use map_brush::{FIELD_NAMES, FieldChange};
@@ -121,6 +124,14 @@ impl MapProject {
         Ok(heights)
     }
     pub fn open(root: &Path) -> Result<(Self, Vec<u16>), String> {
+        let project = Self::read_document(root)?;
+        let heights = project.open_heights()?;
+        Ok((project, heights))
+    }
+
+    /// Validate the disk snapshot before choosing which terrain to compile.
+    /// A newly initialized editor can legitimately have no terrain yet.
+    fn read_document(root: &Path) -> Result<Self, String> {
         let manifest = read_json(&safe_path(root, "package.json")?)?;
         if manifest["mod_type"] != "map"
             || manifest["format"] != "openscp.mod"
@@ -160,16 +171,14 @@ impl MapProject {
             let asset = &draft.generation.asset;
             revisions.push((asset.clone(), file_digest(&safe_path(root, asset)?)?));
         }
-        let project = Self {
+        Ok(Self {
             fields: None,
             root: root.to_owned(),
             manifest,
             draft,
             schemas,
             revisions,
-        };
-        let heights = project.open_heights()?;
-        Ok((project, heights))
+        })
     }
     /// The settings panel must belong to this exact scene, even after a
     /// workspace or project selection change in another tab.
@@ -323,19 +332,8 @@ impl MapProject {
     /// replacement makes a new document visible to Actions.
     pub fn save(&mut self, heights: &[u16]) -> Result<(), String> {
         self.unchanged()?;
-        let mut draft = self.draft.clone();
-        let maximum = self.maximum();
-        if heights.len() != self.side() * self.side() || heights.iter().any(|&v| v > maximum) {
-            return Err("map.terrain.invalidGrid".into());
-        }
-        safe_path(&self.root, "assets/maps/heightmaps")?;
-        map_editor_terrain::bake_field(&self.root, &mut draft, heights)?;
-        map_editor::validate(&draft)?;
+        let (draft, asset_hash) = self.baked_draft(heights)?;
         let asset = draft.generation.asset.clone();
-        let asset_hash = file_digest(&safe_path(&self.root, &asset)?)?;
-        if map_editor_terrain::height_field(&self.root, &draft)? != heights {
-            return Err("mapEditor.heightMismatch".into());
-        }
         let value = json!(draft);
         let data = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
         if data.len() > 4 * 1024 * 1024 {
