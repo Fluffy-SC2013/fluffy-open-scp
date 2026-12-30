@@ -462,13 +462,10 @@ impl Studio {
                             _ => unreachable!(),
                         },
                         3..=12 if check_return => map_return.as_ref().unwrap().step(step,s,w,cx),
-                        3..=7 if task=="assets" && std::env::var_os("OPENSCP_STUDIO_DECALS").is_some() => {
-                            match step{
-                                3=>s.smoke_decals(w,cx),
-                                4|5=>{s.smoke_decal_step(step,w,cx);hold=8;}
-                                6=>{eprintln!("Studio gallery ready");hold=18;}
-                                _=>{if !s.smoke_decal_step(step,w,cx){return false}}
-                            }
+                        3 if task=="assets" && std::env::var_os("OPENSCP_STUDIO_DECALS").is_some() => {
+                            s.smoke_decals(w,cx);
+                            eprintln!("Studio project decals ready");
+                            hold=18;
                         }
                         3 if !empty && task == "picture_filter" => {
                             s.filter_command(filters::Operation::Add, cx)

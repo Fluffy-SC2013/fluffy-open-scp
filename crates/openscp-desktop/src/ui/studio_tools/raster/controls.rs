@@ -365,8 +365,8 @@ impl Studio {
                 }
             }
         }
-        if let Some(trial)=self.decal_trial(p,cx) {
-            rail=rail.child(trial);
+        if let Some(trial) = self.decal_trial(p, cx) {
+            rail = rail.child(trial);
         } else if d.art.is_some() {
             rail = rail
                 .child(heading(if graffiti {
@@ -740,6 +740,23 @@ impl Studio {
                 );
             }
             rail = rail.child(self.raster_meters(p, cx));
+            if d.projection.available() {
+                rail = rail.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .debug_selector(|| "lot-building-projection".into())
+                        .child(
+                            Switch::new("lot-building-projection")
+                                .label(l.t("建筑俯视投影", "Building projection"))
+                                .checked(!d.projection.hidden)
+                                .on_click(cx.listener(|s, value: &bool, _, cx| {
+                                    s.shell.tools.raster.desk.projection.hidden = !*value;
+                                    cx.notify()
+                                })),
+                        ),
+                );
+            }
         }
         rail = rail.child(number(
             0,
@@ -969,9 +986,13 @@ impl Studio {
                 .child(glyph("SlidersHorizontal")),
             )
         }
-        let header=if self.project_drawing_open() {self.drawing_header(p,cx)} else {header};
-        if let Some(id)=d.lot.expanded{
-            return self.expanded_lot(id,p,cx)
+        let header = if self.project_drawing_open() {
+            self.drawing_header(p, cx)
+        } else {
+            header
+        };
+        if let Some(id) = d.lot.expanded {
+            return self.expanded_lot(id, p, cx);
         }
         let top = stack().flex_1().overflow_hidden().child(header);
         if r.profile.is_none() {
@@ -1049,7 +1070,7 @@ impl Studio {
                 ))
                 .child(self.raster_catalogue(p, cx));
             if d.art.is_some() {
-                left=left.child(self.lot_cards(p,cx))
+                left = left.child(self.lot_cards(p, cx))
             }
             content = if stacked {
                 content.child(left.w_full())

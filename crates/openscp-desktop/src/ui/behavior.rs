@@ -86,6 +86,7 @@ impl Draft {
     }
 }
 pub(in crate::ui::shell) struct Behaviors {
+    effect_scroll: gpui::ScrollHandle,
     project: String,
     base: BehaviorSource,
     draft: Draft,
@@ -261,6 +262,7 @@ impl Studio {
                 assets.section = tab;
                 assets.child = child.is_some();
                 s.shell.flow.behavior = Some(Behaviors {
+                    effect_scroll: Default::default(),
                     project,
                     draft: Draft::new(base.authored.clone()),
                     base,

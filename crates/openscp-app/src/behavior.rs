@@ -465,8 +465,12 @@ pub fn check_behavior(
             if bytes.len() > LIMIT {
                 return Err("behavior.large".into());
             }
-            parse(&bytes)?;
-            Some(bytes)
+            // A project decal can be edited or removed immediately, without
+            // reloading the workbench. Reuse validation's decoded values so
+            // the next merge sees exactly the projection of this revision,
+            // even when a decimal (e.g. an artwork aspect ratio) rounded.
+            let persisted = authored(&parse(&bytes)?);
+            Some((bytes, persisted))
         } else {
             None
         };
@@ -479,7 +483,7 @@ pub fn check_behavior(
             return Err("flow.stale".into());
         }
         drop(current);
-        let Some(next) = next else {
+        let Some((next, persisted)) = next else {
             return Ok((base.clone(), report));
         };
         crate::atomic_fs::write_atomic(&path, &next, !fresh).map_err(|e| e.to_string())?;
@@ -509,7 +513,7 @@ pub fn check_behavior(
             BehaviorSource {
                 path,
                 revision: Arc::new(stored),
-                authored: authored(&scene),
+                authored: persisted,
             },
             report,
         ))

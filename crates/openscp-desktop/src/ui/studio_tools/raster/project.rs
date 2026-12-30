@@ -1,6 +1,7 @@
 //! Project-locked RasterEditor. A separate panel keeps the standalone
 //! document, brush history, palette and unsaved edits intact while drawing.
 use super::*;
+use gpui_component::tooltip::Tooltip;
 #[path = "trial.rs"]
 mod trial;
 use openscp_project::lot::Ground;
@@ -98,6 +99,7 @@ impl Studio {
         let mut panel = Panel::new(w, cx);
         panel.generation = self.shell.tools.raster.generation.wrapping_add(1);
         panel.profile = Some(profile);
+        panel.desk.tiles.borrow_mut().north_up = profile == 0;
         let previous = std::mem::replace(&mut self.shell.tools.raster, panel);
         self.shell.tools.drawing = Some(Sheet {
             trial: None,
@@ -172,7 +174,7 @@ impl Studio {
         })
         .detach();
     }
-    fn finish_project_drawing(&mut self, explicit: bool, w: &mut Window, cx: &mut Context<Self>) {
+    fn save_project_drawing(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
         }
@@ -195,14 +197,13 @@ impl Studio {
             return self.close_project_drawing(cx);
         }
         if !changed
-            && (!explicit
-                || matches!(
-                    target,
-                    Target::Decal {
-                        instance: Some(_),
-                        ..
-                    }
-                ))
+            && matches!(
+                target,
+                Target::Decal {
+                    instance: Some(_),
+                    ..
+                }
+            )
         {
             return self.close_project_drawing(cx);
         }
@@ -224,8 +225,6 @@ impl Studio {
                 let _ = this.update(cx, |s, cx| {
                     if confirmed {
                         s.persist_project_drawing(target, schema, cx)
-                    } else if !explicit {
-                        s.close_project_drawing(cx)
                     }
                 });
             })
@@ -258,9 +257,12 @@ impl Studio {
         if (e.keystroke.modifiers.control || e.keystroke.modifiers.platform)
             && e.keystroke.key == "s"
         {
-            self.finish_project_drawing(true, w, cx);
+            self.save_project_drawing(w, cx);
         } else if !self.raster_key(e, cx) {
-            return;
+            if e.keystroke.key != "escape" {
+                return;
+            }
+            self.abandon_drawing(w, cx);
         }
         w.prevent_default();
         cx.stop_propagation()
@@ -269,10 +271,7 @@ impl Studio {
         let l = p.language;
         let sheet = self.shell.tools.drawing.as_ref().unwrap();
         let (title, apply) = match sheet.target {
-            Target::Ground { .. } => (
-                l.t("地块绘制", "Draw lot"),
-                l.t("完成绘制", "Finish drawing"),
-            ),
+            Target::Ground { .. } => (l.t("地块绘制", "Draw lot"), l.t("保存绘制", "Save drawing")),
             Target::Decal { copy, .. } => (
                 l.t("项目贴花", "Project decals"),
                 if copy {
@@ -335,17 +334,29 @@ impl Studio {
                 .debug_selector(|| "project-raster-discard".into()),
             )
             .child(
-                ctl("project-raster-finish", apply, true, cx, |s, w, cx| {
-                    s.finish_project_drawing(true, w, cx)
-                })
+                ctl(
+                    "project-raster-finish",
+                    apply,
+                    true,
+                    cx,
+                    Studio::save_project_drawing,
+                )
                 .debug_selector(|| "project-raster-finish".into()),
             )
-            .child(ctl(
-                "project-raster-close",
-                l.t("关闭", "Close"),
-                false,
-                cx,
-                |s, w, cx| s.finish_project_drawing(false, w, cx),
-            ))
+            .child(
+                ctl(
+                    "project-raster-close",
+                    "",
+                    false,
+                    cx,
+                    Studio::abandon_drawing,
+                )
+                .debug_selector(|| "project-raster-close".into())
+                .w(px(28.))
+                .gap_0()
+                .px_0()
+                .child(board::glyph("X"))
+                .tooltip(move |w, cx| Tooltip::new(l.t("关闭", "Close")).build(w, cx)),
+            )
     }
 }

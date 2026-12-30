@@ -247,14 +247,34 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some((target, schema)) = self
+            .shell
+            .flow
+            .behavior
+            .as_mut()
+            .and_then(|b| b.assets.parts.prepared.take())
+        {
+            self.start_project_drawing(0, Some(schema), target, w, cx);
+        }
+        if self.project_drawing_open() {
+            if self.lot_projection_needed()
+                && let Some(b) = self.shell.flow.behavior.as_ref()
+                && b.draft.data["modelRemoved"] != true
+                && let Some(triangles) = b.assets.stage.building_triangles()
+            {
+                let scene: Value = serde_json::from_slice(&b.base.revision).unwrap_or_default();
+                let offset = b.draft.data["pendingScene"]["lot"]
+                    .get("offset")
+                    .unwrap_or(&scene["lot"]["overlayBoxOffset"]);
+                let center = serde_json::from_value(offset.clone()).unwrap_or_default();
+                self.project_lot_model(triangles, center, cx);
+            }
+            return;
+        }
         let Some(b) = self.shell.flow.behavior.as_mut() else {
             return;
         };
         let parts = &mut b.assets.parts;
-        if let Some((target, schema)) = parts.prepared.take() {
-            self.start_project_drawing(0, Some(schema), target, w, cx);
-            return;
-        }
         if b.assets.section == Section::Ground
             && parts.shelf.name.is_none()
             && parts.shelf.current.is_some()
@@ -571,6 +591,41 @@ mod tests {
         click(cx, "asset-behavior");
 
         click(cx, "asset-lotlib");
+        let prior_scene = std::fs::read(folder.join("asset.lot.json")).ok();
+        let ground = folder.join("assets/lot/authored/ground.json");
+        click(cx, "asset-lot-open");
+        // The isolated project has no real mesh. Feed the same world-space
+        // triangle API used by the loaded scene, then close without saving.
+        cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                use glam::Vec3;
+                s.project_lot_model(vec![[Vec3::ZERO, Vec3::X, Vec3::Y]], [0.; 2], cx);
+            })
+        });
+        cx.run_until_parked();
+        click(cx, "lot-building-projection");
+        click(cx, "project-raster-close");
+        assert!(!cx.has_pending_prompt());
+        assert!(!ground.exists());
+        assert_eq!(
+            std::fs::read(folder.join("asset.lot.json")).ok(),
+            prior_scene
+        );
+        click(cx, "asset-lot-open");
+        click(cx, "raster-board");
+        click(cx, "project-raster-close");
+        cx.simulate_prompt_answer("取消");
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(view.read(cx).project_drawing_open()));
+        click(cx, "project-raster-close");
+        cx.simulate_prompt_answer("丢弃");
+        cx.run_until_parked();
+        assert!(!ground.exists());
+        assert_eq!(
+            std::fs::read(folder.join("asset.lot.json")).ok(),
+            prior_scene
+        );
+
         click(cx, "asset-lot-open");
         cx.update(|_, cx| {
             let s = view.read(cx);
@@ -620,7 +675,9 @@ mod tests {
             assert_eq!(sample["transform"]["matrix"].as_array().unwrap().len(), 12);
             assert_eq!(std::fs::read(&scene).unwrap(), authored);
         });
-        click(cx, "project-raster-discard");
+        click(cx, "project-raster-close");
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(std::fs::read(&scene).unwrap(), authored);
         cx.update(|_, cx| {
             let s = view.read(cx);
             assert!(
@@ -629,5 +686,92 @@ mod tests {
                 s.failed
             );
         });
+
+        // Use the same live editor for each action. A reload here would hide
+        // stale revision errors between the drawer and the shelf.
+        let library = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let s = view.read(cx);
+                assert!(
+                    s.failed.is_none() && !s.project_drawing_open(),
+                    "{:?}",
+                    s.failed
+                );
+                let b = s.shell.flow.behavior.as_ref().unwrap();
+                assert_eq!(*b.base.revision, std::fs::read(&scene).unwrap());
+                assert_eq!(
+                    b.draft.data["decalLibrary"],
+                    b.base.authored["decalLibrary"]
+                );
+                b.draft.data["decalLibrary"].as_array().unwrap().clone()
+            })
+        };
+        for draw in ["draw-project-decal-2", "draw-project-decal-1"] {
+            click(cx, draw);
+            click(cx, "raster-board");
+            click(cx, "project-raster-finish");
+            let original = library(cx);
+            assert_eq!(original.len(), 1);
+            let saved = std::fs::read(&scene).unwrap();
+            let modified = std::fs::metadata(&scene).unwrap().modified().unwrap();
+            // Both pristine and modified drawings must be cancellable without
+            // persisting a new library row or changing the saved artwork.
+            for entry in [draw, "edit-design-0"] {
+                click(cx, entry);
+                click(cx, "project-raster-close");
+                assert!(!cx.has_pending_prompt());
+                assert_eq!(library(cx), original);
+                click(cx, entry);
+                click(cx, "raster-slot-3");
+                click(cx, "raster-board");
+                click(cx, "project-raster-close");
+                assert!(cx.has_pending_prompt());
+                cx.simulate_prompt_answer("丢弃");
+                cx.run_until_parked();
+                assert_eq!(library(cx), original);
+                assert_eq!(std::fs::read(&scene).unwrap(), saved);
+                assert_eq!(
+                    std::fs::metadata(&scene).unwrap().modified().unwrap(),
+                    modified
+                );
+            }
+            click(cx, "edit-design-0");
+            click(cx, "raster-slot-3");
+            click(cx, "raster-board");
+            click(cx, "project-raster-finish");
+            let edited = library(cx);
+            assert_eq!(edited[0]["id"], original[0]["id"]);
+            assert_ne!(
+                edited[0]["source"]["artwork"]["image"],
+                original[0]["source"]["artwork"]["image"]
+            );
+            click(cx, "remove-design-0");
+            cx.simulate_prompt_answer("删除");
+            cx.run_until_parked();
+            assert!(library(cx).is_empty());
+        }
+        click(cx, "draw-project-decal-2");
+        click(cx, "raster-board");
+        click(cx, "project-raster-finish");
+        assert_eq!(library(cx).len(), 1);
+        let mut external = std::fs::read(&scene).unwrap();
+        external.push(b' ');
+        std::fs::write(&scene, &external).unwrap();
+        click(cx, "remove-design-0");
+        cx.simulate_prompt_answer("删除");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let s = view.read(cx);
+            assert!(
+                s.failed
+                    .as_ref()
+                    .is_some_and(|m| m.contains("项目在外部已修改")),
+                "{:?}",
+                s.failed
+            );
+            let b = s.shell.flow.behavior.as_ref().unwrap();
+            assert_eq!(b.draft.data["decalLibrary"].as_array().unwrap().len(), 1);
+        });
+        assert_eq!(std::fs::read(&scene).unwrap(), external);
     }
 }

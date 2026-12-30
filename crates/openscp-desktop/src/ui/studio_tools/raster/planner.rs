@@ -97,7 +97,7 @@ impl Planner {
         }
     }
 }
-fn meters(art: &Art) -> [f64; 2] {
+pub(super) fn meters(art: &Art) -> [f64; 2] {
     serde_json::from_value::<[f64; 2]>(art.style.meta["lot"]["size"].clone())
         .unwrap_or_else(|_| art.size.map(|v| v as f64 * 0.75))
 }
@@ -145,13 +145,14 @@ fn resize(art: &Art, world: [f64; 2], pad: bool) -> Art {
     next.style.meta["lot"]["size"] = json!(world);
     next
 }
-fn preview(input: PlanInput) -> Result<(Arc<Plan>, Bitmap), plan::Error> {
+fn preview(input: PlanInput, north_up: bool) -> Result<(Arc<Plan>, Bitmap), plan::Error> {
     let data = plan::quick(input)?;
     let [w, h] = input.size.map(|v| v as usize);
     let image = board::bitmap(
         w,
         h,
         |x, y| {
+            let y = if north_up { h - 1 - y } else { y };
             let i = (y * w + x) * 4;
             let [r, g, b, _] = data.pixels[i..i + 4]
                 .iter()
@@ -209,9 +210,10 @@ impl Studio {
         ui.generation += 1;
         let generation = ui.generation;
         let input = ui.request(art, cx);
+        let north_up = d.tiles.borrow().north_up;
         let job = cx
             .background_executor()
-            .spawn(async move { preview(input) });
+            .spawn(async move { preview(input, north_up) });
         ui.running = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |s, cx| {
@@ -435,9 +437,26 @@ impl Studio {
         match &ui.draft {
             None => stage.child(muted(p, l.t("正在计算布局…", "Planning the lot…"))),
             Some(Ok((_, bitmap))) => stage.child(
-                img(bitmap.clone())
+                div()
+                    .relative()
                     .size_full()
-                    .object_fit(ObjectFit::Contain),
+                    .child(
+                        img(bitmap.clone())
+                            .size_full()
+                            .object_fit(ObjectFit::Contain),
+                    )
+                    .when_some(
+                        self.shell.tools.raster.desk.projection.visible(true),
+                        |d, image| {
+                            d.child(
+                                img(image)
+                                    .absolute()
+                                    .inset_0()
+                                    .size_full()
+                                    .object_fit(ObjectFit::Contain),
+                            )
+                        },
+                    ),
             ),
             Some(Err(plan::Error::Size)) => stage.child(muted(
                 p,

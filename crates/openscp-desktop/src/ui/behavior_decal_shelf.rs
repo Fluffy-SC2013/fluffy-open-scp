@@ -104,11 +104,12 @@ fn persist(s: &mut Studio, rows: Vec<Value>, cx: &mut Context<Studio>) {
     let base = b.base.clone();
     let mut data = base.authored.clone();
     data["decalLibrary"] = Value::Array(rows);
+    let l = s.language;
     s.service(
         cx,
         move |a| {
             let (saved, _) = workflow::check_behavior(a, &project, &base, data, true)
-                .map_err(support::invalid)?;
+                .map_err(|e| support::invalid(message(e, l)))?;
             let images = thumbs(&saved.authored);
             Ok((saved, images))
         },
@@ -286,52 +287,128 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 drag,
                 cx,
             ));
-            buttons = buttons.child(ctl(
-                ("edit-design", i),
-                if copy {
-                    l.t("复制", "Copy")
-                } else {
-                    l.t("编辑", "Edit")
-                },
-                false,
-                cx,
-                move |s, w, cx| {
-                    s.start_project_drawing(
-                        profile,
-                        Some(schema.clone()),
-                        Target::Decal {
-                            instance: Some(id),
-                            copy,
-                        },
-                        w,
-                        cx,
-                    )
-                },
-            ));
+            buttons = buttons.child(
+                ctl(
+                    ("edit-design", i),
+                    if copy {
+                        l.t("复制", "Copy")
+                    } else {
+                        l.t("编辑", "Edit")
+                    },
+                    false,
+                    cx,
+                    move |s, w, cx| {
+                        s.start_project_drawing(
+                            profile,
+                            Some(schema.clone()),
+                            Target::Decal {
+                                instance: Some(id),
+                                copy,
+                            },
+                            w,
+                            cx,
+                        )
+                    },
+                )
+                .debug_selector(move || format!("edit-design-{i}")),
+            );
         } else {
             card = card.child(muted(p, l.t("贴花无效", "Invalid decal")))
         }
-        cards = cards.child(card.child(buttons.child(ctl(
-            ("remove-design", i),
-            l.t("删除", "Remove"),
-            false,
-            cx,
-            move |s, w, cx| remove(s, i, w, cx),
-        ))));
+        cards = cards.child(
+            card.child(
+                buttons.child(
+                    ctl(
+                        ("remove-design", i),
+                        l.t("删除", "Remove"),
+                        false,
+                        cx,
+                        move |s, w, cx| remove(s, i, w, cx),
+                    )
+                    .debug_selector(move || format!("remove-design-{i}")),
+                ),
+            ),
+        );
     }
-    let cards = cards.relative().when(b.assets.locked || b.assets.native.is_some(), |d| {
-        d.opacity(0.5).child(div().absolute().inset_0().occlude())
-    });
-    stack().flex_none().gap_2().child(heading(l.t("项目贴花","Project decals"))).child(cards)
-        .child(muted(p,l.t("选择贴花后点击建筑表面放置。已放置的图案将作为副本编辑。","Select a decal and click a building surface to place it. Placed designs are edited as copies.")))
-    .when(b.assets.locked || b.assets.native.is_some(), |d| {
-        d.relative().opacity(0.6).child(div().absolute().inset_0().occlude())
-    })
+    let cards = cards
+        .relative()
+        .when(b.assets.locked || b.assets.native.is_some(), |d| {
+            d.opacity(0.5).child(div().absolute().inset_0().occlude())
+        });
+    stack()
+        .flex_none()
+        .gap_2()
+        .child(heading(l.t("项目贴花", "Project decals")))
+        .child(cards)
+        .when(b.assets.locked || b.assets.native.is_some(), |d| {
+            d.relative()
+                .opacity(0.6)
+                .child(div().absolute().inset_0().occlude())
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Locale, instance, json, placement, thumbs, update, workflow};
+    #[test]
+    fn studio_decal_library_fractional_ratio_edit_delete_and_conflict() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let (root, app, project) = super::super::super::super::tests::isolated();
+        let path = root.join("asset.lot.json");
+        let (mut base, _) = workflow::asset_draft(&app, &project).unwrap();
+        for profile in ["decal-graffiti", "decal-sign"] {
+            // 10 / 11 can round to its adjacent f64 after JSON decoding.
+            // Keep the returned source live throughout, just as persist() does.
+            let mut schema = json!({"format":"openscp.raster","schema_version":1,
+                "profile":profile,"name":"Original","image":{"width":10,"height":11,
+                "encoding":"rgba8-base64","data":STANDARD.encode([255; 10 * 11 * 4])},
+                "sampling":{"metersPerPixel":0.75,"generateMips":true},
+                "lot":{"colors":[[1,2,3,0],[1,2,3,0],[1,2,3,0],[1,2,3,0]]},
+                "decal":{"colors":["#ffffff","#ff0000","#00ff00","#0000ff"]}});
+            if profile == "decal-sign" {
+                schema["decal"]["sign"] =
+                    json!({"axis":"horizontal","effect":"marquee","speed":1.2});
+            }
+            let mut id = None;
+            for name in ["Original", "Edited"] {
+                let mut data = base.authored.clone();
+                schema["name"] = json!(name);
+                let rows = update(&data, id, schema.clone(), Locale(false)).unwrap();
+                let new_id = instance(&rows[0]).unwrap();
+                assert_eq!(id.unwrap_or(new_id), new_id);
+                id = Some(new_id);
+                data["decalLibrary"] = json!(rows);
+                base = workflow::check_behavior(&app, &project, &base, data, true)
+                    .unwrap()
+                    .0;
+                assert!(thumbs(&base.authored)[0].is_some());
+                assert_eq!(
+                    base.authored["decalLibrary"][0]["source"]["artwork"]["name"],
+                    name
+                );
+                assert_eq!(
+                    base.authored,
+                    workflow::load_behavior(&app, &project).unwrap().0.authored
+                );
+            }
+            let mut data = base.authored.clone();
+            data["decalLibrary"] = json!([]);
+            base = workflow::check_behavior(&app, &project, &base, data, true)
+                .unwrap()
+                .0;
+            assert_eq!(base.authored["decalLibrary"], json!([]));
+        }
+        let mut external = (*base.revision).clone();
+        external.push(b' ');
+        std::fs::write(&path, &external).unwrap();
+        assert_eq!(
+            workflow::check_behavior(&app, &project, &base, base.authored.clone(), true)
+                .err()
+                .unwrap(),
+            "flow.stale"
+        );
+        assert_eq!(std::fs::read(path).unwrap(), external);
+    }
     #[test]
     fn studio_decal_library_roundtrip_preserves_placed_designs() {
         let (_, app, project) = super::super::super::super::tests::isolated();

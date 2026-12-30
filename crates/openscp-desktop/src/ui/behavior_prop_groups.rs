@@ -15,6 +15,74 @@ fn groups(rows: &[Value], q: &str) -> [Vec<usize>; 4] {
     }
     groups
 }
+/// AssetComponentLibrary.vue uses the same headers and draggable cells for props and effects.
+pub(super) fn header(
+    id: (&'static str, usize),
+    label: String,
+    count: usize,
+    p: Palette,
+) -> Stateful<Div> {
+    row()
+        .id(id)
+        .debug_selector(move || format!("{}-{}", id.0, id.1))
+        .h(px(27.))
+        .w_full()
+        .justify_between()
+        .px_2()
+        .rounded(px(4.))
+        .bg(rgb(p.side))
+        .cursor_pointer()
+        .hover(move |d| d.bg(rgb(p.hover)))
+        .child(
+            div()
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate()
+                .child(label),
+        )
+        .child(
+            muted(p, count.to_string())
+                .text_size(px(11.))
+                .rounded_full()
+                .bg(rgb(p.hover))
+                .px(px(7.)),
+        )
+}
+pub(super) fn entry_cell(
+    id: (&'static str, usize),
+    icon: &'static str,
+    name: String,
+    tip: String,
+    active: bool,
+    p: Palette,
+) -> Stateful<Div> {
+    stack()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .min_h(px(58.))
+        .px(px(3.))
+        .py(px(7.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(rgb(if active { p.primary } else { p.line }))
+        .text_color(rgb(if active { p.primary } else { p.muted }))
+        .cursor(CursorStyle::OpenHand)
+        .hover(move |d| d.border_color(rgb(p.primary)).text_color(rgb(p.primary)))
+        .child(asset_icon(icon, 18.))
+        .child(
+            div()
+                .w_full()
+                .text_center()
+                .text_size(px(11.))
+                .truncate()
+                .child(name),
+        )
+        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+}
 pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
     let lib = &b.assets.parts;
@@ -42,36 +110,18 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         if entries.is_empty() {
             continue;
         }
-        let head = row()
-            .id(("parts-prop-group", group))
-            .debug_selector(move || format!("parts-prop-group-{group}"))
-            .h(px(27.))
-            .w_full()
-            .justify_between()
-            .px_2()
-            .rounded(px(4.))
-            .bg(rgb(p.side))
-            .cursor_pointer()
-            .hover(move |d| d.bg(rgb(p.hover)))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(titles[group]),
-            )
-            .child(
-                muted(p, entries.len().to_string())
-                    .text_size(px(11.))
-                    .rounded_full()
-                    .bg(rgb(p.hover))
-                    .px(px(7.)),
-            )
-            .on_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
-                s.edit_behavior(cx, |b, _| {
-                    let flag = &mut b.assets.parts.prop_collapsed[group];
-                    *flag = !*flag;
-                })
-            }));
+        let head = header(
+            ("parts-prop-group", group),
+            titles[group].to_owned(),
+            entries.len(),
+            p,
+        )
+        .on_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
+            s.edit_behavior(cx, |b, _| {
+                let flag = &mut b.assets.parts.prop_collapsed[group];
+                *flag = !*flag;
+            })
+        }));
         let mut section = stack().gap(px(5.)).flex_none().child(head);
         if !lib.prop_collapsed[group] {
             for items in entries.chunks(3) {
@@ -85,45 +135,19 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                         .selected
                         .as_ref()
                         .is_some_and(|s| s["resourceId"] == entry["resourceId"]);
-                    let card = stack()
-                        .id(("parts-item", index))
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .justify_center()
-                        .gap_1()
-                        .debug_selector(move || format!("parts-prop-{index}"))
-                        .min_h(px(58.))
-                        .px(px(3.))
-                        .py(px(7.))
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(rgb(if active { p.primary } else { p.line }))
-                        .text_color(rgb(if active { p.primary } else { p.muted }))
-                        .cursor(CursorStyle::OpenHand)
-                        .hover(move |d| d.border_color(rgb(p.primary)).text_color(rgb(p.primary)))
-                        .child(asset_icon("Box", 18.))
-                        .child(
-                            div()
-                                .w_full()
-                                .text_center()
-                                .text_size(px(11.))
-                                .truncate()
-                                .child(name.clone()),
-                        )
-                        .tooltip(move |w, cx| {
-                            gpui_component::tooltip::Tooltip::new(name.clone()).build(w, cx)
-                        })
-                        .on_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
-                            if s.shell
-                                .flow
-                                .behavior
-                                .as_ref()
-                                .is_some_and(|b| !b.assets.locked && b.assets.native.is_none())
-                            {
-                                choose(s, cx, next.clone());
-                            }
-                        }));
+                    let card =
+                        entry_cell(("parts-item", index), "Box", name.clone(), name, active, p)
+                            .debug_selector(move || format!("parts-prop-{index}"))
+                            .on_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
+                                if s.shell
+                                    .flow
+                                    .behavior
+                                    .as_ref()
+                                    .is_some_and(|b| !b.assets.locked && b.assets.native.is_none())
+                                {
+                                    choose(s, cx, next.clone());
+                                }
+                            }));
                     line = line.child(drag_source(card, unit, cx));
                 }
                 for _ in items.len()..3 {

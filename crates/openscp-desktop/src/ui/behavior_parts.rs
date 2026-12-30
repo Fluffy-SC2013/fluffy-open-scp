@@ -26,6 +26,7 @@ pub(super) struct Library {
     pub kind: usize,
     pub(super) performance: usize,
     pub(super) effects: Vec<sc_store::EffectAnnotation>,
+    effect_collapsed: std::collections::HashSet<String>,
     query: Option<Entity<InputState>>,
     props: Vec<Value>,
     prop_collapsed: [bool; 4],
@@ -90,6 +91,8 @@ pub(super) fn activate(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>,
     }
     let query = if n == 1 {
         translated_input(w, cx, "搜索模型…", "Search models…", 1)
+    } else if n == 4 {
+        translated_input(w, cx, "搜索标签 / 效果 TGI / 批注…", "Search tags / effect TGI / notes…", 1)
     } else {
         field(w, cx, "")
     };
@@ -122,8 +125,6 @@ pub(super) fn activate(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>,
                 s.edit_behavior(cx, |b, _| b.assets.parts.effects = entries);
             },
         );
-    } else if n == 2 {
-        s.project_list_decals(cx, selected);
     } else if n == 1
         && selected.as_ref().is_some_and(|d| !d.is_empty())
         && s.shell
@@ -167,65 +168,8 @@ fn load(s: &mut Studio, cx: &mut Context<Studio>, selected: Option<String>) {
 }
 #[path = "behavior_prop_groups.rs"]
 mod prop_groups;
-fn effect_cards(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
-    let lib = &b.assets.parts;
-    let l = p.language;
-    let q = lib.query(cx);
-    let mut groups = std::collections::BTreeMap::<&str, Vec<((u32, u32, u32), &str)>>::new();
-    for e in &lib.effects {
-        if !format!("{} {} {:08x}", e.tag, e.note, e.instance)
-            .to_lowercase()
-            .contains(&q)
-        {
-            continue;
-        }
-        let key = (e.type_id, e.group_id, e.instance);
-        let entries = groups.entry(&e.tag).or_default();
-        if let Some(entry) = entries.iter_mut().find(|row| row.0 == key) {
-            if !e.note.is_empty() {
-                entry.1 = &e.note;
-            }
-        } else {
-            entries.push((key, &e.note));
-        }
-    }
-    let mut sorted = groups.into_iter().collect::<Vec<_>>();
-    sorted.sort_by_key(|g| std::cmp::Reverse(g.1.len()));
-    let mut d = stack().gap_1().child(lib.search_field(
-        p,
-        l.t("搜索标签、批注或效果 ID", "Search tags, notes or effect ID"),
-    ));
-    if sorted.is_empty() {
-        d = d.child(muted(
-            p,
-            if lib.effects.is_empty() {
-                l.t(
-                    "暂无效果标签。在资源属性查看器中为效果添加标签。",
-                    "No effect tags yet. Tag an effect in the property viewer.",
-                )
-            } else {
-                l.t("无匹配的效果", "No matching effects")
-            },
-        ));
-    }
-    let mut index = 0;
-    for (name, group) in sorted {
-        d = d.child(heading(format!("{}  {}", name, group.len())));
-        for ((t, g, i), note) in group {
-            let selected = lib.selected.as_ref().is_some_and(|v| {
-                v["effectId"]["instance"] == i
-                    && v["effectId"]["typeId"] == t
-                    && v["effectId"]["group"] == g
-            });
-            let payload = json!({"kind":"effect","effectId":{"typeId":t,"group":g,"instance":i},"externalId":null,"enabled":true,"fields":[]});
-            d=d.child(drag_source(ctl(("parts-effect",index),format!("0x{i:08X}  {note}"),selected,cx,move|s,_,cx|{
-                choose(s,cx,payload.clone());
-            }),json!({"kind":"effect","effectId":{"typeId":t,"group":g,"instance":i},"externalId":null,"enabled":true,"fields":[]}),cx).debug_selector(move||format!("parts-effect-{index}")));
-            index += 1usize;
-        }
-    }
-    d
-}
+#[path = "behavior_effect_library.rs"]
+mod effect_library;
 #[cfg(test)]
 fn catalog(
     a: &Services,
@@ -537,11 +481,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     }
     let mut card = panel(p).flex_none().child(tools);
     if lib.kind == 2 && b.assets.section == Section::Parts {
-        return card.child(designs::view(b, p, cx)).child(lib.gallery.view(
-            p,
-            cx,
-            !b.assets.locked && b.assets.native.is_none(),
-        ));
+        return card.child(designs::view(b, p, cx));
     }
     if b.assets.section == Section::Paths {
         return card.child(paths::view(b, p, cx));
@@ -577,7 +517,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     } else if lib.kind == 3 {
         card = card.child(performance::view(b, p, cx));
     } else if lib.kind == 4 {
-        card = card.child(effect_cards(b, p, cx));
+        return effect_library::view(card, b, p, cx);
     } else if lib.kind == 5 {
         return card.child(paths::view(b, p, cx));
     } else if !lib.loaded {
@@ -612,6 +552,11 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             ),
         ));
     }
+    placement_controls(card, b, p, cx)
+}
+fn placement_controls(card: Div, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
+    let lib = &b.assets.parts;
+    let l = p.language;
     card.child(
         row()
             .child(muted(p, format!("{}  {} m", l.t("高度", "Height"), lib.z)))
@@ -631,7 +576,7 @@ mod tests {
     use super::{Locale, catalog, decal, place, prop, service, workflow};
     #[test]
     #[ignore = "requires OPENSCP_GAME_DATA"]
-    fn studio_atlas_group_expand_view_rotate_navigate_and_close() {
+    fn studio_prop_groups_and_project_only_decal_shelf() {
         use super::{Arc, Page, Palette, Studio, apply_controls, mod_project_list};
         use gpui::{AppContext, TestAppContext, VisualTestContext, px};
         fn click(cx: &mut VisualTestContext, id: &'static str) {
@@ -740,52 +685,15 @@ mod tests {
             });
         }
         click(cx, "parts-tab-2");
-        let scroll = |cx: &mut VisualTestContext, expanded: bool| {
-            cx.update(|_, cx| {
-                view.update(cx, |s, cx| {
-                    let y = s.studio_gallery().unwrap().position(expanded);
-                    s.shell
-                        .tools
-                        .decal_scroll
-                        .set_offset(gpui::point(px(0.), px(-y)));
-                    cx.notify();
-                })
-            });
-            cx.run_until_parked();
-        };
-        let (group, i) = cx.update(|_, cx| view.read(cx).studio_gallery().unwrap().fixture_group());
-        scroll(cx, false);
-        let group_id: &'static str = Box::leak(format!("decal-group-{group}").into_boxed_str());
-        let tile_id: &'static str = Box::leak(format!("studio-decal-{i}-0").into_boxed_str());
-        click(cx, group_id);
-        scroll(cx, true);
-        eprintln!(
-            "atlas {:08X} {i} {:?}, viewport {:?}",
-            group,
-            cx.debug_bounds(tile_id),
-            cx.debug_bounds("studio-library-scroll")
-        );
-        click(cx, tile_id);
-        cx.update(|_, cx| view.read(cx).check_studio_decal(0, false));
-        cx.simulate_keystrokes("= r");
-        cx.run_until_parked();
-        cx.update(|_, cx| view.read(cx).check_studio_decal(0, true));
-        click(cx, "pkg-zoom-reset");
-        cx.update(|_, cx| view.read(cx).check_studio_decal(0, false));
-        click(cx, "decal-next");
-        cx.update(|_, cx| view.read(cx).check_studio_decal(1, false));
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
-        // gpui 0.2.2 Frame::clear does not clear debug_bounds. Verify the
-        // active sheet and hit the newly exposed tile instead of a stale rect.
-        cx.update(|_, cx| assert!(view.read(cx).shell.tools.studio_viewer.is_none()));
-        click(cx, tile_id);
-        cx.update(|_, cx| view.read(cx).check_studio_decal(0, false));
-        click(cx, "decal-close");
-        cx.update(|_, cx| assert!(view.read(cx).shell.tools.studio_viewer.is_none()));
-        scroll(cx, false);
-        click(cx, group_id);
-        cx.update(|_, cx| assert!(view.read(cx).studio_gallery().unwrap().is_collapsed(group)));
+        assert!(cx.debug_bounds("draw-project-decal-1").is_some());
+        assert!(cx.debug_bounds("draw-project-decal-2").is_some());
+        // The native 0xC67FB185 group must not appear in this tab.
+        assert!(cx.debug_bounds("decal-group-3330257285").is_none());
+        cx.update(|_, cx| {
+            let s = view.read(cx);
+            assert!(s.studio_gallery().unwrap().needs(&s.editor_directory()));
+            assert!(s.shell.tools.studio_viewer.is_none());
+        });
     }
     #[test]
     #[ignore = "requires OPENSCP_GAME_DATA"]

@@ -378,6 +378,8 @@ mod tests {
     }
 }
 
+#[path = "raster/projection.rs"]
+mod projection;
 #[path = "raster/board.rs"]
 mod board;
 #[path = "raster/controls.rs"]
@@ -421,6 +423,7 @@ struct Desk {
     small_screen: ScrollHandle,
     sheet: Option<ground::Sheet>,
     lot: lot_preview::Panel,
+    projection: projection::Overlay,
     pattern_base: bool,
     mode: usize,
     palette: usize,
@@ -545,6 +548,7 @@ impl Desk {
             small_screen: ScrollHandle::new(),
             sheet: None,
             lot: Default::default(),
+            projection: Default::default(),
             pattern_base: false,
             mode: 0,
             palette: 0,

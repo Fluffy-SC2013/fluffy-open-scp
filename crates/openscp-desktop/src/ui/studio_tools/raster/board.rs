@@ -57,7 +57,8 @@ pub(super) fn thumbnail(recipe: &Recipe) -> Bitmap {
 pub(super) struct Tiles {
     size: [u32; 2],
     live: Vec<Option<([usize; 4], Bitmap)>>,
-    old: Vec<Bitmap>,
+    pub(super) old: Vec<Bitmap>,
+    pub(super) north_up: bool,
     pulse: Option<Pulse>,
 }
 fn rect(pos: Vec2, span: Vec2) -> Bounds<Pixels> {
@@ -109,6 +110,7 @@ impl Tiles {
                 w,
                 h,
                 |u, v| {
+                    let v = if self.north_up { h - 1 - v } else { v };
                     if let Some(pixels) = &ground_pixels {
                         return pixels[v * w + u];
                     }
@@ -120,7 +122,12 @@ impl Tiles {
                 },
                 scale,
             );
-            if let Some((_, old)) = self.live[i].replace((tile, image)) {
+            let y = if self.north_up {
+                self.size[1] as usize - y - h
+            } else {
+                y
+            };
+            if let Some((_, old)) = self.live[i].replace(([x, y, w, h], image)) {
                 self.old.push(old)
             }
         }
@@ -164,7 +171,10 @@ impl Desk {
         if unit <= 0. {
             return None;
         }
-        let p = ((pos - top) / unit).floor().as_ivec2().to_array();
+        let mut p = ((pos - top) / unit).floor().as_ivec2().to_array();
+        if self.tiles.borrow().north_up {
+            p[1] = (art.size[1] as i32 - 1).saturating_sub(p[1]);
+        }
         let max = art.size.map(|n| n as i32 - 1);
         if clamp {
             Some([p[0].clamp(0, max[0]), p[1].clamp(0, max[1])])
@@ -453,6 +463,8 @@ impl Studio {
         };
         let surface = d.tiles.clone();
         let layout = d.layout.clone();
+        let north_up = surface.borrow().north_up;
+        let projection = d.projection.visible(false);
         let size = Vec2::new(art.size[0] as f32, art.size[1] as f32);
         let zoom = d.zoom;
         let pan = d.pan;
@@ -474,6 +486,18 @@ impl Studio {
                     rgb(if p.dark { 0x111927 } else { 0xe5e8eb }),
                 ));
                 surface.borrow_mut().draw(w, top, unit);
+                if let Some(image) = &projection {
+                    let scale = w.scale_factor();
+                    let start = (top * scale).round() / scale;
+                    let end = ((top + dimensions) * scale).round() / scale;
+                    let _ = w.paint_image(
+                        rect(start, end - start),
+                        Corners::default(),
+                        image.clone(),
+                        0,
+                        false,
+                    );
+                }
                 if unit >= 9. {
                     for x in 0..=size.x as i32 {
                         w.paint_quad(fill(
@@ -495,8 +519,13 @@ impl Studio {
                     }
                 }
                 if let Some([x, y]) = cursor {
-                    let start =
-                        top + Vec2::new((x - width / 2) as f32, (y - width / 2) as f32) * unit;
+                    let low = y - width / 2;
+                    let row = if north_up {
+                        size.y as i32 - low - width
+                    } else {
+                        low
+                    };
+                    let start = top + Vec2::new((x - width / 2) as f32, row as f32) * unit;
                     w.paint_quad(outline(
                         rect(start, Vec2::splat(unit * width as f32)),
                         rgb(0xffffff),
