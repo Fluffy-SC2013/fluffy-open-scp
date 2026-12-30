@@ -1,7 +1,7 @@
 //! Settings / SimCityDataSetup. A scan is advisory. Every selected path
 //! goes through the same game-directory validator and persistent store.
 use super::*;
-use gpui_component::{input::InputEvent, tooltip::Tooltip};
+use gpui_component::input::InputEvent;
 use std::collections::HashSet;
 
 #[derive(Default)]
@@ -79,16 +79,6 @@ fn disclosure(
         .child(icon(if open { "ChevronDown" } else { "ChevronRight" }, 15.))
         .child(label)
         .on_click(cx.listener(move |s, _, w, cx| apply(s, w, cx)))
-}
-fn path_text(p: Palette, id: impl Into<ElementId>, value: &str) -> Stateful<Div> {
-    let full = value.to_owned();
-    muted(p, full.clone())
-        .id(id)
-        .flex_1()
-        .min_w_0()
-        .truncate()
-        .text_color(rgb(p.ink))
-        .tooltip(move |w, cx| Tooltip::new(full.clone()).build(w, cx))
 }
 impl Studio {
     fn setup_busy(&self) -> bool {

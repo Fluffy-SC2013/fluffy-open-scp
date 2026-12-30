@@ -798,6 +798,8 @@ fn package_count(n: usize, l: Locale) -> String {
 }
 fn detail(p: Palette, title: &'static str, text: impl Into<String>) -> Div {
     row()
+        .w_full()
+        .min_w_0()
         .flex_none()
         .items_start()
         .gap(px(12.))
@@ -949,12 +951,11 @@ impl Library {
         let icon = |name: &str| glyph(name, 17., p.primary);
         let directory = if self.directory.is_empty() {
             l.t(
-                "请先在设置中配置SimCityData 文件夹。",
+                "请先在设置中配置 SimCityData 文件夹。",
                 "Configure the SimCityData folder in Settings first.",
             )
-            .to_owned()
         } else {
-            self.directory.clone()
+            self.directory.as_str()
         };
         let mut body = stack()
             .flex_none()
@@ -963,18 +964,20 @@ impl Library {
             .child(self.dropzone(false, p, busy, cx))
             .child(
                 row()
+                    .w_full()
+                    .min_w_0()
                     .flex_none()
-                    .flex_wrap()
                     .gap(px(7.))
-                    .items_start()
                     .child(glyph("FolderOpen", 13., p.muted))
-                    .child(muted(p, l.t("默认部署目录", "Default deployment folder")))
                     .child(
-                        div()
-                            .min_w_0()
-                            .text_size(px(12.))
-                            .font_family("Consolas")
-                            .child(directory),
+                        muted(p, l.t("默认部署目录", "Default deployment folder"))
+                            .flex_none()
+                            .whitespace_nowrap(),
+                    )
+                    .child(
+                        path_text(p, "scmod-deployment-path", directory)
+                            .debug_selector(|| "scmod-deployment-path".into())
+                            .font_family("Consolas"),
                     ),
             );
         for warning in &self.warnings {

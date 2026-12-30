@@ -1322,12 +1322,17 @@ fn studio_distribution_convert_gallery_and_library() {
                 "name":format!("sample-{i}.package"),"present":i%2==0,"size":i,"sha256":format!("{i:064x}")
             })).collect::<Vec<_>>();
             let installed = json!({"id":"test.legacy","directory":"offline","files":files});
-            s.apply_inventory((vec![installed], vec![], String::new()));
+            let root = format!(r"\\?\D:\{}SimCityData", r"SimCity\mods\".repeat(24));
+            s.apply_inventory((vec![installed], vec![], root));
             library(s).tab = PageTab::Library;
             cx.notify()
         })
     });
     cx.run_until_parked();
+    let path = cx.debug_bounds("scmod-deployment-path").unwrap();
+    let dropzone = cx.debug_bounds("scmod-dropzone").unwrap();
+    assert!(path.size.width > px(80.) && path.size.height <= px(24.), "{path:?}");
+    assert!(path.right() <= dropzone.right() + px(1.));
     click("scmod-installed-0", cx);
     assert!(cx.debug_bounds("scmod-legacy-metadata").is_some());
     let viewport = cx.debug_bounds("scmod-document").unwrap();

@@ -434,6 +434,19 @@ pub(super) fn muted(p: Palette, label: impl Into<SharedString>) -> Div {
         .text_color(rgb(p.muted))
         .child(label.into())
 }
+/// A single-line path in a flex row. Hover to inspect the full value.
+pub(super) fn path_text(p: Palette, id: impl Into<ElementId>, value: &str) -> Stateful<Div> {
+    let full = value.to_owned();
+    muted(p, full.clone())
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .text_color(rgb(p.ink))
+        .tooltip(move |w, cx| {
+            gpui_component::tooltip::Tooltip::new(full.clone()).build(w, cx)
+        })
+}
 pub(super) fn ctl(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
