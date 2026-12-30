@@ -164,6 +164,22 @@ impl<'a> Batch<'a> {
     }
 }
 
+impl Gpu {
+    /// Finish an offscreen linear atlas in the same encoder as its first
+    /// render pass. No readback or second upload is needed.
+    pub(crate) fn finish_region_atlas(
+        &self,
+        encoder: &mut w::CommandEncoder,
+        texture: &w::Texture,
+    ) {
+        let format = w::TextureFormat::Rgba8Unorm;
+        assert_eq!(texture.format(), format);
+        self.region_mips[0]
+            .get_or_init(|| Pipeline::new(&self.device, format))
+            .generate(&self.device, encoder, texture);
+    }
+}
+
 #[test]
 #[ignore = "requires a graphics adapter"]
 fn region_texture_upload_skips_editor_pipelines() {

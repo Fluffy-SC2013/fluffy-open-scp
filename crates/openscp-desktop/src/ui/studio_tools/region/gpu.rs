@@ -16,6 +16,8 @@ use wgpu::{self as w, util::DeviceExt};
 #[cfg(test)]
 #[path = "edge_tests.rs"]
 mod edge_tests;
+#[path = "forest_atlas.rs"]
+mod forest_atlas;
 #[path = "road_mask.rs"]
 mod vegetation;
 
@@ -120,7 +122,7 @@ fn rgba(g: &Gpu, pixels: &RgbaImage) -> w::TextureView {
     )
 }
 
-use crate::gpu::map_ground::{palette,Palette,linear_color};
+use crate::gpu::map_ground::{Palette, linear_color, palette};
 #[derive(Default)]
 struct Textures<'a>(std::collections::HashMap<&'a str, w::TextureView>);
 impl<'a> Textures<'a> {
@@ -208,8 +210,9 @@ impl Geometry {
 }
 struct Forest {
     tree: Option<Geometry>,
+    far: Option<Geometry>,
     instances: w::Buffer,
-    tiles: Vec<(Vec2, std::ops::Range<u32>)>,
+    tiles: Vec<forest_atlas::Tile>,
 }
 /// 257² procedural lattice with 257, 65 or 17 vertices along an edge.
 /// The last index range is a single independent cut reused at map borders.
@@ -270,6 +273,7 @@ pub(super) struct Scene {
     lake: w::RenderPipeline,
     model: w::RenderPipeline,
     canopy: w::RenderPipeline,
+    billboard: w::RenderPipeline,
     grids: [(w::Buffer, u32); 3],
     identity: w::Buffer,
     roads: Vec<Geometry>,
@@ -309,11 +313,11 @@ impl Scene {
         let mut buffers = vec![self.params.clone(), self.identity.clone()];
         buffers.extend(self.grids.iter().map(|(grid, _)| grid.clone()));
         buffers.extend(self.forest.iter().map(|f| f.instances.clone()));
-        for geo in self
-            .roads
-            .iter()
-            .chain(self.forest.iter().filter_map(|v| v.tree.as_ref()))
-        {
+        for geo in self.roads.iter().chain(
+            self.forest
+                .iter()
+                .flat_map(|v| v.tree.iter().chain(v.far.iter())),
+        ) {
             groups.push(geo.material.clone());
             buffers.push(geo.vertices.clone());
             buffers.push(geo.indices.clone());
@@ -528,7 +532,7 @@ impl Scene {
         let pipeline = |vertex: &str, fragment: &str, buffers: &[w::VertexBufferLayout]| {
             d.create_render_pipeline(&w::RenderPipelineDescriptor {
                 label: Some(vertex),
-                layout: Some(if vertex == "model" {
+                layout: Some(if matches!(vertex, "model" | "tree_bake" | "billboard") {
                     &textured
                 } else {
                     &shared
@@ -553,7 +557,11 @@ impl Scene {
                     entry_point: Some(fragment),
                     compilation_options: Default::default(),
                     targets: &[Some(w::ColorTargetState {
-                        format: COLOR,
+                        format: if vertex == "tree_bake" {
+                            w::TextureFormat::Rgba8Unorm
+                        } else {
+                            COLOR
+                        },
                         blend: (vertex == "lake").then_some(w::BlendState::ALPHA_BLENDING),
                         write_mask: w::ColorWrites::ALL,
                     })],
@@ -568,18 +576,18 @@ impl Scene {
             attributes: &w::vertex_attr_array![3=>Float32x4],
         };
         let canopy = pipeline("canopy", "leaves", std::slice::from_ref(&instances));
-        let model = pipeline(
-            "model",
-            "texture_color",
-            &[
-                w::VertexBufferLayout {
-                    array_stride: 32,
-                    step_mode: w::VertexStepMode::Vertex,
-                    attributes: &w::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2],
-                },
-                instances,
-            ],
-        );
+        let model_buffers = [
+            w::VertexBufferLayout {
+                array_stride: 32,
+                step_mode: w::VertexStepMode::Vertex,
+                attributes: &w::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2],
+            },
+            instances,
+        ];
+        let model = pipeline("model", "texture_color", &model_buffers);
+        let billboard = pipeline("billboard", "tree_atlas", &model_buffers);
+        let bake = (!dto.forest_models.is_empty())
+            .then(|| pipeline("tree_bake", "tree_light", &model_buffers));
         let terrain = pipeline("terrain", "land", &[]);
         let edge = pipeline("edge", "cut_face", &[]);
         let lake = pipeline("lake", "waves", &[]);
@@ -640,22 +648,34 @@ impl Scene {
                         let (x, y) = tile(&part[0]);
                         let from = first;
                         first += part.len() as u32;
-                        (
-                            origin + Vec2::new(x as f32 + 0.5, y as f32 + 0.5) * 2048.,
-                            from..first,
-                        )
+                        let xy = origin
+                            + (Vec2::new(x as f32 + 0.5, y as f32 + 0.5) * 2048.)
+                                .min(Vec2::splat(span));
+                        let z = part.iter().map(|p| p[2]).sum::<f32>() / part.len() as f32;
+                        forest_atlas::Tile::new(xy.extend(z), from..first)
                     })
                     .collect();
-                let tree = dto.forest_models.get(species).and_then(|m| {
-                    Geometry::new(
-                        gpu,
-                        &material,
-                        Batch::tree(m),
-                        textures.load(gpu, &m.diffuse_png_base64)?,
-                    )
-                });
+                let (tree, far) = dto
+                    .forest_models
+                    .get(species)
+                    .and_then(|m| {
+                        let batch = Batch::tree(m);
+                        let bounds = forest_atlas::Bounds::new(&batch);
+                        let tree = Geometry::new(
+                            gpu,
+                            &material,
+                            batch,
+                            textures.load(gpu, &m.diffuse_png_base64)?,
+                        )?;
+                        let far = bounds.and_then(|bounds| {
+                            bounds.bake(gpu, &group, &material, bake.as_ref()?, &tree)
+                        });
+                        Some((Some(tree), far))
+                    })
+                    .unwrap_or_default();
                 Forest {
                     tree,
+                    far,
                     instances: upload(d, w::BufferUsages::VERTEX, cast_slice(&v)),
                     tiles,
                 }
@@ -673,6 +693,7 @@ impl Scene {
             lake,
             model,
             canopy,
+            billboard,
             roads,
             forest,
             grids: [1, 4, 16].map(|step| {
@@ -841,18 +862,22 @@ impl Scene {
                 }
             }
             if shot.layers[1] {
-                for species in &self.forest {
-                    for (center, instances) in &species.tiles {
-                        let distance = center.extend(0.).distance(eye);
-                        if distance < 3600.
-                            && let Some(tree) = &species.tree
-                        {
-                            pass.set_pipeline(&self.model);
-                            tree.draw(&mut pass, &species.instances, instances.clone());
-                        } else if distance < 19000. {
+                for species in &mut self.forest {
+                    for tile in &mut species.tiles {
+                        if let Some(tree) = &species.tree {
+                            if tile.use_far(eye)
+                                && let Some(far) = &species.far
+                            {
+                                pass.set_pipeline(&self.billboard);
+                                far.draw(&mut pass, &species.instances, tile.instances.clone());
+                            } else {
+                                pass.set_pipeline(&self.model);
+                                tree.draw(&mut pass, &species.instances, tile.instances.clone());
+                            }
+                        } else {
                             pass.set_pipeline(&self.canopy);
                             pass.set_vertex_buffer(0, species.instances.slice(..));
-                            pass.draw(0..12, instances.clone());
+                            pass.draw(0..12, tile.instances.clone());
                         }
                     }
                 }

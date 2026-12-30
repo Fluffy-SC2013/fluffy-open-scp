@@ -129,7 +129,12 @@ struct Asset {
     let col=textureSample(diffuse,wrap,v.uv);
     if col.a<.5 {discard;}
     let n=normalize(v.normal+vec3f(0.,0.,.001));
-    return fog(v.p,col.rgb*(.51+.62*max(0.,dot(n,normalize(vec3f(9.,8.,22.))))));
+    // MapViewer3D.vue:737–741 (linear RGB, Lambert diffuse / pi).
+    let sky=vec3f(.337164,.479320,.686685);
+    let soil=vec3f(.029557,.021219,.011612);
+    let hemi=mix(soil,sky,n.z*.5+.5)*.5;
+    let direct=1.35*max(0.,dot(n,normalize(vec3f(9.,8.,22.))));
+    return fog(v.p,col.rgb*(vec3f(.62+direct)+hemi)*.318309886);
 }
 // Low-poly distant canopy at the same positions as the near native meshes.
 @vertex fn canopy(@builtin(vertex_index) i:u32,@location(3) instance:vec4f)->Out{
@@ -139,4 +144,31 @@ struct Asset {
 }
 @fragment fn leaves(v:Out)->@location(0) vec4f{
     return fog(v.p,crown_color(v.normal,u.forest.rgb));
+}
+
+// map-native-assets.ts::nativeTreeAssets (orthographic tree, linear RGBA8).
+@vertex fn tree_bake(v:Asset)->Out{
+    let xy=vec2f((v.point.x+v.point.y)*.707106781,v.point.z);
+    let pos=(xy-v.placement.xy)*v.placement.zw;
+    let depth=(141.421356-(v.point.x-v.point.y)*.707106781-.1)/999.9;
+    return Out(vec4f(pos,depth,1.),v.point,v.uv,vec3f(v.normal.x,v.normal.z,-v.normal.y));
+}
+@fragment fn tree_light(v:Out,@builtin(front_facing) front:bool)->@location(0) vec4f{
+    let col=textureSample(diffuse,wrap,v.uv);
+    if col.a<.5 {discard;}
+    let normal=normalize(v.normal)*select(-1.,1.,front);
+    let light=1.2+1.3*max(0.,dot(normal,normalize(vec3f(1.,2.,1.))));
+    return vec4f(col.rgb*(light*.318309886),1.);
+}
+@vertex fn billboard(v:Asset)->Out{
+    let m=u.matrix;
+    let scale=vec2f(length(vec3f(m[0].x,m[1].x,m[2].x)),length(vec3f(m[0].y,m[1].y,m[2].y)));
+    var result=position(v.placement.xyz,v.uv,v.normal);
+    result.clip+=vec4f(v.point.xy*scale*v.placement.w,0.,0.);
+    return result;
+}
+@fragment fn tree_atlas(v:Out)->@location(0) vec4f{
+    let col=textureSample(diffuse,sampleClamp,v.uv);
+    if col.a<.35 {discard;}
+    return fog(v.p,col.rgb);
 }

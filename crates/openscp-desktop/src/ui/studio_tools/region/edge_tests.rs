@@ -163,7 +163,26 @@ fn studio_map_edge_real_region_views() {
         resource: None,
         opacity: 0.75,
     };
-    save(&engine.draw(shot).unwrap(), "region-full");
+    let home_frame = engine.draw(shot).unwrap();
+    save(&home_frame, "region-full");
+    let native = engine.forest.iter().filter(|v| v.tree.is_some()).count();
+    if native > 0 {
+        assert_eq!(
+            engine.forest.iter().filter(|v| v.far.is_some()).count(),
+            native
+        );
+        let mut bare = shot;
+        bare.layers[1] = false;
+        let alternate = engine.draw(bare).unwrap();
+        let pixels = home_frame
+            .pixels()
+            .zip(alternate.pixels())
+            .filter(|(a, b)| a != b)
+            .count();
+        eprintln!("{native} native atlases, {pixels} forest pixels at initial distance");
+        assert!(pixels > 0);
+    }
+
     for i in 0..4 {
         shot.camera = home;
         shot.camera
