@@ -12,34 +12,8 @@ pub enum Paint {
     Facade(Facade),
 }
 
-// Shader-def (the material's 0x2D record), shared across the parked vehicle
-// tiers. An RGBA alpha channel alone does not identify a vehicle or its glass.
-const VEHICLE_SHADER: u32 = 0x3886_9BDA;
-
-pub struct Vehicle {
-    pub diffuse: Arc<RgbaImage>,
-    pub normal: Option<Arc<RgbaImage>>,
-    pub specular: Option<Arc<RgbaImage>>,
-    pub control: Option<Arc<RgbaImage>>,
-    pub cabin: Option<Arc<RgbaImage>>,
-    pub palette: Option<Arc<RgbaImage>>,
-}
-
-impl Vehicle {
-    pub fn auxiliary_bytes(&self) -> usize {
-        [
-            &self.normal,
-            &self.specular,
-            &self.control,
-            &self.cabin,
-            &self.palette,
-        ]
-        .into_iter()
-        .flatten()
-        .map(|t| t.len())
-        .sum()
-    }
-}
+// Vehicle props and bridge supports share the same shader-def and slots.
+pub use sc_properties::map_assets::PropMaterial as Vehicle;
 
 pub struct Facade {
     pub maps: Arc<Maps>,
@@ -177,7 +151,7 @@ impl Resolver {
             vehicle = decoded
                 .texture_refs
                 .first()
-                .is_some_and(|r| r.texture_instance == VEHICLE_SHADER);
+                .is_some_and(|r| r.texture_instance == Vehicle::SHADER_DEF);
             for slot in decoded.texture_slots() {
                 if let Some(value) = slots.get_mut(usize::from(slot.slot_byte())) {
                     value.get_or_insert(slot.texture_instance);
@@ -246,14 +220,7 @@ impl Resolver {
         // These channels have different meanings from building4. Keep them in
         // their own material, including when inspecting a standalone RW4.
         if vehicle {
-            return Some(Material::Vehicle(Arc::new(Vehicle {
-                diffuse: pixels(0)?,
-                normal: pixels(1),
-                specular: pixels(2),
-                control: pixels(3),
-                cabin: pixels(4),
-                palette: pixels(5),
-            })));
+            return Some(Material::Vehicle(Arc::new(Vehicle::load(pixels)?)));
         }
         // Slot zero is a float table on building4, colored diffuse on vehicles.
         let Some((params, columns)) = slot(0).and_then(|instance| {

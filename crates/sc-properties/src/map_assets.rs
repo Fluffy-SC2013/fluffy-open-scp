@@ -2,7 +2,10 @@
 use crate::{Kind, PropertyFile, Value};
 use base64::Engine as _;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
+#[path = "map_prop_material.rs"]
+mod prop_material;
+pub use prop_material::PropMaterial;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,11 +21,17 @@ pub struct MapModel {
 fn png(texture: &rw4::DecodedTexture) -> Option<String> {
     let pixels = texture.decode_top_mip_rgba().ok()?;
     let image = image::RgbaImage::from_raw(texture.width.into(), texture.height.into(), pixels)?;
+    encode_png(&image)
+}
+fn encode_png(image: &image::RgbaImage) -> Option<String> {
     let mut out = std::io::Cursor::new(Vec::new());
     image.write_to(&mut out, image::ImageFormat::Png).ok()?;
     Some(base64::engine::general_purpose::STANDARD.encode(out.into_inner()))
 }
 pub fn texture_png(packages: &[&dbpf::Package], id: u32) -> Option<String> {
+    encode_png(&texture_pixels(packages, id)?)
+}
+fn texture_pixels(packages: &[&dbpf::Package], id: u32) -> Option<image::RgbaImage> {
     for package in packages {
         if let Some(e) = package.entries().iter().find(|e| {
             matches!(e.id.type_id, 0x2F4E681B | 0x2F4E681C)
@@ -32,27 +41,34 @@ pub fn texture_png(packages: &[&dbpf::Package], id: u32) -> Option<String> {
             let bytes = package.read(e).ok()?;
             if e.id.type_id == 0x2F4E681C {
                 let tex = rw4::RasterImage::parse(&bytes).ok()?;
-                let image = image::RgbaImage::from_raw(
+                return image::RgbaImage::from_raw(
                     tex.width,
                     tex.height,
                     tex.decode_top_mip_rgba().ok()?,
-                )?;
-                let mut out = std::io::Cursor::new(Vec::new());
-                image.write_to(&mut out, image::ImageFormat::Png).ok()?;
-                return Some(base64::engine::general_purpose::STANDARD.encode(out.into_inner()));
+                );
             }
             let file = rw4::Rw4File::parse(&bytes).ok()?;
             let section = file.sections_of_type(rw4::SectionType::TEXTURE).next()?;
-            return png(&file.decode_texture(&bytes, section.number).ok()?);
+            let tex = file.decode_texture(&bytes, section.number).ok()?;
+            return image::RgbaImage::from_raw(
+                tex.width.into(),
+                tex.height.into(),
+                tex.decode_top_mip_rgba().ok()?,
+            );
         }
     }
     None
 }
 pub fn model(package: &dbpf::Package, id: u32) -> Option<MapModel> {
-    let e = package
-        .entries()
-        .iter()
-        .find(|e| e.id.type_id == 0x2F4E681B && e.id.instance == id && e.id.group == 0)?;
+    read_model(package, id).map(|(model, _)| model)
+}
+
+fn read_model(package: &dbpf::Package, id: u32) -> Option<(MapModel, Option<[u32; 6]>)> {
+    let e = package.entry(dbpf::ResourceId {
+        type_id: 0x2F4E681B,
+        group: 0,
+        instance: id,
+    })?;
     let bytes = package.read(e).ok()?;
     let file = rw4::Rw4File::parse(&bytes).ok()?;
     let section = file.sections_of_type(rw4::SectionType::MESH).next()?;
@@ -76,11 +92,28 @@ pub fn model(package: &dbpf::Package, id: u32) -> Option<MapModel> {
         out.normals.extend(v.normal().unwrap_or([0.0, 0.0, 1.0]));
         out.uvs.extend(v.uv()?);
     }
-    Some(out)
+    let slots = file
+        .decode_mesh_material_bindings(&bytes)
+        .into_iter()
+        .find(|v| v.mesh_section == section.number)
+        .and_then(|binding| {
+            let rw4::MaterialSection::Decoded(material) = file
+                .decode_material(&bytes, binding.material_section)
+                .ok()?
+            else {
+                return None;
+            };
+            if material.texture_refs.first()?.texture_instance != PropMaterial::SHADER_DEF {
+                return None;
+            }
+            Some(std::array::from_fn(|slot| {
+                material.slot_texture(slot as u32).unwrap_or_default()
+            }))
+        });
+    Some((out, slots))
 }
 /// Default temperate tree RW4 model instances in `SimCity_Graphics.package`.
-pub const DEFAULT_FOREST_MODEL_IDS: [u32; 4] =
-    [0x4DF4_3690, 0xC2FB_D178, 0x1113_B131, 0x89D6_58DF];
+pub const DEFAULT_FOREST_MODEL_IDS: [u32; 4] = [0x4DF4_3690, 0xC2FB_D178, 0x1113_B131, 0x89D6_58DF];
 
 pub fn forest_models_for_ids(package: &dbpf::Package, ids: &[u32]) -> Vec<MapModel> {
     ids.iter().copied().filter_map(|id| model(package, id)).collect()
@@ -151,6 +184,10 @@ pub struct RoadAssets {
     pub unsupported_components: Vec<String>,
     pub sweeps: BTreeMap<u32, Vec<RoadSweep>>,
     pub models: BTreeMap<u32, MapModel>,
+    /// The native material stays in-process. Map serialization keeps the
+    /// diffuse PNG contract used by the region view and project cache.
+    #[serde(skip)]
+    pub prop_materials: BTreeMap<u32, Arc<PropMaterial>>,
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -322,9 +359,10 @@ fn render_road_appearances(
     appearances: impl IntoIterator<Item = (u32, PropertyFile)>,
     resolve: impl Fn(u32, u32) -> Option<PropertyFile>,
     texture_packages: &[&dbpf::Package],
-    report_missing_ribbons: bool,
+    preview_materials: bool,
 ) -> RoadAssets {
     let mut out = RoadAssets::default();
+    let mut pixels = BTreeMap::new();
     for (id, p) in appearances {
         let mut ribbons = Vec::new();
         let mut sweeps = Vec::new();
@@ -386,25 +424,56 @@ fn render_road_appearances(
                             out.models.entry(mk.instance)
                         {
                             let mp = resolve(mk.group, mk.instance);
-                            let resource = mp
-                                .as_ref()
-                                .and_then(|p| key(p, 0x00F9EFBB))
-                                .map(|k| k.instance)
-                                .unwrap_or(mk.instance);
-                            if let Some(mut m) =
-                                texture_packages.iter().find_map(|pkg| model(pkg, resource))
+                            // As in prop_models::resolve_one, resolve LOD1 and the
+                            // wrapper's Vehicle Models list before the self key.
+                            let mut resources = mp
+                                .iter()
+                                .flat_map(|p| {
+                                    values(p, 0x00F9EFBB).iter().chain(values(p, 0x0D897169))
+                                })
+                                .filter_map(|v| match v {
+                                    Value::Key(k) if k.instance != 0 => Some(k.instance),
+                                    _ => None,
+                                })
+                                .chain(std::iter::once(mk.instance));
+                            if let Some((mut m, slots)) =
+                                resources.find_map(|resource| {
+                                    texture_packages
+                                        .iter()
+                                        .find_map(|pkg| read_model(pkg, resource))
+                                })
                             {
                                 m.id = mk.instance;
                                 let override_texture = match values(&p, 0x0A49AEA4).get(i) {
                                     Some(Value::Key(k)) if k.instance != 0 => Some(k.clone()),
                                     _ => None,
                                 };
-                                if let Some(t) = override_texture
+                                let override_png = override_texture
                                     .or_else(|| key(&c, 0x0E534076))
                                     .or_else(|| mp.as_ref().and_then(|p| key(p, 0x0E534076)))
-                                {
-                                    if let Some(png) = texture_png(texture_packages, t.instance) {
-                                        m.diffuse_png_base64 = png;
+                                    .and_then(|t| texture_png(texture_packages, t.instance));
+                                if let Some(png) = override_png {
+                                    m.diffuse_png_base64 = png;
+                                } else if let Some(slots) = slots {
+                                    let mut load = |slot: usize| {
+                                        let id = slots[slot];
+                                        if id == 0 {
+                                            return None;
+                                        }
+                                        pixels
+                                            .entry(id)
+                                            .or_insert_with(|| {
+                                                texture_pixels(texture_packages, id).map(Arc::new)
+                                            })
+                                            .clone()
+                                    };
+                                    if let Some(diffuse) = load(0).and_then(|v| encode_png(&v)) {
+                                        m.diffuse_png_base64 = diffuse;
+                                        if preview_materials
+                                            && let Some(maps) = PropMaterial::load(load)
+                                        {
+                                            out.prop_materials.insert(mk.instance, Arc::new(maps));
+                                        }
                                     }
                                 }
                                 if !m.diffuse_png_base64.is_empty() {
