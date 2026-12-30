@@ -33,6 +33,7 @@ pub(super) struct Catalog {
     legacy: Option<LegacySyncStatus>,
     year: Option<i32>,
     day: Option<i64>,
+    calendar_cell_size: Option<u8>,
     groups: bool,
     rename: Option<i64>,
     picker: Option<forms::Picker>,
