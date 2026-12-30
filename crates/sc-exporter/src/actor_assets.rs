@@ -22,6 +22,30 @@ fn hash(name: &str) -> u32 {
 }
 /// Exact instance/group lookup; zero type in the descriptor denotes an RW4 part.
 pub fn read_part(packages: &[&Package], key: ResourceId) -> Result<ActorPart, String> {
+    let part = read_native_part(packages, key)?;
+    let glbs = part
+        .meshes
+        .iter()
+        .map(|mesh| crate::export_glb(mesh, part.skeleton.as_ref(), &part.animations).bytes)
+        .collect();
+    Ok(ActorPart {
+        glbs,
+        source: part.source,
+        head_joint: part.head_joint,
+        animation_count: part.animations.len(),
+    })
+}
+
+/// GPUI consumes the same inputs before GLB serialization.
+pub struct NativePart {
+    pub meshes: Vec<rw4::DecodedMesh>,
+    pub skeleton: Option<rw4::DecodedSkeleton>,
+    pub animations: Vec<rw4::DecodedAnim>,
+    pub source: Option<Pixels>,
+    pub head_joint: Option<usize>,
+}
+
+pub fn read_native_part(packages: &[&Package], key: ResourceId) -> Result<NativePart, String> {
     let pkg = packages
         .iter()
         .find(|p| p.entry(key).is_some())
@@ -59,7 +83,7 @@ pub fn read_part(packages: &[&Package], key: ResourceId) -> Result<ActorPart, St
             .contains(&j.name_fnv)
         })
     });
-    let mut glbs = vec![];
+    let mut meshes = vec![];
     for s in f.sections_of_type(SectionType::MESH) {
         let mut mesh = f.decode_mesh(&data, s.number).map_err(|e| e.to_string())?;
         // Native sim bodies use SHORT2/FLOAT2 for two influences. The existing
@@ -86,10 +110,10 @@ pub fn read_part(packages: &[&Package], key: ResourceId) -> Result<ActorPart, St
             return Err("actor skin cannot be exported without losing animation".into());
         }
         if mesh.is_exportable() {
-            glbs.push(crate::export_glb(&mesh, skeleton.as_ref(), &animations).bytes)
+            meshes.push(mesh);
         }
     }
-    if glbs.is_empty() {
+    if meshes.is_empty() {
         return Err("actor mesh missing".into());
     }
     // Native sim parts carry normal then sourceTex as the two embedded textures.
@@ -107,11 +131,12 @@ pub fn read_part(packages: &[&Package], key: ResourceId) -> Result<ActorPart, St
     } else {
         None
     };
-    Ok(ActorPart {
-        glbs,
+    Ok(NativePart {
+        meshes,
+        skeleton,
+        animations,
         source,
         head_joint,
-        animation_count: animations.len(),
     })
 }
 /// simModel/simParticle palette formula: source.R=AO, G=palette V, A=opacity.

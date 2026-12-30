@@ -39,6 +39,11 @@ pub(crate) fn packed_motion(mesh: &DecodedMesh) -> Option<Vec<VertexMotion>> {
 }
 
 impl VertexMotion {
+    #[cfg(not(tauri_host))]
+    pub(crate) fn components(self) -> ([u8; 4], [i16; 4]) {
+        (self.axis_slot, self.pivot_angle)
+    }
+
     pub(crate) fn affects_slot(self, slot: u8) -> bool {
         if self.axis_slot[3] != slot {
             return false;

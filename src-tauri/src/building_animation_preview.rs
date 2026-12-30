@@ -226,12 +226,21 @@ fn read_bounded(package: &Package, id: ResourceId) -> Option<Vec<u8>> {
         .flatten()
 }
 
+#[cfg(not(tauri_host))]
+pub mod native {
+    include!("building_animation_native.rs");
+}
+
 fn inspect_model(
     data: &[u8],
     props: &PropertyFile,
     animation_state: Option<&PropertyFile>,
     candidates: &[Binding],
     export_id: Option<u32>,
+    mut visit: impl FnMut(
+        &Binding, usize, &DecodedAnim, &DecodedSkeleton, &[DecodedMesh],
+        &[Option<Vec<crate::building_vertex_motion::VertexMotion>>],
+    ),
 ) -> (Vec<Binding>, Vec<u8>) {
     let empty = || (Vec::new(), Vec::new());
     let Ok(file) = Rw4File::parse(data) else {
@@ -370,6 +379,7 @@ fn inspect_model(
             return (vec![binding], buffers);
         }
         if !supported.iter().any(|b: &Binding| b.id == binding.id) {
+            visit(&binding, slot, &anim, &skeleton, &meshes, &packed);
             supported.push(binding);
         }
     }
@@ -433,6 +443,7 @@ fn inspect(
                 animation_state.as_ref(),
                 &candidates,
                 request.animation_id,
+                |_, _, _, _, _, _| {},
             );
             if !payload.is_empty() {
                 let lotm = if request.refined {

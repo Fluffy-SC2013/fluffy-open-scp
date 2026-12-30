@@ -19,6 +19,35 @@ pub(crate) struct MotionTimeline {
     pub(crate) tracks: Vec<MotionTrack>,
 }
 
+#[cfg(not(tauri_host))]
+impl MotionTimeline {
+    // motionTimeline.ts applies rows in source order, including overlaps.
+    pub(crate) fn sample(&self, time: f32) -> [f32; 4] {
+        let time = time.clamp(0., self.duration);
+        let mut values = [0.; 4];
+        for t in &self.tracks {
+            if time < t.start {
+                continue;
+            }
+            let elapsed = (time - t.start) / (t.end - t.start);
+            let phase = if t.ping_pong {
+                let cycle = if t.looping {
+                    elapsed % 2.
+                } else {
+                    elapsed.min(2.)
+                };
+                1. - (cycle - 1.).abs()
+            } else if t.looping {
+                elapsed.fract()
+            } else {
+                elapsed.min(1.)
+            };
+            values[usize::from(t.slot)] = t.from + (t.to - t.from) * phase;
+        }
+        values
+    }
+}
+
 /// FillFromProps reads parallel columns. GetAnimationRange takes the end time
 /// of the sequence's first row, including a row without a model channel.
 pub(crate) fn motion_timeline(
