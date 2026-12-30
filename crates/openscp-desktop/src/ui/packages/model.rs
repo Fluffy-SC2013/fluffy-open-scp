@@ -94,6 +94,7 @@ struct Scene {
     painter: Painter,
     editor: Editor,
     target: Option<Target>,
+    effects: Option<asset_scene::Effects>,
 }
 pub(super) struct Panel {
     engine: Option<Box<Scene>>,
@@ -121,6 +122,7 @@ impl Scene {
             painter,
             editor,
             target: None,
+            effects: None,
         })
     }
     fn paint(&mut self, dimensions: [u32; 2]) -> Result<Arc<RenderImage>> {
@@ -133,6 +135,9 @@ impl Scene {
         }
         let target = self.target.as_ref().context("texture.size")?;
         let [width, height] = dimensions;
+        if let Some(effects) = &mut self.effects {
+            effects.update(&self.editor, &self.gpu, &mut self.painter);
+        }
         self.painter
             .draw(&self.gpu, &mut self.editor, dimensions, &target.view)?;
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
@@ -296,7 +301,9 @@ impl Studio {
     ) {
         let gpu = self.gpu.clone();
         let token = self.shell.browser.deck.generation;
-        self.service(
+        self.load_preview(
+            false,
+            None,
             cx,
             move |a| Panel::open(a, gpu, target, section, name).map_err(support::invalid),
             move |s, m, cx| {
@@ -316,6 +323,7 @@ impl Studio {
             return;
         };
         op(viewer);
+        self.ensure_package_effects(cx);
         self.render_package_camera(cx);
         cx.notify()
     }
@@ -332,6 +340,9 @@ impl Studio {
             return;
         };
         viewer.pending = false;
+        if let Some(effects) = viewer.viewer.new_effects.take() {
+            scene.effects = Some(effects);
+        }
         scene.editor.camera = viewer.camera;
         scene.editor.white_model = viewer.white;
         viewer.viewer.apply(&mut scene.editor, viewer.night);
@@ -363,16 +374,21 @@ impl Studio {
                 }
                 view.engine = Some(scene);
                 view.viewer.rendered(started.elapsed());
-                let animated = result.is_ok() && view.viewer.animate(view.white);
+                let animated =
+                    result.is_ok() && view.viewer.animate(view.white) && deck.loading.is_none();
                 match result {
                     Ok(frame) => {
+                        view.viewer.frame_error = None;
                         if view.requested == Some(dimensions)
                             && let Some(old) = view.frame.replace(frame)
                         {
                             resource_preview::release_image(old, cx);
                         }
                     }
-                    Err(e) => s.failed = Some(e.to_string()),
+                    Err(e) => {
+                        view.viewer.frame_error = Some(e.to_string());
+                        s.failed = Some(e.to_string());
+                    }
                 }
                 if view.pending {
                     s.render_package_camera(cx)
@@ -383,6 +399,7 @@ impl Studio {
                         cx.background_executor().timer(delay).await;
                         let _ = this.update(cx, |s, cx| {
                             if s.asset_viewer_open()
+                                && s.shell.browser.deck.loading.is_none()
                                 && let Some(m) = &s.shell.browser.deck.model
                                 && Arc::ptr_eq(&serial, &m.serial)
                                 && m.engine.is_some()
@@ -455,6 +472,13 @@ impl Studio {
             .bg(rgb(p.bg))
             .cursor(CursorStyle::Crosshair)
             .child(measure)
+            .when(m.frame.is_none(), |d| {
+                if let Some(reason) = &m.viewer.frame_error {
+                    d.child(muted(p, reason.clone()).p_2().text_color(rgb(p.danger)))
+                } else {
+                    d.child(model_loading::logo(p))
+                }
+            })
             .when_some(m.frame.clone(), |d, image| {
                 d.child(img(image).size_full().object_fit(ObjectFit::Contain))
             })
@@ -530,6 +554,9 @@ impl Studio {
     }
     pub(in crate::ui::shell) fn package_model(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = p.language;
+        if let Some(loading) = &self.shell.browser.deck.loading {
+            return loading.display(p, cx);
+        }
         let Some(m) = &self.shell.browser.deck.model else {
             return stack();
         };
@@ -826,6 +853,9 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+#[path = "asset_particles_test.rs"]
+mod asset_particles_test;
 #[cfg(test)]
 #[path = "asset_pixels.rs"]
 mod asset_pixels;

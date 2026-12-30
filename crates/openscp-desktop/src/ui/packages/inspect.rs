@@ -357,7 +357,7 @@ impl Studio {
             media.display(p, b.workspace.codecs, cx)
         } else if b.deck.busy || b.deck.error.is_some() {
             self.package_preview_status(p, cx)
-        } else if b.deck.model.is_some() {
+        } else if b.deck.loading.is_some() || b.deck.model.is_some() {
             self.package_model(p, cx)
         } else if let Some(v) = &b.preview {
             v.display(p, cx, b)

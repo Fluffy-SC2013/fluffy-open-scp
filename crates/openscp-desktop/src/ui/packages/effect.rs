@@ -9,6 +9,7 @@ use service::effect_service::{
 use std::time::Instant;
 #[path = "particles.rs"]
 mod particles;
+pub(super) use particles::Effects;
 struct Stage {
     effect: Arc<EffectDefinition>,
     engine: Option<particles::Stage>,

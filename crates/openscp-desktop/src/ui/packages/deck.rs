@@ -11,6 +11,7 @@ pub(super) struct Deck {
     pub(super) prop: properties::State,
     pub(super) channels: Vec<Preview>,
     pub(super) model: Option<model::Panel>,
+    pub(super) loading: Option<model_loading::Loading>,
     pub(super) error: Option<String>,
     pub(super) busy: bool,
     pub(super) unsupported: bool,

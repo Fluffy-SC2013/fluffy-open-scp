@@ -173,7 +173,9 @@ impl Studio {
         };
         let gpu = self.gpu.clone();
         let label = self.language.t("道路外观", "Road appearance");
-        self.service(
+        self.load_preview(
+            false,
+            None,
             cx,
             move |a| {
                 let instance = t.instance;

@@ -15,6 +15,8 @@ mod effect;
 mod font;
 #[path = "packages/asset_scene.rs"]
 mod asset_scene;
+#[path = "packages/model_loading.rs"]
+mod model_loading;
 #[path = "packages/model.rs"]
 mod model;
 #[path = "packages/properties.rs"]

@@ -1,6 +1,10 @@
 //! effectStage.ts and effects/{solver,renderer,frame}.ts. All texture decode
 //! and compositing runs off the UI thread. Scene units are metres.
 use super::*;
+#[path = "lot_particles.rs"]
+mod lot;
+pub(in crate::ui::shell::packages) use lot::Effects;
+
 use base64::Engine;
 use glam::{Mat3, Vec4};
 use image::{Frame, RgbaImage};
@@ -32,6 +36,19 @@ fn curve(v: &[f32], t: f32, fallback: f32) -> f32 {
     let a = t.clamp(0., 1.) * (v.len() - 1) as f32;
     let i = a as usize;
     v[i] + (v[(i + 1).min(v.len() - 1)] - v[i]) * a.fract()
+}
+fn rgba(p: &ParticleComponent, t: f32) -> Vec4 {
+    let color = if p.color.is_empty() {
+        Vec3::ONE
+    } else {
+        let at = t * (p.color.len() - 1) as f32;
+        let idx = at as usize;
+        Vec3::from_array(p.color[idx]).lerp(
+            Vec3::from_array(p.color[(idx + 1).min(p.color.len() - 1)]),
+            at.fract(),
+        )
+    };
+    color.extend(curve(&p.alpha, t, 1.).clamp(0., 1.))
 }
 fn atlas(p: &ParticleComponent, s: &Particle) -> (u32, u32, f32) {
     let [x, y] = p.tile_count.map(|n| n.max(1) as u32);
@@ -127,7 +144,7 @@ fn texture(png: &str) -> Option<RgbaImage> {
     )
 }
 impl Stage {
-    pub(super) fn new(effect: &EffectDefinition) -> Self {
+    fn cold(effect: &EffectDefinition) -> Self {
         let jobs = effect
             .emitters
             .iter()
@@ -140,20 +157,26 @@ impl Stage {
                 texture: e.texture_png_base64.as_deref().and_then(texture),
             })
             .collect();
-        let mut stage = Self {
+        Self {
             jobs,
             bounds: None,
             remainder: 0.,
-        };
+        }
+    }
+    pub(super) fn new(effect: &EffectDefinition) -> Self {
+        let mut stage = Self::cold(effect);
         for _ in 0..8 {
             stage.tick(effect, 0.1)
         }
         stage
     }
     fn tick(&mut self, e: &EffectDefinition, dt: f64) {
-        self.remainder = (self.remainder + dt).min(0.15);
+        self.advance(e, dt, 2048)
+    }
+    fn advance(&mut self, e: &EffectDefinition, dt: f64, capacity: usize) {
+        self.remainder = (self.remainder + dt.clamp(0., 0.15)).min(0.15);
         while self.remainder >= 1. / 60. {
-            let cap = (2048 / e.emitters.len().max(1)).max(1);
+            let cap = (capacity / e.emitters.len().max(1)).max(1);
             for (job, item) in self.jobs.iter_mut().zip(&e.emitters) {
                 job.step(
                     &item.particle,
@@ -189,22 +212,12 @@ impl Stage {
                 }
                 lo = lo.min(pos - size * 0.6);
                 hi = hi.max(pos + size * 0.6);
-                let color = if p.color.is_empty() {
-                    Vec3::ONE
-                } else {
-                    let at = t * (p.color.len() - 1) as f32;
-                    let idx = at as usize;
-                    Vec3::from_array(p.color[idx]).lerp(
-                        Vec3::from_array(p.color[(idx + 1).min(p.color.len() - 1)]),
-                        at.fract(),
-                    )
-                };
                 sprites.push((
                     i,
                     (
                         pos,
                         size,
-                        color.extend(curve(&p.alpha, t, 1.).clamp(0., 1.)),
+                        rgba(p, t),
                         curve(&p.aspect, t, 1.).max(0.01),
                         curve(&p.rotation, t, 0.) * std::f32::consts::TAU,
                         atlas(p, a),
@@ -329,9 +342,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn package_effect_decodes_png_projects_emitter_plane_and_blends_atlas_frames() {
-        use super::{EffectDefinition, Mat3, Particle, ParticleComponent, Stage, Vec3, atlas};
+    pub(super) fn test_definition() -> super::EffectDefinition {
+        use super::{EffectDefinition, Mat3, ParticleComponent};
         use base64::Engine;
         use openscp_app::effect_service::EffectEmitter;
         use sc_properties::{swarm::BlockTransform, swarm_particle::TextureRef};
@@ -373,15 +385,7 @@ mod tests {
             gravity_strength: 0.,
             drag: 0.,
         };
-        let sample = Particle {
-            pos: Vec3::ZERO,
-            v: Vec3::ZERO,
-            age: 1.5,
-            life: 3.,
-            offset: 0,
-        };
-        assert_eq!(atlas(&particle, &sample), (1, 0, 0.5));
-        let effect = EffectDefinition {
+        EffectDefinition {
             effect_id: 17,
             unsupported_blocks: 0,
             emitters: vec![EffectEmitter {
@@ -395,7 +399,22 @@ mod tests {
                 texture_png_base64: Some(png),
                 fallback: false,
             }],
+        }
+    }
+
+    #[test]
+    fn package_effect_decodes_png_projects_emitter_plane_and_blends_atlas_frames() {
+        use super::{Particle, Stage, Vec3, atlas};
+        let effect = test_definition();
+        let particle = &effect.emitters[0].particle;
+        let sample = Particle {
+            pos: Vec3::ZERO,
+            v: Vec3::ZERO,
+            age: 1.5,
+            life: 3.,
+            offset: 0,
         };
+        assert_eq!(atlas(particle, &sample), (1, 0, 0.5));
         let mut stage = Stage::new(&effect);
         assert!(!stage.jobs[0].live.is_empty());
         for p in &mut stage.jobs[0].live {

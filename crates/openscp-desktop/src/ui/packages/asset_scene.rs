@@ -1,6 +1,7 @@
 //! Source package counterpart of PropertyViewer and usePropertyEditorSession.
 //! Hold editor-owned aliases only for the selected property. The native reader
 //! shares DBPF handles and never writes an asset.lot.json or rebases its origin.
+pub(super) use super::effect::Effects;
 use super::{CommandError, Services, Tgi, package};
 use crate::document::{self, Content, Document, Open, Unit};
 use anyhow::{Context as _, Result, ensure};

@@ -636,7 +636,7 @@ mod tests {
             category: 0,
             index: 0,
         };
-        let render = |processor: &gpu::Decals| {
+        let render_mode = |processor: &gpu::Decals, animated: bool| {
             let mut encoder = device.create_command_encoder(&Default::default());
             let clear = w::Color::TRANSPARENT;
             {
@@ -661,12 +661,30 @@ mod tests {
                     ..Default::default()
                 });
                 pass.set_bind_group(0, &bind, &[]);
-                processor.draw(&mut pass, false);
+                processor.draw(&mut pass, animated);
             }
             gpu.queue.submit([encoder.finish()]);
             crate::tests::read_frame(&gpu, &color, size)
         };
-        let bytes = render(&gpu::Decals::new(&gpu, format, 1, &layout, &[sign]));
+        let render = |processor: &gpu::Decals| render_mode(processor, false);
+        // Hold the clock at a fixed phase with a zero speed. A dimmed
+        // channel in the same sign must differ only during the sweep.
+        let bytes = render(&gpu::Decals::new(
+            &gpu,
+            format,
+            1,
+            &layout,
+            std::slice::from_ref(&sign),
+        ));
+        let mut shifted = sign;
+        shifted.material[0][0] = 0.08;
+        shifted.material[0][3] = 1.;
+        shifted.material[4][2] = 0.25;
+        let sign_batch = gpu::Decals::new(&gpu, format, 1, &layout, &[shifted]);
+        let steady = render(&sign_batch);
+        let swept = render_mode(&sign_batch, true);
+        assert!(swept != steady);
+        assert!(render(&sign_batch) == steady);
         let pixel = |x: usize, y: usize| {
             let i = (y * 128 + x) * 4;
             &bytes[i..i + 4]

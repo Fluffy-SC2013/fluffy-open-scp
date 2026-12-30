@@ -16,8 +16,7 @@ pub(super) struct State {
     pub(super) specialized: bool,
     pub(super) models: Vec<(String, package::LodModelRef)>,
     probe: bool,
-    pending_viewer: bool,
-    scene: Option<asset_scene::Prepared>,
+    pub(super) scene: Option<Arc<asset_scene::Prepared>>,
     pub(super) slots: Option<package::LodModelRef>,
     tools: bool,
     atlas: Option<Gallery>,
@@ -225,7 +224,7 @@ fn has_viewer(semantic: &str) -> bool {
 }
 
 impl Studio {
-    fn property_viewer(&mut self, requested: Option<usize>, cx: &mut Context<Self>) {
+    pub(super) fn property_viewer(&mut self, requested: Option<usize>, cx: &mut Context<Self>) {
         let b = &mut self.shell.browser;
         let state = &mut b.deck.prop;
         if let Some(scene) = &state.scene {
@@ -240,14 +239,15 @@ impl Studio {
             } else {
                 self.show_package_scene(session, lod, name, cx);
             }
-        } else if state.probe {
-            // A click while the session is loading belongs only to this generation.
-            state.pending_viewer = true;
+        } else if state.probe || b.props.is_some() {
+            b.deck.loading = Some(model_loading::Loading::resolving(requested));
+            if !state.probe
+                && let Some(v) = b.props.take()
+            {
+                state.note = None;
+                self.present_property(v, cx);
+            }
             cx.notify();
-        } else if let Some(v) = b.props.take() {
-            state.note = None;
-            state.pending_viewer = true;
-            self.present_property(v, cx);
         }
     }
     fn probe_export_slots(&self, model: package::LodModelRef, token: u64, cx: &mut Context<Self>) {
@@ -332,7 +332,7 @@ impl Studio {
                         if !lods.is_empty() {
                             state.models = lods;
                         }
-                        state.scene = Some(prepared);
+                        state.scene = Some(Arc::new(prepared));
                     }
                     Some(Err(error)) => state.note = Some(error_text(error)),
                     None => {}
@@ -346,9 +346,20 @@ impl Studio {
                     }
                     None => {}
                 }
-                let open = std::mem::take(&mut state.pending_viewer) && state.scene.is_some();
-                if open && s.shell.page == Page::Packages {
-                    s.property_viewer(None, cx);
+                if let Some(loading) = &mut d.loading
+                    && let Some(lod) = loading.waiting()
+                {
+                    if s.shell.page != Page::Packages {
+                        d.loading = None;
+                    } else if state.scene.is_some() {
+                        s.property_viewer(lod, cx);
+                    } else {
+                        loading.fail(
+                            state.note.clone().unwrap_or_else(|| {
+                                s.language.t("模型缺失", "Model missing").into()
+                            }),
+                        );
+                    }
                 }
                 // LOTM is an export-specific probe. Do not block opening the
                 // native viewport on a second, encoded copy of the model.
@@ -530,6 +541,7 @@ impl Studio {
                             }
                         },
                     )
+                    .debug_selector(move || format!("property-3d-{i}").into())
                 }),
             ))
         } else if state.probe {

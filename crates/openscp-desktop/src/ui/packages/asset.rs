@@ -2,8 +2,18 @@
 //! own camera, document and history. No second GPUI or platform window.
 use super::super::asset_scene;
 use super::*;
+use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::{Sizable, switch::Switch, tooltip::Tooltip};
 use std::time::Instant;
+
+#[derive(Default, PartialEq, Eq)]
+enum Playback {
+    #[default]
+    Idle,
+    Loading,
+    Ready,
+    Unavailable,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
@@ -93,13 +103,19 @@ pub(super) struct Viewer {
     pub(super) tab: usize,
     pub(super) load_ms: f64,
     pub(super) frames: u64,
+    pub(super) frame_error: Option<String>,
     pub(super) last_ms: f64,
     pub(super) total_ms: f64,
     pub(super) history: std::collections::VecDeque<f64>,
     pub(super) powered: bool,
-    pub(super) relief: bool,
     neon: bool,
     can_animate: bool,
+    particles: bool,
+    can_render_particles: bool,
+    playback: Playback,
+    limited: bool,
+    pub(super) new_effects: Option<asset_scene::Effects>,
+    time_slider: Option<Entity<SliderState>>,
     info: bool,
     clock: bool,
     lod_menu: bool,
@@ -131,7 +147,10 @@ impl Viewer {
                 if v.floor_axes.is_some() {
                     v.counts[Layer::Dimensions as usize] = 1
                 }
-                v.can_animate = decals.iter().any(|d| d.plane && d.material[4][1] != 0.);
+                // decalBody.ts sets neonAnimated for the entire SDF family.
+                v.can_animate = decals
+                    .iter()
+                    .any(|d| matches!(d.material[4][3] as u8, 1 | 4));
                 for unit in units {
                     if let Some(layer) = Layer::family(&unit.family) {
                         v.counts[layer as usize] += 1;
@@ -207,15 +226,21 @@ impl Viewer {
     pub(super) fn on(&self, layer: Layer) -> bool {
         self.visible[layer as usize]
     }
-    pub(super) fn animate(&self, white: bool) -> bool {
+    fn signs_active(&self, white: bool) -> bool {
         self.expanded() && !white && self.can_animate && self.neon && self.on(Layer::Decals)
     }
+    fn effects_active(&self, white: bool) -> bool {
+        self.expanded() && !white && self.particles && self.on(Layer::Effects)
+    }
+    pub(super) fn animate(&self, white: bool) -> bool {
+        self.signs_active(white) || (self.effects_active(white) && self.playback == Playback::Ready)
+    }
     pub(super) fn apply(&self, e: &mut Editor, night: bool) {
-        e.neon_anim = self.animate(e.white_model);
+        e.neon_anim = self.signs_active(e.white_model);
+        e.effect_playback = self.effects_active(e.white_model) && self.playback == Playback::Ready;
         e.asset_preview = self.expanded();
         e.time_of_day = self.hours.unwrap_or(if night { 0. } else { 12. });
         e.powered = self.powered;
-        e.relief = self.relief;
         e.show_building = self.on(Layer::Model);
         e.show_ground = self.on(Layer::Lot);
         e.show_props = self.on(Layer::Props);
@@ -261,6 +286,36 @@ pub(super) fn project(camera: Camera, view: Vec2, point: Vec3) -> Option<Vec2> {
     Some(ndc.truncate() * Vec2::new(0.5, -0.5) + 0.5)
 }
 impl Panel {
+    fn set_up_clock(&mut self, cx: &mut Context<Studio>) {
+        let hour = self
+            .viewer
+            .hours
+            .unwrap_or(if self.night { 0. } else { 12. });
+        let slider = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .max(24.)
+                .step(0.5)
+                .default_value(hour)
+        });
+        cx.subscribe(
+            &slider,
+            |s, slider, SliderEvent::Change(value): &SliderEvent, cx| {
+                if s.shell
+                    .browser
+                    .deck
+                    .model
+                    .as_ref()
+                    .and_then(|m| m.viewer.time_slider.as_ref())
+                    == Some(&slider)
+                {
+                    s.package_camera(|m| m.viewer.hours = Some(value.start()), cx);
+                }
+            },
+        )
+        .detach();
+        self.viewer.time_slider = Some(slider);
+    }
     fn expand(&mut self) {
         if self.viewer.expanded() {
             return;
@@ -302,8 +357,9 @@ impl Panel {
         self.viewer.visible = inline.visible;
         self.viewer.selected = None;
         self.viewer.hours = None;
-        self.viewer.relief = false;
         self.viewer.neon = false;
+        self.viewer.particles = false;
+        self.viewer.time_slider = None;
         self.viewer.powered = true;
         self.viewer.info = false;
         self.viewer.clock = false;
@@ -311,24 +367,97 @@ impl Panel {
     }
 }
 impl Studio {
+    fn set_asset_hour(&mut self, hour: f32, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(slider) = self
+            .shell
+            .browser
+            .deck
+            .model
+            .as_ref()
+            .and_then(|m| m.viewer.time_slider.as_ref())
+        {
+            slider.update(cx, |slider, cx| slider.set_value(hour, w, cx));
+        }
+        self.package_camera(|m| m.viewer.hours = Some(hour), cx)
+    }
+    pub(super) fn ensure_package_effects(&mut self, cx: &mut Context<Self>) {
+        let Some(app) = self.shell.services.clone() else {
+            return;
+        };
+        let Some((id, _)) = self.shell.browser.selected() else {
+            return;
+        };
+        let deck = &mut self.shell.browser.deck;
+        let Some(panel) = &mut deck.model else { return };
+        let v = &mut panel.viewer;
+        if !v.effects_active(panel.white) || v.playback != Playback::Idle {
+            return;
+        }
+        let Some(session) = v.session.clone() else {
+            return;
+        };
+        let aliases = deck.prop.scene.clone();
+        v.playback = Playback::Loading;
+        let key = Arc::downgrade(&panel.serial);
+        let job = cx.background_executor().spawn(async move {
+            let _aliases = aliases;
+            asset_scene::Effects::load(&app, id, &session)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |s, cx| {
+                let Some(m) = &mut s.shell.browser.deck.model else {
+                    return;
+                };
+                let Some(ticket) = key.upgrade() else {
+                    return;
+                };
+                if !Arc::ptr_eq(&m.serial, &ticket) {
+                    return;
+                }
+                let v = &mut m.viewer;
+                v.playback = if result.is_some() {
+                    Playback::Ready
+                } else {
+                    Playback::Unavailable
+                };
+                v.limited = result.as_ref().is_some_and(|fx| fx.limited);
+                v.new_effects = result;
+                if v.effects_active(m.white) && s.shell.page == Page::Packages {
+                    s.render_package_camera(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
     pub(in crate::ui::shell) fn asset_viewer_open(&self) -> bool {
         self.shell.page == Page::Packages
-            && self
+            && (self
                 .shell
                 .browser
                 .deck
-                .model
+                .loading
                 .as_ref()
-                .is_some_and(|v| v.viewer.expanded())
+                .is_some_and(|load| load.expanded())
+                || self
+                    .shell
+                    .browser
+                    .deck
+                    .model
+                    .as_ref()
+                    .is_some_and(|v| v.viewer.expanded()))
     }
     pub(super) fn expand_package_model(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(m) = self.shell.browser.deck.model.as_mut() {
             m.expand();
+            m.set_up_clock(cx);
             self.focus.focus(w);
             cx.notify()
         }
     }
     pub(in crate::ui::shell) fn close_asset_viewer(&mut self, cx: &mut Context<Self>) {
+        self.cancel_preview(cx);
         let Some(mut m) = self.shell.browser.deck.model.take() else {
             return;
         };
@@ -376,10 +505,18 @@ impl Studio {
         };
         let gpu = self.gpu.clone();
         let token = self.shell.browser.deck.generation;
-        let changing = self.asset_viewer_open();
+        let changing = self
+            .shell
+            .browser
+            .deck
+            .model
+            .as_ref()
+            .is_some_and(|m| m.viewer.expanded());
         let source = session.clone();
         let start = Instant::now();
-        self.service(
+        self.load_preview(
+            expand,
+            (!expand || changing).then_some(lod),
             cx,
             move |a| {
                 let doc =
@@ -402,6 +539,16 @@ impl Studio {
                     .and_then(|v| v.as_ref())
                     .map(|m| m.tgi.clone());
                 panel.viewer.lod = lod;
+                panel.viewer.can_render_particles = session.units.iter().any(|unit| {
+                    matches!(
+                        unit,
+                        sc_properties::LotUnit::Effect {
+                            effect_id: Some(_),
+                            transform: Some(_),
+                            ..
+                        }
+                    )
+                });
                 panel.viewer.session = Some(session);
                 panel.viewer.load_ms = start.elapsed().as_secs_f64() * 1000.;
                 // The PropertyEditor viewer starts in default (white) mode;
@@ -415,8 +562,8 @@ impl Studio {
                     if changing {
                         panel.viewer.visible = old.viewer.visible;
                         panel.viewer.powered = old.viewer.powered;
-                        panel.viewer.relief = old.viewer.relief;
                         panel.viewer.neon = old.viewer.neon;
+                        panel.viewer.particles = old.viewer.particles;
                         panel.viewer.hours = old.viewer.hours;
                         panel.viewer.tab = old.viewer.tab;
                         panel.camera = old.camera;
@@ -439,7 +586,11 @@ impl Studio {
                         old.release(cx)
                     }
                 }
+                if expand {
+                    panel.set_up_clock(cx);
+                }
                 s.shell.browser.deck.model = Some(panel);
+                s.ensure_package_effects(cx);
             },
         )
     }
@@ -607,15 +758,19 @@ pub(super) fn screen(
         .bg(rgb(p.surface))
         .border_b_1()
         .border_color(rgb(p.line))
-        .px_3()
-        .py_2()
-        .gap_2()
+        .px(px(16.))
+        .py(px(10.))
+        .gap(px(12.))
         .flex_wrap()
         .child(
             stack()
                 .min_w_0()
                 .flex_1()
-                .child(heading(l.t("资产预览器", "Asset Viewer")))
+                .child(
+                    heading(l.t("资产预览器", "Asset Viewer"))
+                        .text_size(px(14.))
+                        .whitespace_nowrap(),
+                )
                 .child(
                     muted(
                         p,
@@ -625,63 +780,133 @@ pub(super) fn screen(
                 ),
         );
     if v.meshes > 0 || v.counts[Layer::Props as usize] > 0 {
-        top = top
-            .child(ctl(
-                "asset-default",
-                l.t("默认", "Default"),
-                model.white,
-                cx,
-                |s, _, cx| s.package_camera(|m| m.white = true, cx),
-            ))
-            .child(ctl(
-                "asset-refined",
-                l.t("精细", "Refined"),
-                !model.white,
-                cx,
-                |s, _, cx| s.package_camera(|m| m.white = false, cx),
-            ));
-    }
-    if !model.white && v.facades > 0 {
-        for (id, label, on) in [
-            ("asset-relief", l.t("浮雕", "Relief"), v.relief),
-            ("asset-power", l.t("供电", "Power"), v.powered),
+        let mut modes = row()
+            .gap_0()
+            .flex_none()
+            .border_1()
+            .border_color(rgb(p.line))
+            .rounded(px(4.))
+            .overflow_hidden();
+        for (id, label, white) in [
+            ("asset-default", l.t("默认", "Default"), true),
+            ("asset-refined", l.t("精细", "Refined"), false),
         ] {
-            top = top.child(
+            let selected = model.white == white;
+            modes = modes.child(
                 row()
-                    .gap_1()
-                    .child(Switch::new(id).small().checked(on).on_click(cx.listener(
-                        move |s, value: &bool, _, cx| {
-                            s.package_camera(
-                                |m| {
-                                    if id == "asset-power" {
-                                        m.viewer.powered = *value
-                                    } else {
-                                        m.viewer.relief = *value
-                                    }
-                                },
-                                cx,
-                            )
-                        },
-                    )))
-                    .child(div().text_size(px(12.)).child(label)),
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .h(px(24.))
+                    .px(px(10.))
+                    .text_size(px(11.))
+                    .cursor_pointer()
+                    .when(!white, |d| d.border_l_1().border_color(rgb(p.line)))
+                    .text_color(rgb(if selected { p.ink } else { p.muted }))
+                    .bg(rgb(if selected { p.active } else { p.surface }))
+                    .hover(move |d| d.bg(rgb(p.hover)))
+                    .child(label)
+                    .on_click(
+                        cx.listener(move |s, _, _, cx| s.package_camera(|m| m.white = white, cx)),
+                    ),
             );
         }
+        top = top.child(modes);
     }
-    if !model.white && v.can_animate && v.on(Layer::Decals) {
-        top = top.child(
-            row()
-                .gap_1()
-                .child(Switch::new("asset-neon").small().checked(v.neon).on_click(
-                    cx.listener(|s, on: &bool, _, cx| {
-                        s.package_camera(|m| m.viewer.neon = *on, cx)
-                    }),
-                ))
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .child(l.t("动态招牌", "Animated signs")),
+    if !model.white {
+        if let Some(clock) = &v.time_slider {
+            let t = v.hours.unwrap_or(if model.night { 0. } else { 12. });
+            top = top.child(
+                row()
+                    .flex_none()
+                    .gap(px(6.))
+                    .text_size(px(11.))
+                    .text_color(rgb(p.muted))
+                    .child(l.t("时段", "Time of day"))
+                    .child(
+                        div()
+                            .w(px(110.))
+                            .debug_selector(|| "asset-time-slider".into())
+                            .child(Slider::new(clock)),
+                    )
+                    .child(div().min_w(px(34.)).child(format!(
+                        "{:02}:{:02}",
+                        t as i32,
+                        (t.fract() * 60.) as i32
+                    ))),
+            );
+        }
+        // PropertyEditor.vue:846-895. Keep the controls independent of the
+        // initial hidden decals layer, and only run clocks for visible data.
+        for (id, label, on, hint, available) in [
+            (
+                "asset-power",
+                l.t("供电", "Power"),
+                v.powered,
+                l.t("切换建筑供电", "Toggle building power"),
+                v.facades > 0,
+            ),
+            (
+                "asset-neon",
+                l.t("动态招牌", "Animated signs"),
+                v.neon,
+                l.t("霓虹招牌扫掠动画", "Animate neon sign decals"),
+                v.counts[Layer::Decals as usize] > 0,
+            ),
+            (
+                "asset-particles",
+                l.t("渲染 Effect", "Render effects"),
+                v.particles,
+                l.t(
+                    "按需加载并渲染粒子效果",
+                    "Load and render particles on demand",
                 ),
-        );
+                v.can_render_particles,
+            ),
+        ] {
+            if !available {
+                continue;
+            }
+            top = top.child(
+                row()
+                    .id(SharedString::from(format!("{id}-label")))
+                    .gap(px(6.))
+                    .flex_none()
+                    .text_size(px(11.))
+                    .text_color(rgb(p.muted))
+                    .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx))
+                    .child(div().debug_selector(move || id.into()).child(
+                        Switch::new(id).small().checked(on).on_click(cx.listener(
+                            move |s, value: &bool, _, cx| {
+                                s.package_camera(
+                                    |m| {
+                                        let v = &mut m.viewer;
+                                        match id {
+                                            "asset-power" => v.powered = *value,
+                                            "asset-neon" => {
+                                                v.neon = *value;
+                                                if *value {
+                                                    v.visible[Layer::Decals as usize] = true;
+                                                }
+                                            }
+                                            _ => {
+                                                v.particles = *value;
+                                                if *value {
+                                                    v.visible[Layer::Effects as usize] = true;
+                                                    if v.playback == Playback::Unavailable {
+                                                        v.playback = Playback::Idle;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    cx,
+                                )
+                            },
+                        )),
+                    ))
+                    .child(label),
+            );
+        }
     }
     if !s.shell.working && model.frame.is_some() {
         top = top.child(icon(
@@ -875,17 +1100,15 @@ pub(super) fn screen(
                     "−",
                     false,
                     cx,
-                    move |s, _, cx| {
-                        s.package_camera(|m| m.viewer.hours = Some((time + 23.5) % 24.), cx)
-                    },
+                    move |s, w, cx| s.set_asset_hour((time + 23.5) % 24., w, cx),
                 ))
                 .child(format!(
                     "{:02}:{:02}",
                     time as i32,
                     (time.fract() * 60.) as i32
                 ))
-                .child(ctl("asset-clock-plus", "+", false, cx, move |s, _, cx| {
-                    s.package_camera(|m| m.viewer.hours = Some((time + 0.5) % 24.), cx)
+                .child(ctl("asset-clock-plus", "+", false, cx, move |s, w, cx| {
+                    s.set_asset_hour((time + 0.5) % 24., w, cx)
                 })),
         );
         clock = clock.child(
@@ -904,7 +1127,7 @@ pub(super) fn screen(
                         name,
                         time == hour,
                         cx,
-                        move |s, _, cx| s.package_camera(|m| m.viewer.hours = Some(hour), cx),
+                        move |s, w, cx| s.set_asset_hour(hour, w, cx),
                     )
                 }),
             ),
@@ -944,6 +1167,35 @@ pub(super) fn screen(
         footer = footer.child(muted(p, format!("{} {count}", layer.label(l))));
     }
     footer = footer.child(div().flex_1());
+    if v.effects_active(model.white) {
+        match v.playback {
+            Playback::Loading => {
+                footer = footer.child(muted(p, l.t("正在加载粒子效果数据", "Loading particles…")))
+            }
+            Playback::Ready if v.limited => {
+                footer = footer.child(muted(
+                    p,
+                    l.t(
+                        "部分 Effect 使用简化预览",
+                        "Some effects use a simplified preview",
+                    ),
+                ));
+            }
+            Playback::Unavailable => {
+                footer = footer.child(
+                    muted(
+                        p,
+                        l.t(
+                            "粒子效果未加载，可关闭后重试",
+                            "Particles unavailable. Toggle to retry.",
+                        ),
+                    )
+                    .text_color(rgb(p.danger)),
+                )
+            }
+            _ => {}
+        }
+    }
     if let Some(e) = &s.failed {
         footer = footer.child(muted(p, e.clone()).text_color(rgb(p.danger)))
     } else if s.shell.working || model.frame.is_none() {
@@ -1100,6 +1352,20 @@ mod headless {
                 assert_eq!(m.camera.zoom, Camera::default().zoom);
                 assert!(!m.viewer.on(Layer::Decals));
                 assert_ne!(m.requested, Some([347, 419]));
+            });
+            let refined = cx.debug_bounds("asset-refined").unwrap();
+            cx.simulate_click(refined.center(), Default::default());
+            assert!(cx.debug_bounds("asset-relief").is_none());
+            assert!(cx.debug_bounds("asset-neon").is_some());
+            let signs = cx.debug_bounds("asset-neon").unwrap();
+            cx.simulate_click(signs.center(), Default::default());
+            cx.update(|_, cx| {
+                let m = view.read(cx).shell.browser.deck.model.as_ref().unwrap();
+                assert!(!m.white && m.viewer.neon && m.viewer.on(Layer::Decals));
+                assert!(
+                    !m.viewer.animate(false),
+                    "no active SDF, no background loop"
+                );
             });
             if english {
                 let close = cx.debug_bounds("asset-close").unwrap();

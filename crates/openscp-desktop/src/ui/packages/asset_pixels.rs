@@ -56,6 +56,7 @@ fn asset_layers_reach_preview_pixels() {
     let gpu = pollster::block_on(Gpu::new()).unwrap();
     for (file, group, instance) in [
         ("SimCityDataEP1.package", 0x42E1C000, 0x2F0F5C2A),
+        ("SimCityDataEP1.package", 0x42E1C000, 0x2F0F5C25),
         ("SimCity_Game.package", 0x40E1C000, 0x94C243EB),
         ("SimCity_Game.package", 0x40E1C000, 0x457EA9DB),
     ] {
@@ -82,6 +83,43 @@ fn asset_layers_reach_preview_pixels() {
         .unwrap();
         let s = &prepared.session;
         let doc = asset_scene::load(&app, id, s, asset_scene::first_lod(s)).unwrap();
+        if instance == 0x2F0F5C25 {
+            // The Asset property and its LOD1 RW4 share this instance.
+            // The other EP1 property above refers to the same RW4 but
+            // has a different Lot, with no lights or paths.
+            let crate::document::Content::Scene {
+                units, building, ..
+            } = &doc.content
+            else {
+                panic!()
+            };
+            let count = |group: &str| {
+                units
+                    .iter()
+                    .filter(|unit| unit.family.split(':').next() == Some(group))
+                    .count()
+            };
+            let counts = ["lights", "props", "decals", "effects", "spawners", "paths"].map(count);
+            for facade in building
+                .as_ref()
+                .unwrap()
+                .parts
+                .iter()
+                .filter_map(|p| p.facade.as_ref())
+            {
+                if let Some(control) = &facade.maps.shader {
+                    let height = control.pixels().filter(|p| p[0] > 23).count();
+                    eprintln!(
+                        "EP1 {instance:08X} elevated texels {height}/{}",
+                        control.len() / 4
+                    );
+                }
+            }
+            eprintln!(
+                "EP1 {instance:08X} lights, props, decals, effects, spawners, paths {counts:?}"
+            );
+            assert_eq!(counts, [23, 85, 6, 13, 13, 8]);
+        }
         let mut panel = Panel::from_doc(Some(gpu.clone()), doc, format!("{instance:08X}")).unwrap();
         let scene = panel.engine.as_mut().unwrap();
         scene.editor.camera = panel.camera;
@@ -129,6 +167,40 @@ fn asset_layers_reach_preview_pixels() {
         assert!(building > 100 && white > 100 && night > 100);
         match instance {
             0x2F0F5C2A => assert!(ground > 100 && props > 0 && effects > 0),
+            0x2F0F5C25 => {
+                assert!(ground > 100 && props > 0 && lamps > 0);
+                let saved = scene.editor.camera;
+                scene.editor.show_decals = false;
+                scene.editor.camera.zoom = 3.5;
+                scene.editor.camera.pitch = 1.1;
+                assert!(scene.editor.relief);
+                let raised = render(scene, instance, "close-relief");
+                scene.editor.relief = false;
+                let plain = render(scene, instance, "close");
+                scene.editor.relief = true;
+                let change = |a: &[u8], b: &[u8]| {
+                    a.chunks_exact(4)
+                        .zip(b.chunks_exact(4))
+                        .filter(|(p, q)| p != q)
+                        .count()
+                };
+                let relief = change(&plain, &raised);
+                scene.editor.time_of_day = 0.;
+                let lit = render(scene, instance, "close-night");
+                scene.editor.show_lights = false;
+                let dark = render(scene, instance, "close-night-unlit");
+                let lighting = change(&lit, &dark);
+                eprintln!(
+                    "EP1 {instance:08X} close-up relief {relief} pixels, local lights {lighting} pixels"
+                );
+                assert!(lighting > 0);
+                assert!(relief > 0);
+                scene.editor.camera = saved;
+                scene.editor.show_lights = true;
+                scene.editor.time_of_day = 12.;
+                scene.editor.show_decals = true;
+                assert_eq!(uploaded, scene.painter.uploaded);
+            }
             0x94C243EB => assert!(ground > 100 && props > 0),
             0x457EA9DB => assert!(decals > 0),
             _ => unreachable!(),
@@ -230,6 +302,96 @@ fn package_real_property_card_opens_asset_and_returns() {
             Some("unit")
         );
     });
+    // Simulate an outstanding metadata read without a timer or a GPU job.
+    // Both targets must paint the brand and accept a close before resolution.
+    for (lod, button) in [(None, "loading-close"), (Some(2), "loading-back")] {
+        cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                s.shell.browser.deck.loading =
+                    Some(super::super::model_loading::Loading::resolving(lod));
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        let logo = cx.debug_bounds("asset-loading-logo-logo").unwrap();
+        let body = cx.debug_bounds("asset-loading").unwrap();
+        assert_eq!(logo.size, size(px(64.), px(64.)));
+        assert!((body.center().x - logo.center().x).abs() <= px(1.));
+        let close = cx.debug_bounds(button).unwrap();
+        cx.simulate_click(close.center(), Default::default());
+        cx.run_until_parked();
+        // GPUI 0.2 retains debug_bounds across reused frames. Read the
+        // live request after the hit test instead of querying stale bounds.
+        cx.update(|_, cx| {
+            let s = view.read(cx);
+            assert!(
+                s.shell.browser.deck.loading.is_none(),
+                "{button} at {close:?}"
+            );
+            assert!(!s.asset_viewer_open());
+            assert_eq!(s.shell.browser.selected.as_ref(), Some(&tgi));
+        });
+        assert!(cx.debug_bounds("property-viewer").is_some());
+    }
+    // The mutation queue may be occupied by unrelated work. An error
+    // must replace the loader, keep the property selected and allow Back.
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            s.shell.working = true;
+            s.load_preview(
+                false,
+                Some(0),
+                cx,
+                |_| Err(super::support::invalid("missing model")),
+                |_, _, _| panic!(),
+            );
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("loading-back").is_some());
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.shell.working);
+        assert_eq!(s.shell.browser.selected.as_ref(), Some(&tgi));
+        assert!(s.shell.browser.deck.loading.as_ref().unwrap().failed());
+    });
+    let back = cx.debug_bounds("loading-back").unwrap();
+    cx.simulate_click(back.center(), Default::default());
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        view.update(cx, |s, _| {
+            assert!(s.shell.browser.deck.loading.is_none());
+            assert!(s.shell.working);
+            s.shell.working = false;
+        })
+    });
+    cx.run_until_parked();
+    // Inspect synchronous state before the executor has any chance to
+    // decode or compile. Esc/Back must invalidate both kinds of request.
+    for lod in [None, Some(0), Some(1), Some(2), Some(3)] {
+        cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                assert!(!s.shell.working);
+                s.property_viewer(lod, cx);
+                assert_eq!(s.asset_viewer_open(), lod.is_none());
+                assert!(
+                    s.shell.browser.deck.loading.is_some() && s.shell.browser.deck.model.is_none()
+                );
+                assert!(!s.shell.working);
+                if lod.is_none() {
+                    s.close_asset_viewer(cx);
+                } else {
+                    s.cancel_preview(cx);
+                }
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let s = view.read(cx);
+            assert!(!s.asset_viewer_open() && s.shell.browser.deck.loading.is_none());
+            assert!(s.shell.browser.deck.model.is_none());
+        });
+    }
     let open = cx
         .debug_bounds("property-viewer")
         .expect("Property preview action");
@@ -243,9 +405,53 @@ fn package_real_property_card_opens_asset_and_returns() {
         assert_eq!(m.viewer.counts, [1, 1, 1, 0, 16, 7, 13, 0, 0]);
         assert!(m.viewer.on(Layer::Dimensions) && !m.viewer.on(Layer::Decals));
     });
+    let refined = cx.debug_bounds("asset-refined").unwrap();
+    cx.simulate_click(refined.center(), Default::default());
+    cx.run_until_parked();
+    for id in [
+        "asset-time-slider",
+        "asset-power",
+        "asset-particles",
+        "asset-neon",
+        "asset-close",
+    ] {
+        let bounds = cx.debug_bounds(id).expect(id);
+        assert!(
+            bounds.size.width > px(0.) && bounds.right() <= px(1580.),
+            "{id}: {bounds:?}"
+        );
+    }
+    assert!(cx.debug_bounds("asset-relief").is_none());
+    let particles = cx.debug_bounds("asset-particles").unwrap();
+    cx.simulate_click(particles.center(), Default::default());
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let m = view.read(cx).shell.browser.deck.model.as_ref().unwrap();
+        assert!(m.viewer.animate(false));
+        let scene = m.engine.as_ref().unwrap();
+        assert!(scene.editor.relief && scene.editor.effect_playback && scene.effects.is_some());
+    });
+    cx.simulate_click(particles.center(), Default::default());
+    cx.run_until_parked();
     let menu = cx.debug_bounds("asset-lod-menu").unwrap();
     cx.simulate_click(menu.center(), Default::default());
     cx.run_until_parked();
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            let m = s.shell.browser.deck.model.as_ref().unwrap();
+            assert!(m.engine.as_ref().unwrap().editor.relief && !m.viewer.animate(false));
+            let session = m.viewer.session.clone().unwrap();
+            assert!(session.model_lods[1].is_some());
+            s.show_package_scene(session, 1, "LOD2".into(), cx);
+            assert!(s.asset_viewer_open() && s.shell.browser.deck.loading.is_some());
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let m = view.read(cx).shell.browser.deck.model.as_ref().unwrap();
+        assert_eq!(m.viewer.lod, 1);
+        assert!(!m.white && m.engine.as_ref().unwrap().editor.relief);
+    });
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     cx.update(|_, cx| {
@@ -254,6 +460,15 @@ fn package_real_property_card_opens_asset_and_returns() {
         assert!(s.shell.browser.deck.model.is_none());
         assert_eq!(s.shell.browser.selected().unwrap().1, tgi);
         assert!(s.shell.browser.props.is_some());
+    });
+    let lod = cx.debug_bounds("property-3d-0").unwrap();
+    cx.simulate_click(lod.center(), Default::default());
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        let m = s.shell.browser.deck.model.as_ref().unwrap();
+        assert!(!s.asset_viewer_open() && !m.white && m.frame.is_some());
+        assert!(m.engine.as_ref().unwrap().editor.relief);
     });
 }
 
@@ -321,6 +536,13 @@ fn asset_spot_and_line_emitters_follow_authored_dimensions() {
     let shell = coverage("Spot", false, true, 1.);
     let hidden = coverage("Spot", false, false, 1.);
     let line = coverage("Line", false, true, 1.);
+    for kind in ["Point", "Line", "Spot"] {
+        assert_eq!(
+            coverage(kind, false, false, 1.),
+            (0, 0, 0),
+            "{kind} body in detailed view"
+        );
+    }
     eprintln!(
         "Volume {beam:?}, dimmed {weak:?}, guide {shell:?}, hidden {hidden:?}, line {line:?}"
     );
