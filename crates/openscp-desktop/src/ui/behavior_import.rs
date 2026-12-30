@@ -264,6 +264,43 @@ fn imported(
     })
 }
 
+fn annex_batch(
+    a: &Services,
+    project: &str,
+    mut existing: Vec<Value>,
+    paths: Vec<PathBuf>,
+    radius: Value,
+    l: Locale,
+) -> Result<Vec<Value>, CommandError> {
+    if existing.len() + paths.len() > 16 {
+        return Err(support::invalid(l.t(
+            "附楼数量超过剩余槽位。",
+            "Too many annexes for the remaining slots.",
+        )));
+    }
+    if !paths.iter().all(|path| Binding::Annex.accepts(path, true)) {
+        return Err(support::invalid(l.t(
+            "附楼需要 LOTM 或 Blender 文件。",
+            "Annexes require LOTM or Blender files.",
+        )));
+    }
+    for path in paths {
+        let pick = imported(a, project, Binding::Annex, path, l)?;
+        if let Some(message) = pick.warning {
+            return Err(support::invalid(message));
+        }
+        let model = pick.annex.ok_or_else(|| support::invalid("ANNEX_MODEL"))?;
+        let size = pick
+            .size
+            .ok_or_else(|| support::invalid("ANNEX_DIMENSIONS"))?;
+        let mut row = annex::prepare(a, project, &existing, model, size, pick.scene, l)?;
+        if radius.is_number() {
+            row["radius"] = radius.clone();
+        }
+        existing.push(row);
+    }
+    Ok(existing)
+}
 impl Studio {
     pub(super) fn asset_pick(&mut self, binding: Binding, cx: &mut Context<Self>) {
         if self.shell.working {
@@ -286,7 +323,7 @@ impl Studio {
         let dialog = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
-            multiple: false,
+            multiple: matches!(binding, Binding::Annex),
             prompt: Some(title.into()),
         });
         cx.spawn(async move|this,cx|{
@@ -302,12 +339,19 @@ impl Studio {
                     }
                     if let Err(e)=b.flush(cx,l){s.failed=Some(e);cx.notify();return;}
                     let existing=array(&b.draft.data["nearbyDraft"]).to_vec();
+                    if matches!(binding,Binding::Annex){
+                        paths.push(path);
+                        let first=existing.len();
+                        let radius=existing.get(b.assets.planner.selected).or_else(||existing.first()).map(|r|r["radius"].clone()).unwrap_or_default();
+                        return s.service(cx,move|a|annex_batch(a,&project,existing,paths,radius,l),move|s,rows,cx|{
+                            s.edit_behavior(cx,|b,_|{
+                                b.assets.planner.selected=first;
+                                b.mutate(|d|d.data["nearbyDraft"]=Value::Array(rows))
+                            })
+                        });
+                    }
                     s.service(cx,move|a|{
                         let mut pick=imported(a,&project,binding,path,l)?;
-                        if let Some(row)=pick.annex.take() {
-                            if let Some(e)=&pick.warning{return Err(support::invalid(e.clone()));}
-                            pick.annex=Some(annex::prepare(a,&project,&existing,row,pick.size.unwrap(),pick.scene.take(),l)?);
-                        }
                         if dependent {pick.scene=None;}
                         Ok(pick)
                     },move|s,mut value,_|{
@@ -545,6 +589,41 @@ mod tests {
 mod child_tests {
     use super::{Binding, Locale, PathBuf, annex, imported, json, workflow};
     use serde_json::Value;
+    #[test]
+    #[ignore = "requires OPENSCP_STUDIO_MODEL"]
+    fn studio_native_annex_batch_and_model_thumbnail() {
+        let (folder, a, project) = super::super::super::tests::isolated();
+        let file = PathBuf::from(std::env::var_os("OPENSCP_STUDIO_MODEL").unwrap());
+        let rows = super::annex_batch(
+            &a,
+            &project,
+            vec![],
+            vec![file.clone(), file.clone()],
+            json!(420),
+            Locale(false),
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_ne!(rows[0]["name"], rows[1]["name"]);
+        assert_eq!(rows[1]["radius"], 420);
+        assert_eq!(rows[1]["slot"], 1);
+        let dir = folder
+            .join("annexes")
+            .join(rows[1]["project"].as_str().unwrap());
+        let image = annex::thumb::render(&dir, rows[1]["model"].as_str().unwrap()).unwrap();
+        assert!(image.triangles > 0 && image.size.z > 0.);
+        assert!(
+            super::annex_batch(
+                &a,
+                &project,
+                rows,
+                vec![file; 15],
+                Value::Null,
+                Locale(false)
+            )
+            .is_err()
+        );
+    }
     #[test]
     #[ignore = "requires OPENSCP_STUDIO_MODEL"]
     fn studio_native_annex_lods_scene_lights_and_ground() {

@@ -6,6 +6,9 @@ use std::{cell::Cell, path::Path, rc::Rc};
 #[derive(Default)]
 pub(super) struct Planner {
     pub(super) open: bool,
+    pub(super) thumbs: HashMap<String, Option<annex::thumb::Preview>>,
+    pub(super) loading: bool,
+    fields: Option<[Entity<InputState>; 2]>,
     pub(super) selected: usize,
     cursor: Vec2,
     size: HashMap<String, Vec2>,
@@ -263,6 +266,7 @@ fn board(
             }
             let pos = (Vec2::new(e.position().x.into(), e.position().y.into()) - center) / scale;
             s.edit_behavior(cx, |b, _| {
+                b.assets.planner.fields = None;
                 b.assets.planner.cursor = Vec2::new(pos.x, -pos.y).round()
             })
         }))
@@ -293,6 +297,7 @@ pub(super) fn draw(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             move |s, _, cx| {
                 s.edit_behavior(cx, |b, _| {
                     b.assets.planner.selected = i;
+                    b.assets.planner.fields = None;
                     b.assets.planner.cursor = Vec2::ZERO;
                 })
             },
@@ -306,7 +311,70 @@ pub(super) fn draw(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         Verdict::Inside => l.t("可放置", "Available"),
     };
     let mut actions = row().flex_wrap();
-    if verdict == Verdict::Inside {
+    if !locked {
+        if let Some(fields) = &plan.fields {
+            for (name, field) in ["X (m)", "Y (m)"].into_iter().zip(fields) {
+                actions = actions
+                    .child(muted(p, name))
+                    .child(div().w(px(94.)).child(Input::new(field)));
+            }
+            actions = actions.child(
+                ctl(
+                    "trial-enter",
+                    l.t("应用", "Apply"),
+                    true,
+                    cx,
+                    |s, _, cx| {
+                        let Some(fields) = s
+                            .shell
+                            .flow
+                            .behavior
+                            .as_ref()
+                            .and_then(|b| b.assets.planner.fields.as_ref())
+                        else {
+                            return;
+                        };
+                        let [Some(x), Some(y)] = fields.each_ref().map(|f| {
+                            val(f, cx)
+                                .trim()
+                                .parse::<f32>()
+                                .ok()
+                                .filter(|v| v.is_finite())
+                        }) else {
+                            s.failed = Some(
+                                s.language
+                                    .t("请填写有效的坐标。", "Enter valid coordinates.")
+                                    .to_string(),
+                            );
+                            cx.notify();
+                            return;
+                        };
+                        s.edit_behavior(cx, |b, _| {
+                            b.assets.planner.cursor = Vec2::new(x, y);
+                            b.assets.planner.fields = None;
+                        })
+                    },
+                )
+                .debug_selector(|| "trial-enter".into()),
+            );
+        } else {
+            actions = actions.child(
+                ctl(
+                    "trial-edit",
+                    l.t("编辑坐标", "Edit coordinates"),
+                    false,
+                    cx,
+                    move |s, w, cx| {
+                        let fields = at.to_array().map(|v| field(w, cx, v.to_string()));
+                        fields[0].update(cx, |input, cx| input.focus(w, cx));
+                        s.edit_behavior(cx, |b, _| b.assets.planner.fields = Some(fields));
+                    },
+                )
+                .debug_selector(|| "trial-edit".into()),
+            );
+        }
+    }
+    if verdict == Verdict::Inside && (locked || plan.fields.is_none()) {
         actions = actions.child(
             ctl(
                 "trial-place",
@@ -460,4 +528,61 @@ mod tests {
             Verdict::Inside
         );
     }
+}
+
+#[cfg(all(test, feature = "overview-tests"))]
+pub(super) fn check_coordinates(view: &gpui::Entity<Studio>, cx: &mut gpui::VisualTestContext) {
+    fn click(cx: &mut gpui::VisualTestContext, id: &'static str) {
+        let bounds = cx.debug_bounds(id).expect(id);
+        cx.simulate_click(bounds.center(), Default::default());
+        cx.run_until_parked();
+    }
+    let prev = cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            let b = s.shell.flow.behavior.as_mut().unwrap();
+            let prev = b.draft.data.clone();
+            b.draft.data["source"] = json!("lotm");
+            b.draft.data["nearbyDraft"] =
+                json!([{"name":"Annex","mode":"nearby","slot":0,"radius":100,"limit":2}]);
+            cx.notify();
+            prev
+        })
+    });
+    cx.run_until_parked();
+    click(cx, "asset-annex");
+    click(cx, "trial-toggle");
+    click(cx, "trial-edit");
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            let fields = s
+                .shell
+                .flow
+                .behavior
+                .as_ref()
+                .unwrap()
+                .assets
+                .planner
+                .fields
+                .clone()
+                .unwrap();
+            for (field, v) in fields.iter().zip(["20", "-12"]) {
+                field.update(cx, |input, cx| input.set_value(v, w, cx));
+            }
+        })
+    });
+    cx.run_until_parked();
+    click(cx, "trial-enter");
+    click(cx, "trial-place");
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            let b = s.shell.flow.behavior.as_mut().unwrap();
+            let plan = &mut b.assets.planner;
+            assert_eq!(plan.trials[0].pos, Vec2::new(20., -12.));
+            assert_eq!(b.draft.data["nearbyDraft"][0]["slot"], 0);
+            *plan = Planner::default();
+            b.draft.data = prev;
+            cx.notify()
+        })
+    });
+    cx.run_until_parked();
 }

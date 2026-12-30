@@ -5,6 +5,8 @@ use super::*;
 use service::{decal_library, package_service};
 #[path = "behavior_layout.rs"]
 pub(super) mod layout;
+#[path = "behavior_prop_layout.rs"]
+mod prop_layout;
 pub(super) use layout::surface_click;
 use std::{cell::Cell, rc::Rc};
 
@@ -18,6 +20,7 @@ pub(super) struct Library {
     page: usize,
     z: i32,
     mode: layout::Placement,
+    auto: prop_layout::Layout,
     missed: bool,
 }
 fn catalog(a: &Services) -> Result<(Vec<Value>, Vec<Value>), CommandError> {
@@ -128,6 +131,9 @@ fn place(data: &mut Value, mut template: Value, at: [f32; 3]) {
         data["pendingScene"] =
             json!({"format":"openscp.blend-scene/1","units":[],"errors":[],"lot":null});
     }
+    if data["pendingScene"]["units"].is_null() {
+        data["pendingScene"]["units"] = json!([]);
+    }
     if let Some(rows) = data["pendingScene"]["units"].as_array_mut() {
         rows.push(template);
     }
@@ -222,7 +228,10 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             name,
             lib.kind == n,
             cx,
-            move |s, _, cx| {
+            move |s, w, cx| {
+                if n == 1 {
+                    prop_layout::init(s, w, cx);
+                }
                 s.edit_behavior(cx, |b, _| {
                     let lib = &mut b.assets.parts;
                     lib.kind = n;
@@ -276,6 +285,9 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         ));
     } else {
         let decals = lib.kind == 2;
+        if !decals {
+            card = card.child(prop_layout::view(lib, p, cx));
+        }
         let rows = if decals { &lib.decals } else { &lib.props };
         let mut list = row().flex_wrap();
         for (i, entry) in rows.iter().enumerate().skip(lib.page * 8).take(8) {
@@ -336,6 +348,9 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         card = card.child(list).child(pages);
     }
     if lib.selected.is_none() {
+        if lib.kind == 0 {
+            card = card.child(layout::auto_lights(b, p, cx));
+        }
         return card.child(muted(
             p,
             l.t(

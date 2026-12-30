@@ -87,15 +87,17 @@ fn authored(scene: &Value) -> Value {
     }
     // Keep geometry out of editor.workbench. Path points belong to the
     // ordered unit pool, interspersed with other authored scene objects.
-    let points = scene["units"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|v| v["kind"] == "pathPoint")
-        .cloned()
-        .collect::<Vec<_>>();
-    if !points.is_empty() {
-        data["pathPointUnits"] = Value::Array(points);
+    for (kind, key) in [("pathPoint", "pathPointUnits"), ("light", "lightUnits")] {
+        let units = scene["units"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|v| v["kind"] == kind)
+            .cloned()
+            .collect::<Vec<_>>();
+        if !units.is_empty() {
+            data[key] = Value::Array(units);
+        }
     }
     data
 }
@@ -110,6 +112,45 @@ pub fn merge_behavior(scene: &mut Value, before: &Value, after: &Value) -> Resul
             .any(|v| !v.is_null() && !v.is_object())
     {
         return Err("flow.stale".into());
+    }
+    // Existing lamps stay interleaved with paths, props and decals. Apply only
+    // the photometric changes before appending newly placed lamps.
+    if before["lightUnits"] != after["lightUnits"] {
+        let edits = after["lightUnits"].as_array().ok_or("behavior.invalid")?;
+        let rows = scene["units"].as_array_mut().ok_or("behavior.invalid")?;
+        let lights = rows.iter_mut().filter(|unit| unit["kind"] == "light");
+        if lights.count() != edits.len() {
+            return Err("behavior.invalid".into());
+        }
+        for (row, edit) in rows
+            .iter_mut()
+            .filter(|unit| unit["kind"] == "light")
+            .zip(edits)
+        {
+            if row["id"] != edit["id"] || edit["kind"] != "light" {
+                return Err("behavior.invalid".into());
+            }
+            for k in [
+                "outerRadius",
+                "innerRadius",
+                "diffuse",
+                "specular",
+                "length",
+                "cullDistance",
+            ] {
+                if let Some(value) = edit.get(k) {
+                    row[k] = value.clone();
+                }
+            }
+        }
+        let writes = &mut scene["editor"]["workbench"]["writes"];
+        if writes.is_null() {
+            *writes = json!([]);
+        }
+        let writes = writes.as_array_mut().ok_or("behavior.invalid")?;
+        if !writes.contains(&json!("lights")) {
+            writes.push(json!("lights"));
+        }
     }
     if !after["pendingScene"].is_null() {
         register_blend_scene(scene, &after["pendingScene"])?;

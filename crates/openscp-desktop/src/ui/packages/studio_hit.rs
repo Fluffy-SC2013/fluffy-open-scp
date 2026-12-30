@@ -3,6 +3,29 @@
 use super::*;
 
 impl Stage {
+    /// Authored world-space positions, using the same LOD and transforms as picking.
+    pub fn building_triangles(&self) -> Option<Vec<[Vec3; 3]>> {
+        let state = self.0.lock().ok()?;
+        let Request(Source::Building(..), _, _) = state.last.as_ref()? else {
+            return None;
+        };
+        let doc = &state.scene.as_ref()?.scene.editor.doc;
+        let Content::Scene {
+            building: Some(model),
+            ..
+        } = &doc.content
+        else {
+            return None;
+        };
+        Some(
+            model
+                .vertices
+                .chunks_exact(3)
+                .map(|tri| std::array::from_fn(|i| Vec3::from(tri[i].pos) * doc.extent))
+                .collect(),
+        )
+    }
+
     pub fn building_hit(&self, pointer: Vec2) -> Option<[Vec3; 2]> {
         let state = self.0.lock().ok()?;
         let Request(Source::Building(..), _, [w, h]) = state.last.as_ref()? else {

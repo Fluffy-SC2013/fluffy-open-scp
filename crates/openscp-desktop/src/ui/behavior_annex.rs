@@ -2,6 +2,8 @@
 //! independent asset project compiled by the host's normal Actions entry.
 use super::*;
 use base64::Engine;
+#[path = "behavior_thumb.rs"]
+pub(super) mod thumb;
 
 const SLOTS: [u32; 16] = [
     0x7d11699a, 0x7d116999, 0x7d116998, 0x7d11699f, 0x7d11699e, 0x7d11699d, 0x7d11699c, 0x7d116993,
@@ -146,7 +148,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         card = card.child(
             ctl(
                 "annex-add",
-                l.t("导入附楼", "Import annex"),
+                l.t("导入附楼（可多选）", "Import annexes (multi-select)"),
                 true,
                 cx,
                 |s, _, cx| s.asset_pick(Binding::Annex, cx),
@@ -170,6 +172,9 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 0x0cc8be51usize.saturating_add(slot)
             ),
         ));
+        if !arranging {
+            line = line.child(thumb::view(b, row, i, p, cx));
+        }
         let mut buttons = row_buttons(i, rows, mode, p, cx);
         if let Some(key) = row["project"].as_str() {
             for (tab, label, n) in [

@@ -7,10 +7,10 @@ use serde_json::Value;
 use workflow::{BehaviorReport, BehaviorSource};
 #[path = "behavior_assets.rs"]
 mod assets;
-#[path="behavior_wiring.rs"]
-mod wiring;
 #[path = "behavior_graph.rs"]
 mod graph;
+#[path = "behavior_wiring.rs"]
+mod wiring;
 use graph::*;
 #[path = "behavior_fields.rs"]
 mod fields;
@@ -87,7 +87,7 @@ pub(in crate::ui::shell) struct Behaviors {
     project: String,
     base: BehaviorSource,
     draft: Draft,
-    board:wiring::Board,
+    board: wiring::Board,
     undo: Vec<Draft>,
     redo: Vec<Draft>,
     edit: Option<fields::Edit>,
@@ -245,7 +245,7 @@ impl Studio {
                 s.shell.flow.behavior = Some(Behaviors {
                     project,
                     draft: Draft::new(base.authored.clone()),
-                    board:wiring::Board::new(cx),
+                    board: wiring::Board::new(cx),
                     base,
                     undo: vec![],
                     redo: vec![],
@@ -385,18 +385,26 @@ impl Studio {
                             ..
                         } = &mut ed.doc.content
                     {
-                        let geometry = !b.draft.data["pendingScene"].is_null() || [
-                            "paths",
-                            "pathPointUnits",
-                            "materialSlots",
-                            "lotSize",
-                            "assetPath",
-                            "modelRemoved",
-                            "modelTransform",
-                        ]
-                        .iter()
-                        .any(|&k| b.base.authored[k] != next.authored[k]);
-                        if file.rebase_behavior(json, &b.base, &next) && geometry {
+                        let geometry = !b.draft.data["pendingScene"].is_null()
+                            || [
+                                "paths",
+                                "pathPointUnits",
+                                "lightUnits",
+                                "materialSlots",
+                                "lotSize",
+                                "assetPath",
+                                "modelRemoved",
+                                "modelTransform",
+                            ]
+                            .iter()
+                            .any(|&k| b.base.authored[k] != next.authored[k]);
+                        // The saved projection contains new lights in lightUnits.
+                        // Replay the draft once, with additions in pendingScene.
+                        let mut revision = next.clone();
+                        if !b.draft.data["pendingScene"].is_null() {
+                            revision.authored = b.draft.data.clone();
+                        }
+                        if file.rebase_behavior(json, &b.base, &revision) && geometry {
                             // The old viewport's instance buffers and unit offsets
                             // reference the previous geometry. Never re-save them.
                             s.viewport = None;

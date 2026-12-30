@@ -101,6 +101,7 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
         cx.run_until_parked();
     }
     click(cx, "asset-parts");
+    assert!(cx.debug_bounds("auto-place").is_some());
     click(cx, "parts-light-1");
     click(cx, "parts-mode-3");
     click(cx, "parts-lot");
@@ -112,6 +113,7 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     click(cx, "asset-panels");
     assert!(cx.debug_bounds("panel-custom").is_some());
     super::panels::exercise_canvas(&view, cx);
+    super::trial::check_coordinates(&view, cx);
     click(cx, "asset-material");
     click(cx, "asset-logic");
     cx.update(|_, cx| {
@@ -147,6 +149,21 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
             90
         );
     });
+    click(cx, "asset-parts");
+    assert!(cx.debug_bounds("auto-place").is_some());
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            s.edit_behavior(cx, |b, _| {
+                b.mutate(|d| {
+                    let lights = d.data["lightUnits"].as_array_mut().unwrap();
+                    assert_eq!(lights.len(), 9);
+                    lights[0]["diffuse"] = json!(1.125);
+                    lights[0]["cullDistance"] = json!("Max");
+                })
+            })
+        })
+    });
+    click(cx, "behavior-save");
     let scene: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
     let light = scene["units"]
         .as_array()
@@ -166,6 +183,9 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     assert_eq!(light["lightType"], "Spot");
     assert_eq!(light["volumetricStrength"], 1);
     assert_eq!(light["length"], 12);
+    assert_eq!(light["diffuse"], 1.125);
+    assert_eq!(light["cullDistance"], "Max");
+    assert!(scene["editor"]["workbench"].get("lightUnits").is_none());
     let manifest: Value =
         serde_json::from_slice(&std::fs::read(folder.join("package.json")).unwrap()).unwrap();
     assert_eq!(

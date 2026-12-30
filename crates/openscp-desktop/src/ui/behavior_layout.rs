@@ -1,9 +1,13 @@
 //! Component placement in Lot coordinates and on the active scene mesh.
 use super::*;
+#[path = "behavior_auto_lights.rs"]
+mod lights;
 use glam::Vec3;
 
 #[derive(Default)]
 pub(super) struct Placement {
+    status: Option<lights::Status>,
+    lamp: usize,
     surface: bool,
     axis: usize,
     spacing: u32,
@@ -176,6 +180,10 @@ pub(super) fn tools(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             }));
     }
     card.child(bar)
+        .when(b.assets.parts.kind == 0, |d| d.child(auto_lights(b, p, cx)))
+}
+pub(super) fn auto_lights(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> impl IntoElement {
+    lights::controls(b, p, cx)
 }
 #[cfg(test)]
 mod tests {
@@ -187,6 +195,7 @@ mod tests {
             extra: 2,
             spacing: 1,
             surface: false,
+            ..Default::default()
         };
         assert_eq!(mode.positions(Vec2::ZERO, Vec2::splat(4.)).len(), 9);
         assert_eq!(mode.positions(Vec2::splat(2.), Vec2::splat(4.)).len(), 4);

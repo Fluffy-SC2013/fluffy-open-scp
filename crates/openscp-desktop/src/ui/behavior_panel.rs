@@ -135,6 +135,7 @@ pub(in crate::ui::shell::flow::behavior) struct Config {
     mode: &'static str,
     closed: bool,
     zoom: f32,
+    fusion: usize,
     selected: Option<String>,
     undo: Vec<Value>,
     redo: Vec<Value>,
@@ -150,6 +151,7 @@ impl Config {
             mode: "click",
             closed: false,
             zoom: 1.,
+            fusion: 0,
             selected: None,
             undo: vec![],
             redo: vec![],
@@ -316,6 +318,57 @@ fn gap(index: usize, p: Palette, cx: &Context<Studio>) -> Stateful<Div> {
             update(s, cx, |c| c.insert_component(&data.id, index))
         }))
 }
+// PanelCanvas.vue and panel-editor/native/fixture.js createComboData.
+// This is preview-only data. It is never serialized in panel_project_save.
+fn fixture(key: &str, closed: bool, fusion: usize) -> Option<(&'static str, Option<f32>)> {
+    if closed {
+        return None;
+    }
+    Some(match key {
+        "maintenance" => ("§450", None),
+        "residents" => ("40 / 60", Some(40. / 60.)),
+        "workers" => ("25 / 34", Some(25. / 34.)),
+        "shoppers" => ("14 / 175", Some(14. / 175.)),
+        "hotel-guests" | "hotel-occupancy" => ("12 / 68", Some(12. / 68.)),
+        "students" => ("50 / 250", Some(0.2)),
+        "profit-index" => ("60 / 58", None),
+        "density-profit" | "density-happiness" => ("60%", Some(0.6)),
+        "tourists" => ("8 · 4 · 2", None),
+        "workers-by-wealth" => ("80/100 · 32/50 · 0/0", None),
+        "park-visitors" => ("9 · 3 · 1", None),
+        "fusion-charge" => match fusion {
+            1 => ("220,000 / 400,000", Some(0.55)),
+            2 => ("400,000 / 400,000", Some(1.)),
+            _ => ("0 / 400,000", Some(0.)),
+        },
+        "fusion-generation" => {
+            if fusion == 2 {
+                ("13,334", Some(1.))
+            } else {
+                ("0", Some(0.))
+            }
+        }
+        _ => return None,
+    })
+}
+fn group_name(key: &str, l: Locale) -> &str {
+    match key {
+        "common" => l.t("通用", "Common"),
+        "park" => l.t("公园", "Park"),
+        "residence" => l.t("住宅", "Residence"),
+        "commercial" => l.t("商业", "Commercial"),
+        "hotel" => l.t("酒店", "Hotel"),
+        "controlnet" => "ControlNet",
+        "fusion-power" => l.t("融合发电", "Fusion power"),
+        "casino" => l.t("博彩", "Gambling"),
+        "tourism" => l.t("观光", "Tourism"),
+        "education" => l.t("教育", "Education"),
+        "office" => l.t("办公", "Office"),
+        "tree" => l.t("树木", "Trees"),
+        "landvalue" => l.t("地价增益", "Land-value boost"),
+        _ => key,
+    }
+}
 pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
     let mut card = panel(p).flex_none();
@@ -430,7 +483,38 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 },
             )),
     );
-    let mut scale = row();
+    preview = preview.child(muted(
+        p,
+        l.t(
+            "模拟统计仅用于面板预览。",
+            "Sample statistics are for panel preview only.",
+        ),
+    ));
+    if !c.closed
+        && rows
+            .iter()
+            .any(|v| v.as_str().is_some_and(|k| k.starts_with("fusion-")))
+    {
+        let mut statuses = row().flex_wrap();
+        for (i, name) in [
+            l.t("等待点火", "Ready to ignite"),
+            l.t("充电中", "Charging"),
+            l.t("运行中", "Running"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            statuses = statuses.child(ctl(
+                ("fusion-stage", i),
+                name,
+                c.fusion == i,
+                cx,
+                move |s, _, cx| update(s, cx, |c| c.fusion = i),
+            ))
+        }
+        preview = preview.child(statuses)
+    }
+    let mut scale = row().flex_wrap();
     for (i, factor, name) in [
         (0usize, 1. / 1.2, "−"),
         (1, 1.2, "+"),
@@ -472,6 +556,20 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 .text_color(rgb(if ok { p.ink } else { p.danger }))
                 .child(label(key, l)),
         );
+        if ok && let Some((caption, progress)) = fixture(key, c.closed, c.fusion) {
+            let mut meter = stack().gap_1().child(muted(p, caption));
+            if let Some(n) = progress {
+                meter = meter.child(
+                    div()
+                        .w_full()
+                        .h(px(4.))
+                        .rounded(px(2.))
+                        .bg(rgb(p.line))
+                        .child(div().h_full().w(relative(n)).bg(rgb(p.primary))),
+                )
+            }
+            line = line.child(meter)
+        }
         for (slot, dest, icon) in [
             (0, index.checked_sub(1), "↑"),
             (1, (index + 1 < rows.len()).then_some(index + 1), "↓"),
@@ -550,31 +648,40 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let mut library = panel(p)
         .flex_1()
         .child(heading(l.t("控件组件库", "Component library")));
-    for (i, component) in catalog.iter().enumerate() {
-        let id = component.id.clone();
-        let present = rows.iter().any(|v| v == &id);
-        let title = label(&id, l);
-        let module = Slot {
-            id: id.clone(),
-            name: title.clone(),
-            color: p.primary,
-        };
-        library = library.child(
-            item(("panel-add", i), present, cx, move |s, _, cx| {
-                update(s, cx, |c| {
-                    c.mutate(|v| {
-                        if let Some(rows) = v[mode].as_array_mut()
-                            && rows.len() < 48
-                            && !rows.iter().any(|v| v == &id)
-                        {
-                            rows.push(json!(id));
-                        }
+    let mut groups = Vec::new();
+    for component in &catalog {
+        if !groups.contains(&component.group.as_str()) {
+            groups.push(component.group.as_str())
+        }
+    }
+    for group in groups {
+        library = library.child(muted(p, group_name(group, l).to_owned()));
+        for (i, component) in catalog.iter().enumerate().filter(|(_, c)| c.group == group) {
+            let id = component.id.clone();
+            let present = rows.iter().any(|v| v == &id);
+            let title = label(&id, l);
+            let module = Slot {
+                id: id.clone(),
+                name: title.clone(),
+                color: p.primary,
+            };
+            library = library.child(
+                item(("panel-add", i), present, cx, move |s, _, cx| {
+                    update(s, cx, |c| {
+                        c.mutate(|v| {
+                            if let Some(rows) = v[mode].as_array_mut()
+                                && rows.len() < 48
+                                && !rows.iter().any(|v| v == &id)
+                            {
+                                rows.push(json!(id));
+                            }
+                        })
                     })
                 })
-            })
-            .on_drag(module, drag)
-            .child(format!("{} {title}", if present { "✓" } else { "+" })),
-        );
+                .on_drag(module, drag)
+                .child(format!("{} {title}", if present { "✓" } else { "+" })),
+            );
+        }
     }
     if ["hover", "click"].iter().any(|&mode| {
         array(&c.schema[mode])
@@ -599,6 +706,15 @@ mod tests {
 
     #[test]
     fn studio_panel_follows_attached_building_behaviors_and_history() {
+        assert_eq!(
+            super::fixture("fusion-charge", false, 1).unwrap().1,
+            Some(0.55)
+        );
+        assert_eq!(
+            super::fixture("fusion-generation", false, 2).unwrap().0,
+            "13,334"
+        );
+        assert!(super::fixture("fusion-charge", true, 2).is_none());
         for c in components() {
             assert_ne!(
                 label(&c.id, Locale(true)),
