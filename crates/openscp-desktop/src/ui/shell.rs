@@ -56,6 +56,7 @@ mod startup;
 use startup::startup_loading;
 #[path = "studio_tools.rs"]
 mod studio_tools;
+pub(crate) use studio_tools::MapScene;
 pub(super) use studio_tools::text_mask;
 #[path = "support.rs"]
 mod support;
@@ -622,7 +623,29 @@ impl Studio {
             && self.shell.project.kind_name == "map"
             && self.shell.flow.cities.is_some()
     }
+    // Direct navigation (including project changes) need not pass through
+    // show_tab/go. Invalidate pending reads before another service starts.
+    fn leave_map_workspace(&mut self) {
+        if self.shell.page == Page::Editor {
+            self.cancel_map_load();
+        }
+        if self.shell.page == Page::Develop
+            && self.shell.project.kind_name == "map"
+            && self.shell.reading
+        {
+            self.shell.read_generation += 1;
+            self.shell.working = false;
+            self.shell.reading = false;
+            self.shell.pending_refresh = false;
+        }
+    }
     pub(super) fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.shell.page != page {
+            self.leave_map_workspace();
+            if !matches!(page, Page::Develop | Page::Editor) {
+                self.shell.project.map_scene.leave();
+            }
+        }
         if self.shell.page == Page::Runtime && page != Page::Runtime {
             self.release_devtool();
         }
@@ -677,6 +700,18 @@ impl Studio {
         cx.notify()
     }
     fn go(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
+        // The project tab retains its Editor route after a cancelled GPU
+        // request. Reopen through the project, never the standalone file view.
+        let page = if page == Page::Editor
+            && self.project_terrain
+            && self.editor.is_none()
+            && !self.loading
+            && self.shell.project.kind_name == "map"
+        {
+            Page::Develop
+        } else {
+            page
+        };
         if self.shell.reading {
             self.shell.read_generation += 1;
             self.shell.working = false;
@@ -766,7 +801,7 @@ impl Studio {
                     .min_h_0()
                     .min_w_0()
                     .child(self.repo_header(p, cx))
-                    .when(page == Page::Develop, |d| {
+                    .when(page == Page::Develop || (page == Page::Editor && self.project_terrain), |d| {
                         d.child(self.editor_actions(p, cx))
                     })
             })

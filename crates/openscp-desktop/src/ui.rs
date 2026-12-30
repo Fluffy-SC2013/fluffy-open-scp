@@ -6,11 +6,14 @@ mod lot_controls;
 mod opening;
 #[path = "ui/path_dialog.rs"]
 pub(crate) mod path_dialog;
+#[path = "ui/project_terrain.rs"]
+mod project_terrain;
 #[path = "ui/route_controls.rs"]
 mod route_controls;
 #[path = "ui/scene_controls.rs"]
 mod scene_controls;
 mod shell;
+pub(crate) use shell::MapScene;
 pub(crate) mod map_labels;
 
 pub(crate) use opening::Opening;
@@ -103,6 +106,7 @@ pub struct Studio {
     closing: bool,
     failed: Option<String>,
     project_terrain: bool,
+    map_load: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     modal: bool,
     toasts: shell::toast::Host,
     saved: bool,
@@ -154,6 +158,7 @@ impl Studio {
             closing: false,
             failed: None,
             project_terrain: false,
+            map_load: None,
             modal: false,
             toasts: Default::default(),
             saved: false,
@@ -167,7 +172,7 @@ impl Studio {
         self.editor.as_ref().is_some_and(Editor::changed)
     }
     fn writing(&self) -> bool {
-        self.busy && !self.loading
+        self.busy && !self.loading && self.map_load.is_none()
             || self.shell.working && !self.shell.reading && self.shell.services.is_some()
     }
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -210,6 +215,7 @@ impl Studio {
             self.confirm(Action::Close, window, cx);
             return false;
         }
+        self.cancel_map_load();
         self.viewport = None;
         true
     }
@@ -240,6 +246,12 @@ impl Studio {
         .detach()
     }
     pub fn load(&mut self, path: PathBuf, mode: Open, cx: &mut Context<Self>) {
+        if self.opening_project_terrain()
+            && path.file_name().is_some_and(|v| v == "package.json")
+            && let Some(root) = path.parent()
+        {
+            return self.request_project_map(root.to_owned(), cx);
+        }
         let scene = opening::is_scene(&path);
         if scene && self.shell.services.is_none() && !self.smoke {
             return self.start_services(
@@ -734,7 +746,7 @@ impl Studio {
         let Some(ed) = self.editor.as_mut() else {
             return;
         };
-        if self.busy || self.drag.is_some() {
+        if (self.busy && self.map_load.is_none()) || self.drag.is_some() {
             return;
         }
         if e.button == MouseButton::Right
@@ -759,7 +771,10 @@ impl Studio {
             self.bounds.size.width.into(),
             self.bounds.size.height.into(),
         );
-        if e.pressed_button != Some(button) || self.busy || view.min_element() <= 0. {
+        if e.pressed_button != Some(button)
+            || (self.busy && self.map_load.is_none())
+            || view.min_element() <= 0.
+        {
             self.navigation_drag = None;
             return false;
         }
@@ -1130,6 +1145,10 @@ fn tools(
 impl Studio {
     fn editor_view(&self, cx: &Context<Self>) -> Div {
         let p = *cx.global::<Palette>();
+        if self.project_terrain && (self.loading || self.editor.is_none() && self.failed.is_some())
+        {
+            return self.pending_terrain_view(p, cx);
+        }
         let l = self.language;
         let mut bar = row()
             .h(px(40.))
@@ -1315,136 +1334,126 @@ impl Studio {
             );
             let this = cx.weak_entity();
             let viewport = div()
-                        .id("viewport")
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .cursor_crosshair()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|s, e: &MouseDownEvent, _, cx| {
-                                if s.navigation_drag.is_none() {
-                                    s.pointer(e.position, true, cx)
-                                }
-                            }),
-                        )
-                        .on_mouse_down(MouseButton::Middle, cx.listener(Self::camera_down))
-                        .on_mouse_down(MouseButton::Right, cx.listener(Self::camera_down))
-                        .on_mouse_up(MouseButton::Middle, cx.listener(Self::camera_up))
-                        .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::camera_up))
-                        .on_mouse_up(MouseButton::Right, cx.listener(Self::camera_up))
-                        .on_mouse_up_out(MouseButton::Right, cx.listener(Self::camera_up))
-                        .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
-                            if s.camera_move(e, cx) {
-                                return;
-                            }
-                            if e.pressed_button != Some(MouseButton::Left)
-                                && s.drag.take().is_some()
-                            {
-                                if let Some(ed) = s.editor.as_mut() {
-                                    ed.finish()
-                                }
-                            }
-                            s.pointer(e.position, false, cx)
-                        }))
-                        .on_mouse_up(MouseButton::Left, cx.listener(Self::end_drag))
-                        .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_drag))
-                        .on_scroll_wheel(cx.listener(|s, e: &ScrollWheelEvent, _, cx| {
-                            if let Some(ed) = s.editor.as_mut() {
-                                let size = Vec2::new(
-                                    s.bounds.size.width.into(),
-                                    s.bounds.size.height.into(),
-                                );
-                                let ndc = (xy(e.position) - xy(s.bounds.origin)) / size
-                                    * Vec2::new(2., -2.)
-                                    + Vec2::new(-1., 1.);
-                                ed.camera
-                                    .zoom_at(ndc, e.delta.pixel_delta(px(40.)).y.into());
-                                if ed.tool == Tool::Route {
-                                    ed.geometry_dirty = true
-                                }
-                                cx.notify()
-                            }
-                        }))
-                        .child(
-                            canvas(
-                                |_, _, _| (),
-                                move |bounds, _, window, cx| {
-                                    let _ = this.update(cx, |s, cx| {
-                                        if s.failed.is_none() || s.viewport.is_some() {
-                                            if let Err(e) = s.paint(bounds, window) {
-                                                s.failed = Some(e.to_string());
-                                                s.viewport = None;
-                                                if s.smoke {
-                                                    eprintln!("viewport failed: {e}");
-                                                    window.defer(cx, |w, _| w.remove_window());
-                                                }
-                                                window.defer(cx, |w, _| w.refresh());
-                                            } else if s.smoke && !s.shell_test {
-                                                s.smoke_frames += 1;
-                                                if s.smoke_frames == 1 {
-                                                    eprintln!("OpenSCP viewport ready");
-                                                    let view = cx.weak_entity();
-                                                    window.defer(cx, move |w, cx| {
-                                                        let _ = view.update(cx, |s, cx| {
-                                                            if s.editor.as_ref().is_some_and(|ed| {
-                                                                matches!(
-                                                                    &ed.doc.content,
-                                                                    Content::Height {
-                                                                        project: Some(_),
-                                                                        ..
-                                                                    }
-                                                                )
-                                                            }) {
-                                                                s.action(
-                                                                    Action::Select(Tool::Route),
-                                                                    w,
-                                                                    cx,
-                                                                );
-                                                                eprintln!(
-                                                                    "OpenSCP route controls ready"
-                                                                );
-                                                            }
-                                                            s.action(Action::Language, w, cx)
-                                                        });
-                                                    });
-                                                } else {
-                                                    eprintln!(
-                                                        "OpenSCP {}",
-                                                        s.language.t("视图", "View")
-                                                    );
-                                                    s.viewport = None;
-                                                    window.defer(cx, |w, _| w.remove_window());
-                                                }
-                                            }
+                .id("viewport")
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .cursor_crosshair()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                        if s.navigation_drag.is_none() {
+                            s.pointer(e.position, true, cx)
+                        }
+                    }),
+                )
+                .on_mouse_down(MouseButton::Middle, cx.listener(Self::camera_down))
+                .on_mouse_down(MouseButton::Right, cx.listener(Self::camera_down))
+                .on_mouse_up(MouseButton::Middle, cx.listener(Self::camera_up))
+                .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::camera_up))
+                .on_mouse_up(MouseButton::Right, cx.listener(Self::camera_up))
+                .on_mouse_up_out(MouseButton::Right, cx.listener(Self::camera_up))
+                .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                    if s.camera_move(e, cx) {
+                        return;
+                    }
+                    if e.pressed_button != Some(MouseButton::Left) && s.drag.take().is_some() {
+                        if let Some(ed) = s.editor.as_mut() {
+                            ed.finish()
+                        }
+                    }
+                    s.pointer(e.position, false, cx)
+                }))
+                .on_mouse_up(MouseButton::Left, cx.listener(Self::end_drag))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_drag))
+                .on_scroll_wheel(cx.listener(|s, e: &ScrollWheelEvent, _, cx| {
+                    if let Some(ed) = s.editor.as_mut() {
+                        let size =
+                            Vec2::new(s.bounds.size.width.into(), s.bounds.size.height.into());
+                        let ndc = (xy(e.position) - xy(s.bounds.origin)) / size
+                            * Vec2::new(2., -2.)
+                            + Vec2::new(-1., 1.);
+                        ed.camera
+                            .zoom_at(ndc, e.delta.pixel_delta(px(40.)).y.into());
+                        if ed.tool == Tool::Route {
+                            ed.geometry_dirty = true
+                        }
+                        cx.notify()
+                    }
+                }))
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, cx| {
+                            let _ = this.update(cx, |s, cx| {
+                                if s.failed.is_none() || s.viewport.is_some() {
+                                    if let Err(e) = s.paint(bounds, window) {
+                                        s.failed = Some(e.to_string());
+                                        s.viewport = None;
+                                        if s.smoke {
+                                            eprintln!("viewport failed: {e}");
+                                            window.defer(cx, |w, _| w.remove_window());
                                         }
-                                    });
-                                },
-                            )
-                            .size_full(),
-                        );
-            if self.project_terrain && ed.map().is_some() {
-                return self.terrain_workbench(ed, viewport, p, cx)
-            }
-            body = body.child(viewport)
-                .when(!self.focus_view, |body| {
-                    body.child(
-                        div()
-                            .id("tool-scroll")
-                            .bg(rgb(p.surface))
-                            .overflow_y_scroll()
-                            .h_full()
-                            .flex_none()
-                            .child(tools(
-                                ed,
-                                &self.preview_clock,
-                                &self.outline,
-                                self.coordinate.as_ref(),
-                                l,
-                                cx,
-                            )),
+                                        window.defer(cx, |w, _| w.refresh());
+                                    } else if s.smoke && !s.shell_test {
+                                        s.smoke_frames += 1;
+                                        if s.smoke_frames == 1 {
+                                            eprintln!("OpenSCP viewport ready");
+                                            let view = cx.weak_entity();
+                                            window.defer(cx, move |w, cx| {
+                                                let _ = view.update(cx, |s, cx| {
+                                                    if s.editor.as_ref().is_some_and(|ed| {
+                                                        matches!(
+                                                            &ed.doc.content,
+                                                            Content::Height {
+                                                                project: Some(_),
+                                                                ..
+                                                            }
+                                                        )
+                                                    }) {
+                                                        s.action(
+                                                            Action::Select(Tool::Route),
+                                                            w,
+                                                            cx,
+                                                        );
+                                                        eprintln!("OpenSCP route controls ready");
+                                                    }
+                                                    s.action(Action::Language, w, cx)
+                                                });
+                                            });
+                                        } else {
+                                            eprintln!("OpenSCP {}", s.language.t("视图", "View"));
+                                            s.viewport = None;
+                                            window.defer(cx, |w, _| w.remove_window());
+                                        }
+                                    }
+                                }
+                            });
+                        },
                     )
-                });
+                    .size_full(),
+                );
+            if self.project_terrain && ed.map().is_some() {
+                return self.terrain_workbench(ed, viewport, p, cx);
+            }
+            body = body.child(viewport).when(!self.focus_view, |body| {
+                body.child(
+                    div()
+                        .id("tool-scroll")
+                        .bg(rgb(p.surface))
+                        .overflow_y_scroll()
+                        .h_full()
+                        .flex_none()
+                        .child(tools(
+                            ed,
+                            &self.preview_clock,
+                            &self.outline,
+                            self.coordinate.as_ref(),
+                            l,
+                            cx,
+                        )),
+                )
+            });
         } else if self.busy {
             body = body.child(
                 div()

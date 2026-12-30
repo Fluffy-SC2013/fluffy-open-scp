@@ -142,6 +142,33 @@ pub enum Loaded {
     Doc(Document),
     Package(Package),
 }
+pub(crate) fn open_project(root: &Path, fields: bool) -> Result<Document> {
+    let (mut project, data) = MapProject::open(root).map_err(|e| anyhow!(e))?;
+    if fields {
+        project.load_fields(&data).map_err(|e| anyhow!(e))?;
+    }
+    let n = project.side() as u32;
+    Ok(Document {
+        name: root
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+        size: [n, n],
+        extent: project.meters() as f32,
+        sea: project.water() as f32,
+        limit: project.maximum(),
+        lot_atlas: None,
+        lot: None,
+        raster_id: None,
+        scale: project.raw_per_meter() as f32,
+        content: Content::Height {
+            data,
+            project: Some(Box::new(project)),
+            ground: None,
+        },
+    })
+}
 pub fn open(path: &Path, mode: Open) -> Result<Loaded> {
     open_with_game_data(path, mode, None)
 }
@@ -157,29 +184,7 @@ pub fn open_with_game_data(path: &Path, mode: Open, game_data: Option<&Path>) ->
         } else {
             path.parent().unwrap()
         };
-        let (mut project, data) = MapProject::open(root).map_err(|e| anyhow!(e))?;
-        project.load_fields(&data).map_err(|e| anyhow!(e))?;
-        let n = project.side() as u32;
-        return Ok(Loaded::Doc(Document {
-            name: root
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
-            size: [n, n],
-            extent: project.meters() as f32,
-            sea: project.water() as f32,
-            limit: project.maximum(),
-            lot_atlas: None,
-            lot: None,
-            raster_id: None,
-            scale: project.raw_per_meter() as f32,
-            content: Content::Height {
-                data,
-                project: Some(Box::new(project)),
-                ground: None,
-            },
-        }));
+        return open_project(root, true).map(Loaded::Doc);
     }
     if name.to_ascii_lowercase().ends_with(".package") {
         return Ok(Loaded::Package(Package {

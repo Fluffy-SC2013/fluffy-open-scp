@@ -13,7 +13,11 @@ impl Camera {
 impl Editor {
     pub fn terrain_cells(&self) -> u32 {
         if self.camera.pitch > 0. {
-            self.doc.size[0].min(640)
+            if self.map().is_some() {
+                self.doc.size[0]
+            } else {
+                self.doc.size[0].min(640)
+            }
         } else {
             1
         }

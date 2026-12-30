@@ -11,6 +11,8 @@ pub(in crate::ui::shell) struct Workspace {
     collapsed: HashSet<String>,
     expanded: HashSet<String>,
     pub(super) preview: Option<(String, Preview)>,
+    preview_ticket: std::rc::Rc<()>,
+    pub(super) pending_package: bool,
     pub(in crate::ui::shell) picker: bool,
     split: Option<(bool, Pixels, f32)>,
     sizes: Option<[f32; 2]>,
@@ -22,6 +24,12 @@ pub(super) enum Preview {
     Unsupported,
 }
 impl Workspace {
+    pub(in crate::ui::shell) fn leave(&mut self) {
+        self.pending_package = false;
+        if matches!(self.preview, Some((_, Preview::Loading))) {
+            self.preview = None;
+        }
+    }
     fn open(&self, path: &str) -> bool {
         if path.contains('/') {
             self.expanded.contains(path)
@@ -85,13 +93,25 @@ fn file_preview(a: &Services, project: String, path: &str, root: &std::path::Pat
     .map_or(Preview::Unsupported, |v| Preview::Text(v.content))
 }
 impl Studio {
-    fn open_terrain_source(&mut self, path: &str, cx: &mut Context<Self>) {
-        if self.busy || self.shell.working {
+    pub(super) fn open_terrain_source(&mut self, path: &str, cx: &mut Context<Self>) {
+        // Read-only files in MapProjectWorkbench.vue have a request token
+        // independent of the map. Never serialize them behind terrain I/O.
+        let metadata = self.shell.reading && self.shell.flow.cities.is_none();
+        if (self.busy && self.map_load.is_none()) || (self.shell.working && !metadata) {
             return;
         }
+        view(self).pending_package = false;
         if path == "package.json" {
             view(self).preview = None;
-            if self.shell.page == Page::Editor {
+            if metadata {
+                view(self).pending_package = true;
+                cx.notify();
+            } else if self.shell.flow.cities.is_none() {
+                return;
+            } else if self.map_load.is_some() {
+                self.navigate(Page::Develop, cx);
+                self.enter_map_package(cx);
+            } else if self.shell.page == Page::Editor {
                 self.open_editor_tab(Tab::Generation, cx)
             } else {
                 if self.shell.flow.show_images {
@@ -106,7 +126,9 @@ impl Studio {
         let Some(pr) = self.shell.project.selected.as_ref() else {
             return;
         };
-        let id = pr.id;
+        let Some(app) = self.shell.services.clone() else {
+            return;
+        };
         let Some(root) = pr.folder_path.as_ref().map(PathBuf::from) else {
             return;
         };
@@ -117,22 +139,25 @@ impl Studio {
         }
         view(self).preview = Some((path.clone(), Preview::Loading));
         view(self).picker = false;
-        self.service(
-            cx,
-            move |a| Ok((file_preview(a, project, &path, &root), path)),
-            move |s, (content, path), cx| {
-                if s.shell
-                    .project
-                    .selected
-                    .as_ref()
-                    .is_some_and(|pr| pr.id == id)
-                    && view(s).preview.as_ref().is_some_and(|(p, _)| *p == path)
+        let ticket = std::rc::Rc::new(());
+        view(self).preview_ticket = ticket.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { file_preview(&app, project, &path, &root) });
+        cx.spawn(async move |this, cx| {
+            let content = task.await;
+            let _ = this.update(cx, move |s, cx| {
+                let state = view(s);
+                if std::rc::Rc::ptr_eq(&state.preview_ticket, &ticket)
+                    && let Some((_, preview)) = &mut state.preview
                 {
-                    view(s).preview = Some((path, content));
-                    cx.notify()
+                    *preview = content;
+                    cx.notify();
                 }
-            },
-        )
+            });
+        })
+        .detach();
+        cx.notify();
     }
     pub(super) fn map_file_panel(&self, p: Palette, cx: &Context<Self>) -> Option<Div> {
         let (path, content) = self.shell.project.map_scene.preview.as_ref()?;
@@ -227,8 +252,9 @@ impl Studio {
             let package = path == "package.json";
             let selected = scene.preview.as_ref().map_or(
                 package
-                    && self.shell.page == Page::Develop
-                    && self.shell.flow.cities.as_ref().is_some_and(|a| !a.welcome),
+                    && (scene.pending_package
+                        || self.shell.page == Page::Develop
+                            && self.shell.flow.cities.as_ref().is_some_and(|a| !a.welcome)),
                 |(file, _)| file == &path,
             );
             let key = if package {
@@ -326,7 +352,7 @@ impl Studio {
         cx.notify();
         true
     }
-    fn map_toolbar(&self, ed: &Editor, p: Palette, cx: &Context<Self>) -> Div {
+    fn map_toolbar(&self, ed: Option<&Editor>, p: Palette, cx: &Context<Self>) -> Div {
         let l = p.language;
         let name = self
             .shell
@@ -335,8 +361,17 @@ impl Studio {
             .as_ref()
             .and_then(|a| a.metadata["name"].as_str())
             .filter(|v| !v.is_empty())
-            .unwrap_or(&ed.doc.name);
-        let dirty = ed.changed();
+            .or_else(|| {
+                self.shell
+                    .project
+                    .selected
+                    .as_ref()
+                    .map(|pr| pr.name.as_str())
+            })
+            .or_else(|| ed.map(|e| e.doc.name.as_str()))
+            .unwrap_or(l.t("地图编辑器", "Map editor"));
+        let enabled = ed.is_some() && !self.busy && !self.shell.working;
+        let dirty = ed.is_some_and(|e| e.changed());
         row()
             .flex_none()
             .h(px(38.))
@@ -349,14 +384,17 @@ impl Studio {
             .child(heading(name.to_owned()).min_w_0().truncate())
             .when(dirty, |d| d.child(muted(p, l.t("未保存", "Unsaved"))))
             .child(div().flex_1())
-            .children(self.map_settings_link(cx))
+            .child(self.map_settings_button(enabled, cx))
             .child(
                 ctl(
                     "map-height-import",
                     l.t("导入灰度图", "Import heightmap"),
                     false,
                     cx,
-                    |s, _, cx| {
+                    move |s, _, cx| {
+                        if !enabled {
+                            return;
+                        }
                         if s.changed() {
                             s.failed = Some(
                                 s.language
@@ -373,17 +411,24 @@ impl Studio {
                     },
                 )
                 .debug_selector(|| "studio-map-import".into())
+                .when(!enabled, |d| d.opacity(0.48).cursor_default())
                 .h(px(28.))
                 .px_2()
                 .text_size(px(12.))
                 .font_weight(FontWeight::NORMAL),
             )
             .child(
-                ctl("map-save", l.t("保存", "Save"), dirty, cx, |s, w, cx| {
-                    if s.changed() {
-                        s.action(Action::Save(false), w, cx)
-                    }
-                })
+                ctl(
+                    "map-save",
+                    l.t("保存", "Save"),
+                    dirty,
+                    cx,
+                    move |s, w, cx| {
+                        if enabled && s.changed() {
+                            s.action(Action::Save(false), w, cx)
+                        }
+                    },
+                )
                 .child(Icon::default().path("lucide/Save.svg").size(px(13.)))
                 .flex_row_reverse()
                 .gap_1()
@@ -391,7 +436,7 @@ impl Studio {
                 .px_2()
                 .text_size(px(12.))
                 .font_weight(FontWeight::NORMAL)
-                .when(!dirty, |d| {
+                .when(!enabled || !dirty, |d| {
                     d.cursor_default().bg(rgb(p.hover)).text_color(rgb(p.muted))
                 })
                 .debug_selector(|| "studio-map-save".into()),
@@ -662,51 +707,6 @@ impl Studio {
     ) -> Div {
         let map = ed.map().unwrap();
         let l = p.language;
-        let scene = &self.shell.project.map_scene;
-        let [_, right] = scene.sizes();
-        let area = scene.width.clone();
-        let mut body = div()
-            .flex()
-            .relative()
-            .min_h_0()
-            .flex_1()
-            .w_full()
-            .border_x_1()
-            .border_color(rgb(p.line))
-            .overflow_hidden()
-            .child(
-                canvas(
-                    move |b, _, _| area.set(f32::from(b.size.width)),
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
-            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
-                let state = view(s);
-                if let Some((r, start, initial)) = state.split {
-                    if e.pressed_button != Some(MouseButton::Left) {
-                        state.split = None;
-                        return;
-                    }
-                    let mut sizes = state.sizes();
-                    let step = f32::from(e.position.x - start) / state.width.get().max(1.);
-                    sizes[r as usize] = (initial + if r { -step } else { step })
-                        .clamp(0., (0.9 - sizes[(!r) as usize]).max(0.));
-                    state.sizes = Some(sizes);
-                    cx.notify()
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|s, _, _, _| view(s).split = None),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|s, _, _, _| view(s).split = None),
-            )
-            .child(self.map_project_tree(p, cx))
-            .child(divider(false, p, cx));
         let center = if let Some(file) = self.map_file_panel(p, cx) {
             file
         } else {
@@ -758,6 +758,124 @@ impl Studio {
                 )
                 .child(self.preview_tools(ed, p, cx))
         };
+        self.terrain_frame(
+            Some(ed),
+            center,
+            map_palette::controls(ed, map, l, cx),
+            p,
+            cx,
+        )
+    }
+
+    // MapProjectWorkbench.vue keeps the tree, splitters and sidebar mounted.
+    // Only its center waits for the project draft and the first terrain frame.
+    pub(in crate::ui) fn pending_terrain_view(&self, p: Palette, cx: &Context<Self>) -> Div {
+        let l = p.language;
+        let draft = self.shell.flow.cities.as_ref().map(|c| &c.draft);
+        let center = stack()
+            .min_w_0()
+            .flex_1()
+            .h_full()
+            .overflow_hidden()
+            .debug_selector(|| "studio-map-pending".into());
+        let center =
+            if let Some(file) = self.map_file_panel(p, cx) {
+                file
+            } else if self.shell.working || self.loading {
+                let label = if draft.is_some() {
+                    l.t("更新地图预览…", "Updating map preview…")
+                } else {
+                    l.t("正在加载项目…", "Loading project…")
+                };
+                center.child(startup_loading("studio-map-local-loading", p, label))
+            } else {
+                center
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .p_3()
+                    .child(div().text_color(rgb(p.danger)).child(
+                        self.failed.clone().unwrap_or_else(|| {
+                            l.t("无法加载地图项目", "Could not load the map project")
+                                .to_string()
+                        }),
+                    ))
+                    .child(
+                        ctl(
+                            "retry-map-project",
+                            l.t("重试", "Retry"),
+                            false,
+                            cx,
+                            |s, _, cx| {
+                                s.navigate(Page::Develop, cx);
+                                s.open_map_config(cx)
+                            },
+                        )
+                        .debug_selector(|| "studio-map-retry".into()),
+                    )
+            };
+        self.terrain_frame(
+            None,
+            center,
+            map_palette::pending_controls(draft, p, cx),
+            p,
+            cx,
+        )
+    }
+
+    fn terrain_frame(
+        &self,
+        ed: Option<&Editor>,
+        center: Div,
+        inspector: Div,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let scene = &self.shell.project.map_scene;
+        let [_, right] = scene.sizes();
+        let area = scene.width.clone();
+        let mut body = div()
+            .flex()
+            .relative()
+            .min_h_0()
+            .flex_1()
+            .w_full()
+            .border_x_1()
+            .border_color(rgb(p.line))
+            .overflow_hidden()
+            .child(
+                canvas(
+                    move |b, _, _| area.set(f32::from(b.size.width)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
+                let state = view(s);
+                if let Some((r, start, initial)) = state.split {
+                    if e.pressed_button != Some(MouseButton::Left) {
+                        state.split = None;
+                        return;
+                    }
+                    let mut sizes = state.sizes();
+                    let step = f32::from(e.position.x - start) / state.width.get().max(1.);
+                    sizes[r as usize] = (initial + if r { -step } else { step })
+                        .clamp(0., (0.9 - sizes[(!r) as usize]).max(0.));
+                    state.sizes = Some(sizes);
+                    cx.notify()
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, _, _, _| view(s).split = None),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|s, _, _, _| view(s).split = None),
+            )
+            .child(self.map_project_tree(p, cx))
+            .child(divider(false, p, cx));
         body = body.child(center).child(divider(true, p, cx)).child(
             stack()
                 .w(relative(right))
@@ -767,13 +885,14 @@ impl Studio {
                 .border_color(rgb(p.line))
                 .overflow_hidden()
                 .debug_selector(|| "map-scene-inspector".into())
-                .child(map_palette::controls(ed, map, l, cx)),
+                .child(inspector),
         );
         stack()
             .flex_1()
             .size_full()
             .bg(rgb(p.surface))
             .text_color(rgb(p.ink))
+            .child(self.editor_packages_bar(p, cx))
             .child(self.map_toolbar(ed, p, cx))
             .child(body)
     }

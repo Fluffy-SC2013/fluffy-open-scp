@@ -51,6 +51,145 @@ fn setup(kind: &str) -> (Services, ModProjectView) {
 }
 
 #[test]
+fn studio_map_edit_draws_three_panes_before_metadata_and_cancels_stale_reads() {
+    use crate::ui::shell::workbench::repo::Tab as ProjectTab;
+    let (app, project) = setup("map");
+    let manifest = PathBuf::from(project.folder_path.as_ref().unwrap()).join("package.json");
+    let mut platform = TestAppContext::single();
+    platform.update(|cx| {
+        gpui_component::init(cx);
+        apply_controls(Palette::new(Locale(false), true), cx);
+    });
+    let mut view = None;
+    let (_, cx) = platform.add_window_view(|w, cx| {
+        let state = cx.new(|cx| {
+            let mut s = Studio::new(w, cx);
+            s.smoke = true;
+            s.shell.compact = true;
+            s.shell.services = Some(std::sync::Arc::new(app));
+            s.choose_project(project, cx);
+            s
+        });
+        view = Some(state.clone());
+        gpui_component::Root::new(state, w, cx)
+    });
+    let view = view.unwrap();
+    cx.simulate_resize(size(px(1440.), px(960.)));
+    cx.run_until_parked();
+    let ticket = cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            assert_eq!(s.shell.project.kind_name, "map");
+            assert!(
+                s.shell
+                    .project
+                    .entries
+                    .iter()
+                    .any(|e| e.relative_path == "package.json")
+            );
+            s.show_tab(ProjectTab::Develop, w, cx);
+            assert_eq!(s.shell.page, Page::Develop);
+            assert!(s.shell.working && s.shell.reading && s.shell.flow.cities.is_none());
+            let ticket = s.shell.read_generation;
+            s.show_tab(ProjectTab::Develop, w, cx);
+            assert_eq!(s.shell.read_generation, ticket);
+            ticket
+        })
+    });
+    // Draw this exact frame, before advancing the service executor. A normal
+    // simulate_click drains it, hiding regressions in the pending workspace.
+    cx.update(|w, cx| w.draw(cx).clear());
+    let files = cx
+        .debug_bounds("map-project-tree")
+        .expect("tree before metadata");
+    let center = cx
+        .debug_bounds("studio-map-local-loading")
+        .expect("local map loader");
+    let sidebar = cx
+        .debug_bounds("map-scene-inspector")
+        .expect("sidebar before metadata");
+    assert!(files.size.width > px(100.) && sidebar.size.width > px(170.));
+    assert!(center.size.height > px(160.) && center.size.width > px(200.));
+    assert!(files.right() <= center.left() && center.right() <= sidebar.left());
+    for id in [
+        "studio-map-file-package",
+        "studio-map-settings",
+        "studio-map-save",
+        "map-tab-0",
+        "map-tab-1",
+        "map-tab-2",
+        "map-tab-3",
+        "map-tab-4",
+    ] {
+        assert!(cx.debug_bounds(id).is_some(), "{id}");
+    }
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            assert!(s.shell.reading && s.shell.flow.cities.is_none());
+            s.navigate(Page::Files, cx);
+            assert!(!s.shell.working && !s.shell.reading && s.shell.read_generation != ticket);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert_eq!(s.shell.page, Page::Files);
+        assert!(s.failed.is_none() && s.shell.flow.cities.is_none());
+    });
+    // A malformed project must keep the frame, surface its error, and
+    // recover through the local retry button after the source is restored.
+    let original = std::fs::read(&manifest).unwrap();
+    std::fs::write(&manifest, "{").unwrap();
+    click(cx, "repo-develop");
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert_eq!(s.shell.page, Page::Develop);
+        assert!(s.failed.is_some() && s.shell.flow.cities.is_none());
+    });
+    std::fs::write(&manifest, original).unwrap();
+    click(cx, "studio-map-retry");
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.failed.is_none(), "{:?}", s.failed);
+        assert_eq!(s.shell.page, Page::Develop);
+        assert!(
+            s.shell.flow.cities.as_ref().is_some_and(|a| a.welcome),
+            "{:?}",
+            s.failed
+        );
+        assert!(!s.busy && !s.shell.working && !s.shell.reading);
+    });
+
+    // File selection has its own request token. Changing the selection must
+    // not supersede the map read or let an old preview replace package.json.
+    std::fs::write(manifest.with_file_name("notes.txt"), "saved notes").unwrap();
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            s.open_map_config(cx);
+            let ticket = s.shell.read_generation;
+            s.open_terrain_source("notes.txt", cx);
+            assert!(s.shell.project.map_scene.preview.is_some());
+            s.open_terrain_source("package.json", cx);
+            assert!(s.shell.reading && s.shell.project.map_scene.pending_package);
+            assert_eq!(s.shell.read_generation, ticket);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(s.shell.project.map_scene.preview.is_none());
+        assert!(!s.shell.project.map_scene.pending_package);
+        assert!(
+            s.shell
+                .flow
+                .cities
+                .as_ref()
+                .is_some_and(|a| a.configuring && !a.welcome)
+        );
+        assert!(s.failed.is_none(), "{:?}", s.failed);
+    });
+}
+
+#[test]
 fn studio_package_generators_add_reset_and_render_both_previews() {
     let (app, project) = setup("map");
     let app = std::sync::Arc::new(app);
@@ -556,6 +695,11 @@ fn studio_saved_map_opens_3d_and_returns_to_project_settings() {
         json!({"revision":initial["revision"],"draft":initial["draft"],"recipe":initial["recipe"]});
     config::set_mode(&mut payload["draft"], "landscape");
     persist(&app, &name, &initial, payload, Locale(false)).unwrap();
+    let layout = openscp_app::workflow::map_layout(&app, &name).unwrap().unwrap();
+    let full = command(&app, &name, "map-editor-open", json!({}), Locale(false)).unwrap();
+    for key in ["manifest", "revision", "draft", "recipe"] {
+        assert_eq!(layout[key], full[key], "{key}");
+    }
     let mut platform = TestAppContext::single();
     platform.update(|cx| {
         gpui_component::init(cx);
@@ -615,6 +759,28 @@ fn studio_saved_map_opens_3d_and_returns_to_project_settings() {
                 .as_ref()
                 .is_some_and(|a| a.project == name && a.tab == Tab::Generation && a.configuring)
         );
+    });
+    // Go to another global tab while the saved scene is still being
+    // prepared, then return through the existing Editor tab. That tab must
+    // reopen the project rather than display an empty standalone viewport.
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            s.open_saved_terrain(cx);
+            assert!(s.loading && s.busy && s.project_terrain);
+            s.navigate(Page::Overview, cx);
+            assert!(!s.busy && !s.loading && s.editor.is_none());
+            s.go(Page::Editor, w, cx);
+            assert_eq!(s.shell.page, Page::Develop);
+            assert!(s.shell.reading && s.shell.flow.cities.is_none());
+            s.navigate(Page::Files, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert_eq!(s.shell.page, Page::Files);
+        assert!(!s.busy && !s.loading && s.editor.is_none());
+        assert!(s.shell.flow.cities.is_none() && s.failed.is_none());
     });
 }
 

@@ -7,12 +7,11 @@ struct Params {
     color: vec4f,        // resource color and biome gain
     water: vec4f,        // time, power, scale, height divisor
     forest: vec4f,
+    brush: vec4f,
 };
 @group(0) @binding(0) var<uniform> u: Params;
 @group(0) @binding(1) var sampleClamp: sampler;
 @group(0) @binding(2) var wrap: sampler;
-@group(0) @binding(3) var elevation: texture_2d<f32>;
-@group(0) @binding(4) var ground: texture_2d<f32>;
 @group(0) @binding(5) var state: texture_2d_array<f32>;
 @group(0) @binding(6) var dirtMap: texture_2d<f32>;
 @group(0) @binding(7) var grassMap: texture_2d<f32>;
@@ -32,10 +31,6 @@ fn position(p:vec3f, uv:vec2f, normal:vec3f)->Out{
 }
 fn sample_uv(uv:vec2f)->vec2f{
     return uv + vec2f(0.5) / vec2f(textureDimensions(elevation));
-}
-fn height(uv:vec2f)->f32{
-    let rg=textureSampleLevel(elevation,sampleClamp,sample_uv(uv),0.).rg;
-    return dot(rg,vec2f(65280.,255.))/u.water.w+u.eye.w;
 }
 fn fog(p:vec3f,c:vec3f)->vec4f{
     return vec4f(mix(c, vec3f(.003347,.004777,.008568),smoothstep(42000.,90000.,distance(p,u.eye.xyz))),1.);
@@ -74,27 +69,24 @@ fn stitch_coord(i:u32, neighbours:u32, side:u32)->u32{
     return fog(v.p,v.normal);
 }
 
+fn brush_ring(uv:vec2f)->bool{
+    let p=uv*vec2f(textureDimensions(elevation));
+    return u.brush.z>0. && abs(distance(p,u.brush.xy)-u.brush.z)<u.brush.w;
+}
 @fragment fn land(v:Out)->@location(0) vec4f{
     let texel=1./f32(textureDimensions(elevation).x);
     let dx=vec2f(texel,0.);
     let n=normalize(vec3f(height(v.uv-dx)-height(v.uv+dx),
         height(v.uv-dx.yx)-height(v.uv+dx.yx), 2.*u.map.z*texel));
-    let eco=textureSampleLevel(ground,sampleClamp,sample_uv(v.uv),0.).rgb;
+    let eco=ecology(v.uv);
     var rgb=terrain_material(v.p,n,eco,u.map.w,u.color.w,u.forest);
     if u.flags.x>=0.{
-        let layer=i32(u.flags.x);
-        let size=vec2i(textureDimensions(state));
-        let cell=clamp(vec2i(sample_uv(v.uv)*vec2f(size)),vec2i(0),size-vec2i(1));
-        let city=textureLoad(state,cell,layer,0).rg;
-        var amount=0.;
-        if layer==1 {amount=eco.b;}
-        if layer==0 {amount=eco.r;}
-        if layer==3 {amount=eco.g;}
-        amount=mix(amount,city.x,city.y);
+        let amount=resource_amount(v.uv,eco);
         let band=floor(clamp(amount,0.,.999)*4.)/3.;
         let heat=mix(vec3f(.85),u.color.xyz,.25+band*.75);
         rgb=mix(rgb,heat,u.flags.y*smoothstep(0.,.035,amount));
     }
+    if brush_ring(v.uv) {return vec4f(1.,.85,.4,1.);}
     return fog(v.p,terrain_light(rgb,n));
 }
 @vertex fn lake(@builtin(vertex_index) i:u32,@builtin(instance_index) layer:u32)->Out{
@@ -105,7 +97,9 @@ fn stitch_coord(i:u32, neighbours:u32, side:u32)->u32{
 @fragment fn waves(v:Out)->@location(0) vec4f{
     let grid=map_bed_grid(v.uv,u.map.z);
     if v.normal.z<.5 {return grid;}
-    return water_color(v.p.xy,u.map.w-height(v.uv),u.eye.xyz-v.p,1./v.clip.w,u.water.xyz);
+    let col=water_color(v.p.xy,u.map.w-height(v.uv),u.eye.xyz-v.p,1./v.clip.w,u.water.xyz);
+    if brush_ring(v.uv) {return vec4f(1.,.85,.4,col.a);}
+    return col;
 }
 struct Asset {
     @location(0) point: vec3f,

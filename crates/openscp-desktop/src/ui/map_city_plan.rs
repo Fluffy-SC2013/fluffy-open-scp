@@ -85,7 +85,11 @@ pub(super) struct Plan {
     pending: bool,
     error: Option<String>,
 }
-impl Plan {
+pub(super) struct Geometry {
+    plots: Arc<[Plot]>,
+    routes: Arc<[Vec<Vec2>]>,
+}
+impl Geometry {
     pub(super) fn new(d: &Value) -> Self {
         let side = meters(d, "sideMeters");
         let plots = cities(d).iter().map(|c| Plot::new(c, side)).collect();
@@ -111,10 +115,18 @@ impl Plan {
                 )
             })
             .collect();
+        Self { plots, routes }
+    }
+}
+impl Plan {
+    pub(super) fn new(d: &Value) -> Self {
+        Self::from_geometry(Geometry::new(d))
+    }
+    pub(super) fn from_geometry(geometry: Geometry) -> Self {
         Self {
             bounds: Default::default(),
-            plots,
-            routes,
+            plots: geometry.plots,
+            routes: geometry.routes,
             image: None,
             layer: None,
             pending: false,

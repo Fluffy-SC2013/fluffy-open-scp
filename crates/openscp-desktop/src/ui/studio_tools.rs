@@ -7,6 +7,7 @@ pub(super) mod raster;
 pub(in crate::ui) use raster::lettering::mask as text_mask;
 #[path = "studio_tools/region.rs"]
 pub(super) mod region;
+pub(crate) use region::MapScene;
 #[path = "studio_tools/scope.rs"]
 pub(super) mod scope;
 use gpui_component::switch::Switch;

@@ -414,8 +414,8 @@ fn library(ed: &Editor, map: &MapProject, p: Palette, cx: &Context<Studio>) -> D
     }
     body
 }
-pub(super) fn controls(ed: &Editor, map: &MapProject, l: Locale, cx: &Context<Studio>) -> Div {
-    let p = *cx.global::<Palette>();
+fn tabs(tab: usize, enabled: bool, p: Palette, cx: &Context<Studio>) -> Div {
+    let l = p.language;
     let mut tabs = row()
         .gap_0()
         .px(px(6.))
@@ -433,15 +433,15 @@ pub(super) fn controls(ed: &Editor, map: &MapProject, l: Locale, cx: &Context<St
     .into_iter()
     .enumerate()
     {
-        let active = i == ed.map_tab;
+        let active = i == tab;
         tabs = tabs.child(
             div()
                 .id(("map-tab", i))
                 .debug_selector(move || format!("map-tab-{i}"))
                 .focusable()
                 .focus(|d| d.border_color(rgb(p.ring)))
-                .on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| {
-                    if s.busy {
+                .on_key_down(cx.listener(move |s, e: &KeyDownEvent, _, cx| {
+                    if !enabled || s.busy {
                         return;
                     }
                     let Some(ed) = s.editor.as_mut() else { return };
@@ -461,7 +461,7 @@ pub(super) fn controls(ed: &Editor, map: &MapProject, l: Locale, cx: &Context<St
                 .flex()
                 .items_center()
                 .justify_center()
-                .cursor_pointer()
+                .when(enabled, |d| d.cursor_pointer())
                 .text_size(px(if l.0 { 11. } else { 12. }))
                 .text_color(rgb(if active { p.primary } else { p.muted }))
                 .border_b_2()
@@ -474,7 +474,8 @@ pub(super) fn controls(ed: &Editor, map: &MapProject, l: Locale, cx: &Context<St
                 .hover(move |d| d.text_color(rgb(p.ink)))
                 .child(div().truncate().child(title))
                 .on_click(cx.listener(move |s, _, _, cx| {
-                    if !s.busy
+                    if enabled
+                        && !s.busy
                         && let Some(ed) = s.editor.as_mut()
                     {
                         ed.map_tab = i;
@@ -483,6 +484,84 @@ pub(super) fn controls(ed: &Editor, map: &MapProject, l: Locale, cx: &Context<St
                 })),
         );
     }
+    tabs
+}
+
+fn sidebar(tab: usize, enabled: bool, body: Div, p: Palette, cx: &Context<Studio>) -> Div {
+    column()
+        .flex_1()
+        .min_h_0()
+        .size_full()
+        .bg(rgb(p.surface))
+        .text_color(rgb(p.ink))
+        .text_size(px(13.))
+        .child(tabs(tab, enabled, p, cx))
+        .child(
+            div()
+                .id(("map-sidebar-body", tab))
+                .min_h_0()
+                .flex_1()
+                .overflow_y_scroll()
+                .px(px(14.))
+                .py(px(8.))
+                .child(body),
+        )
+}
+
+// Before the first terrain frame the saved draft is authoritative. Avoid
+// showing components or selection from the previously open document.
+pub(super) fn pending_controls(draft: Option<&Value>, p: Palette, cx: &Context<Studio>) -> Div {
+    let l = p.language;
+    let mut body = column().gap(px(12.));
+    if let Some(d) = draft {
+        let line = |glyph: &str, label: String, suffix: &Value| {
+            row()
+                .h(px(32.))
+                .flex_none()
+                .gap(px(8.))
+                .px(px(8.))
+                .child(icon(glyph, 13.))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .child(hint(p, suffix.as_str().unwrap_or_default().to_owned()).truncate())
+        };
+        if let Some(layers) = d["resourceLayers"].as_array().filter(|v| !v.is_empty()) {
+            let mut generators = group(p, l.t("资源生成", "Resource generation"));
+            for layer in layers {
+                let kind = layer["kind"].as_str().unwrap_or_default();
+                generators =
+                    generators.child(line("Layers", brush_name(kind, l).into(), &layer["id"]));
+            }
+            body = body.child(generators);
+        }
+        let mut cities = group(p, "CityBox");
+        for city in d["cities"].as_array().into_iter().flatten() {
+            let name = city[if l.0 { "nameEn" } else { "nameZh" }]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(l.t("城市", "City"));
+            cities = cities.child(line("MapPin", name.into(), &city["uid"]));
+        }
+        let mut routes = group(p, l.t("交通规划", "Transport"));
+        for lane in d["routes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| r["kind"] != "shore")
+        {
+            let kind = lane["kind"].as_str().unwrap_or_default();
+            routes = routes.child(line(
+                if kind == "shipping" { "Waves" } else { "Route" },
+                route_name(kind, l).into(),
+                &lane["id"],
+            ));
+        }
+        body = body.child(cities).child(routes);
+    }
+    sidebar(0, false, body, p, cx)
+}
+
+pub(super) fn controls(ed: &Editor, map: &MapProject, l: Locale, cx: &Context<Studio>) -> Div {
+    let p = *cx.global::<Palette>();
     let body = match ed.map_tab {
         0 => tree(ed, map, p, cx),
         1 => library(ed, map, p, cx),
@@ -490,24 +569,7 @@ pub(super) fn controls(ed: &Editor, map: &MapProject, l: Locale, cx: &Context<St
         3 => inspector::dimensions(map, p, cx),
         _ => inspector::brushes(ed, map, p, cx),
     };
-    let mut panel = column()
-        .flex_1()
-        .min_h_0()
-        .size_full()
-        .bg(rgb(p.surface))
-        .text_color(rgb(p.ink))
-        .text_size(px(13.))
-        .child(tabs)
-        .child(
-            div()
-                .id(("map-sidebar-body", ed.map_tab))
-                .min_h_0()
-                .flex_1()
-                .overflow_y_scroll()
-                .px(px(14.))
-                .py(px(8.))
-                .child(body),
-        );
+    let mut panel = sidebar(ed.map_tab, true, body, p, cx);
     if let Some(details) = inspector::details(ed, map, p, cx) {
         let split = div()
             .id("map-split")

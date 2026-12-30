@@ -146,7 +146,7 @@ pub struct Viewport {
     rect: [i32; 4],
     overlays: Vec<Option<[i32; 6]>>,
     map_labels: Option<crate::ui::map_labels::Layer>,
-    painter: Painter,
+    pub(crate) painter: Painter,
     gpu: Gpu,
 }
 impl Viewport {
@@ -254,6 +254,9 @@ impl Viewport {
         };
         if map_language.is_some() && editor.map_layers[1] && editor.channel == 0 {
             self.painter.tick_map_water();
+            window.request_animation_frame();
+        }
+        if self.painter.map_streaming() {
             window.request_animation_frame();
         }
         let interactive = resized || labels_changed || self.painter.changed(editor, dims);

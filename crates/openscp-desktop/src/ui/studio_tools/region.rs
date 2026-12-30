@@ -15,6 +15,9 @@ use service::map_panel::{
 use std::{cell::Cell, rc::Rc};
 #[path = "region/assets.rs"]
 mod assets;
+#[path = "region/authored.rs"]
+mod authored;
+pub(crate) use render_gpu::Scene as MapScene;
 #[path = "region/details.rs"]
 mod details;
 #[cfg(all(

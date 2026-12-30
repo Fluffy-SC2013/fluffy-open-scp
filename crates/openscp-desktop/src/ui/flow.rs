@@ -191,6 +191,9 @@ impl Studio {
         if flow.cities.is_some() {
             return self.cities_view(p, cx, top);
         }
+        if self.shell.project.kind_name == "map" {
+            return self.pending_terrain_view(p, cx);
+        }
         if flow.variant.is_some() {
             return self.variant_view(p, cx, top);
         }

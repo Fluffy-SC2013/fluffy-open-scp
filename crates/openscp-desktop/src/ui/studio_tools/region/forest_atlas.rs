@@ -17,9 +17,13 @@ impl Tile {
             far: false,
         }
     }
-    pub(super) fn use_far(&mut self, eye: Vec3) -> bool {
+    pub(super) fn update(&mut self, z: f32, instances: std::ops::Range<u32>) {
+        self.center.z = z;
+        self.instances = instances;
+    }
+    pub(super) fn use_far_zoom(&mut self, eye: Vec3, zoom: f32) -> bool {
         // THREE.LOD adds the second mesh at 1800 m with 0.15 hysteresis.
-        let threshold = if self.far { 1800. * (1. - 0.15) } else { 1800. };
+        let threshold = zoom * if self.far { 1800. * (1. - 0.15) } else { 1800. };
         self.far = self.center.distance_squared(eye) >= threshold * threshold;
         self.far
     }
@@ -158,6 +162,6 @@ fn studio_map_native_tree_sizes_and_lod_hysteresis() {
         (1529., false),
         (20000., true),
     ] {
-        assert_eq!(tile.use_far(Vec3::X * meters), far);
+        assert_eq!(tile.use_far_zoom(Vec3::X * meters, 1.), far);
     }
 }

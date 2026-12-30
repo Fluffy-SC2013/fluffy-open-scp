@@ -28,6 +28,7 @@ impl Studio {
         let map = match self.shell.page {
             Page::Camera => false,
             Page::Develop if p.kind_name == "assets" => false,
+            Page::Editor if self.project_terrain && p.kind_name == "map" => true,
             Page::Develop if matches!(p.kind_name.as_str(), "map" | "map_resources") => true,
             _ => return,
         };

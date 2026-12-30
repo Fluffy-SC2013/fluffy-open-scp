@@ -127,7 +127,18 @@ impl Studio {
             _ => self.shell.project.section,
         }
     }
+    fn map_workspace_active(&self) -> bool {
+        self.shell.project.kind_name == "map"
+            && match self.shell.page {
+                Page::Develop => self.shell.reading || self.shell.flow.cities.is_some(),
+                Page::Editor => self.project_terrain,
+                _ => false,
+            }
+    }
     pub(in crate::ui::shell) fn develop_project(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.map_workspace_active() {
+            return;
+        }
         if self.shell.project.canvas && self.changed() {
             self.go(Page::Editor, w, cx)
         } else if self.shell.project.camera {
@@ -142,7 +153,8 @@ impl Studio {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.shell.working && !self.shell.reading
+        if tab == Develop && self.map_workspace_active()
+            || self.shell.working && !self.shell.reading
             || !tabs(&self.shell.project).contains(&(tab, true))
         {
             return;

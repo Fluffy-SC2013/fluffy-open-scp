@@ -390,3 +390,17 @@ fn file_digest(path: &Path) -> Result<String, String> {
     }
     Ok(format!("{:x}", h.finalize()))
 }
+
+impl MapProject {
+    /// Package locations from the already validated recipe. A missing hint
+    /// leaves the choice of the current editor directory to the host.
+    pub fn map_preview_source(&self, key: &str) -> Option<&Path> {
+        self.schemas
+            .iter()
+            .find(|schema| schema.kind == "map-recipe")?
+            .config["sources"][key]
+            .as_str()
+            .filter(|path| !path.is_empty())
+            .map(Path::new)
+    }
+}

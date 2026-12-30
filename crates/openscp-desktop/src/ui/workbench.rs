@@ -87,6 +87,7 @@ impl Studio {
             {
                 self.shell.tabs[i] = page;
             }
+            self.leave_map_workspace();
             self.project_terrain = false;
             self.shell.flow.clear(cx);
             let generation = self.shell.project.generation + 1;

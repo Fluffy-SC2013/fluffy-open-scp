@@ -34,16 +34,19 @@ impl Layout {
 fn resource(s: &Value) -> bool {
     kinds().any(|(kind, ..)| s["kind"] == kind)
 }
+pub(super) fn terrain_strokes(d: &Value) -> Vec<Value> {
+    d["strokes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| !resource(s))
+        .cloned()
+        .collect()
+}
 impl Brush {
-    pub(super) fn new(d: &Value) -> Self {
+    pub(super) fn new(terrain: Vec<Value>) -> Self {
         Self {
-            terrain: d["strokes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|s| !resource(s))
-                .cloned()
-                .collect(),
+            terrain,
             ..Default::default()
         }
     }

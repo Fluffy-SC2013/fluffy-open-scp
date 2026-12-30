@@ -354,45 +354,63 @@ impl Surface<'_> {
         let mut trees = vec![vec![]; self.dto.forest_models.len().max(1)];
         let step = self.dto.meters_per_pixel;
         let origin = Vec2::from(self.dto.origin_world);
-        let span = self.dto.size as f32 * step;
         let n = self.dto.size as i32;
-        for y in (0..span as i32).step_by(32) {
-            for x in (0..span as i32).step_by(32) {
-                let cell = origin + Vec2::new(x as f32, y as f32);
-                let [gx, gy] = (cell / 32.).floor().as_ivec2().to_array();
-                let rnd = |salt| random(gx, gy, salt);
-                let p = cell + Vec2::splat(4.) + Vec2::new(rnd(1), rnd(2)) * 24.;
-                let a = (p - origin) / step;
-                let (ix, iy) = (a.x as i32, a.y as i32);
+        place_forest(
+            origin,
+            n as f32 * step,
+            self.dto.water_z,
+            &mut trees,
+            |p| {
+                let [ix, iy] = ((p - origin) / step).as_ivec2().to_array();
                 if ix >= n
                     || iy >= n
-                    || rnd(3) > self.eco.get_pixel(ix as u32, iy as u32)[1] as f32 / 255.
-                {
-                    continue;
-                }
-                if (-2..=2).any(|dy| {
-                    (-2..=2).any(|dx| {
-                        let (x, y) = (ix + dx, iy + dy);
-                        if x < 0 || x >= n || y < 0 || y >= n {
-                            return false;
-                        }
-                        roads[(y * n + x) as usize] == 1
+                    || (-2..=2).any(|dy| {
+                        (-2..=2).any(|dx| {
+                            let (x, y) = (ix + dx, iy + dy);
+                            x >= 0 && x < n && y >= 0 && y < n && roads[(y * n + x) as usize] == 1
+                        })
                     })
-                }) {
-                    continue;
+                {
+                    return -1.;
                 }
-                let z = self.height(p);
-                let grad = |axis: Vec2| self.height(p + axis * 16.) - self.height(p - axis * 16.);
-                if z < self.dto.water_z + 3. || grad(Vec2::X).hypot(grad(Vec2::Y)) / 32. > 0.65 {
-                    continue;
-                }
-                let kind = ((rnd(7) * trees.len() as f32) as usize).min(trees.len() - 1);
-                trees[kind].push([p.x, p.y, z, 0.7 + rnd(9) * 0.5]);
-            }
-        }
+                self.eco.get_pixel(ix as u32, iy as u32)[1] as f32 / 255.
+            },
+            |p| self.height(p),
+        );
         trees
     }
 }
+
+/// MapViewer3D uses the same seeded 32 m lattice for stored and live fields.
+/// Regions generate it once. The editor can regenerate just a touched tile.
+pub(super) fn place_forest(
+    origin: Vec2,
+    span: f32,
+    sea: f32,
+    trees: &mut [Vec<[f32; 4]>],
+    density: impl Fn(Vec2) -> f32,
+    height: impl Fn(Vec2) -> f32,
+) {
+    for y in (0..span as i32).step_by(32) {
+        for x in (0..span as i32).step_by(32) {
+            let cell = origin + Vec2::new(x as f32, y as f32);
+            let [gx, gy] = (cell / 32.).floor().as_ivec2().to_array();
+            let rnd = |salt| random(gx, gy, salt);
+            let p = cell + Vec2::splat(4.) + Vec2::new(rnd(1), rnd(2)) * 24.;
+            if rnd(3) > density(p) {
+                continue;
+            }
+            let z = height(p);
+            let grad = |axis: Vec2| height(p + axis * 16.) - height(p - axis * 16.);
+            if z < sea + 3. || grad(Vec2::X).hypot(grad(Vec2::Y)) / 32. > 0.65 {
+                continue;
+            }
+            let kind = ((rnd(7) * trees.len() as f32) as usize).min(trees.len() - 1);
+            trees[kind].push([p.x, p.y, z, 0.7 + rnd(9) * 0.5]);
+        }
+    }
+}
+
 fn random(x: i32, y: i32, salt: u32) -> f32 {
     let h = (x as u32).wrapping_mul(374761393) ^ (y as u32).wrapping_mul(668265263) ^ salt;
     let h = (h ^ (h >> 13)).wrapping_mul(1274126177);

@@ -264,7 +264,11 @@ fn border(side: u32, i: u32, n: u32) -> u32 {
         _ => (n - 1 - i) * n,
     }
 }
-pub(super) struct Scene {
+#[path = "live.rs"]
+mod live;
+
+pub(crate) struct Scene {
+    live: Option<live::Tiles>,
     gpu: Gpu,
     params: w::Buffer,
     group: w::BindGroup,
@@ -296,7 +300,7 @@ pub(super) struct Scene {
 impl Scene {
     // The CPU keeps two bytes per height for the camera collision probe.
     // Reading from the GPU for each drag would serialize input and rendering.
-    pub fn constrain(&self, camera: &mut Orbit) {
+    pub(super) fn constrain(&self, camera: &mut Orbit) {
         let grid = (camera.eye().truncate() - self.origin) * (self.samples as f32 / self.span);
         let v = grid.clamp(Vec2::ZERO, Vec2::splat((self.samples - 1) as f32));
         let [x, y] = v.as_uvec2().to_array().map(|n| n as usize);
@@ -338,6 +342,16 @@ impl Scene {
         fields: &[u8],
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<Self> {
+        Self::build(gpu, dto, fields, cancel, None, COLOR)
+    }
+    fn build(
+        gpu: &Gpu,
+        dto: &Region3DDto,
+        fields: &[u8],
+        cancel: &std::sync::atomic::AtomicBool,
+        live: Option<(&w::Texture, &w::Texture)>,
+        format: w::TextureFormat,
+    ) -> Result<Self> {
         #[cfg(test)]
         let mut checkpoint = {
             let mut tick = Instant::now();
@@ -349,25 +363,40 @@ impl Scene {
         let current = || !cancel.load(std::sync::atomic::Ordering::Acquire);
         ensure!(current());
         let d = &gpu.device;
-        let heights = decode(&dto.height_png_base64)?;
-        let eco = decode(&dto.ground_png_base64)?;
-        ensure!(
-            heights.dimensions() == (dto.size, dto.size)
-                && eco.dimensions() == heights.dimensions()
-        );
         let mut peak = dto.water_z;
         let mut water_present = false;
-        let mut collision = Vec::with_capacity(dto.size as usize * dto.size as usize);
-        for p in heights.pixels() {
-            collision.push(u16::from_be_bytes([p[0], p[1]]));
-            let z = u16::from_be_bytes([p[0], p[1]]) as f32 / dto.height_div + dto.height_bias;
-            peak = peak.max(z);
-            water_present |= z < dto.water_z;
-        }
-        let surface = Surface {
-            dto,
-            heights: &heights,
-            eco: &eco,
+        let mut collision = Vec::new();
+        let decoded = if live.is_none() {
+            let heights = decode(&dto.height_png_base64)?;
+            let eco = decode(&dto.ground_png_base64)?;
+            ensure!(
+                heights.dimensions() == (dto.size, dto.size)
+                    && eco.dimensions() == heights.dimensions()
+            );
+            collision.reserve(dto.size as usize * dto.size as usize);
+            for p in heights.pixels() {
+                let raw = u16::from_be_bytes([p[0], p[1]]);
+                collision.push(raw);
+                let z = raw as f32 / dto.height_div + dto.height_bias;
+                peak = peak.max(z);
+                water_present |= z < dto.water_z;
+            }
+            Some((heights, eco))
+        } else {
+            None
+        };
+        let surface = decoded
+            .as_ref()
+            .map(|(heights, eco)| Surface { dto, heights, eco });
+        let (height_view, eco_view) = match live {
+            Some((h, e)) => (
+                h.create_view(&Default::default()),
+                e.create_view(&Default::default()),
+            ),
+            None => {
+                let (h, e) = decoded.as_ref().unwrap();
+                (rgba(gpu, h), rgba(gpu, e))
+            }
         };
         let origin = Vec2::from(dto.origin_world);
         let span = dto.size as f32 * dto.meters_per_pixel;
@@ -382,15 +411,23 @@ impl Scene {
         let shader = d.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("Region preview"),
             source: w::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("../../../terrain_skirt.wgsl"),
-                    "\n",
-                    include_str!("../../../terrain_material.wgsl"),
-                    "\n",
-                    include_str!("../../../map_water.wgsl"),
-                    "\n",
-                    include_str!("terrain.wgsl")
-                )
+                [
+                    if live.is_some() {
+                        include_str!("project_samples.wgsl")
+                    } else {
+                        include_str!("package_samples.wgsl")
+                    },
+                    concat!(
+                        include_str!("../../../terrain_skirt.wgsl"),
+                        "\n",
+                        include_str!("../../../terrain_material.wgsl"),
+                        "\n",
+                        include_str!("../../../map_water.wgsl"),
+                        "\n",
+                        include_str!("terrain.wgsl")
+                    ),
+                ]
+                .join("\n")
                 .into(),
             ),
         });
@@ -404,7 +441,11 @@ impl Scene {
             binding(
                 b,
                 w::BindingType::Texture {
-                    sample_type: w::TextureSampleType::Float { filterable: true },
+                    sample_type: if live.is_some() && matches!(b, 3 | 4) {
+                        w::TextureSampleType::Uint
+                    } else {
+                        w::TextureSampleType::Float { filterable: true }
+                    },
                     view_dimension: if array {
                         w::TextureViewDimension::D2Array
                     } else {
@@ -456,13 +497,16 @@ impl Scene {
         let params = upload(
             d,
             w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
-            &[0; 160],
+            &[0; 176],
         );
-        let count = fields.len() as u32 / (dto.size * dto.size * 2);
+        // Project resources are the selected alpha channel of the editable
+        // ecology grid. A harmless array keeps the common pipeline layout.
+        let field_side = if live.is_some() { 1 } else { dto.size };
+        let count = fields.len() as u32 / (field_side * field_side * 2);
         let resources = texture(
             gpu,
-            dto.size,
-            dto.size,
+            field_side,
+            field_side,
             count,
             w::TextureFormat::Rg8Unorm,
             fields,
@@ -485,11 +529,11 @@ impl Scene {
                 },
                 w::BindGroupEntry {
                     binding: 3,
-                    resource: w::BindingResource::TextureView(&rgba(gpu, &heights)),
+                    resource: w::BindingResource::TextureView(&height_view),
                 },
                 w::BindGroupEntry {
                     binding: 4,
-                    resource: w::BindingResource::TextureView(&rgba(gpu, &eco)),
+                    resource: w::BindingResource::TextureView(&eco_view),
                 },
                 w::BindGroupEntry {
                     binding: 5,
@@ -560,7 +604,7 @@ impl Scene {
                         format: if vertex == "tree_bake" {
                             w::TextureFormat::Rgba8Unorm
                         } else {
-                            COLOR
+                            format
                         },
                         blend: (vertex == "lake").then_some(w::BlendState::ALPHA_BLENDING),
                         write_mask: w::ColorWrites::ALL,
@@ -594,7 +638,7 @@ impl Scene {
         #[cfg(test)]
         checkpoint("pipelines");
         ensure!(current());
-        let batches = surface.roads();
+        let batches = surface.as_ref().map(Surface::roads).unwrap_or_default();
         #[cfg(test)]
         {
             checkpoint("road geometry");
@@ -618,8 +662,11 @@ impl Scene {
         #[cfg(test)]
         checkpoint("road images and uploads");
         ensure!(current());
-        let mask = vegetation::road_mask(&eco);
-        let trees = surface.forest(&mask);
+        let trees = if let Some(surface) = &surface {
+            surface.forest(&vegetation::road_mask(surface.eco))
+        } else {
+            vec![Vec::new(); dto.forest_models.len()]
+        };
         #[cfg(test)]
         {
             checkpoint("vegetation placement");
@@ -632,7 +679,7 @@ impl Scene {
         let forest = trees
             .into_iter()
             .enumerate()
-            .filter(|(_, v)| !v.is_empty())
+            .filter(|(_, v)| live.is_some() || !v.is_empty())
             .map(|(species, mut v)| {
                 let tile = |p: &[f32; 4]| {
                     (
@@ -673,6 +720,9 @@ impl Scene {
                         Some((Some(tree), far))
                     })
                     .unwrap_or_default();
+                if live.is_some() {
+                    return live::species(d, origin, span, tree, far);
+                }
                 Forest {
                     tree,
                     far,
@@ -685,6 +735,7 @@ impl Scene {
         checkpoint("vegetation batches + uploads");
         let water = dto.water_params.as_ref();
         Ok(Self {
+            live: live.map(|_| live::Tiles::new(span)),
             gpu: gpu.clone(),
             params,
             group,
@@ -752,7 +803,7 @@ impl Scene {
             },
         );
     }
-    pub fn draw(&mut self, shot: Shot) -> Result<RgbaImage> {
+    pub(super) fn draw(&mut self, shot: Shot) -> Result<RgbaImage> {
         let [width, height] = shot.size;
         ensure!(width > 0 && width % 64 == 0 && height > 0);
         let d = &self.gpu.device;
@@ -765,38 +816,13 @@ impl Scene {
         }
         let target = self.target.as_ref().unwrap();
         let eye = shot.camera.eye();
-        let n = (self.span / 2048.).round().max(1.) as u32;
-        let color = shot.resource.map_or(0, |i| match i {
-            7 => 0x8fc377,
-            8 => 0xcc92ca,
-            _ => KINDS[i].2,
-        });
-        let mut data = [0f32; 40];
-        data[..16].copy_from_slice(&shot.camera.matrix(shot.aspect()).to_cols_array());
-        data[16..20].copy_from_slice(&eye.extend(self.height_bias).to_array());
-        data[20..24].copy_from_slice(&[self.origin.x, self.origin.y, self.span, self.sea]);
-        data[24..28].copy_from_slice(&[
-            shot.resource.map_or(-1., |i| i as f32),
-            shot.opacity,
-            n as f32,
-            shot.layers[1] as u8 as f32,
-        ]);
-        data[28..31].copy_from_slice(&linear_color(color));
-        data[31] = self.palette.gain;
-        data[32..35].copy_from_slice(&self.water);
-        data[35] = self.height_div;
-        data[36..39].copy_from_slice(&linear_color(self.palette.forest));
-        data[39] = self.palette.mix;
-        data[32] *= self.start.elapsed().as_secs_f32();
-        self.gpu
-            .queue
-            .write_buffer(&self.params, 0, cast_slice(&data));
+        let color_view = target.color.create_view(&Default::default());
+        let depth = target.depth.clone();
         let mut encoder = d.create_command_encoder(&Default::default());
         {
-            let color = target.color.create_view(&Default::default());
             let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
                 color_attachments: &[Some(w::RenderPassColorAttachment {
-                    view: &color,
+                    view: &color_view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: w::Operations {
@@ -810,7 +836,7 @@ impl Scene {
                     },
                 })],
                 depth_stencil_attachment: Some(w::RenderPassDepthStencilAttachment {
-                    view: &target.depth,
+                    view: &depth,
                     depth_ops: Some(w::Operations {
                         load: w::LoadOp::Clear(1.),
                         store: w::StoreOp::Discard,
@@ -819,72 +845,23 @@ impl Scene {
                 }),
                 ..Default::default()
             });
-            pass.set_bind_group(0, &self.group, &[]);
-            let lods: Vec<_> = (0..n * n)
-                .map(|i| {
-                    let tile = self.origin
-                        + (Vec2::new((i % n) as f32, (i / n) as f32) + Vec2::splat(0.5))
-                            * (self.span / n as f32);
-                    let distance = tile.extend(0.).distance(eye);
-                    if distance < 5200. {
-                        0
-                    } else if distance < 14000. {
-                        1
-                    } else {
-                        2
-                    }
-                })
-                .collect();
-            pass.set_pipeline(&self.terrain);
-            for i in 0..n * n {
-                let lod = lods[i as usize];
-                let (indices, count) = &self.grids[lod];
-                pass.set_index_buffer(indices.slice(..), w::IndexFormat::Uint32);
-                pass.draw_indexed(0..*count, stitch(i, n, &lods), i..i + 1);
-            }
-            pass.set_pipeline(&self.edge);
-            for side in 0..4 {
-                for j in 0..n {
-                    let i = border(side, j, n);
-                    let lod = lods[i as usize];
-                    let (indices, count) = &self.grids[lod];
-                    let start = *count;
-                    let end = start + 6 * (256 >> (lod * 2));
-                    let instance = side * n * n + i;
-                    pass.set_index_buffer(indices.slice(..), w::IndexFormat::Uint32);
-                    pass.draw_indexed(start..end, 0, instance..instance + 1);
-                }
-            }
-            if shot.layers[3] {
-                pass.set_pipeline(&self.model);
-                for geo in &self.roads {
-                    geo.draw(&mut pass, &self.identity, 0..1);
-                }
-            }
-            if shot.layers[1] {
-                for species in &mut self.forest {
-                    for tile in &mut species.tiles {
-                        if let Some(tree) = &species.tree {
-                            if tile.use_far(eye)
-                                && let Some(far) = &species.far
-                            {
-                                pass.set_pipeline(&self.billboard);
-                                far.draw(&mut pass, &species.instances, tile.instances.clone());
-                            } else {
-                                pass.set_pipeline(&self.model);
-                                tree.draw(&mut pass, &species.instances, tile.instances.clone());
-                            }
-                        } else {
-                            pass.set_pipeline(&self.canopy);
-                            pass.set_vertex_buffer(0, species.instances.slice(..));
-                            pass.draw(0..12, tile.instances.clone());
-                        }
-                    }
-                }
-            }
-            pass.set_pipeline(&self.lake);
-            pass.draw(0..6, 0..1 + u32::from(shot.layers[2]));
+            self.render(
+                &mut pass,
+                Frame {
+                    matrix: shot.camera.matrix(shot.aspect()),
+                    eye,
+                    layers: shot.layers,
+                    resource: shot.resource,
+                    opacity: shot.opacity,
+                    brush: [0.; 4],
+                    tint: None,
+                    zoom: 1.,
+                    time: self.start.elapsed().as_secs_f32(),
+                },
+            );
         }
+        let target = self.target.as_ref().unwrap();
+        let d = &self.gpu.device;
         encoder.copy_texture_to_buffer(
             target.color.as_image_copy(),
             w::TexelCopyBufferInfo {
@@ -911,5 +888,127 @@ impl Scene {
         let bytes = slice.get_mapped_range().to_vec();
         target.pixels.unmap();
         Ok(RgbaImage::from_raw(width, height, bytes).unwrap())
+    }
+}
+
+struct Frame {
+    matrix: glam::Mat4,
+    eye: glam::Vec3,
+    layers: [bool; 4],
+    resource: Option<usize>,
+    opacity: f32,
+    brush: [f32; 4],
+    tint: Option<[f32; 3]>,
+    zoom: f32,
+    time: f32,
+}
+impl Scene {
+    /// One draw path for both the regional preview and the editable project.
+    fn render(&mut self, pass: &mut w::RenderPass<'_>, shot: Frame) {
+        let eye = shot.eye;
+        let n = (self.span / 2048.).round().max(1.) as u32;
+        let color = shot.resource.map_or(0, |i| match i {
+            7 => 0x8fc377,
+            8 => 0xcc92ca,
+            _ => KINDS[i].2,
+        });
+        let mut data = [0f32; 44];
+        data[..16].copy_from_slice(&shot.matrix.to_cols_array());
+        data[16..20].copy_from_slice(&eye.extend(self.height_bias).to_array());
+        data[20..24].copy_from_slice(&[self.origin.x, self.origin.y, self.span, self.sea]);
+        data[24..28].copy_from_slice(&[
+            shot.resource.map_or(-1., |i| i as f32),
+            shot.opacity,
+            n as f32,
+            shot.layers[1] as u8 as f32,
+        ]);
+        data[28..31].copy_from_slice(&shot.tint.unwrap_or_else(|| linear_color(color)));
+        data[31] = self.palette.gain;
+        data[32..35].copy_from_slice(&self.water);
+        data[35] = self.height_div;
+        data[36..39].copy_from_slice(&linear_color(self.palette.forest));
+        data[39] = self.palette.mix;
+        data[32] *= shot.time;
+        data[40..44].copy_from_slice(&shot.brush);
+        self.gpu
+            .queue
+            .write_buffer(&self.params, 0, cast_slice(&data));
+        pass.set_bind_group(0, &self.group, &[]);
+        let lods: Vec<_> = (0..n * n)
+            .map(|i| {
+                let tile = self.origin
+                    + (Vec2::new((i % n) as f32, (i / n) as f32) + Vec2::splat(0.5))
+                        * (self.span / n as f32);
+                let distance = tile.extend(0.).distance(eye) / shot.zoom;
+                if distance < 5200. {
+                    0
+                } else if distance < 14000. {
+                    1
+                } else {
+                    2
+                }
+            })
+            .collect();
+        pass.set_pipeline(&self.terrain);
+        for i in 0..n * n {
+            if self.live.as_ref().is_some_and(|v| !v.visible(i)) {
+                continue;
+            }
+            let lod = lods[i as usize];
+            let (indices, count) = &self.grids[lod];
+            pass.set_index_buffer(indices.slice(..), w::IndexFormat::Uint32);
+            pass.draw_indexed(0..*count, stitch(i, n, &lods), i..i + 1);
+        }
+        pass.set_pipeline(&self.edge);
+        for side in 0..4 {
+            for j in 0..n {
+                let i = border(side, j, n);
+                if self.live.as_ref().is_some_and(|v| !v.visible(i)) {
+                    continue;
+                }
+                let lod = lods[i as usize];
+                let (indices, count) = &self.grids[lod];
+                let start = *count;
+                let end = start + 6 * (256 >> (lod * 2));
+                let instance = side * n * n + i;
+                pass.set_index_buffer(indices.slice(..), w::IndexFormat::Uint32);
+                pass.draw_indexed(start..end, 0, instance..instance + 1);
+            }
+        }
+        if shot.layers[3] {
+            pass.set_pipeline(&self.model);
+            for geo in &self.roads {
+                geo.draw(pass, &self.identity, 0..1);
+            }
+        }
+        if shot.layers[1] {
+            for species in &mut self.forest {
+                for tile in &mut species.tiles {
+                    if let Some(tree) = &species.tree {
+                        if tile.instances.is_empty() {
+                            continue;
+                        }
+                        if tile.use_far_zoom(eye, shot.zoom)
+                            && let Some(far) = &species.far
+                        {
+                            pass.set_pipeline(&self.billboard);
+                            far.draw(pass, &species.instances, tile.instances.clone());
+                        } else {
+                            pass.set_pipeline(&self.model);
+                            tree.draw(pass, &species.instances, tile.instances.clone());
+                        }
+                    } else {
+                        pass.set_pipeline(&self.canopy);
+                        pass.set_vertex_buffer(0, species.instances.slice(..));
+                        pass.draw(0..12, tile.instances.clone());
+                    }
+                }
+            }
+        }
+        if self.live.as_ref().is_some_and(|v| v.pending()) {
+            return;
+        }
+        pass.set_pipeline(&self.lake);
+        pass.draw(0..6, 0..1 + u32::from(shot.layers[2]));
     }
 }

@@ -280,14 +280,53 @@ fn issues(d: &Value, r: &Value, m: &Value, l: Locale) -> Vec<String> {
     }
     out
 }
-impl Layout {
+// Keep large JSON copies, saved route projection and brush filtering in
+// service's worker. GPUI entities and plan bounds stay on the window thread.
+struct PreparedLayout {
+    project: String,
+    state: Value,
+    draft: Value,
+    recipe: Value,
+    metadata: Value,
+    fields: Value,
+    tab: Tab,
+    geometry: plan::Geometry,
+    strokes: Vec<Value>,
+}
+impl PreparedLayout {
     fn new(project: String, state: Value, tab: Tab) -> Self {
         let draft = state["draft"].clone();
         let recipe = state["recipe"].clone();
         let metadata = metadata(&state["manifest"]);
-        let form = Form::new(form_value(tab, &draft, &recipe, &metadata));
         Self {
-            plan: plan::Plan::new(&draft),
+            geometry: plan::Geometry::new(&draft),
+            strokes: paint::terrain_strokes(&draft),
+            fields: form_value(tab, &draft, &recipe, &metadata),
+            project,
+            state,
+            draft,
+            recipe,
+            metadata,
+            tab,
+        }
+    }
+}
+impl Layout {
+    fn new(data: PreparedLayout) -> Self {
+        let PreparedLayout {
+            project,
+            state,
+            draft,
+            recipe,
+            metadata,
+            fields,
+            tab,
+            geometry,
+            strokes,
+        } = data;
+        let form = Form::new(fields);
+        Self {
+            plan: plan::Plan::from_geometry(geometry),
             configuring: false,
             advanced_terrain: None,
             next_layer_kind: 0,
@@ -297,7 +336,7 @@ impl Layout {
             preview: Default::default(),
             discovery: None,
             stats: None,
-            paint: paint::Brush::new(&draft),
+            paint: paint::Brush::new(strokes),
             raster: None,
             drawing: None,
             exits: Default::default(),
@@ -430,8 +469,12 @@ fn persist(
 }
 impl Studio {
     fn install_cities(&mut self, project: String, state: Value, tab: Tab, cx: &mut Context<Self>) {
+        self.mount_map_layout(PreparedLayout::new(project, state, tab), cx)
+    }
+    fn mount_map_layout(&mut self, data: PreparedLayout, cx: &mut Context<Self>) {
         self.shell.flow.clear(cx);
-        let mut layout = Layout::new(project, state, tab);
+        let tab = data.tab;
+        let mut layout = Layout::new(data);
         layout.paint.select(tab, cx);
         if tab == Tab::Exits {
             layout.exits.refresh(&layout.draft, cx);
@@ -473,11 +516,29 @@ impl Studio {
         else {
             return;
         };
+        // service() rejects replies with an obsolete read_generation. Mark
+        // direct opens and retries as reads too, so leaving Edit cancels them.
+        self.shell.read_generation += 1;
+        self.shell.pending_refresh = false;
+        if scene {
+            if self.smoke {
+                eprintln!("OpenSCP map metadata requested");
+            }
+            self.prepare_graphics(false, cx);
+            self.shell.flow.clear(cx);
+            self.shell.project.map_scene.preview = None;
+            self.shell.project.map_scene.pending_package = false;
+        }
         let l = self.language;
         self.service(
             cx,
             move |a| {
-                let state = command(a, &project, "map-editor-open", json!({}), l)?;
+                let state = match service::workflow::map_layout(a, &project)
+                    .map_err(support::invalid)?
+                {
+                    Some(state) => state,
+                    None => command(a, &project, "map-editor-open", json!({}), l)?,
+                };
                 if !state["recipe"].is_object()
                     || !(state["recipe"]["labels"].is_object()
                         || state["recipe"]["labels"].is_null())
@@ -490,21 +551,33 @@ impl Studio {
                         .to_string(),
                     ));
                 }
-                Ok((project, state))
+                Ok(PreparedLayout::new(project, state, tab))
             },
-            move |s, (project, state), cx| {
+            move |s, data, cx| {
+                if !s
+                    .shell
+                    .project
+                    .selected
+                    .as_ref()
+                    .is_some_and(|pr| pr.rel_path == data.project)
+                {
+                    return;
+                }
                 let show = scene
-                    && state["draft"]["generation"]["mode"] != "empty"
-                    && state["manifest"]["map_editor"]["schema"].is_string()
+                    && data.draft["generation"]["mode"] != "empty"
+                    && data.state["manifest"]["map_editor"]["schema"].is_string()
                     && !s.changed()
                     && s.shell.page == Page::Develop;
-                s.install_cities(project, state, tab, cx);
+                s.mount_map_layout(data, cx);
                 active(s).configuring = !scene;
-                if show {
+                if scene && std::mem::take(&mut s.shell.project.map_scene.pending_package) {
+                    s.enter_map_package(cx);
+                } else if show {
                     s.open_saved_terrain(cx)
                 }
             },
-        )
+        );
+        self.shell.reading = self.shell.working;
     }
     fn city_tab(&mut self, tab: Tab, insert: bool, cx: &mut Context<Self>) {
         if self.shell.working {
@@ -626,21 +699,27 @@ impl Studio {
         if self.shell.project.kind_name != "map" || root != map.root() {
             return None;
         }
-        Some(
-            ctl(
-                "map-package-settings",
-                self.language
-                    .t("package.json 项目配置", "package.json project settings"),
-                false,
-                cx,
-                |s, _, cx| s.open_editor_tab(Tab::Generation, cx),
-            )
-            .debug_selector(|| "studio-map-settings".into())
-            .h(px(28.))
-            .px_2()
-            .text_size(px(12.))
-            .font_weight(FontWeight::NORMAL),
+        Some(self.map_settings_button(!self.busy && !self.shell.working, cx))
+    }
+    fn map_settings_button(&self, enabled: bool, cx: &Context<Self>) -> Stateful<Div> {
+        ctl(
+            "map-package-settings",
+            self.language
+                .t("package.json 项目配置", "package.json project settings"),
+            false,
+            cx,
+            move |s, _, cx| {
+                if enabled && !s.busy && !s.shell.working {
+                    s.open_editor_tab(Tab::Generation, cx)
+                }
+            },
         )
+        .when(!enabled, |d| d.opacity(0.48).cursor_default())
+        .debug_selector(|| "studio-map-settings".into())
+        .h(px(28.))
+        .px_2()
+        .text_size(px(12.))
+        .font_weight(FontWeight::NORMAL)
     }
     pub(super) fn save_cities(&mut self, cx: &mut Context<Self>) {
         self.save_map_layout(false, cx)
@@ -788,7 +867,10 @@ impl Studio {
                     d.opacity(0.48).cursor_default()
                 }),
             );
-        let mut top = stack().flex_none().child(top);
+        let mut top = stack()
+            .flex_none()
+            .child(self.editor_packages_bar(p, cx))
+            .child(top);
         if let Some(file) = self.map_file_panel(p, cx) {
             return stack().size_full().child(top).child(
                 div()

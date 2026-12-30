@@ -475,7 +475,7 @@ pub struct Painter {
     uniform: w::Buffer,
     input: w::Texture,
     ecology: w::Texture,
-    map_ground: Option<map_ground::Ground>,
+    map_ground: Option<crate::ui::MapScene>,
     bindings: w::BindGroup,
     targets: Option<Attachments>,
     geometry: Option<(w::Buffer, u32)>,
@@ -537,6 +537,9 @@ impl Painter {
                 let (n, rgba) = p.field_image().unwrap();
                 ([n, n], Some(rgba))
             }
+            Content::Height {
+                project: Some(p), ..
+            } => ([(p.side() / 2) as u32; 2], None),
             Content::Height {
                 ground: Some(data), ..
             } => ([2048, 2048], Some(data)),
@@ -731,7 +734,24 @@ impl Painter {
                 }
                 _ => None,
             },
-            map_ground: map_ground::Ground::new(gpu, &pipelines, doc),
+            map_ground: if let Content::Height {
+                project: Some(map), ..
+            } = &doc.content
+            {
+                let mut scene = crate::ui::MapScene::project(
+                    gpu,
+                    map,
+                    &input,
+                    &ground,
+                    format,
+                    None,
+                    &Default::default(),
+                )?;
+                scene.update_trees(doc, Rect::full(doc.size));
+                Some(scene)
+            } else {
+                None
+            },
             pipelines,
             materials: None,
             last_uniform: None,
@@ -832,13 +852,33 @@ impl Painter {
         if self
             .map_ground
             .as_mut()
-            .is_some_and(map_ground::Ground::tick)
+            .is_some_and(crate::ui::MapScene::tick)
         {
             self.last_uniform = None;
         }
     }
+    pub(crate) fn map_streaming(&self) -> bool {
+        self.map_ground
+            .as_ref()
+            .is_some_and(crate::ui::MapScene::streaming)
+    }
+    #[cfg(test)]
+    pub(crate) fn map_scene(&self) -> &crate::ui::MapScene {
+        self.map_ground.as_ref().unwrap()
+    }
+    pub(crate) fn map_inputs(&self) -> (w::Texture, w::Texture) {
+        (self.input.clone(), self.ecology.clone())
+    }
+    pub(crate) fn finish_map(&mut self, mut scene: crate::ui::MapScene) {
+        if let Some(early) = &mut self.map_ground {
+            scene.continue_tiles(early);
+        }
+        self.map_ground = Some(scene);
+        self.last_uniform = None;
+    }
     pub fn changed(&self, ed: &Editor, size: [u32; 2]) -> bool {
-        ed.dirty.is_some()
+        self.map_streaming()
+            || ed.dirty.is_some()
             || ed.field_dirty.is_some()
             || ed.geometry_dirty
             || self.targets.as_ref().is_none_or(|a| a.size != size)
@@ -893,6 +933,19 @@ impl Painter {
         target: &w::TextureView,
         offset: [f32; 2],
     ) -> Result<()> {
+        // Spread initial uploads over frames. An ordinary stroke only updates
+        // the dirty rectangle and its neighbouring vegetation cells.
+        for _ in 0..4 {
+            let Some(tile) = self
+                .map_ground
+                .as_mut()
+                .and_then(crate::ui::MapScene::next_tile)
+            else {
+                break;
+            };
+            self.upload(gpu, &ed.doc, tile);
+        }
+        let mut replant = ed.dirty;
         if let Some(r) = ed.field_dirty.take()
             && let Some((n, bytes)) = ed.map().and_then(|p| p.field_image())
         {
@@ -921,6 +974,16 @@ impl Painter {
                 },
             );
             self.uploaded += u64::from(r.w * r.h * 4);
+            let h = Rect {
+                x: r.x * 2,
+                y: r.y * 2,
+                w: r.w * 2,
+                h: r.h * 2,
+            };
+            replant = Some(replant.map_or(h, |v| v.merge(h)));
+        }
+        if let (Some(ground), Some(rect)) = (&mut self.map_ground, replant) {
+            ground.update_trees(&ed.doc, rect);
         }
         if let Some(region) = ed.dirty.take() {
             self.upload(gpu, &ed.doc, region);
@@ -1006,9 +1069,6 @@ impl Painter {
                 }
             }
             self.last_offset = offset;
-            if let Some(ground) = &self.map_ground {
-                params[35] = ground.water_time;
-            }
             let mut editing = params;
             if let Some(scene) = &self.scene {
                 if ed.show_building || ed.show_props {
@@ -1088,26 +1148,17 @@ impl Painter {
             if !matches!(ed.doc.content, Content::Mesh(_))
                 && (self.preview.is_none() || params[20] == 5.)
             {
-                if let Some(ground) = &self.map_ground {
-                    ground.bind(&mut pass)
+                if let Some(ground) = &mut self.map_ground {
+                    ground.paint_project(&mut pass, ed, &params);
+                    // Route controls and CityBox outlines are editor overlays.
+                    pass.set_bind_group(0, &self.bindings, &[]);
                 } else {
                     pass.set_pipeline(&self.pipelines.grid);
+                    let rows = if cells > 1 { cells + 4 } else { cells };
+                    stats.draw(&mut pass, Program::Floor, 0..2 * (cells + 1), 0..rows);
                 }
-                // Four additional strips read exactly the same live height
-                // texture as the surface, including partial brush uploads.
-                let rows = if cells > 1 { cells + 4 } else { cells };
-                stats.draw(&mut pass, Program::Floor, 0..2 * (cells + 1), 0..rows);
                 stats.geometries += 1;
                 stats.textures += 1;
-                if let Some(ground) = &self.map_ground
-                    && ed.map_layers[2]
-                    && ed.channel == 0
-                {
-                    ground.draw_canopy(&mut pass);
-                }
-                if let Some(ground) = &self.map_ground {
-                    ground.draw_lake(&mut pass, ed.map_layers[1] && ed.channel == 0);
-                }
             }
             if let Some(scene) = &self.scene {
                 for mesh in &scene.draws {
