@@ -21,7 +21,7 @@ SimCity (2013) 的所有游戏数据都打包在 `.package` 文件（DBPF 容器
 | `0x67771F5C` | JavaScript | 纯文本 | 文本预览（语法高亮） |
 | `0x2C978DB6` | CSS | 纯文本 | 文本预览 |
 | `0xDD6233D6` | HTML | 纯文本（`<` 开头） | 文本预览 |
-| `0x0469A3F7` | Shader 源 | HLSL 纯文本 | 文本预览（cpp 高亮） |
+| `0x0469A3F7` | 着色器 | 分组存放的二进制记录 | 按组预览 HLSL 片段、材质表、着色器索引或 RenderScript 符号。原始数据可在 Hex 查看 |
 | `0x024A0E52` | State Script | 纯文本（`#` 注释 + `state`/`mode` 关键字） | 文本预览（ini 高亮） |
 | `0x0D9E5710` | Wwise 音频 | `OggS` / RIFF-WAVE（Wwise 变体） | 播放预览（vgmstream） |
 | `0x0A4D8D09` | Wwise Bank | `BKHD` 魔数 | 结构识别 + 播放 |

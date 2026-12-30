@@ -1,5 +1,8 @@
-//! src/components/ui/er2-language.ts and INI line colours.
+//! Line-oriented highlighting for ER2, INI and HLSL fragments.
+#[path = "source_hlsl.rs"]
+mod hlsl;
 use super::*;
+pub(super) use hlsl::tokens as hlsl;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Kind {
     Keyword,
@@ -150,6 +153,8 @@ pub(super) fn tokens(
     };
     if lang == "er2" {
         er2(row, depth, &mut emit);
+    } else if lang == "hlsl" {
+        hlsl(row, depth, &mut emit);
     } else if row.trim_start().starts_with(['#', ';']) {
         emit(0..row.len(), Kind::Comment)
     } else if row.trim_start().starts_with('[') {

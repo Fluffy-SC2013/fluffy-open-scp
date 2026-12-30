@@ -55,8 +55,16 @@ fn property_and_notes_are_read_only_across_preview_and_hex() {
     }
     .encode_canonical()
     .unwrap();
-    let broken = [0x2f4e681c, 0x2f7d0006, 0x08068aeb].map(|type_id| Tgi {
+    let broken = [
+        (0x2f4e681c, tgi.group),
+        (0x2f7d0006, tgi.group),
+        (0x08068aeb, tgi.group),
+        (super::shader::TYPE, 0x40212002), // truncated HLSL table
+        (super::shader::TYPE, 0x40212003), // unknown container
+    ]
+    .map(|(type_id, group)| Tgi {
         type_id,
+        group,
         ..tgi.clone()
     });
     let mut entries = vec![dbpf::OverlayEntry::new(tgi.clone().into(), data)];

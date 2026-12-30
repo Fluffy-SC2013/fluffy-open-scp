@@ -22,7 +22,6 @@ fn language(t: u32) -> &'static str {
         0x67771f5c => "javascript",
         0x2c978db6 => "css",
         0xdd6233d6 => "html",
-        0x0469a3f7 => "cpp",
         0x0a98eaf0 => "json",
         0x024a0e52 => "ini",
         _ => "text",
@@ -31,6 +30,7 @@ fn language(t: u32) -> &'static str {
 pub(super) struct Source {
     pub(super) body: Arc<String>,
     encoding: &'static str,
+    shader: Option<shader::Family>,
     lang: &'static str,
     starts: Vec<u32>,
     // A minified file can contain a single enormous line. Only its visual
@@ -39,7 +39,7 @@ pub(super) struct Source {
     widest: usize,
     highlighter: Option<SyntaxHighlighter>,
     viewport_syntax: std::sync::Mutex<Option<SyntaxHighlighter>>,
-    er2_depths: Vec<u32>,
+    comment_depths: Vec<u32>,
     tail: Option<stream::Tail>,
 }
 #[derive(Default)]
@@ -69,6 +69,16 @@ impl Source {
     pub(super) fn new(t: u32, body: String, encoding: &'static str) -> Self {
         Self::indexed(language(t), body, encoding, 0, true)
     }
+    pub(super) fn shader(family: shader::Family, body: String) -> Self {
+        let lang = if family == shader::Family::Fragments {
+            "hlsl"
+        } else {
+            "text"
+        };
+        let mut source = Self::indexed(lang, body, "", 0, false);
+        source.shader = Some(family);
+        source
+    }
     fn indexed(
         lang: &'static str,
         body: String,
@@ -80,7 +90,7 @@ impl Source {
         let mut continuations = vec![];
         let (mut widest, mut columns) = (0, 0);
         let mut pos = 0;
-        let mut er2_depths = vec![];
+        let mut comment_depths = vec![];
         for line in body.split('\n') {
             if pos != 0 {
                 starts.push(pos as u32)
@@ -98,9 +108,13 @@ impl Source {
                     widest = starts.len() - 1;
                     columns = len
                 }
-                if lang == "er2" {
-                    er2_depths.push(depth);
-                    depth = syntax::er2(row, depth, |_, _| {});
+                if matches!(lang, "er2" | "hlsl") {
+                    comment_depths.push(depth);
+                    depth = if lang == "er2" {
+                        syntax::er2(row, depth, |_, _| {})
+                    } else {
+                        syntax::hlsl(row, depth, |_, _| {})
+                    };
                 }
                 pos += n;
                 tail = &tail[n..];
@@ -117,7 +131,7 @@ impl Source {
         let highlighter = (tree
             && body.len() <= 2 * 1024 * 1024
             && starts.len() <= 50000
-            && !matches!(lang, "er2" | "ini" | "text")
+            && !matches!(lang, "er2" | "ini" | "text" | "hlsl")
             && !body.is_empty())
         .then(|| {
             let mut h = SyntaxHighlighter::new(lang);
@@ -127,19 +141,20 @@ impl Source {
         // Compile the grammar on the worker once, even if the file is too
         // large for a full tree. Scrolling only changes the parser input.
         let viewport_syntax = std::sync::Mutex::new(
-            (tree && highlighter.is_none() && !matches!(lang, "er2" | "ini" | "text"))
+            (tree && highlighter.is_none() && !matches!(lang, "er2" | "ini" | "text" | "hlsl"))
                 .then(|| SyntaxHighlighter::new(lang)),
         );
         Self {
             body: Arc::new(body),
             encoding,
+            shader: None,
             lang,
             starts,
             continuations,
             widest,
             highlighter,
             viewport_syntax,
-            er2_depths,
+            comment_depths,
             tail: None,
         }
     }
@@ -205,11 +220,11 @@ impl Source {
             }
         }
         let pos = range.start;
-        if self.lang == "er2" || self.lang == "ini" {
+        if matches!(self.lang, "er2" | "ini" | "hlsl") {
             styles = syntax::tokens(
                 text,
                 self.lang,
-                self.er2_depths.get(i).copied().unwrap_or(0),
+                self.comment_depths.get(i).copied().unwrap_or(0),
                 p,
             );
         }
@@ -364,8 +379,15 @@ impl Source {
             .flex_none()
             .flex_wrap()
             .gap(px(8.))
-            .child(muted(p, self.encoding))
-            .when(self.lang != "text", |d| d.child(muted(p, self.lang)))
+            .child(muted(
+                p,
+                self.shader
+                    .map(|family| family.label(l))
+                    .unwrap_or(self.encoding),
+            ))
+            .when(self.shader.is_none() && self.lang != "text", |d| {
+                d.child(muted(p, self.lang))
+            })
             .child(muted(
                 p,
                 format!("{} {}", workspace::number(self.rows()), l.t("行", "lines")),
@@ -932,7 +954,6 @@ mod tests {
             (0x67771f5c, "javascript"),
             (0x2c978db6, "css"),
             (0xdd6233d6, "html"),
-            (0x0469a3f7, "cpp"),
             (0x0a98eaf0, "json"),
             (0x024a0e52, "ini"),
         ] {
@@ -944,7 +965,7 @@ mod tests {
             "unitRule test #< 嵌套 #<\n#> 子注释 #>\nend".into(),
             "UTF-8",
         );
-        assert_eq!(src.er2_depths, vec![0, 2, 0]);
+        assert_eq!(src.comment_depths, vec![0, 2, 0]);
         let row = "UnitRule x -id 12 true foo@bar \"$tag 中文\" # note";
         let mut got = vec![];
         assert_eq!(syntax::er2(row, 0, |r, k| got.push((&row[r], k))), 0);

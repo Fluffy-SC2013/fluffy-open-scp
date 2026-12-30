@@ -29,7 +29,7 @@ pub(crate) const KNOWN_EXTENSIONS: &[(u32, &str, &str)] = &[
     (0x03E4_21F0, "grey16", "Terrain Heightmap (16-bit)"),
     (0x0806_8AED, "ecogame-state", "EcoGame State Data (gzip)"),
     (0x0806_8AEE, "ecogame-table", "EcoGame State Table"),
-    (0x0469_A3F7, "cpp", "C++ File"),
+    (0x0469_A3F7, "shader", "Shader"),
     (0x0806_8AEB, "er2b", "ER2 Binary Rule File"),
     (0x0806_8AEC, "er2", "ER2 Rule File"),
     (0x0A4D_8D09, "bkhd", "BKHD File"),

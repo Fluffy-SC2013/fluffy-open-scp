@@ -24,6 +24,8 @@ mod properties;
 #[path = "packages/sections.rs"]
 mod sections;
 pub(super) use model::studio_scene;
+#[path = "packages/shader.rs"]
+mod shader;
 #[path = "packages/source.rs"]
 mod source;
 

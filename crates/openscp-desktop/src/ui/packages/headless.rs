@@ -354,3 +354,109 @@ fn package_raster_switch_keeps_zoom_and_reuses_channels_without_package_io() {
         assert_eq!(b.deck.channels.len(), 1);
     });
 }
+
+#[test]
+#[ignore = "read-only SimCity_App.package via OPENSCP_SHADER_APP"]
+fn retail_shaders_use_structured_previews_including_hlsl_search_and_copy() {
+    use super::{Services, resource_preview::Preview, service, shader};
+    use std::{path::PathBuf, sync::Arc};
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tmp/shader-preview-20261230")
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&root).unwrap();
+    drop(sc_store::Store::open(root.join("openscp.db")).unwrap());
+    let services = Arc::new(
+        Services::open(service::Paths {
+            local: root.clone(),
+            roaming: root.clone(),
+            resources: root.clone(),
+        })
+        .unwrap(),
+    );
+    let opened = services
+        .block_on(package::open_package(
+            &services.state,
+            package::OpenPackageRequest {
+                path: std::env::var("OPENSCP_SHADER_APP").unwrap(),
+            },
+        ))
+        .unwrap();
+    let ty = opened
+        .resources
+        .type_counts
+        .iter()
+        .find(|ty| ty.type_id == shader::TYPE)
+        .unwrap();
+    assert_eq!(ty.name, "Shader");
+    assert_eq!(ty.count, 32);
+    let pkg = services.package(opened.package.package_id).unwrap();
+    let entries = pkg
+        .entries()
+        .iter()
+        .filter(|e| e.id.type_id == shader::TYPE)
+        .map(|e| Tgi::from(e.id))
+        .collect::<Vec<_>>();
+    let mut app = TestAppContext::single();
+    let (view, cx) = fixture(&mut app);
+    cx.update(|_, cx| {
+        view.update(cx, |s, _| {
+            s.shell.services = Some(services);
+            s.shell.working = false;
+            s.shell.browser.workspace.remember(opened.clone());
+            s.shell.browser.current = Some(opened);
+        })
+    });
+    let mut counts = [0; 4];
+    for t in entries {
+        cx.update(|w, cx| view.update(cx, |s, cx| s.resource_preview(t.clone(), w, cx)));
+        cx.run_until_parked();
+        let text = cx.update(|_, cx| {
+            let b = &view.read(cx).shell.browser;
+            let Some(Preview::Text(src)) = &b.preview else {
+                panic!("{:08X} {} {:?}", t.group, t.instance, b.deck.error)
+            };
+            src.body.clone()
+        });
+        assert!(!text.contains(['\0', '⟦', '�']));
+        let family = shader::Family::of(t.group).unwrap();
+        counts[family as usize] += 1;
+        match family {
+            shader::Family::Fragments => {
+                for needle in [
+                    "// VS 1 · NullVS",
+                    "Current.position = mul(In.position, modelToClip);",
+                    "SkinPos",
+                    "// PS ",
+                    "overlayBlend4Chan",
+                ] {
+                    assert!(text.contains(needle), "{needle}");
+                }
+                if t.group == 0x40212002 && t.instance == 3 {
+                    visible(cx, "pkg-src-lines", true);
+                    click(cx, "pkg-src-copy");
+                    cx.update(|_, cx| {
+                        assert_eq!(
+                            cx.read_from_clipboard().unwrap().text().as_deref(),
+                            Some(text.as_str())
+                        )
+                    });
+                    click(cx, "pkg-src-find");
+                    cx.simulate_input("modelToClip");
+                    cx.run_until_parked();
+                    click(cx, "src-next");
+                    click(cx, "pkg-src-selection");
+                    cx.update(|_, cx| {
+                        assert_eq!(
+                            cx.read_from_clipboard().unwrap().text().as_deref(),
+                            Some("modelToClip")
+                        )
+                    });
+                }
+            }
+            shader::Family::Library => assert!(text.contains("slot[") && text.contains("PS[")),
+            shader::Family::Material => assert_eq!(text.matches("Material 0x").count(), 387),
+            shader::Family::Script => assert!(text.contains("0x00000010  SCMain")),
+        }
+    }
+    assert_eq!(counts, [8; 4]);
+}

@@ -110,7 +110,7 @@ impl Source {
         range: Range<usize>,
         dark: bool,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
-        if range.is_empty() || matches!(self.lang, "er2" | "ini" | "text") {
+        if range.is_empty() || matches!(self.lang, "er2" | "ini" | "text" | "hlsl") {
             return vec![];
         }
         let theme = library::syntax_theme(dark);
@@ -148,8 +148,8 @@ impl Source {
             .extend(part.starts.into_iter().skip(1).map(|v| base + v));
         self.continuations
             .extend(part.continuations.into_iter().map(|n| last + n));
-        self.er2_depths.truncate(last);
-        self.er2_depths.extend(part.er2_depths);
+        self.comment_depths.truncate(last);
+        self.comment_depths.extend(part.comment_depths);
     }
 }
 
@@ -162,7 +162,7 @@ impl Studio {
         let Some(src) = reader_source(b) else { return };
         let Some(tail) = src.tail.clone() else { return };
         let (lang, encoding) = (src.lang, src.encoding);
-        let depth = src.er2_depths.last().copied().unwrap_or_default();
+        let depth = src.comment_depths.last().copied().unwrap_or_default();
         let mut line = src.body[*src.starts.last().unwrap() as usize..].to_string();
         b.deck.reader.loading_more = true;
         cx.notify();

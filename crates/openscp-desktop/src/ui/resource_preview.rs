@@ -208,6 +208,10 @@ pub(super) fn text_bytes(t: u32, data: &[u8]) -> Result<Preview, CommandError> {
     ))))
 }
 pub(super) fn decode_text(t: u32, data: &[u8]) -> Result<(String, &'static str), CommandError> {
+    if t == shader::TYPE {
+        // Framed shader resources require the group id and a complete record.
+        return Err(support::invalid("resource.unsupported"));
+    }
     let data = if t == 0x0a98eaf0
         && data.len() > 3
         && data[0] != b'{'
@@ -244,8 +248,7 @@ pub(super) fn decode_text(t: u32, data: &[u8]) -> Result<(String, &'static str),
             },
         )
     };
-    // Match lib/text-decode.ts: keep shader source together with visible
-    // lengths of embedded binary frames, including NUL bytes.
+    // For unstructured text keep the lengths of embedded binary spans.
     let (text, encoding) = if text.chars().any(binary) {
         use std::fmt::Write;
         let mut out = String::with_capacity(text.len());
@@ -902,11 +905,7 @@ mod tests {
             panic!()
         };
         assert_eq!(v.body.as_str(), "{}");
-        let Preview::Text(v) = super::text_bytes(0x0469a3f7, b"Light\0\x01\0void main()").unwrap()
-        else {
-            panic!()
-        };
-        assert_eq!(v.body.as_str(), "Light⟦3B⟫void main()");
+        assert!(super::text_bytes(0x0469a3f7, b"Light\0\x01\0void main()").is_err());
     }
     #[test]
     fn rotation_preserves_frame_bytes_after_four_turns() {

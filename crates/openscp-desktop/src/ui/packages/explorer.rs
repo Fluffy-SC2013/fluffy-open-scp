@@ -425,12 +425,13 @@ impl Studio {
         let path = display_path(&v.package.path);
         let selected = b.filter;
         let types = std::iter::once((None, l.t("全部", "All").to_owned(), v.resources.total))
-            .chain(
-                v.resources
-                    .type_counts
-                    .iter()
-                    .map(|item| (Some(item.type_id), item.name.clone(), item.count)),
-            )
+            .chain(v.resources.type_counts.iter().map(|item| {
+                (
+                    Some(item.type_id),
+                    rows::type_name(item.type_id, &item.name, l),
+                    item.count,
+                )
+            }))
             .enumerate()
             .map(|(i, (kind, name, count))| {
                 let active = selected == kind;

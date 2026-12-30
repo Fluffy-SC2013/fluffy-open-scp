@@ -8,7 +8,8 @@
 
 | 旧组件 | 类型与十六进制 ID | 原生实现与检查点 |
 |---|---|---|
-| TextPreview | ER2 08068AEC、JS 67771F5C、CSS 2C978DB6、HTML DD6233D6、C++ 0469A3F7、JSON 0A98EAF0、INI 024A0E52 | packages/source、packages/source_stream，行号、着色、查找、选择、复制与分段加载 |
+| TextPreview | ER2 08068AEC、JS 67771F5C、CSS 2C978DB6、HTML DD6233D6、JSON 0A98EAF0、INI 024A0E52 | packages/source、packages/source_stream，行号、着色、查找、选择、复制与分段加载 |
+| TextPreview 的着色器分支 | Shader 0469A3F7 | packages/shader 按组读取材质表（40212000/10）、HLSL 片段（40212002/12）、着色器索引（40212004/14）、RenderScript 符号（40212005/15）。packages/source_hlsl 提供片段高亮。保留原始 Hex 和导出 |
 | ImagePreview | PNG 2F7D0004、JPEG 3F8662EA、GIF 2F7D0007、TGA 2F7D0006、光标 02393756、灰度 8 位 03E421EC、32 位 03E421ED、16 位 03E421F0 | resource_preview，尺寸、缩放、旋转、复位、GIF 帧与延时 |
 | RasterPreview | Raster 2F4E681C | resource_preview，通道切换、保持当前缩放、复用解码结果 |
 | PropertyPreview | Property 00B1B104 | packages/properties，属性表、语义分派、模型 LOD、资产预览器 |

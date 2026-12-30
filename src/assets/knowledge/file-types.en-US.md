@@ -24,7 +24,7 @@ together with its binary signature; chaptered details follow below.
 | `0x67771F5C` | JavaScript | Plain text | Text preview (syntax highlight) |
 | `0x2C978DB6` | CSS | Plain text | Text preview |
 | `0xDD6233D6` | HTML | Plain text (starts with `<`) | Text preview |
-| `0x0469A3F7` | Shader source | HLSL plain text | Text preview (cpp highlight) |
+| `0x0469A3F7` | Shader | Grouped binary records | HLSL fragments, materials, shader index or RenderScript symbols by group. Use Hex for the original bytes |
 | `0x024A0E52` | State Script | Plain text (`#` comments + `state`/`mode` keywords) | Text preview (ini highlight) |
 | `0x0D9E5710` | Wwise audio | `OggS` / RIFF-WAVE (Wwise variants) | Playback preview (vgmstream) |
 | `0x0A4D8D09` | Wwise Bank | `BKHD` magic | Structure detection + playback |

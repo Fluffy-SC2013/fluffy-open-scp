@@ -67,7 +67,7 @@ pub(super) const PROP: u32 = 0x00b1b104;
 pub(super) fn text_type(kind: u32) -> bool {
     matches!(
         kind,
-        0x08068aec | 0x67771f5c | 0x2c978db6 | 0xdd6233d6 | 0x0469a3f7 | 0x0a98eaf0 | 0x024a0e52
+        0x08068aec | 0x67771f5c | 0x2c978db6 | 0xdd6233d6 | 0x0a98eaf0 | 0x024a0e52
     )
 }
 fn icon(kind: u32) -> IconName {
@@ -77,9 +77,17 @@ fn icon(kind: u32) -> IconName {
         studio_tools::RASTER | 0x2f7d0006 | 0x02393756 | 0x03e421ec | 0x03e421ed | 0x03e421f0 => {
             IconName::Frame
         }
+        shader::TYPE => IconName::SquareTerminal,
         t if text_type(t) => IconName::SquareTerminal,
         t if media::supported(t) => IconName::GalleryVerticalEnd,
         _ => IconName::File,
+    }
+}
+pub(super) fn type_name(id: u32, name: &str, l: Locale) -> String {
+    if id == shader::TYPE {
+        l.t("着色器", "Shader").to_owned()
+    } else {
+        name.to_owned()
     }
 }
 fn view_notes(owner: &WeakEntity<Studio>, t: &Tgi, cx: &mut App) {
@@ -145,19 +153,22 @@ impl Studio {
                         .type_counts
                         .iter()
                         .find(|x| x.type_id == t.type_id)
-                        .map(|x| x.name.clone())
+                        .map(|x| type_name(x.type_id, &x.name, l))
                         .unwrap_or_else(|| format!("0x{:08x}", t.type_id));
-                    let subtype = e
-                        .semantic
-                        .as_ref()
-                        .map(|tag| {
-                            if l.0 {
-                                tag.label_en.clone()
-                            } else {
-                                tag.label_zh.clone()
-                            }
-                        })
-                        .or_else(|| property_label(t.type_id, t.group, l).map(str::to_owned));
+                    let subtype = if t.type_id == shader::TYPE {
+                        shader::Family::of(t.group).map(|family| family.label(l).to_owned())
+                    } else {
+                        e.semantic
+                            .as_ref()
+                            .map(|tag| {
+                                if l.0 {
+                                    tag.label_en.clone()
+                                } else {
+                                    tag.label_zh.clone()
+                                }
+                            })
+                            .or_else(|| property_label(t.type_id, t.group, l).map(str::to_owned))
+                    };
                     let badge = if e.compressed {
                         l.t("已压缩", "Compressed")
                     } else {

@@ -71,6 +71,7 @@ enum Kind {
     Effect,
     Font,
     Text,
+    Shader,
     Probe,
     Media,
 }
@@ -85,6 +86,7 @@ fn kind(t: u32) -> Kind {
         0x08068aed | 0x08068aee => Kind::Eco,
         0xea5118b0 => Kind::Effect,
         0x276ca4b9 => Kind::Font,
+        shader::TYPE => Kind::Shader,
         t if rows::text_type(t) => Kind::Text,
         t if media::supported(t) => Kind::Media,
         _ => Kind::Probe,
@@ -289,7 +291,12 @@ impl Browser {
 fn read(a: &Services, package_id: u64, tgi: Tgi, l: Locale) -> Result<Read, CommandError> {
     let tag = kind(tgi.type_id);
     match read_preview(a, package_id, tgi.clone(), l) {
-        Err(error) if matches!(tag, Kind::Generic | Kind::Raster | Kind::Eco | Kind::Erz) => {
+        Err(error)
+            if matches!(
+                tag,
+                Kind::Generic | Kind::Raster | Kind::Eco | Kind::Erz | Kind::Shader
+            ) =>
+        {
             // Mirror tauriPreview: preserve the selected resource and allow
             // byte inspection when the format-specific decoder rejects it.
             read_hex_page(a, package_id, tgi, 0)
@@ -381,6 +388,14 @@ fn read_preview(a: &Services, package_id: u64, tgi: Tgi, l: Locale) -> Result<Re
                 Kind::Font => {
                     Read::Structured(ContentView::Font(super::font::Specimen::read(&bytes)?))
                 }
+                Kind::Shader => match shader::Family::of(tgi.group).and_then(|family| {
+                    family
+                        .decode(&bytes)
+                        .map(|text| source::Source::shader(family, text))
+                }) {
+                    Some(src) => Read::Standard(Preview::Text(Box::new(src))),
+                    None => binary_fallback(package_id, tgi, bytes),
+                },
                 Kind::Text => Read::Standard(resource_preview::text_bytes(tgi.type_id, &bytes)?),
                 _ if resource_preview::looks_text(&bytes) => {
                     Read::Standard(resource_preview::text_bytes(tgi.type_id, &bytes)?)
@@ -765,7 +780,7 @@ mod tests {
             (0x67771f5c, Kind::Text),
             (0x2c978db6, Kind::Text),
             (0xdd6233d6, Kind::Text),
-            (0x0469a3f7, Kind::Text),
+            (0x0469a3f7, Kind::Shader),
             (0x024a0e52, Kind::Text),
             (0x0a4d8d09, Kind::Media),
             (0x2f7d0004, Kind::Image),
