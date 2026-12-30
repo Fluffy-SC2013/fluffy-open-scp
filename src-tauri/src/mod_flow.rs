@@ -588,6 +588,16 @@ fn diagnostic(
     });
 }
 pub fn inspect(root: &Path) -> Result<FlowState, String> {
+    inspect_for(root, Inspection::Build)
+}
+
+enum Inspection {
+    Build,
+    #[cfg(not(tauri_host))]
+    MapLayout,
+}
+
+fn inspect_for(root: &Path, _purpose: Inspection) -> Result<FlowState, String> {
     let manifest = read_json(&safe_path(root, "package.json")?)?;
     let bytes = serde_json::to_vec(&manifest).unwrap();
     let mut revision = digest(&bytes);
@@ -662,6 +672,13 @@ pub fn inspect(root: &Path) -> Result<FlowState, String> {
     }
     revision =
         digest(&serde_json::to_vec(&json!({"manifest":manifest,"schemas":schemas})).unwrap());
+    // The editor needs the exact save revision and authored schemas, not
+    // the digests of every installed game package. Never mint a build model
+    // from this read. Save, checks and compilation always call inspect().
+    #[cfg(not(tauri_host))]
+    if matches!(_purpose, Inspection::MapLayout) {
+        return Ok(FlowState { manifest, revision, nodes, schemas, diagnostics, im: None });
+    }
     for (id, parents) in &deps {
         if nodes.iter().any(|n| {
             &n.id == id

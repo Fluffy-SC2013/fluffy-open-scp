@@ -161,6 +161,17 @@ fn in_project<T>(
         .map(PathBuf::from);
     map_sources::with_installation(game.as_deref(), || f(&root))
 }
+/// Open an existing editor document without entering the build queue.
+/// Uninitialized projects must still use the serialized creation command.
+pub fn map_layout(a: &Application, project: &str) -> Result<Option<Value>, String> {
+    in_project(a, project, |root| {
+        let state = inspect_for(root, Inspection::MapLayout)?;
+        if !engine_manifest(&state.manifest) {
+            return Ok(None);
+        }
+        map_editor::from_state(root, state).map(Some)
+    })
+}
 pub fn load(a: &Application, project: &str) -> Result<Snapshot, String> {
     in_project(a, project, |root| {
         Snapshot::from_flow(project.into(), inspect(root)?)

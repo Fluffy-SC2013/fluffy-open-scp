@@ -9,7 +9,9 @@ use std::{collections::BTreeMap, io::Cursor, path::Path};
 include!("../../crates/openscp-project/src/document.rs");
 
 pub(super) fn open(root: &Path) -> Result<Value, String> {
-    let mut state = super::inspect(root)?;
+    from_state(root, super::inspect(root)?)
+}
+pub(super) fn from_state(root: &Path, mut state: super::FlowState) -> Result<Value, String> {
     let new_project = !super::engine_manifest(&state.manifest);
     if state.manifest["mod_type"] != "map" {
         return Err("mapEditor.notMap".into());
