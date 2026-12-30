@@ -591,6 +591,7 @@ static void frameTests(){
 
 #include "sdk_load_tests.h"
 #include "sdk_load_accel_test.h"
+#include "sdk_rain_test.h"
 #include "sdk_mxcsr_test.h"
 #include "sdk_city_test.h"
 #include "sdk_transport_pose_test.h"
@@ -817,6 +818,7 @@ int wmain(int argc,wchar_t** argv){
     if(argc==2 && !wcscmp(argv[1],L"--traffic64-handoff"))return handoff64::run();
     if(argc==2 && !wcscmp(argv[1],L"--traffic64-replay"))return runTraffic64Replay();
     if(argc==2 && !wcscmp(argv[1],L"--traffic-bench")){verifyScan36::run(true);return 0;}
+    if(argc==3 && !wcscmp(argv[1],L"--rain-test"))return rainTest::replay(argv[2]);
     if(argc==3 && !wcscmp(argv[1],L"--package-replay")){
         loadtest::packageReplay(argv[2]);
         loadAccelTest::replayRefpack(argv[2]);

@@ -1011,7 +1011,7 @@ static void verify(Byte* data,bool enabled){
     has(0x4f14c0,streamFast::readArray);
     has(0x4f15a0,streamFast::readU32);
     has(0x4f18e0,streamFast::writeU32);
-    has(0x54c610,refpack::decompress);
+    has(0x54c610,rain::decode);
     // Tamper checks: single-byte mutation must reject each contract cleanly.
     for(unsigned at:{0x6f204u,0x70275u}){
         data[at]^=1;assert(!jobs::matches(data));data[at]^=1;

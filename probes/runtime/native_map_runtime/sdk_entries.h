@@ -17,6 +17,7 @@
 #include "sdk_load_migration.h"
 #include "sdk_load_groups.h"
 #include "sdk_refpack.h"
+#include "sdk_rain.h"
 #include "sdk_mesh.h"
 #include "sdk_route.h"
 #include "sdk_agents.h"
@@ -428,6 +429,6 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
             bindEntry(0x4f18e0,{0x83,0x7c,0x24,0x10,0x01,0x53,0x56,0x57},streamFast::writeU32Stock,streamFast::writeU32);
         }
         if(refpack::matches(image))
-            bindEntry(0x54c610,{0x56,0x8b,0x74,0x24,0x08},refpack::stock,refpack::decompress);
+            bindEntry(0x54c610,{0x56,0x8b,0x74,0x24,0x08},refpack::stock,rain::decode);
     }
 }
