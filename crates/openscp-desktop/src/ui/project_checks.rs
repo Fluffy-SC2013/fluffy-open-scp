@@ -190,6 +190,25 @@ fn key(path: &str) -> String {
         .trim_start_matches("./")
         .to_lowercase()
 }
+// projectAuthoringSteps.ts compares JS numbers. Map drafts serialize metre
+// values as floats, while older hand-authored schemas can use integers.
+// Keep the exact 8K bounds and the Vue width/height ?? size fallback.
+fn city_box_ready(doc: &Value) -> bool {
+    let [city] = items(&doc["cities"]) else {
+        return false;
+    };
+    let dimension = |key: &str| {
+        city.get(key)
+            .filter(|value| !value.is_null())
+            .unwrap_or(&city["size"])
+            .as_f64()
+    };
+    doc["sideMeters"].as_f64() == Some(8192.0)
+        && dimension("width") == Some(8192.0)
+        && dimension("height") == Some(8192.0)
+        && city["x"].as_f64() == Some(0.0)
+        && city["y"].as_f64() == Some(0.0)
+}
 fn check(
     m: &Value,
     d: &Value,
@@ -323,18 +342,9 @@ fn check(
                 verified(matches!(gen_mode, Some("noise" | "coastal")))
             };
             add("mapTerrain", terrain, false, String::new());
-            let cities = items(&d["cities"]);
             add(
                 "mapCities",
-                verified(
-                    d["sideMeters"] == 8192
-                        && cities.len() == 1
-                        && ["width", "height"]
-                            .iter()
-                            .all(|k| cities[0].get(*k).unwrap_or(&cities[0]["size"]) == 8192)
-                        && cities[0]["x"] == 0
-                        && cities[0]["y"] == 0,
-                ),
+                verified(city_box_ready(d)),
                 false,
                 String::new(),
             );
@@ -659,6 +669,96 @@ mod tests {
         ] {
             assert_eq!(checks.iter().find(|v| v.key == key).unwrap().state, value)
         }
+    }
+    fn city_state(
+        manifest: &serde_json::Value,
+        doc: &serde_json::Value,
+        unreadable: bool,
+    ) -> State {
+        let row = check(manifest, doc, &json!({}), &[], false, unreadable)
+            .into_iter()
+            .find(|v| v.key == "mapCities")
+            .expect("CityBox step");
+        assert!(!row.optional);
+        row.state
+    }
+    #[test]
+    fn studio_citybox_matches_saved_map_numbers_and_rejects_missing_bounds() {
+        let manifest = json!({"mod_type":"map"});
+        let saved: serde_json::Value = serde_json::from_str(
+            r#"{"sideMeters":8192.0,"cities":[{"uid":"1026","nameEn":"Lan Zhou","size":8192.0,"x":0.0,"y":0.0}]}"#
+        ).unwrap();
+        assert_eq!(city_state(&manifest, &saved, false), State::Ready);
+        assert_eq!(city_state(&manifest, &saved, true), State::Unknown);
+        for city in [
+            json!({"x":0,"y":0,"size":8192}),
+            json!({"x":-0.0,"y":0,"width":8192,"height":8192.0}),
+            json!({"x":0,"y":0.0,"width":null,"height":8192,"size":8192.0}),
+        ] {
+            assert_eq!(
+                city_state(
+                    &manifest,
+                    &json!({"sideMeters":8192,"cities":[city]}),
+                    false
+                ),
+                State::Ready
+            );
+        }
+        for city in [
+            json!({"x":0,"y":0}),
+            json!({"x":0,"size":8192}),
+            json!({"x":0.1,"y":0,"size":8192}),
+            json!({"x":0,"y":-1,"size":8192}),
+            json!({"x":"0","y":0,"size":8192}),
+            json!({"x":0,"y":0,"size":"8192"}),
+            json!({"x":0,"y":0,"size":8192,"width":4096}),
+            json!({"x":0,"y":0,"size":8192,"height":8191.99}),
+            json!({"x":0,"y":0,"size":8192,"height":"8192"}),
+        ] {
+            assert_eq!(
+                city_state(
+                    &manifest,
+                    &json!({"sideMeters":8192.0,"cities":[city]}),
+                    false
+                ),
+                State::Missing,
+                "{city}"
+            );
+        }
+        let city = &saved["cities"][0];
+        for doc in [
+            json!({}),
+            json!({"sideMeters":8192,"cities":[]}),
+            json!({"sideMeters":8192,"cities":[city,city]}),
+            json!({"sideMeters":4096.0,"cities":[city]}),
+            json!({"sideMeters":"8192","cities":[city]}),
+        ] {
+            assert_eq!(city_state(&manifest, &doc, false), State::Missing, "{doc}");
+        }
+    }
+    #[test]
+    #[ignore = "requires OPENSCP_CITYBOX_PROJECT pointing to a saved 8K single-city project"]
+    fn studio_citybox_saved_project_readonly() {
+        let root = std::path::PathBuf::from(
+            std::env::var_os("OPENSCP_CITYBOX_PROJECT").expect("OPENSCP_CITYBOX_PROJECT"),
+        )
+        .canonicalize()
+        .unwrap();
+        let read = |path: &std::path::Path| -> serde_json::Value {
+            let file = root.join(path).canonicalize().unwrap();
+            assert!(file.starts_with(&root));
+            serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+        };
+        let manifest = read(std::path::Path::new("package.json"));
+        let kind = kind(&manifest);
+        assert_eq!(kind, "map");
+        let schema = super::schema(&manifest, &kind).expect("map_editor.schema");
+        let draft = read(std::path::Path::new(schema));
+        assert_eq!(
+            city_state(&manifest, &draft, false),
+            State::Ready,
+            "{schema}"
+        );
     }
     #[test]
     fn studio_filter_invalid_parameters_do_not_show_ready() {
