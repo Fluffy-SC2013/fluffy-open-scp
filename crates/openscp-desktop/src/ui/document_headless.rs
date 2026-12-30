@@ -436,3 +436,92 @@ fn close_dirty_document_confirm_or_cancel_in_both_locales() {
         );
     }
 }
+
+#[test]
+fn rendering_guide_reflows_without_overlapping_rows() {
+    let mut app = TestAppContext::single();
+    let (_, view, cx) = workspace(&mut app);
+    cx.update(|w, cx| view.update(cx, |s, cx| s.go(Page::Rendering, w, cx)));
+    let mut heights = Vec::new();
+    for width in [1450., 650., 380., 1000.] {
+        cx.simulate_resize(gpui::size(px(width), px(960.)));
+        cx.run_until_parked();
+        check_reader(cx);
+        let body = cx.debug_bounds("markdown-body").unwrap();
+        heights.push(body.size.height);
+        let bounds = [
+            "md-block-0",
+            "md-block-1",
+            "md-block-2",
+            "md-block-3",
+            "md-block-4",
+            "md-block-5",
+            "md-block-6",
+            "md-block-7",
+            "md-block-8",
+            "md-block-9",
+            "md-block-10",
+            "md-block-11",
+            "md-block-12",
+            "md-block-13",
+            "md-block-14",
+            "md-block-15",
+            "md-block-16",
+            "md-block-17",
+            "md-block-18",
+            "md-block-19",
+            "md-block-20",
+            "md-block-21",
+            "md-block-22",
+            "md-block-23",
+            "md-block-24",
+        ]
+        .map(|key| cx.debug_bounds(key).expect(key));
+        let block = |i: usize| bounds[i];
+        // The six material slots, both facade layers, the interior and the lot
+        // section all have to fit before the reference at the bottom.
+        let mut bottom = body.top() - px(12.);
+        for index in [0, 1, 2, 3, 4, 11, 12, 16, 17, 18, 19, 23] {
+            let b = block(index);
+            assert!(
+                b.top() >= bottom + px(11.9),
+                "{index}: {b:?} after {bottom:?}"
+            );
+            assert!(b.size.height >= px(22.), "{index}: {b:?}");
+            assert_eq!(b.size.width, body.size.width);
+            bottom = b.bottom();
+        }
+        assert!(bottom <= body.bottom() + px(0.1));
+        for (list, keys) in [
+            (
+                4,
+                &[
+                    "md-item-4-0",
+                    "md-item-4-1",
+                    "md-item-4-2",
+                    "md-item-4-3",
+                    "md-item-4-4",
+                    "md-item-4-5",
+                ][..],
+            ),
+            (12, &["md-item-12-0", "md-item-12-1", "md-item-12-2"][..]),
+            (19, &["md-item-19-0", "md-item-19-1", "md-item-19-2"][..]),
+        ] {
+            let mut next = block(list).top();
+            for (j, key) in keys.iter().enumerate() {
+                let item = cx.debug_bounds(key).expect(key);
+                let text = block(list + 1 + j);
+                assert!(item.top() >= next && item.bottom() <= block(list).bottom());
+                assert!(text.left() > item.left() && text.right() <= item.right());
+                assert!(text.size.height >= px(23.) && text.bottom() <= item.bottom());
+                next = text.bottom() + px(5.9);
+            }
+        }
+        assert!(block(24).bottom() < block(23).bottom());
+    }
+    assert!(
+        heights[2] > heights[1] && heights[1] >= heights[0],
+        "{heights:?}"
+    );
+    assert_eq!(heights[3], heights[0]);
+}

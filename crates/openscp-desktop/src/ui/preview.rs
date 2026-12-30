@@ -8,6 +8,9 @@ use gpui_component::{
 };
 use std::time::Duration;
 
+#[path = "preview_flow.rs"]
+mod flow;
+
 #[derive(Clone)]
 struct Fence {
     language: SharedString,
@@ -20,6 +23,7 @@ struct Fence {
 struct Part {
     source: SharedString,
     fence: Option<Fence>,
+    blocks: std::sync::Arc<[flow::Block]>,
 }
 struct Preview {
     source: SharedString,
@@ -57,11 +61,13 @@ pub(in crate::ui::shell) fn syntax_theme(
     syntax.tag = color(0x85e89d, 0x22863a);
     theme
 }
-fn prose(parts: &mut Vec<Part>, source: &str) {
-    if !source.trim().is_empty() {
+fn prose(parts: &mut Vec<Part>, source: &str, nodes: &[Node], definitions: &str) {
+    let blocks = flow::collect(source, nodes, 0, definitions);
+    if !blocks.is_empty() {
         parts.push(Part {
-            source: source.to_owned().into(),
+            source: SharedString::default(),
             fence: None,
+            blocks: blocks.into(),
         });
     }
 }
@@ -72,15 +78,16 @@ fn split(source: &str) -> Vec<Part> {
     // The parser supplies byte offsets. Never split nested lists, quotes,
     // indented code or a shorter fence inside a longer one.
     if let Ok(Node::Root(root)) = to_mdast(source, &ParseOptions::gfm()) {
-        for node in root.children {
+        let definitions = flow::definitions(source, &root.children);
+        for (i, node) in root.children.iter().enumerate() {
             let Node::Code(block) = node else { continue };
-            let Some(pos) = block.position else { continue };
+            let Some(pos) = &block.position else { continue };
             let raw = &source[pos.start.offset..pos.end.offset];
             if !raw.starts_with("```") && !raw.starts_with("~~~") {
                 continue;
             }
-            prose(&mut parts, &source[start..pos.start.offset]);
-            let language = block.lang.unwrap_or_default();
+            prose(&mut parts, source, &root.children[start..i], &definitions);
+            let language = block.lang.clone().unwrap_or_default();
             let normalized = if language.is_empty() {
                 raw.to_owned()
             } else {
@@ -88,18 +95,25 @@ fn split(source: &str) -> Vec<Part> {
             };
             parts.push(Part {
                 source: normalized.into(),
+                blocks: Default::default(),
                 fence: Some(Fence {
                     language: language.into(),
-                    code: block.value.into(),
+                    code: block.value.clone().into(),
                     collapsed: false,
                     copied: false,
                     last_copy: 0,
                 }),
             });
-            start = pos.end.offset;
+            start = i + 1;
         }
+        prose(&mut parts, source, &root.children[start..], &definitions);
+    } else {
+        parts.push(Part {
+            source: SharedString::default(),
+            fence: None,
+            blocks: vec![flow::Block::Text(source.to_owned().into())].into(),
+        });
     }
-    prose(&mut parts, &source[start..]);
     parts
 }
 impl Preview {
@@ -268,7 +282,8 @@ fn parts(p: Palette, state: &Entity<Preview>, w: &mut Window, cx: &mut App) -> D
         .flex_none()
         .gap(px(14.))
         .text_size(px(14.))
-        .line_height(px(22.4));
+        .line_height(px(23.))
+        .whitespace_normal();
     let elevated = rgb(if p.dark { 0x182542 } else { 0xfbfcfe });
     let style = TextViewStyle::default()
         .heading_font_size(|level, base| {
@@ -291,6 +306,7 @@ fn parts(p: Palette, state: &Entity<Preview>, w: &mut Window, cx: &mut App) -> D
                 .line_height(px(19.2))
                 .whitespace_nowrap(),
         );
+    let mut index = 0;
     for (i, part) in state.read(cx).parts.clone().into_iter().enumerate() {
         let id = SharedString::from(format!("md-{}-{i}", p.dark));
         if let Some(f) = part.fence {
@@ -322,13 +338,15 @@ fn parts(p: Palette, state: &Entity<Preview>, w: &mut Window, cx: &mut App) -> D
             }
             content = content.child(block);
         } else {
-            content = content.child(
-                div().w_full().flex_none().child(
-                    TextView::markdown(id, part.source, w, cx)
-                        .style(style.clone())
-                        .selectable(true),
-                ),
-            );
+            let mut layout = flow::Layout {
+                palette: p,
+                style: &style,
+                window: w,
+                cx,
+                index,
+            };
+            content = content.child(layout.flow(&part.blocks, 12.));
+            index = layout.index;
         }
     }
     content
@@ -338,6 +356,28 @@ fn parts(p: Palette, state: &Entity<Preview>, w: &mut Window, cx: &mut App) -> D
 mod tests {
     use super::split;
     use gpui_component::{highlighter::SyntaxHighlighter, input::Rope};
+    #[test]
+    fn keeps_nested_list_markers_soft_wraps_and_explicit_breaks() {
+        use super::flow::Block;
+        let parts =
+            split("> 8. **条目**\n>    续行  \n>    换行\n>    - child\n>      text\n> 9. 完成");
+        let [Block::Quote(body)] = parts[0].blocks.as_ref() else {
+            panic!()
+        };
+        let [Block::List(items)] = body.as_slice() else {
+            panic!()
+        };
+        assert_eq!((&*items[0].0, &*items[1].0), ("8.", "9."));
+        let [Block::Text(text), Block::List(nested)] = items[0].1.as_slice() else {
+            panic!()
+        };
+        assert_eq!(text.as_str(), "**条目** 续行\n换行");
+        let [Block::Text(child)] = nested[0].1.as_slice() else {
+            panic!()
+        };
+        assert_eq!(child.as_str(), "child text");
+    }
+
     #[test]
     fn fences_preserve_code_and_do_not_break_markdown_containers() {
         let parts = split(
