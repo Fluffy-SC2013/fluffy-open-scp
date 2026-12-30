@@ -101,7 +101,7 @@ fn field_name(key: &str, l: Locale) -> String {
     };
     l.t(pair.0, pair.1).to_owned()
 }
-fn label(key: &str, path: &str, l: Locale) -> String {
+pub(super) fn label(key: &str, path: &str, l: Locale) -> String {
     if let Ok(i) = key.parse::<usize>() {
         if path.starts_with("/labels/") && i < 4 {
             return [

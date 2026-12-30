@@ -15,42 +15,6 @@ pub(super) fn panel(ed: &Editor, map: &MapProject, p: Palette, cx: &Context<Stud
         out = out.child(hint(p, text));
     }
     out=out.child(hint(p,if manual{l.t("贴地高度为 0 米，抬高控制点可设置坡道与桥面。最高 120 米。","Set lift to 0 m for ground level. Raise control points for ramps and bridges, up to 120 m.")}else{l.t("选中路线后点击地形追加控制点，也可以在下方输入坐标。","Click terrain to append control points, or enter coordinates below.")}));
-    if manual {
-        let lift = ed
-            .map_sidebar
-            .road_lift
-            .unwrap_or_else(|| r.vertices.last().map_or(0., |pt| pt[2]));
-        out = out.child(
-            row()
-                .justify_between()
-                .flex_none()
-                .child(control(
-                    "road-lower",
-                    "N  −6 m",
-                    lift > 0.,
-                    cx,
-                    |s, _, cx| {
-                        change(s, cx, |ed| {
-                            adjust_lift(ed, -6.);
-                            Ok(())
-                        })
-                    },
-                ))
-                .child(hint(p, format!("{}  {lift:.0} m", l.t("抬高", "Lift"))))
-                .child(control(
-                    "road-raise",
-                    "M  +6 m",
-                    lift < 120.,
-                    cx,
-                    |s, _, cx| {
-                        change(s, cx, |ed| {
-                            adjust_lift(ed, 6.);
-                            Ok(())
-                        })
-                    },
-                )),
-        );
-    }
     if !manual && r.snap_to_ground == Some(true) {
         out = out.child(control(
             "convert-manual",

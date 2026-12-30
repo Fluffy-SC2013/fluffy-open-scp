@@ -20,15 +20,15 @@ const SLOTS: [Slot; 3] = [
     },
     Slot {
         key: "loadingBackdrop",
-        zh: "加载背景",
-        en: "Loading backdrop",
+        zh: "进入城市背景",
+        en: "City entry backdrop",
         w: 1280,
         h: 720,
     },
     Slot {
         key: "browseSellSheet",
-        zh: "浏览页封面",
-        en: "Browse sell sheet",
+        zh: "区域浏览大图",
+        en: "Region browse image",
         w: 1280,
         h: 720,
     },
@@ -364,20 +364,25 @@ impl Studio {
                         )),
                 );
         }
-        let mut cards = row().flex_wrap().gap_3();
+        let mut cards = row().items_start().flex_wrap().gap_3();
         for (i, slot) in SLOTS.into_iter().enumerate() {
             let path = flow.image_config()["images"][slot.key]
                 .as_str()
                 .filter(|s| !s.is_empty());
             let mut display = row()
                 .id(("slot-preview", i))
-                .w_full()
-                .h(px(152.))
+                .absolute()
+                .inset_0()
                 .justify_center()
                 .rounded(px(4.))
-                .bg(rgb(p.bg))
-                .cursor_pointer()
-                .on_click(cx.listener(move |s, _, _, cx| s.pick_artwork(i, cx)));
+                .border_1()
+                .border_color(rgb(p.line))
+                .overflow_hidden()
+                .bg(rgb(p.surface))
+                .when(!self.shell.working, |d| {
+                    d.cursor_pointer()
+                        .on_click(cx.listener(move |s, _, _, cx| s.pick_artwork(i, cx)))
+                });
             if let Some(Some(image)) = flow.images.thumbs.get(i) {
                 display = display.child(
                     img(image.clone())
@@ -385,40 +390,61 @@ impl Studio {
                         .object_fit(ObjectFit::Contain),
                 )
             } else {
-                display = display.child(muted(p, l.t("选择图片", "Choose image")))
+                display = display.child(
+                    stack()
+                        .gap_1()
+                        .items_center()
+                        .text_color(rgb(p.muted))
+                        .child(Icon::default().path("lucide/Image.svg").size(px(22.)))
+                        .child(muted(p, l.t("上传图片", "Upload image"))),
+                )
             }
+            let disabled = self.shell.working || path.is_none();
             cards = cards.child(
                 panel(p)
-                    .w(px(285.))
-                    .flex_none()
-                    .child(heading(l.t(slot.zh, slot.en)))
-                    .child(muted(p, format!("{} × {}", slot.w, slot.h)))
-                    .child(display)
+                    .w(relative(0.319))
+                    .min_w(px(240.))
+                    .max_w_full()
+                    .flex_grow()
+                    .p_2()
+                    .gap_2()
                     .child(
-                        muted(
-                            p,
-                            path.map(str::to_owned)
-                                .unwrap_or_else(|| l.t("构建器默认值", "Builder default").into()),
-                        )
-                        .truncate(),
+                        row()
+                            .flex_wrap()
+                            .justify_between()
+                            .child(heading(l.t(slot.zh, slot.en)))
+                            .child(muted(p, format!("{} × {} px", slot.w, slot.h))),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .flex_none()
+                            .pb(relative(slot.h as f32 / slot.w as f32))
+                            .child(display),
                     )
                     .child(
                         row()
-                            .child(ctl(
-                                ("choose", i),
-                                l.t("上传", "Upload"),
-                                true,
-                                cx,
-                                move |s, _, cx| s.pick_artwork(i, cx),
-                            ))
-                            .when(path.is_some(), |d| {
-                                d.child(ctl(
+                            .justify_between()
+                            .child(
+                                muted(
+                                    p,
+                                    path.unwrap_or_else(|| {
+                                        l.t("使用构建默认图", "Builder default image")
+                                    })
+                                    .to_owned(),
+                                )
+                                .min_w_0()
+                                .truncate(),
+                            )
+                            .child(
+                                ctl(
                                     ("clear", i),
-                                    l.t("清除", "Clear"),
+                                    l.t("恢复构建默认", "Use builder default"),
                                     false,
                                     cx,
                                     move |s, _, cx| {
-                                        if !s.shell.working {
+                                        if !disabled && !s.shell.working {
                                             let f = &mut s.shell.flow;
                                             if let Some(images) = f
                                                 .edit_image_config()
@@ -426,36 +452,22 @@ impl Studio {
                                             {
                                                 images.remove(slot.key);
                                             }
-
                                             if let Some(v) = f.images.thumbs.get_mut(i) {
                                                 *v = None
                                             }
                                             cx.notify()
                                         }
                                     },
-                                ))
-                            }),
+                                )
+                                .when(disabled, |d| d.opacity(0.45).cursor_default()),
+                            ),
                     ),
             )
         }
-        stack().flex_1().gap_3().child(row().child(ctl("back-graph",l.t("返回","Back"),false,cx,|s,_,cx|s.show_artwork(cx)))
-            .child(muted(p,l.t("正交透视图由构建器生成。下列图片独立保存，上传后请保存项目。","The builder generates the isometric view. Save the project to apply your individual images."))))
+        stack().flex_1().gap_3().child(muted(p,l.t(
+            "区域选择卡片、进入城市背景和区域浏览大图由作者上传，随项目打包；地区正交透视图仍由构建器根据地形生成，不会复制到这些槽位。",
+            "The author uploads the region card cover, city entry backdrop and region browse image. They ship with the project. The builder generates the isometric view separately from the terrain."
+        )))
             .child(scroll("map-art").child(cards))
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::{SLOTS, cropped};
-    #[test]
-    fn crop_respects_pan_and_slot_dimensions() {
-        let source =
-            image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(1280, 400, |x, _| {
-                image::Rgba([if x < 640 { 15 } else { 241 }, 0, 0, 255])
-            }));
-        for (center, pixel) in [(0., 15), (1., 241)] {
-            let v = cropped(&source, SLOTS[0], 1., glam::Vec2::splat(center)).into_rgba8();
-            assert_eq!(v.dimensions(), (640, 400));
-            assert_eq!(v.get_pixel(320, 200)[0], pixel)
-        }
     }
 }

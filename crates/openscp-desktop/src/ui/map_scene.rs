@@ -92,13 +92,13 @@ impl Studio {
         if path == "package.json" {
             view(self).preview = None;
             if self.shell.page == Page::Editor {
-                self.open_editor_tab(Tab::Package, cx)
+                self.open_editor_tab(Tab::Generation, cx)
             } else {
                 if self.shell.flow.show_images {
                     self.show_artwork(cx);
                 }
                 if !self.shell.flow.show_images {
-                    self.city_tab(Tab::Package, false, cx)
+                    self.enter_map_package(cx)
                 }
             }
             return;
@@ -465,6 +465,43 @@ impl Studio {
     fn preview_tools(&self, ed: &Editor, p: Palette, cx: &Context<Self>) -> Div {
         let l = p.language;
         let current = ed.map_preview;
+        // MapProjectWorkbench.vue keeps the two lift actions in the viewport,
+        // only while a manually graded road is active and no exit is being placed.
+        let lift = ed
+            .routes()
+            .get(ed.route.lane)
+            .filter(|r| {
+                ed.tool == crate::edit::Tool::Route
+                    && r.manual_elevation == Some(true)
+                    && !ed.map_sidebar.placing_exit
+                    && !self.busy
+                    && !self.shell.working
+            })
+            .map(|r| {
+                ed.map_sidebar
+                    .road_lift
+                    .unwrap_or_else(|| r.vertices.last().map_or(0., |v| v[2]))
+            });
+        let step = |id: &'static str, caption: &'static str, enabled: bool, delta: f32| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .whitespace_nowrap()
+                .text_size(px(12.))
+                .text_color(rgb(p.ink))
+                .when(!enabled, |d| d.opacity(0.45))
+                .when(enabled, |d| {
+                    d.cursor_pointer()
+                        .hover(move |d| d.text_color(rgb(p.brand)))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if let Some(ed) = s.editor.as_mut() {
+                                map_palette::adjust_lift(ed, delta);
+                                cx.notify();
+                            }
+                        }))
+                })
+                .child(caption)
+        };
         let mut bar = row()
             .absolute()
             .top(px(8.))
@@ -480,6 +517,17 @@ impl Studio {
             .border_color(rgb(p.line))
             .debug_selector(|| "map-scene-tools".into())
             .child(clip(1, cx))
+            .when_some(lift, |d, height| {
+                d.child(step("road-lower", "N −", height > 0., -6.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .whitespace_nowrap()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("{} +{height}", l.t("抬高 (m)", "Lift (m)"))),
+                    )
+                    .child(step("road-raise", "M +", height < 120., 6.))
+            })
             .child(
                 muted(p, l.t("资源图层", "Resource layer"))
                     .min_w_0()
@@ -551,7 +599,7 @@ impl Studio {
                 .id("scene-layer-options")
                 .absolute()
                 .top(px(36.))
-                .left(px(52.))
+                .right(px(104.))
                 .w(px(150.))
                 .max_h(px(242.))
                 .p_1()

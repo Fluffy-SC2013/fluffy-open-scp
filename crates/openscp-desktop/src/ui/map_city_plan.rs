@@ -71,7 +71,13 @@ fn relief(root: PathBuf) -> Result<Arc<RenderImage>, String> {
     });
     Ok(Arc::new(RenderImage::new(vec![Frame::new(image)])))
 }
+struct LayerPreview {
+    id: String,
+    noise: Arc<RenderImage>,
+    coverage: f64,
+}
 pub(super) struct Plan {
+    layer: Option<LayerPreview>,
     bounds: Rc<Cell<(Vec2, f32)>>,
     plots: Arc<[Plot]>,
     routes: Arc<[Vec<Vec2>]>,
@@ -110,6 +116,7 @@ impl Plan {
             plots,
             routes,
             image: None,
+            layer: None,
             pending: false,
             error: None,
         }
@@ -120,6 +127,9 @@ impl Plan {
         self.routes = next.routes;
     }
     pub(super) fn release(&mut self, cx: &mut Context<Studio>) {
+        if let Some(layer) = self.layer.take() {
+            cx.defer(move |cx| cx.drop_image(layer.noise, None))
+        }
         if let Some(old) = self.image.take() {
             cx.defer(move |cx| cx.drop_image(old, None))
         }
@@ -595,7 +605,8 @@ impl Preview {
                 a.plan.release(cx);
                 a.plan = Plan::new(&a.draft);
                 match result {
-                    Ok((image, stats, routes, live)) => {
+                    Ok((image, stats, routes, live, layer)) => {
+                        a.plan.layer = layer;
                         if let Some(mut old) = a.raster.take() {
                             old.release(cx);
                         }
@@ -637,6 +648,7 @@ fn draft_image(
         Option<(f64, f64)>,
         Value,
         Option<raster::Raster>,
+        Option<LayerPreview>,
     ),
     CommandError,
 > {
@@ -647,12 +659,12 @@ fn draft_image(
         json!({"draft":draft}),
         l,
     )?;
-    use base64::Engine;
     let terrain = &data["generationPreviews"]["terrain"];
     let stats = terrain["minHeight"]
         .as_f64()
         .zip(terrain["maxHeight"].as_f64());
     let mut raster = &terrain["png"];
+    let mut preview = None;
     if let Tab::Resources(i) = tab
         && let Some(layer) = layers::list(&draft).get(i)
         && let Some(result) = data["generationPreviews"]["resources"]
@@ -662,13 +674,14 @@ fn draft_image(
             .find(|v| v["id"] == layer["id"])
     {
         raster = &result["resultPng"];
+        let noise = decode_preview(&result["noisePng"])?;
+        preview = Some(LayerPreview {
+            id: layer["id"].as_str().unwrap_or_default().to_owned(),
+            noise: Arc::new(RenderImage::new(vec![Frame::new(noise)])),
+            coverage: result["landCoverage"].as_f64().unwrap_or_default(),
+        });
     }
-    let png = base64::engine::general_purpose::STANDARD
-        .decode(raster.as_str().unwrap_or_default())
-        .map_err(support::invalid)?;
-    let image = image::load_from_memory(&png)
-        .map_err(support::invalid)?
-        .into_rgba8();
+    let image = decode_preview(raster)?;
     let live = if matches!(tab, Tab::Resources(_)) {
         None
     } else {
@@ -679,5 +692,112 @@ fn draft_image(
         stats,
         data["resolvedRoutes"].clone(),
         live,
+        preview,
     ))
+}
+
+fn decode_preview(raster: &Value) -> Result<RgbaImage, CommandError> {
+    use base64::Engine;
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(raster.as_str().unwrap_or_default())
+        .map_err(support::invalid)?;
+    let image = image::load_from_memory(&png)
+        .map_err(support::invalid)?
+        .into_rgba8();
+    // Grayscale images are channel-invariant. The live raster also consumes
+    // these pixels in terrain order so keep their native RGBA layout.
+    Ok(image)
+}
+
+fn figure(p: Palette, title: &'static str, picture: &Arc<RenderImage>) -> Div {
+    stack()
+        .gap_2()
+        .flex_1()
+        .min_w_0()
+        .child(muted(p, title))
+        .child(
+            div().relative().w_full().pb(relative(1.)).child(
+                img(picture.clone())
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Contain),
+            ),
+        )
+}
+impl Plan {
+    pub(super) fn package_preview(&self, a: &Layout, p: Palette) -> Div {
+        let l = p.language;
+        let mut out = panel(p).p_3().flex_none().gap_2().min_w_0();
+        let terrain = a.tab == Tab::Generation;
+        if terrain {
+            out = out.child(heading(l.t(
+                "生成高度图预览（北向上，笔刷前）",
+                "Generated height preview (north up, before brushes)",
+            )));
+        }
+        if let Some(err) = self.error.as_ref() {
+            return out.child(muted(p, err.clone()).text_color(rgb(p.danger)));
+        }
+        if a.preview.pending.get() || self.pending {
+            out = out.child(muted(p, l.t("更新地图预览…", "Updating map preview…")));
+        }
+        let Some(image) = self.image.as_ref() else {
+            return out;
+        };
+        match a.tab {
+            Tab::Resources(i) => {
+                if let Some(layer) = self.layer.as_ref()
+                    && layers::list(&a.draft)
+                        .get(i)
+                        .is_some_and(|r| r["id"] == layer.id.as_str())
+                {
+                    out = out
+                        .child(
+                            row()
+                                .flex_none()
+                                .items_start()
+                                .child(figure(p, l.t("原始噪声", "Raw noise"), &layer.noise))
+                                .child(figure(
+                                    p,
+                                    l.t(
+                                        "资源分布（笔刷前）",
+                                        "Resource distribution (before brushes)",
+                                    ),
+                                    image,
+                                )),
+                        )
+                        .child(muted(
+                            p,
+                            format!(
+                                "{} {:.1}% {}",
+                                l.t("当前层覆盖地图面积", "Map coverage"),
+                                layer.coverage,
+                                l.t("（算法参数预览）", "(generator preview)")
+                            ),
+                        ))
+                        .debug_selector(|| "package-layer-images".into());
+                }
+            }
+            Tab::Generation if self.layer.is_none() => {
+                out = out.child(
+                    div().relative().w_full().pb(relative(1.)).child(
+                        img(image.clone())
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .object_fit(ObjectFit::Contain),
+                    ),
+                );
+                if let Some((min, max)) = a.stats {
+                    out = out.child(muted(
+                        p,
+                        format!("{} {min:.1} ～ {max:.1} m", l.t("高度范围", "Height range")),
+                    ));
+                }
+            }
+            _ => {}
+        }
+        out
+    }
 }

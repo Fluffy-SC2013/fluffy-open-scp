@@ -9,14 +9,16 @@ mod config;
 pub(in crate::ui) mod exits;
 #[path = "map_layers.rs"]
 pub(in crate::ui) mod layers;
-#[path = "map_scene.rs"]
-pub(in crate::ui) mod scene;
+#[path = "map_package.rs"]
+mod package;
 #[path = "map_paint.rs"]
 mod paint;
 #[path = "map_city_plan.rs"]
 mod plan;
 #[path = "map_raster.rs"]
 mod raster;
+#[path = "map_scene.rs"]
+pub(in crate::ui) mod scene;
 #[cfg(all(
     test,
     feature = "overview-tests",
@@ -37,7 +39,7 @@ const FIELDS: [&str; 4] = [
 ];
 const LANGS: [&str; 3] = ["zh-CN", "en-US", "zh-TW"];
 const NAMES: [(&str, &str); 2] = [("zh-CN", "nameZh"), ("en-US", "nameEn")];
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab {
     Generation,
     Components,
@@ -109,6 +111,11 @@ pub(super) struct Layout {
     plan: plan::Plan,
     preview: plan::Preview,
     welcome: bool,
+    configuring: bool,
+    advanced_terrain: bool,
+    next_layer_kind: usize,
+    advanced_sources: bool,
+    collapsed_sections: [bool; 5],
     pub(super) modified: bool,
 }
 fn active(s: &mut Studio) -> &mut Layout {
@@ -281,6 +288,11 @@ impl Layout {
         let form = Form::new(form_value(tab, &draft, &recipe, &metadata));
         Self {
             plan: plan::Plan::new(&draft),
+            configuring: false,
+            advanced_terrain: false,
+            next_layer_kind: 0,
+            advanced_sources: false,
+            collapsed_sections: [false; 5],
             welcome: tab == Tab::Generation && draft["generation"]["mode"] == "empty",
             preview: Default::default(),
             discovery: None,
@@ -487,6 +499,7 @@ impl Studio {
                     && !s.changed()
                     && s.shell.page == Page::Develop;
                 s.install_cities(project, state, tab, cx);
+                active(s).configuring = !scene;
                 if show {
                     s.open_saved_terrain(cx)
                 }
@@ -513,7 +526,9 @@ impl Studio {
                 layout.exits.refresh(&layout.draft, cx);
             }
             layout.tab = tab;
-            layout.render_layers(visible, cx);
+            if !layout.configuring {
+                layout.render_layers(visible, cx);
+            }
             layout.welcome = false;
             layout.form = Form::new(form_value(
                 tab,
@@ -582,14 +597,20 @@ impl Studio {
         }
         let reuse = self.project_terrain
             && self.editor.as_ref().is_some_and(|e| !e.has_saved_edits())
-            && self.shell.flow.cities.as_ref().is_some_and(|a|
-                self.shell.project.selected.as_ref().is_some_and(|p| a.project == p.rel_path));
+            && self.shell.flow.cities.as_ref().is_some_and(|a| {
+                self.shell
+                    .project
+                    .selected
+                    .as_ref()
+                    .is_some_and(|p| a.project == p.rel_path)
+            });
         self.navigate(Page::Develop, cx);
         // Opening an unchanged scene retained the same layout and its
         // revision. Reopening the project here blocks every tab until a
         // second terrain generation finishes. Save still rechecks the files.
         if reuse && !self.shell.flow.changed(cx) {
             self.city_tab(tab, false, cx);
+            active(self).configuring = true;
         } else {
             self.read_map_layout(tab, false, cx);
         }
@@ -612,10 +633,13 @@ impl Studio {
                     .t("package.json 项目配置", "package.json project settings"),
                 false,
                 cx,
-                |s, _, cx| s.open_editor_tab(Tab::Package, cx),
+                |s, _, cx| s.open_editor_tab(Tab::Generation, cx),
             )
             .debug_selector(|| "studio-map-settings".into())
-            .h(px(28.)).px_2().text_size(px(12.)).font_weight(FontWeight::NORMAL),
+            .h(px(28.))
+            .px_2()
+            .text_size(px(12.))
+            .font_weight(FontWeight::NORMAL),
         )
     }
     pub(super) fn save_cities(&mut self, cx: &mut Context<Self>) {
@@ -648,6 +672,7 @@ impl Studio {
             cx.notify();
             return;
         }
+        let showing_images = self.shell.flow.show_images;
         let layout = active(self);
         if let Err(e) = layout.flush(cx, l) {
             self.failed = Some(e);
@@ -657,6 +682,7 @@ impl Studio {
         if !layout.changed(cx) {
             return;
         }
+        let configuring = layout.configuring;
         let tab = layout.tab;
         let project = layout.project.clone();
         let old = layout.state.clone();
@@ -673,6 +699,14 @@ impl Studio {
             },
             move |s, (project, state), cx| {
                 s.install_cities(project, state, tab, cx);
+                if !scene && configuring {
+                    let a = active(s);
+                    a.configuring = true;
+                    a.welcome = false;
+                    if showing_images {
+                        s.show_artwork(cx);
+                    }
+                }
                 if scene && s.shell.page == Page::Develop {
                     s.open_saved_terrain(cx)
                 } else {
@@ -690,10 +724,13 @@ impl Studio {
         }
         let dirty = a.changed(cx);
         let top = row()
-            .border_b_1()
-            .border_color(rgb(p.line))
-            .pb_2()
             .flex_none()
+            .h(px(38.))
+            .px_3()
+            .gap_2()
+            .bg(rgb(p.surface))
+            .border_y_1()
+            .border_color(rgb(p.line))
             .child(Icon::default().path("lucide/Map.svg").size(px(15.)))
             .child(
                 heading(
@@ -703,9 +740,9 @@ impl Studio {
                         .unwrap_or(l.t("地图编辑器", "Map editor"))
                         .to_owned(),
                 )
+                .min_w_0()
                 .truncate(),
             )
-            .when(dirty, |d| d.child(muted(p, l.t("未保存", "Unsaved"))))
             .child(div().flex_1())
             .child(
                 ctl(
@@ -713,80 +750,54 @@ impl Studio {
                     l.t("package.json 项目配置", "package.json project settings"),
                     false,
                     cx,
-                    |s, _, cx| {
-                        if s.shell.flow.show_images {
-                            s.show_artwork(cx);
-                        }
-                        if !s.shell.flow.show_images {
-                            s.city_tab(Tab::Package, false, cx);
-                        }
-                    },
+                    |s, _, cx| s.enter_map_package(cx),
                 )
-                .debug_selector(|| "studio-map-config".into()),
+                .debug_selector(|| "studio-map-config".into())
+                .h(px(28.))
+                .px_2()
+                .text_size(px(12.))
+                .font_weight(FontWeight::NORMAL),
             )
-            .when(
-                !self.shell.flow.show_images
-                    && !a.welcome
-                    && a.draft["generation"]["mode"] == "empty",
-                |d| {
-                    d.child(
-                        ctl(
-                            "map-return",
-                            l.t("返回地图", "Return to map"),
-                            false,
-                            cx,
-                            |s, _, cx| {
-                                if s.shell.working {
-                                    return;
-                                }
-                                s.city_tab(Tab::Generation, false, cx);
-                                if s.failed.is_none()
-                                    && active(s).draft["generation"]["mode"] == "empty"
-                                {
-                                    active(s).welcome = true;
-                                }
-                            },
-                        )
-                        .debug_selector(|| "studio-map-return".into()),
-                    )
-                },
+            .child(
+                ctl(
+                    "map-height-import",
+                    l.t("导入灰度图", "Import heightmap"),
+                    false,
+                    cx,
+                    |s, _, cx| s.import_graymap(cx),
+                )
+                .h(px(28.))
+                .px_2()
+                .text_size(px(12.))
+                .font_weight(FontWeight::NORMAL),
             )
-            .when(!self.shell.flow.show_images, |d| {
-                d.when(a.draft["generation"]["mode"] != "empty", |d| {
-                    d.child(ctl(
-                        "map-viewport",
-                        if a.changed(cx) {
-                            l.t("保存并进入 3D 地形与路网", "Save and edit in 3D")
-                        } else {
-                            l.t("返回地图", "Back to map")
-                        },
-                        false,
-                        cx,
-                        |s, w, cx| {
-                            if s.shell.flow.changed(cx) {
-                                s.save_map_layout(true, cx)
-                            } else {
-                                s.open_project_view("package.json", w, cx)
-                            }
-                        },
-                    ))
-                })
-            })
             .child(
                 ctl("save-city", l.t("保存", "Save"), dirty, cx, |s, _, cx| {
-                    s.save_cities(cx)
+                    if !s.shell.working && active(s).changed(cx) {
+                        s.save_cities(cx)
+                    }
                 })
-                .when(!dirty || self.shell.working, |v| {
-                    v.opacity(0.48).cursor_default()
+                .child(Icon::default().path("lucide/Save.svg").size(px(13.)))
+                .flex_row_reverse()
+                .gap_1()
+                .h(px(28.))
+                .px_2()
+                .text_size(px(12.))
+                .font_weight(FontWeight::NORMAL)
+                .when(!dirty || self.shell.working, |d| {
+                    d.opacity(0.48).cursor_default()
                 }),
             );
-        let mut top = stack()
-            .flex_none()
-            .gap_2()
-            .child(self.editor_packages_bar(p, cx))
-            .child(top);
+        let mut top = stack().flex_none().child(top);
         if let Some(file) = self.map_file_panel(p, cx) {
-            return stack().size_full().child(top).child(div().flex().flex_1().min_h_0().child(self.map_project_tree(p, cx)).child(file))
+            return stack().size_full().child(top).child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.map_project_tree(p, cx))
+                    .child(file),
+            );
         }
         if a.welcome && a.draft["generation"]["mode"] == "empty" {
             let warnings = issues(&a.draft, &a.recipe, &a.metadata, l);
@@ -822,152 +833,18 @@ impl Studio {
                     .child(config::welcome(p, cx)),
             );
         }
-        if self.shell.flow.show_images {
-            return stack()
-                .size_full()
-                .gap_2()
-                .child(top)
-                .child(self.artwork_view(p, cx));
+        let outer = stack().size_full().child(top);
+        let body = div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .child(self.map_project_tree(p, cx));
+        if a.configuring || self.shell.flow.show_images {
+            return outer.child(body.child(self.map_package(p, cx)));
         }
-        let mut nav = scroll("cities")
-            .child(
-                item(
-                    "map-generation",
-                    a.tab == Tab::Generation,
-                    cx,
-                    |s, _, cx| s.city_tab(Tab::Generation, false, cx),
-                )
-                .child(l.t("地形生成", "Terrain generation")),
-            )
-            .child(
-                item("region", a.tab == Tab::Region, cx, |s, _, cx| {
-                    s.city_tab(Tab::Region, false, cx)
-                })
-                .debug_selector(|| "studio-map-size".into())
-                .child(l.t("地图尺寸", "Map size")),
-            )
-            .child(
-                item(
-                    "map-components",
-                    a.tab == Tab::Components,
-                    cx,
-                    |s, _, cx| s.city_tab(Tab::Components, false, cx),
-                )
-                .debug_selector(|| "studio-map-components".into())
-                .child(l.t("组件库", "Component library")),
-            )
-            .child(
-                item(
-                    "map-layers",
-                    matches!(a.tab, Tab::Resources(_)),
-                    cx,
-                    |s, _, cx| s.city_tab(Tab::Resources(0), false, cx),
-                )
-                .debug_selector(|| "studio-map-layers".into())
-                .child(l.t("资源生成", "Resource generation")),
-            )
-            .child(
-                item(
-                    "map-paint",
-                    matches!(a.tab, Tab::Brush(_)),
-                    cx,
-                    |s, _, cx| s.city_tab(Tab::Brush(0), false, cx),
-                )
-                .debug_selector(|| "studio-map-paint".into())
-                .child(l.t("资源笔刷", "Resource brushes")),
-            )
-            .child(
-                item("map-exits", a.tab == Tab::Exits, cx, |s, _, cx| {
-                    s.city_tab(Tab::Exits, false, cx)
-                })
-                .child(l.t("高速公路出入口", "Highway exits")),
-            )
-            .child(
-                item("map-images", false, cx, |s, _, cx| s.show_artwork(cx))
-                    .child(l.t("地图图片", "Map images")),
-            )
-            .child(
-                item("map-dependencies", a.tab == Tab::Sources, cx, |s, _, cx| {
-                    s.city_tab(Tab::Sources, false, cx);
-                    if let Some(layout) = &s.shell.flow.cities
-                        && layout.tab == Tab::Sources
-                        && layout.discovery.is_none()
-                    {
-                        s.scan_map_sources(None, cx)
-                    }
-                })
-                .child(l.t("依赖文件", "Dependencies")),
-            )
-            .child(
-                item("map-overview", a.tab == Tab::Overview, cx, |s, _, cx| {
-                    s.city_tab(Tab::Overview, false, cx)
-                })
-                .debug_selector(|| "studio-map-overview".into())
-                .child(l.t("项目概览", "Project overview")),
-            )
-            .child(
-                item("map-advanced", a.tab == Tab::Advanced, cx, |s, _, cx| {
-                    s.city_tab(Tab::Advanced, false, cx)
-                })
-                .child(l.t("高级配置", "Advanced")),
-            )
-            .child(
-                item("package-details", a.tab == Tab::Package, cx, |s, _, cx| {
-                    s.city_tab(Tab::Package, false, cx)
-                })
-                .child(l.t("项目基本信息", "Package details")),
-            )
-            .child(heading(l.t("城市布局", "City layout")).mt_3());
-        for (i, c) in cities(&a.draft).iter().enumerate() {
-            let title = c[l.t("nameZh", "nameEn")]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| c["uid"].as_str().unwrap_or_default());
-            let tab = Tab::City(i);
-            nav = nav.child(
-                item(("city", i), a.tab == tab, cx, move |s, _, cx| {
-                    s.city_tab(tab, false, cx)
-                })
-                .child(div().truncate().child(format!("{}  {title}", i + 1))),
-            );
-        }
-        if can_add(&a.draft) {
-            nav = nav.child(ctl(
-                "add-city",
-                l.t("新增城市", "Add city"),
-                false,
-                cx,
-                |s, _, cx| s.city_tab(Tab::City(0), true, cx),
-            ));
-        }
-        nav = nav.child(heading(l.t("本地化条目", "Localized entries")).mt_3());
-        for lang in LANGS {
-            let tab = Tab::Entries(lang);
-            nav = nav.child(
-                item(lang, a.tab == tab, cx, move |s, _, cx| {
-                    s.city_tab(tab, false, cx)
-                })
-                .child(lang)
-                .child(muted(
-                    p,
-                    if lang != "zh-TW" || a.recipe["language"] == lang {
-                        l.t("必填", "Required")
-                    } else {
-                        l.t("选填", "Optional")
-                    },
-                )),
-            );
-        }
-        let warnings = issues(&a.draft, &a.recipe, &a.metadata, l);
-        if !warnings.is_empty() {
-            nav = nav.child(heading(l.t("构建前检查", "Before building")).mt_3());
-            for warning in warnings {
-                nav = nav.child(muted(p, warning).flex_none())
-            }
-        }
-        let nav = panel(p).w(px(186.)).flex_none().child(nav);
-        let body = div().flex().gap_2().flex_1().min_h_0().child(self.map_project_tree(p, cx)).child(nav);
-        let outer = stack().size_full().gap_3().child(top);
+        // An unsaved landscape has no package-backed scene yet. Keep the
+        // draft tools available until the first save, outside project settings.
+        let body = body.child(self.draft_controls(p, cx));
         if matches!(a.tab, Tab::Sources | Tab::Advanced | Tab::Overview) {
             return outer.child(body.child(config::details(a, p, cx)));
         }

@@ -454,7 +454,7 @@ pub(super) fn controls(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
     }
     stack().flex_1().child(content)
 }
-fn source_label(key: &str, l: Locale) -> &'static str {
+pub(super) fn source_label(key: &str, l: Locale) -> &'static str {
     match key {
         "app" => l.t("应用资源", "Application assets"),
         "ep1" => l.t("未来之城扩展包", "Cities of Tomorrow"),
@@ -476,18 +476,12 @@ pub(super) fn details(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
         }
         m["map_editor"] = a.draft.clone();
         m["map_recipe"] = a.recipe.clone();
-        view = view
-            .child(heading(l.t("高级配置 · 只读", "Advanced · Read only")))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .child(serde_json::to_string_pretty(&m).unwrap_or_default()),
-            );
+        return stack().min_w_0().min_h_0().flex_1().child(super::package::ManifestView(serde_json::to_string_pretty(&m).unwrap_or_default()));
     } else if a.tab == Tab::Sources {
-        view=view.child(heading(l.t("查找地图源文件","Locate map sources")))
+        view=view.child(heading(l.t("准备地图制作所需的游戏文件","Prepare the game files for map creation")))
        .child(muted(p,l.t("选择游戏安装目录或 SimCityData 文件夹，检查通过后将更新源文件路径。","Select the installation folder or SimCityData. Paths update when all required packages are found.")))
        .child(row().flex_wrap()
-            .child(ctl("map-directory",l.t("选择目录","Choose directory"),true,cx,|s,_,cx|s.choose_map_input(Choice::Directory,cx)))
+            .child(ctl("map-directory",l.t("选择 SimCityData 文件夹","Choose SimCityData folder"),true,cx,|s,_,cx|s.choose_map_input(Choice::Directory,cx)))
             .child(ctl("map-rescan",l.t("重新检查","Check again"),false,cx,|s,_,cx|s.scan_map_sources(None,cx))));
         if let Some(found) = &a.discovery {
             view = view.child(muted(
@@ -513,6 +507,12 @@ pub(super) fn details(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
                 }
             }
         }
+        view=view.child(item("map-files-advanced",false,cx,|s,_,cx|{
+            let a=active(s);
+            a.advanced_sources=!a.advanced_sources;
+            cx.notify()
+        }).child(if a.advanced_sources{"▾"}else{"▸"}).child(l.t("高级：手动指定单个资源文件（通常无需修改）","Advanced: select individual files (usually unnecessary)")));
+        if !a.advanced_sources {return panel(p).flex_1().child(view);}
         for (group, keys) in [
             ("sources", &["app", "ep1", "game", "terrain", "locale"][..]),
             ("shared_sources", &["launcher", "panel"][..]),
@@ -548,70 +548,7 @@ pub(super) fn details(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
             }
         }
     } else {
-        view = view
-            .child(heading(
-                a.metadata["name"].as_str().unwrap_or_default().to_owned(),
-            ))
-            .child(muted(
-                p,
-                format!(
-                    "{} · {} · {}",
-                    a.metadata["version"].as_str().unwrap_or_default(),
-                    a.metadata["author"].as_str().unwrap_or_default(),
-                    a.recipe["language"].as_str().unwrap_or_default()
-                ),
-            ))
-            .child(
-                div().child(
-                    a.metadata["description"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned(),
-                ),
-            );
-        for (label, count) in [
-            (l.t("城市", "Cities"), cities(&a.draft).len()),
-            (
-                l.t("路线", "Routes"),
-                a.draft["routes"].as_array().map_or(0, Vec::len),
-            ),
-            (
-                l.t("资源图层", "Resource layers"),
-                layers::list(&a.draft).len(),
-            ),
-            (
-                l.t("资源笔划", "Brush strokes"),
-                a.draft["strokes"].as_array().map_or(0, Vec::len),
-            ),
-        ] {
-            view = view.child(
-                row()
-                    .child(muted(p, label))
-                    .child(div().child(count.to_string())),
-            );
-        }
-        for lang in LANGS {
-            view = view.child(heading(lang));
-            for t in a.recipe["labels"][lang]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                view = view.child(muted(p, t.to_owned()));
-            }
-        }
-        view = view.child(heading(l.t("构建前检查", "Before building")));
-        let warnings = issues(&a.draft, &a.recipe, &a.metadata, l);
-        if warnings.is_empty() {
-            view = view.child(muted(
-                p,
-                l.t("已填写所有必填字段。", "All required fields are complete."),
-            ));
-        }
-        for warning in warnings {
-            view = view.child(muted(p, warning).text_color(rgb(p.danger)));
-        }
+        return super::package::overview(a,p,cx);
     }
     panel(p).flex_1().child(view)
 }

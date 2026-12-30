@@ -5,6 +5,23 @@ use std::borrow::Cow;
 
 pub struct Assets;
 const ICONS: &[(&str, &[u8])] = &[
+    ("lucide/Lock.svg", include_bytes!("../assets/lucide/Lock.svg")),
+    (
+        "lucide/LockOpen.svg",
+        include_bytes!("../assets/lucide/LockOpen.svg"),
+    ),
+    (
+        "lucide/ScanLine.svg",
+        include_bytes!("../assets/lucide/ScanLine.svg"),
+    ),
+    (
+        "lucide/Monitor.svg",
+        include_bytes!("../assets/lucide/Monitor.svg"),
+    ),
+    (
+        "lucide/FolderInput.svg",
+        include_bytes!("../assets/lucide/FolderInput.svg"),
+    ),
     (
         "lucide/Lightbulb.svg",
         include_bytes!("../assets/lucide/Lightbulb.svg"),
@@ -44,6 +61,22 @@ const ICONS: &[(&str, &[u8])] = &[
     (
         "lucide/Trees.svg",
         include_bytes!("../assets/lucide/Trees.svg"),
+    ),
+    (
+        "lucide/Globe.svg",
+        include_bytes!("../assets/lucide/Globe.svg"),
+    ),
+    (
+        "lucide/Ruler.svg",
+        include_bytes!("../assets/lucide/Ruler.svg"),
+    ),
+    (
+        "lucide/Network.svg",
+        include_bytes!("../assets/lucide/Network.svg"),
+    ),
+    (
+        "lucide/FileJson.svg",
+        include_bytes!("../assets/lucide/FileJson.svg"),
     ),
     (
         "lucide/Mountain.svg",
@@ -231,6 +264,10 @@ const ICONS: &[(&str, &[u8])] = &[
     (
         "lucide/ShieldAlert.svg",
         include_bytes!("../assets/lucide/ShieldAlert.svg"),
+    ),
+    (
+        "lucide/Sparkles.svg",
+        include_bytes!("../assets/lucide/Sparkles.svg"),
     ),
     (
         "lucide/TriangleAlert.svg",
