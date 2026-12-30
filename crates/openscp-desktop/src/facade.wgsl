@@ -13,6 +13,7 @@ struct Camera {
     ground: vec4f,
     lot_and_visibility: array<vec4f,4>,
     eye: vec4f, // orthographic direction or perspective origin, in scene units
+    preview: vec4f, // local light visibility, magnification, reserved
 }
 override footprint_scale: f32 = 1.;
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -23,6 +24,7 @@ override footprint_scale: f32 = 1.;
 @group(1) @binding(4) var control: texture_2d<f32>;
 @group(1) @binding(5) var palette: texture_2d<f32>;
 @group(1) @binding(6) var rooms: texture_2d<f32>;
+@group(1) @binding(7) var<uniform> capabilities:vec4u;
 
 struct Surface {
     @builtin(position) pos: vec4f,
@@ -121,8 +123,26 @@ fn tangent_frame(n:vec3f, px:vec3f, py:vec3f, ux:vec2f, uy:vec2f)->mat3x3f {
     return mat3x3f(normalize(t),normalize(b),n);
 }
 
+// reliefShader.ts scReliefEyeDir. WebGPU's framebuffer Y runs down,
+// so negate dpdy for both geometry and Top UV before deriving handedness.
+// A sheared or mirrored Top island must not shear the depth axis.
+fn relief_eye(eye:vec3f,n:vec3f,px:vec3f,py:vec3f,ux:vec2f,uy:vec2f)->vec3f {
+    let det=ux.x*uy.y-uy.x*ux.y;
+    if abs(det)<1e-6 {return vec3f(0.,0.,1.);}
+    let face=cross(px,py);
+    let front=select(eye,face,dot(face,face)>1e-16);
+    let normal=select(-n,n,dot(n,front)>=0.);
+    let tangent=(px*uy.y-py*ux.y)*sign(det);
+    let ortho=tangent-normal*dot(tangent,normal);
+    if dot(ortho,ortho)<1e-20 {return vec3f(0.,0.,1.);}
+    let u=normalize(ortho);
+    let v=cross(normal,u)*sign(det);
+    return normalize(eye*mat3x3f(u,v,normal));
+}
+
 fn relief(source:vec2f, eye:vec3f, region:vec4f, gradient:mat2x2f) -> vec2f {
-    let ray=-eye.xy*0.16/(max(abs(region.xy),vec2f(1e-4))*max(eye.z,1e-4));
+    let safe_z=select(eye.z,select(-1e-4,1e-4,eye.z>=0.),abs(eye.z)<1e-4);
+    let ray=-eye.xy*0.16/(max(abs(region.xy),vec2f(1e-4))*safe_z);
     let ds=vec3f(ray,1.);
     let ratio=length(ray*region.xy);
     var p=vec3f(source-ray*(23./255.),0.);
@@ -207,10 +227,10 @@ fn sky_radiance(dir:vec3f)->vec3f {
     var brightness=tint.b;
     if all(abs(top.xy)>vec2f(1e-6)) {
         var tile=fract(v.uv.zw)*(1.+padding.xy)-padding.xy*0.5;
-        if camera.horizon.w>0. && textureDimensions(control).x>1u &&
-            (camera.eye.w==0. || dot(view,view)<=16000.) {
-            let layer=tangent_frame(forward,px,py,ux.zw,uy.zw);
-            tile=relief(tile,eye*layer,top,base_grad);
+        if camera.horizon.w>0. && capabilities.x!=0u &&
+            (camera.eye.w==0. || dot(view,view)<=16000.*camera.preview.y*camera.preview.y) {
+            let ray=relief_eye(eye,n,px,-py,ux.zw,-uy.zw);
+            tile=relief(tile,ray,top,base_grad);
         }
         if all(tile>=vec2f(0.)) && all(tile<=vec2f(1.)) {
             let uv=tile*top.xy+top.zw;
@@ -284,5 +304,6 @@ fn sky_radiance(dir:vec3f)->vec3f {
         let shoulder=select(glow,2.-1./max(glow,vec3f(1.)),glow>vec3f(1.));
         emission=shoulder+emission*shader.a;
     }
-    return vec4f(light*diffuse+emission+specular,1.);
+    let local=asset_incident(v.model,mapped,camera.preview.x);
+    return vec4f((light+local)*diffuse+emission+specular,1.);
 }

@@ -593,11 +593,11 @@ impl Studio {
                                 let ed=s.editor.as_ref().unwrap();
                                 let Content::Mesh(mesh)=&ed.doc.content else{unreachable!()};
                                 assert!(mesh.parts.iter().any(|p| p.facade.is_some()));
-                                assert!(ed.powered&&!ed.relief);
+                                assert!(ed.powered&&ed.relief);
                                 s.action(Action::Time(22.),w,cx)
                             }
                             149=>s.action(Action::Power(false),w,cx),
-                            150=>s.action(Action::Relief(true),w,cx),
+                            150=>assert!(s.editor.as_ref().unwrap().relief),
                             151=>{
                                 let ed=s.editor.as_ref().unwrap();
                                 assert!(ed.time_of_day==22.&&!ed.powered&&ed.relief&&!ed.changed());

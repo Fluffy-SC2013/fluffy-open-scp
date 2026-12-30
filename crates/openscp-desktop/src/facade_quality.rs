@@ -251,3 +251,143 @@ fn window_uses_one_room_per_uv_cell() {
         reds.len()
     );
 }
+
+#[test]
+fn asset_relief_requires_one_percent_above_flat_red() {
+    assert!(!relief_has_height(&[]));
+    let mut pixels = [23, 255, 255, 255].repeat(101);
+    assert!(!relief_has_height(&pixels));
+    pixels[0] = 24;
+    assert!(relief_has_height(&pixels[..400]));
+    assert!(!relief_has_height(&pixels));
+    pixels[400] = 24;
+    assert!(relief_has_height(&pixels));
+}
+
+/// The same 136 m Lot framing as the package viewer. A lens zoom must
+/// cross the relief threshold even when the orbit pivot never moved.
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn asset_zoom_reaches_relief_and_local_lights() {
+    use crate::document::{Document, Model, Part, Unit, Vertex};
+    use image::{Rgba, RgbaImage};
+    use openscp_app::package_service::native_render::{Facade, Maps};
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    let uv = [[0., 0.], [1., 0.], [1., 1.], [0., 0.], [1., 1.], [0., 1.]];
+    let maps = Arc::new(Maps {
+        columns: 1,
+        params: vec![
+            [0.; 4],
+            [0.5, 1., 0., 0.],
+            [0.5, 1., 0.5, 0.],
+            [0., 0., 1., 1.],
+        ],
+        tint: RgbaImage::from_fn(128, 64, |x, y| {
+            let level = if x >= 64 && (y / 4) % 2 == 0 { 140 } else { 50 };
+            Rgba([0, 0, level, 255])
+        })
+        .into(),
+        normal: None,
+        shader: Some(RgbaImage::from_pixel(128, 64, Rgba([152, 210, 0, 255])).into()),
+        palette: RgbaImage::from_fn(2, 2, |_, y| {
+            if y == 0 {
+                Rgba([192, 192, 192, 0])
+            } else {
+                Rgba([0; 4])
+            }
+        })
+        .into(),
+        interior: None,
+    });
+    let changed = |a: &[u8], b: &[u8]| {
+        a.chunks_exact(4)
+            .zip(b.chunks_exact(4))
+            .filter(|(x, y)| x != y)
+            .count()
+    };
+    for kind in ["Point", "Spot", "Line"] {
+        let mut doc = Document::height("asset".into(), 2, vec![0; 4]);
+        doc.extent = 136.;
+        doc.size = [1, 1];
+        let facade = Facade {
+            vertices: uv.map(|[x, y]| [x, y, x, y, 0., 0., 1., 0., 0.]).into(),
+            maps: maps.clone(),
+        };
+        let building = Model {
+            vertices: uv
+                .map(|[x, y]| Vertex {
+                    pos: [x - 0.5, y - 0.5, 0.],
+                    normal: [0., 0., 1.],
+                    color: [1.; 3],
+                })
+                .into(),
+            radius: 0.71,
+            colored: 1,
+            parts: vec![Part {
+                range: 0..6,
+                texture: None,
+                facade: Some(facade),
+            }],
+        };
+        let basis = if kind == "Spot" {
+            glam::Mat3::from_cols(Vec3::X, -Vec3::Z, Vec3::Y)
+        } else {
+            glam::Mat3::IDENTITY
+        };
+        doc.content = Content::Scene {
+            building: Some(Box::new(building)),
+            floor: None,
+            source: None,
+            paths: vec![],
+            props: None,
+            decals: vec![],
+            json: serde_json::json!({"packagePreview":true,"units":[{
+                "lightType":kind,"outerRadius":20.,"length":20.,"isVolumetric":false,"color":[1.,0.,0.]
+            }]}),
+            units: vec![Unit {
+                index: 0,
+                family: "lights".into(),
+                position: Vec3::new(0., if kind == "Line" { -10. } else { 0. }, 8.),
+                basis: basis.to_cols_array(),
+            }],
+        };
+        let mut painter = gpu.prepare_preview(&doc, None).unwrap();
+        let mut ed = Editor::new(doc);
+        ed.relief = false;
+        ed.dirty = None;
+        ed.geometry_dirty = false;
+        ed.camera
+            .frame_asset([Vec3::new(-0.5, -0.5, 0.), Vec3::new(0.5, 0.5, 0.)]);
+        ed.camera.pitch = 0.36;
+        ed.camera.yaw = 0.;
+        ed.show_lights = false;
+        let bytes = painter.uploaded;
+        let far = render(&gpu, &mut painter, &mut ed, 256);
+        ed.relief = true;
+        assert_eq!(changed(&far, &render(&gpu, &mut painter, &mut ed, 256)), 0);
+        ed.camera.zoom = 5.;
+        let relief = render(&gpu, &mut painter, &mut ed, 256);
+        ed.relief = false;
+        let base = render(&gpu, &mut painter, &mut ed, 256);
+        let depth = changed(&base, &relief);
+        assert!(
+            depth > 256,
+            "relief remained culled after lens zoom ({depth})"
+        );
+        ed.show_lights = true;
+        assert!(painter.changed(&ed, [256, 256]));
+        let lit = render(&gpu, &mut painter, &mut ed, 256);
+        let illumination = changed(&base, &lit);
+        eprintln!("{kind} receiver: {illumination} pixels, zoomed relief: {depth} pixels");
+        assert!(illumination > 256);
+        // No visible source mesh: only the receiver's red channel lights up.
+        assert!(
+            base.chunks_exact(4)
+                .zip(lit.chunks_exact(4))
+                .all(|(a, b)| a[..2] == b[..2] && a[2] <= b[2])
+        );
+        ed.powered = false;
+        assert_eq!(changed(&base, &render(&gpu, &mut painter, &mut ed, 256)), 0);
+        assert_eq!(painter.uploaded, bytes);
+    }
+}

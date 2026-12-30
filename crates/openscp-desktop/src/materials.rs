@@ -46,12 +46,18 @@ impl Pipeline {
         } else {
             "RW4 diffuse"
         };
-        let inputs = (0..if facade { 7 } else { 2 })
+        let inputs = (0..if facade { 8 } else { 2 })
             .map(|binding| w::BindGroupLayoutEntry {
                 binding,
                 visibility: w::ShaderStages::FRAGMENT,
                 ty: if binding == 1 {
                     w::BindingType::Sampler(w::SamplerBindingType::Filtering)
+                } else if binding == 7 {
+                    w::BindingType::Buffer {
+                        ty: w::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    }
                 } else {
                     w::BindingType::Texture {
                         sample_type: w::TextureSampleType::Float {
@@ -220,6 +226,21 @@ impl Pipeline {
         let shader = view(maps.shader.as_ref(), false, true, [0, 0, 0, 255]);
         let palette = view(Some(&maps.palette), true, false, [0; 4]);
         let interior = view(maps.interior.as_ref(), true, true, [0; 4]);
+        // Resolve once when the material is cached. Keep the six source
+        // slots and the RW4 parameter table untouched, including flat maps
+        // that still supply gloss and window data through their B/A channels.
+        let has_height = maps
+            .shader
+            .as_ref()
+            .is_some_and(|map| relief_has_height(map.as_raw()));
+        let capabilities = gpu
+            .device
+            .create_buffer_init(&w::util::BufferInitDescriptor {
+                label: Some("Building4 material capabilities"),
+                contents: bytemuck::cast_slice(&[u32::from(has_height), 0, 0, 0]),
+                usage: w::BufferUsages::UNIFORM,
+            });
+        *uploaded += 16;
         let entries = [&tint, &params, &normal, &shader, &palette, &interior]
             .into_iter()
             .zip([0, 2, 3, 4, 5, 6])
@@ -227,10 +248,16 @@ impl Pipeline {
                 binding,
                 resource: w::BindingResource::TextureView(view),
             })
-            .chain(std::iter::once(w::BindGroupEntry {
-                binding: 1,
-                resource: w::BindingResource::Sampler(&self.sampler),
-            }))
+            .chain([
+                w::BindGroupEntry {
+                    binding: 1,
+                    resource: w::BindingResource::Sampler(&self.sampler),
+                },
+                w::BindGroupEntry {
+                    binding: 7,
+                    resource: capabilities.as_entire_binding(),
+                },
+            ])
             .collect::<Vec<_>>();
         gpu.device.create_bind_group(&w::BindGroupDescriptor {
             label: Some("RW4 facade"),
@@ -238,6 +265,18 @@ impl Pipeline {
             entries: &entries,
         })
     }
+}
+
+// render/plan/relief.ts reliefHasHeight. At least 1% of the red
+// channel must be above 23/255. Stop at the first qualifying count.
+fn relief_has_height(rgba: &[u8]) -> bool {
+    let minimum = (rgba.len() / 4).div_ceil(100);
+    minimum > 0
+        && rgba
+            .chunks_exact(4)
+            .filter(|p| p[0] > 23)
+            .nth(minimum - 1)
+            .is_some()
 }
 
 type ViewCache = HashMap<(Option<*const image::RgbaImage>, bool, bool, [u8; 4]), w::TextureView>;

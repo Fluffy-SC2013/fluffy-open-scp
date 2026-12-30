@@ -32,7 +32,7 @@ pub(crate) fn preview_bounds(doc: &Document, mut bounds: Option<[Vec3; 2]>) -> O
     bounds
 }
 
-pub(super) fn visibility(e: &Editor) -> u8 {
+pub(super) fn visibility(e: &Editor) -> u16 {
     [
         e.asset_preview,
         e.show_lights,
@@ -42,10 +42,11 @@ pub(super) fn visibility(e: &Editor) -> u8 {
         e.show_spawners,
         e.show_building,
         e.neon_anim,
+        e.effect_playback,
     ]
     .into_iter()
     .enumerate()
-    .fold(0, |bits, (i, on)| bits | (u8::from(on) << i))
+    .fold(0, |bits, (i, on)| bits | (u16::from(on) << i))
 }
 pub(super) struct OverlayPipelines {
     lines: w::RenderPipeline,
@@ -185,7 +186,7 @@ impl Kind {
             Self::Spawner => ed.show_spawners,
             Self::Effect => ed.show_effects,
             Self::PathPoint => ed.show_paths,
-            Self::Light | Self::Line => ed.show_lights,
+            Self::Light | Self::Line => ed.show_lights && ed.white_model,
         }
     }
     fn marker(self) -> (f32, u32) {
@@ -427,7 +428,12 @@ impl Layers {
         pass.set_vertex_buffer(0, self.lines.slice(..));
         pass.draw(0..self.grid_end, 0..1);
     }
-    pub(super) fn draw(&self, pass: &mut w::RenderPass<'_>, ed: &Editor) {
+    pub(super) fn draw(
+        &self,
+        pass: &mut w::RenderPass<'_>,
+        ed: &Editor,
+        resolved: Option<&[bool]>,
+    ) {
         let pipes = self.pipes.overlays.get().unwrap();
         if self.end > self.grid_end {
             pass.set_pipeline(&pipes.lines);
@@ -444,12 +450,34 @@ impl Layers {
             pass.set_pipeline(&pipes.symbols);
             pass.set_vertex_buffer(0, buffer.slice(..));
             for (kind, range) in &self.batches {
-                if kind.visible(ed) {
+                if !kind.visible(ed) {
+                    continue;
+                }
+                if matches!(kind, Kind::Effect)
+                    && let Some(resolved) = resolved
+                {
+                    // Skip only effects with a working emitter. Keep the
+                    // authored fallback for missing or unsupported definitions.
+                    let mut first = range.start;
+                    for (offset, ready) in resolved.iter().take(range.len()).enumerate() {
+                        if *ready {
+                            let end = range.start + offset as u32;
+                            if first < end {
+                                pass.draw(0..kind.marker().1, first..end);
+                            }
+                            first = end + 1;
+                        }
+                    }
+                    if first < range.end {
+                        pass.draw(0..kind.marker().1, first..range.end);
+                    }
+                } else {
                     pass.draw(0..kind.marker().1, range.clone());
                 }
             }
         }
         if ed.show_lights
+            && (ed.white_model || ed.powered)
             && let Some((buffer, volumes, total)) = &self.beams
         {
             pass.set_pipeline(&pipes.beams);

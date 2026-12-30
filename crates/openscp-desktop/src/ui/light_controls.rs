@@ -28,7 +28,7 @@ pub(super) fn clock(cx: &mut Context<Studio>) -> Clock {
 pub(super) fn controls(ed: &Editor, state: &Clock, l: Locale, cx: &Context<Studio>) -> Div {
     let p = *cx.global::<Palette>();
     let ticks = (ed.time_of_day * 2.).round() as i32;
-    let mut panel = div()
+    let panel = div()
         .flex()
         .flex_col()
         .gap_2()
@@ -57,26 +57,14 @@ pub(super) fn controls(ed: &Editor, state: &Clock, l: Locale, cx: &Context<Studi
                 .map(|(hour, name)| button(name, ed.time_of_day == hour, Action::Time(hour), cx)),
             ),
         );
-    for (id, label, checked) in [
-        ("supply", l.t("供电", "Power"), ed.powered),
-        ("relief", l.t("浮雕", "Relief"), ed.relief),
-    ] {
-        panel =
-            panel.child(row().justify_between().child(caption(label)).child(
-                Switch::new(id).checked(checked).on_click(cx.listener(
-                    move |s, v: &bool, w, cx| {
-                        s.action(
-                            if id == "relief" {
-                                Action::Relief(*v)
-                            } else {
-                                Action::Power(*v)
-                            },
-                            w,
-                            cx,
-                        )
-                    },
-                )),
-            ))
-    }
-    panel
+    panel.child(
+        row()
+            .justify_between()
+            .child(caption(l.t("供电", "Power")))
+            .child(
+                Switch::new("supply")
+                    .checked(ed.powered)
+                    .on_click(cx.listener(|s, v: &bool, w, cx| s.action(Action::Power(*v), w, cx))),
+            ),
+    )
 }

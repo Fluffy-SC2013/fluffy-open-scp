@@ -9,7 +9,7 @@ use serde_json::json;
 mod lot_preview_tests;
 fn project_dir(name: &str) -> std::path::PathBuf {
     let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp");
-    let dir = base.join(format!("native-editor-{}-{}", std::process::id(), name));
+    let dir = base.join(format!("native-editor-{}-{}", uuid::Uuid::new_v4(), name));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -641,14 +641,15 @@ fn real_rw4_detailed_models() {
         ed.powered = true;
         assert!(frame(&mut ed) == night);
         ed.time_of_day = 12.;
-        ed.relief = true;
-        let relief = frame(&mut ed);
-        let relief_delta = changed_pixels(&before, &relief);
+        assert!(ed.relief, "detailed models default to relief");
+        ed.relief = false;
+        let flat = frame(&mut ed);
+        let relief_delta = changed_pixels(&before, &flat);
         eprintln!(
             "day/night {day_delta}, night/outage {power_delta}, relief {relief_delta} pixels changed, 0 additional mesh/texture bytes"
         );
         assert!(relief_delta > 32);
-        ed.relief = false;
+        ed.relief = true;
         assert!(frame(&mut ed) == before);
         let yaw = ed.camera.yaw;
         let mut times = vec![];

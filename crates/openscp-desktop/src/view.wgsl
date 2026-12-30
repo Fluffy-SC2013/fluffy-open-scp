@@ -17,6 +17,7 @@ struct Camera {
     lot_frame: array<vec4f,3>,
     visibility:vec4f,
     eye:vec4f,
+    preview:vec4f,
 };
 @group(0) @binding(0) var<uniform> c: Camera;
 @group(0) @binding(1) var data: texture_2d<u32>;
@@ -218,6 +219,7 @@ fn lot_phong(albedo:vec3f,normal:vec3f,world:vec3f)->vec3f{
     result+=lot_light(n,eye,fill,lot_linear(vec3f(221.,230.,255.)/255.)*0.5,albedo);
     result+=lot_light(n,eye,rim,vec3f(0.65),albedo);
     result*=mix(0.22,1.,c.sun.w)/3.141592653589793;
+    result+=albedo*asset_incident(world*c.dims.w,n,c.preview.x);
     // hejlTonemapping.ts. The render attachment performs final sRGB encoding.
     let x=max(vec3f(0.),result*1.12-0.004);
     return pow(x*(6.2*x+0.5)/(x*(6.2*x+1.7)+0.06),vec3f(2.2));
@@ -284,7 +286,11 @@ fn lot_package_fallback(v:Vary,dx:vec2f,dy:vec2f)->vec4f{
     let pixel=max(sqrt(dx*dx+dy*dy),vec2f(1e-7));
     let edge=min(v.uv,1.-v.uv)/pixel;
     if min(edge.x,edge.y)<1. {return vec4f(lot_linear(vec3f(154.,164.,184.)/255.),1.);}
-    if c.lot[0].a==4. {return vec4f(lot_flat_source(v.uv),1.);}
+    if c.lot[0].a==4. {
+        let up=normalize(cross(c.lot_frame[0].xyz,c.lot_frame[1].xyz));
+        let lighting=asset_incident(v.world*c.dims.w,up,c.preview.x);
+        return vec4f(lot_flat_source(v.uv)*(1.+lighting),1.);
+    }
     return vec4f(lot_linear(vec3f(107.,118.,137.)/255.),0.08);
 }
 fn lot_scene(v:Vary,dx:vec2f,dy:vec2f)->vec3f{
@@ -319,7 +325,9 @@ fn lot_scene(v:Vary,dx:vec2f,dy:vec2f)->vec3f{
         color=round(lot_filtered(vec2i(0),surface_size/4,index,uv,dx,dy))/255.;
     }
     if normal_width==0 && surface_size.x==0 && c.period.w==0. {
-        return lot_linear(color)*mix(0.22,1.,c.sun.w);
+        let up=normalize(cross(c.lot_frame[0].xyz,c.lot_frame[1].xyz));
+        let lighting=asset_incident(v.world*c.dims.w,up,c.preview.x);
+        return lot_linear(color)*(mix(0.22,1.,c.sun.w)+lighting);
     }
     var n=vec3f(0.,0.,1.);
     if normal_width>0 {
@@ -344,7 +352,12 @@ fn lot_scene(v:Vary,dx:vec2f,dy:vec2f)->vec3f{
 @fragment fn shade(v:Vary)->@location(0) vec4f{
     let dx_uv=dpdx(v.uv);
     let dy_uv=dpdy(v.uv);
-    if v.uv.x<0. {return vec4f(v.color,1.);}
+    let face=cross(dpdy(v.world),dpdx(v.world));
+    if v.uv.x<0. {
+        let n=face*inverseSqrt(max(dot(face,face),1e-24));
+        let lighting=asset_incident(v.world*c.dims.w,n,c.preview.x);
+        return vec4f(v.color*(1.+lighting),1.);
+    }
     let pt=v.uv*c.dims.xy;
     let i=vec2i(pt);
     var color=vec3f(0.);
@@ -418,7 +431,8 @@ const paint_strip=array(
     let n=normalize(v.color+1e-7*eye);
     let key=max(0.,dot(n,normalize(vec3f(-0.48,0.32,0.82)+eye)));
     let rim=pow(1.-min(1.,abs(dot(n,eye))),3.);
-    let linear=color*(1.6+2.2*key+rim+0.3*n.z)*mix(0.22,1.,c.sun.w);
+    let source=asset_incident(v.world*c.dims.w,n,c.preview.x);
+    let linear=color*(1.6+2.2*key+rim+0.3*n.z)*mix(0.22,1.,c.sun.w)+color*source;
     // Hejl filmic curve gives headroom for the key and lifts dark props.
     // The curve returns a display value, so undo its built-in gamma here.
     let x=max(linear-0.004,vec3f(0.));

@@ -181,6 +181,11 @@ mod materials;
 mod mipmaps;
 // The surface format determines pipeline compatibility. Documents keep their
 // own mutable bindings, but can share immutable pipelines on the same device.
+#[path = "asset_lights.rs"]
+mod asset_lights;
+#[path = "preview_particles.rs"]
+mod particles;
+pub(crate) use particles::ParticleDraw;
 #[path = "preview_layers.rs"]
 mod preview;
 #[path = "refine.rs"]
@@ -204,7 +209,13 @@ fn model_shader(device: &w::Device, source: &str) -> w::ShaderModule {
     device.create_shader_module(w::ShaderModuleDescriptor {
         label: Some("RW4"),
         source: w::ShaderSource::Wgsl(
-            format!("{}\n{}", include_str!("prop_transform.wgsl"), source).into(),
+            format!(
+                "{}\n{}\n{}",
+                include_str!("prop_transform.wgsl"),
+                include_str!("asset_lights.wgsl"),
+                source
+            )
+            .into(),
         ),
     })
 }
@@ -276,6 +287,16 @@ impl Pipelines {
                     visibility: w::ShaderStages::FRAGMENT,
                     ty: w::BindingType::Buffer {
                         ty: w::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                w::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: w::ShaderStages::FRAGMENT,
+                    ty: w::BindingType::Buffer {
+                        ty: w::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
@@ -371,7 +392,7 @@ impl Pipelines {
         }
     }
 }
-const FLOATS: usize = 120;
+const FLOATS: usize = 124;
 // The building and all prop templates share a camera and a single instance
 // table. A marker edit leaves vertex buffers and material bundles intact.
 #[path = "shadow.rs"]
@@ -428,11 +449,12 @@ pub struct Painter {
     shadow: shadow::Shadow,
     scene: Option<SceneModels>,
     preview: Option<preview::Layers>,
+    pub(crate) particles: Option<ParticleDraw>,
     decals: Option<crate::asset_surface::gpu::Decals>,
     pipelines: Arc<Pipelines>,
     materials: Option<w::RenderBundle>,
     last_uniform: Option<[f32; FLOATS]>,
-    last_layers: u8,
+    last_layers: u16,
     uniform: w::Buffer,
     input: w::Texture,
     bindings: w::BindGroup,
@@ -533,6 +555,7 @@ impl Painter {
             usage: w::BufferUsages::STORAGE | w::BufferUsages::COPY_DST,
         });
         let shadow = shadow::Shadow::new(gpu, &pipelines, doc, &transforms);
+        let light_data = asset_lights::upload(d, doc)?;
         let bind = |uniform: &w::Buffer| {
             d.create_bind_group(&w::BindGroupDescriptor {
                 label: None,
@@ -569,6 +592,10 @@ impl Painter {
                     w::BindGroupEntry {
                         binding: 6,
                         resource: shadow.transform.as_entire_binding(),
+                    },
+                    w::BindGroupEntry {
+                        binding: 7,
+                        resource: light_data.as_entire_binding(),
                     },
                 ],
             })
@@ -654,6 +681,7 @@ impl Painter {
             shadow,
             scene,
             preview: None,
+            particles: None,
             decals: match &doc.content {
                 Content::Scene { decals, .. } if !decals.is_empty() => {
                     Some(crate::asset_surface::gpu::Decals::new(
@@ -1000,7 +1028,14 @@ impl Painter {
                 && let Some(layers) = &self.preview
             {
                 pass.set_bind_group(0, &self.bindings, &[]);
-                layers.draw(&mut pass, ed);
+                let particles = self
+                    .particles
+                    .as_ref()
+                    .filter(|_| ed.effect_playback && ed.show_effects && !ed.white_model);
+                layers.draw(&mut pass, ed, particles.map(|draw| draw.resolved()));
+                if let Some(draw) = particles {
+                    draw.draw(&mut pass);
+                }
             }
         }
         gpu.queue.submit([encoder.finish()]);
@@ -1023,6 +1058,17 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
     let mut params = [0f32; FLOATS];
     params[..16].copy_from_slice(&ed.camera.matrix(view).to_cols_array());
     params[116..120].copy_from_slice(&ed.camera.eye().to_array());
+    // GPUI zooms the lens at the pointer. Convert magnification back to a
+    // distance ratio for the 126 m building4 relief cull (Three dollies).
+    params[121] = ed.camera.zoom / crate::edit::Camera::default().zoom;
+    if ed.show_units
+        && ed.show_lights
+        && ed.powered
+        && !ed.white_model
+        && matches!(&ed.doc.content, Content::Scene { json, .. } if json["packagePreview"] == true)
+    {
+        params[120] = 1.;
+    }
     let [w, h] = ed.doc.size;
     params[16..24].copy_from_slice(&[
         w as f32,

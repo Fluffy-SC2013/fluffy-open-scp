@@ -38,7 +38,6 @@ enum Action {
     Perspective(bool),
     Time(f32),
     Power(bool),
-    Relief(bool),
     Lot(crate::edit::LotAction),
     Select(Tool),
     Radius(i32),
@@ -486,7 +485,6 @@ impl Studio {
                             .update(cx, |v, cx| v.set_value(hour, window, cx));
                     }
                     Action::Power(on) => ed.powered = on,
-                    Action::Relief(on) => ed.relief = on,
                     Action::Lot(cmd) => ed.lot_action(cmd),
                     Action::Undo => ed.history(false),
                     Action::Redo => ed.history(true),
