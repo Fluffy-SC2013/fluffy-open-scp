@@ -173,16 +173,21 @@ impl Dashboard {
             "按资源类型、覆盖率、容量与压缩效率拆开的互补指标（历史打开的 package）。",
             "Complementary metrics for type mix, coverage, payload, and compression across previously opened packages.",
         );
+        // Scope is descriptive. Match the compact header control tokens,
+        // without attaching a click handler to the history label.
         let scope = muted(p, l.t("历史打开", "Opened history"))
+            .debug_selector(|| "overview-history-scope".into())
             .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
             .flex_none()
             .bg(rgb(p.surface))
             .border_1()
             .border_color(rgb(p.line))
-            .px(px(12.))
-            .py(px(6.))
-            .rounded_full();
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .h(px(28.))
+            .rounded(px(4.));
         let title_row = stack()
             .when(medium, |d| d.flex_1())
             .child(heading(l.t("Package 统计", "Package analytics")).line_height(px(21.)))

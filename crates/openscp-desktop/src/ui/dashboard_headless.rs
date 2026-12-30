@@ -51,6 +51,11 @@ fn overview_breakpoints_and_route_clicks() {
     for width in [1800., 1101., 850., 720., 600.] {
         resize(cx, width, 1800.);
         let page = cx.debug_bounds("overview-content").expect("overview");
+        let scope = cx
+            .debug_bounds("overview-history-scope")
+            .expect("history scope");
+        assert_eq!(scope.size.height, px(28.));
+        assert!(scope.right() <= page.right());
         assert_eq!(page.size.width, px((width - 32.).min(1440.)));
         let a = cx.debug_bounds("Package").expect("packages");
         let b = cx.debug_bounds("Boxes").expect("assets");
@@ -184,12 +189,16 @@ fn summary_charts_lead_directly_into_timings_and_switch_language() {
     }
     cx.simulate_mouse_move(gpui::point(px(1.), px(1.)), None, Default::default());
     let old = cx.debug_bounds("open-docs").unwrap();
+    let old_scope = cx.debug_bounds("overview-history-scope").unwrap();
     cx.update(|_, cx| view.update(cx, |s, cx| s.change_language(cx)));
     cx.run_until_parked();
     assert_ne!(
         cx.debug_bounds("open-docs").unwrap().size.width,
         old.size.width
     );
+    let scope = cx.debug_bounds("overview-history-scope").unwrap();
+    assert_eq!(scope.size.height, px(28.));
+    assert_ne!(scope.size.width, old_scope.size.width);
     cx.update(|_, cx| assert!(view.read(cx).shell.dashboard.loaded));
 }
 

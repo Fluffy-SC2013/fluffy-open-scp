@@ -16,7 +16,6 @@ pub(in crate::ui) struct Navigation {
     results: ScrollHandle,
     pub back: Page,
     pub query: Entity<InputState>,
-    logo: Arc<gpui::Image>,
 }
 impl Navigation {
     pub fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
@@ -39,10 +38,6 @@ impl Navigation {
             pointer: None,
             results: ScrollHandle::new(),
             query,
-            logo: Arc::new(gpui::Image::from_bytes(
-                gpui::ImageFormat::Png,
-                include_bytes!("../../../../public/scp-logo.png").to_vec(),
-            )),
         }
     }
 }
@@ -397,7 +392,7 @@ impl Studio {
                     .gap(px(8.))
                     .flex_none()
                     .cursor_pointer()
-                    .child(img(self.shell.navigation.logo.clone()).size(px(25.)))
+                    .child(img(startup::logo()).size(px(25.)))
                     .when(!narrow, |d| {
                         d.child(div().font_weight(FontWeight::SEMIBOLD).child("OpenSCP"))
                     })

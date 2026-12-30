@@ -45,6 +45,9 @@ mod packages;
 mod resources;
 #[path = "special.rs"]
 mod special;
+#[path = "startup.rs"]
+mod startup;
+use startup::startup_loading;
 #[path = "studio_tools.rs"]
 mod studio_tools;
 #[path = "support.rs"]
@@ -258,6 +261,7 @@ impl Page {
 }
 pub(super) struct Shell {
     page: Page,
+    startup: startup::Wordmark,
     dashboard: dashboard::Dashboard,
     pub(super) notices: notices::Notices,
     pub(super) navigation: navigation::Navigation,
@@ -301,6 +305,7 @@ impl Shell {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Studio>) -> Self {
         Self {
             page: Page::Overview,
+            startup: Default::default(),
             dashboard: Default::default(),
             notices: Default::default(),
             navigation: navigation::Navigation::new(w, cx),
@@ -725,6 +730,11 @@ impl Studio {
 }
 impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The splash never gates routing, focus, workers or the first click.
+        let mark = self
+            .shell
+            .startup
+            .frame(w, self.smoke || self.failed.is_some());
         self.mount_buffer(w, cx);
         self.mount_camera(w, cx);
         self.mount_variant(w, cx);
@@ -761,6 +771,9 @@ impl Render for Studio {
             .bg(rgb(p.bg))
             .text_color(rgb(p.ink))
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                if s.shell.startup.dismiss() {
+                    cx.notify();
+                }
                 if s.document_dialog_open() {
                     s.document_dialog_key(e, w, cx);
                     return;
@@ -858,6 +871,14 @@ impl Render for Studio {
             })
             .when(self.shell.navigation.searching, |d| {
                 d.child(self.command_overlay(p, w, cx))
+            })
+            .when_some(mark, |d, mark| {
+                d.capture_any_mouse_down(cx.listener(|s, _, _, cx| {
+                    if s.shell.startup.dismiss() {
+                        cx.notify();
+                    }
+                }))
+                .child(mark.view(w.viewport_size().width).absolute().inset_0())
             })
     }
 }
