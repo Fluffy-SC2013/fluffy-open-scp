@@ -3,8 +3,18 @@ use crate::document::{Diffuse, Model, Part};
 use openscp_app::package_service::native_render::Maps;
 
 #[cfg(test)]
+#[path = "car_quality.rs"]
+mod car_quality;
+#[cfg(test)]
 #[path = "facade_quality.rs"]
 mod quality;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Kind {
+    Diffuse,
+    Facade,
+    Vehicle,
+}
 
 pub(super) struct Pipeline {
     pipeline: w::RenderPipeline,
@@ -12,17 +22,18 @@ pub(super) struct Pipeline {
     sampler: w::Sampler,
 }
 impl Pipeline {
-    pub(super) fn new(gpu: &Gpu, shared: &Pipelines, facade: bool) -> Self {
+    pub(super) fn new(gpu: &Gpu, shared: &Pipelines, kind: Kind) -> Self {
         let samples = shared.samples == 4
-            && facade
+            && kind == Kind::Facade
             && gpu
                 .adapter
                 .get_downlevel_capabilities()
                 .flags
                 .contains(w::DownlevelFlags::MULTISAMPLED_SHADING);
-        Self::build(&gpu.device, shared, facade, samples)
+        Self::build(&gpu.device, shared, kind, samples)
     }
-    fn build(device: &w::Device, shared: &Pipelines, facade: bool, sample_shading: bool) -> Self {
+    fn build(device: &w::Device, shared: &Pipelines, kind: Kind, sample_shading: bool) -> Self {
+        let facade = kind == Kind::Facade;
         let format = shared.format;
         let global = &shared.layout;
         let shader = if facade {
@@ -38,15 +49,24 @@ impl Pipeline {
                     &source.replace("@interpolate(perspective, sample)", ""),
                 )
             }
+        } else if kind == Kind::Vehicle {
+            model_shader(
+                device,
+                concat!(
+                    include_str!("view.wgsl"),
+                    "\n",
+                    include_str!("vehicle.wgsl")
+                ),
+            )
         } else {
             shared.shader.clone()
         };
-        let label = if facade {
-            "RW4 building4"
-        } else {
-            "RW4 diffuse"
+        let (label, count) = match kind {
+            Kind::Facade => ("RW4 building4", 8),
+            Kind::Vehicle => ("RW4 vehicle", 7),
+            Kind::Diffuse => ("RW4 diffuse", 2),
         };
-        let inputs = (0..if facade { 8 } else { 2 })
+        let inputs = (0..count)
             .map(|binding| w::BindGroupLayoutEntry {
                 binding,
                 visibility: w::ShaderStages::FRAGMENT,
@@ -61,7 +81,7 @@ impl Pipeline {
                 } else {
                     w::BindingType::Texture {
                         sample_type: w::TextureSampleType::Float {
-                            filterable: binding != 2,
+                            filterable: !facade || binding != 2,
                         },
                         view_dimension: w::TextureViewDimension::D2,
                         multisampled: false,
@@ -124,10 +144,10 @@ impl Pipeline {
             },
             fragment: Some(w::FragmentState {
                 module: &shader,
-                entry_point: Some(if facade {
-                    "facade_pixel"
-                } else {
-                    "diffuse_pixel"
+                entry_point: Some(match kind {
+                    Kind::Facade => "facade_pixel",
+                    Kind::Vehicle => "vehicle_pixel",
+                    Kind::Diffuse => "diffuse_pixel",
                 }),
                 compilation_options: w::PipelineCompilationOptions {
                     constants: if sample_shading {
@@ -185,6 +205,41 @@ impl Pipeline {
             ],
         })
     }
+    fn bind_vehicle(
+        &self,
+        gpu: &Gpu,
+        maps: &openscp_app::package_service::native_render::Vehicle,
+        cache: &mut ViewCache,
+        mips: &mut mipmaps::Batch<'_>,
+        uploaded: &mut u64,
+    ) -> w::BindGroup {
+        let mut view = map_loader(gpu, cache, mips, uploaded);
+        let textures = [
+            view(Some(&maps.diffuse), true, true, [0; 4]),
+            view(maps.normal.as_ref(), false, true, [128; 4]),
+            view(maps.specular.as_ref(), false, true, [0; 4]),
+            view(maps.control.as_ref(), false, true, [0, 0, 255, 255]),
+            view(maps.cabin.as_ref(), true, true, [0; 4]),
+            view(maps.palette.as_ref(), true, false, [0; 4]),
+        ];
+        let entries = textures
+            .iter()
+            .zip([0, 2, 3, 4, 5, 6])
+            .map(|(v, binding)| w::BindGroupEntry {
+                binding,
+                resource: w::BindingResource::TextureView(v),
+            })
+            .chain([w::BindGroupEntry {
+                binding: 1,
+                resource: w::BindingResource::Sampler(&self.sampler),
+            }])
+            .collect::<Vec<_>>();
+        gpu.device.create_bind_group(&w::BindGroupDescriptor {
+            label: Some("RW4 vehicle"),
+            layout: &self.layout,
+            entries: &entries,
+        })
+    }
     fn bind_facade(
         &self,
         gpu: &Gpu,
@@ -196,36 +251,13 @@ impl Pipeline {
         let bytes = bytemuck::cast_slice(&maps.params);
         *uploaded += bytes.len() as u64;
         let params = map_view(gpu, (maps.columns, 4), w::TextureFormat::Rgba32Float, bytes);
-        // Separate sRGB colors from linear control maps. Palette alpha and
-        // interior alpha are numeric data even when the RGB channels are sRGB.
-        let mut view =
-            |image: Option<&Arc<image::RgbaImage>>, srgb: bool, filter: bool, fallback: [u8; 4]| {
-                let key = (image.map(Arc::as_ptr), srgb, filter, fallback);
-                cache
-                    .entry(key)
-                    .or_insert_with(|| {
-                        let (dims, data) = image
-                            .map(|i| (i.dimensions(), i.as_raw().as_slice()))
-                            .unwrap_or(((1, 1), &fallback));
-                        *uploaded += data.len() as u64;
-                        let format = if srgb {
-                            w::TextureFormat::Rgba8UnormSrgb
-                        } else {
-                            w::TextureFormat::Rgba8Unorm
-                        };
-                        if filter {
-                            mips.upload(dims, format, data)
-                        } else {
-                            map_view(gpu, dims, format, data)
-                        }
-                    })
-                    .clone()
-            };
+        let mut view = map_loader(gpu, cache, mips, uploaded);
         let tint = view(Some(&maps.tint), false, true, [0; 4]);
         let normal = view(maps.normal.as_ref(), false, true, [128, 128, 255, 255]);
         let shader = view(maps.shader.as_ref(), false, true, [0, 0, 0, 255]);
         let palette = view(Some(&maps.palette), true, false, [0; 4]);
         let interior = view(maps.interior.as_ref(), true, true, [0; 4]);
+        drop(view);
         // Resolve once when the material is cached. Keep the six source
         // slots and the RW4 parameter table untouched, including flat maps
         // that still supply gloss and window data through their B/A channels.
@@ -281,6 +313,38 @@ fn relief_has_height(rgba: &[u8]) -> bool {
 
 type ViewCache = HashMap<(Option<*const image::RgbaImage>, bool, bool, [u8; 4]), w::TextureView>;
 
+fn map_loader<'a>(
+    gpu: &'a Gpu,
+    cache: &'a mut ViewCache,
+    mips: &'a mut mipmaps::Batch<'_>,
+    uploaded: &'a mut u64,
+) -> impl FnMut(Option<&Arc<image::RgbaImage>>, bool, bool, [u8; 4]) -> w::TextureView + 'a {
+    // Separate sRGB colors from linear control maps. Palette alpha and
+    // interior alpha are numeric data even when the RGB channels are sRGB.
+    move |image: Option<&Arc<image::RgbaImage>>, srgb: bool, filter: bool, fallback: [u8; 4]| {
+        let key = (image.map(Arc::as_ptr), srgb, filter, fallback);
+        cache
+            .entry(key)
+            .or_insert_with(|| {
+                let (dims, data) = image
+                    .map(|i| (i.dimensions(), i.as_raw().as_slice()))
+                    .unwrap_or(((1, 1), &fallback));
+                *uploaded += data.len() as u64;
+                let format = if srgb {
+                    w::TextureFormat::Rgba8UnormSrgb
+                } else {
+                    w::TextureFormat::Rgba8Unorm
+                };
+                if filter {
+                    mips.upload(dims, format, data)
+                } else {
+                    map_view(gpu, dims, format, data)
+                }
+            })
+            .clone()
+    }
+}
+
 fn map_view(gpu: &Gpu, size: (u32, u32), format: w::TextureFormat, data: &[u8]) -> w::TextureView {
     gpu.device
         .create_texture_with_data(
@@ -326,6 +390,7 @@ pub(super) fn record(
     bindings: &w::BindGroup,
     instances: std::ops::Range<u32>,
     uploaded: &mut u64,
+    animated_uv: Option<&mut Option<w::Buffer>>,
 ) -> Option<w::RenderBundle> {
     // One flat upload keeps all UV slices alive until the encoder finishes.
     let size = model
@@ -339,7 +404,12 @@ pub(super) fn record(
     let uv = gpu.device.create_buffer(&w::BufferDescriptor {
         label: Some("RW4 UV"),
         size,
-        usage: w::BufferUsages::VERTEX,
+        usage: w::BufferUsages::VERTEX
+            | if animated_uv.is_some() {
+                w::BufferUsages::COPY_DST
+            } else {
+                w::BufferUsages::empty()
+            },
         mapped_at_creation: true,
     });
     {
@@ -358,6 +428,9 @@ pub(super) fn record(
         }
     }
     uv.unmap();
+    if let Some(out) = animated_uv {
+        *out = Some(uv.clone());
+    }
     *uploaded += size;
     let mut offset = 0u64;
     let mut encoder = gpu
@@ -377,6 +450,7 @@ pub(super) fn record(
     // are byte-checked, with bounded history per dimension.
     let mut images: HashMap<(u32, u32), Vec<(&[u8], w::BindGroup)>> = HashMap::new();
     let mut facades = HashMap::new();
+    let mut vehicles = HashMap::new();
     let mut maps = ViewCache::new();
     let mut mips = mipmaps::Batch::new(gpu, pipelines);
     encoder.set_bind_group(0, bindings, &[]);
@@ -387,7 +461,7 @@ pub(super) fn record(
         if let Some(layer) = &part.facade {
             let material = pipelines
                 .facade
-                .get_or_init(|| Pipeline::new(gpu, pipelines, true));
+                .get_or_init(|| Pipeline::new(gpu, pipelines, Kind::Facade));
             let binding = facades.entry(Arc::as_ptr(&layer.maps)).or_insert_with(|| {
                 material.bind_facade(gpu, &layer.maps, &mut maps, &mut mips, uploaded)
             });
@@ -395,10 +469,21 @@ pub(super) fn record(
             encoder.set_bind_group(1, &*binding, &[]);
             encoder.set_vertex_buffer(1, uv.slice(offset..));
             offset += coordinates(part).len() as u64;
+        } else if let Some(car) = part.texture.as_ref().and_then(|t| t.vehicle.as_ref()) {
+            let material = pipelines
+                .vehicle
+                .get_or_init(|| Pipeline::new(gpu, pipelines, Kind::Vehicle));
+            let binding = vehicles
+                .entry(Arc::as_ptr(car))
+                .or_insert_with(|| material.bind_vehicle(gpu, car, &mut maps, &mut mips, uploaded));
+            encoder.set_pipeline(&material.pipeline);
+            encoder.set_bind_group(1, &*binding, &[]);
+            encoder.set_vertex_buffer(1, uv.slice(offset..));
+            offset += coordinates(part).len() as u64;
         } else if let Some(layer) = &part.texture {
             let material = pipelines
                 .diffuse
-                .get_or_init(|| Pipeline::new(gpu, pipelines, false));
+                .get_or_init(|| Pipeline::new(gpu, pipelines, Kind::Diffuse));
             let same_size = images.entry(layer.image.dimensions()).or_default();
             let bytes = layer.image.as_raw().as_slice();
             let binding = if let Some((_, binding)) = same_size

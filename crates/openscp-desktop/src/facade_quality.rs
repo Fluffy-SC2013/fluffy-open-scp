@@ -71,7 +71,7 @@ fn facade_quality_against_high_resolution_reference() {
     );
     shared
         .facade
-        .get_or_init(|| Pipeline::build(&gpu.device, &shared, true, false));
+        .get_or_init(|| Pipeline::build(&gpu.device, &shared, Kind::Facade, false));
     let path = std::path::PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap());
     let package = dbpf::Package::open(path.with_file_name("SimCity_Game.package")).unwrap();
     let index = package

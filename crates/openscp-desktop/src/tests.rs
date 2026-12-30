@@ -1184,6 +1184,7 @@ fn dense_model_camera_and_white_mode_keep_resources_resident() {
             }
         }
         let texture = (band % 4 != 0).then(|| Diffuse {
+            vehicle: None,
             image: image::RgbaImage::from_pixel(256, 256, image::Rgba([30, 60, 90, 255])).into(),
             uv,
         });

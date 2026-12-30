@@ -120,6 +120,9 @@ fn decode(
     for part in &model.parts {
         if let Some(t) = &part.texture {
             size += t.image.len() + std::mem::size_of_val(t.uv.as_slice());
+            if let Some(vehicle) = &t.vehicle {
+                size += vehicle.auxiliary_bytes();
+            }
         }
         if let Some(f) = &part.facade {
             let m = &f.maps;
@@ -137,7 +140,7 @@ fn decode(
     Some((model, doc.extent))
 }
 
-pub(super) fn load(json: &Value, units: &[Unit], root: &Path) -> Option<Box<Props>> {
+pub(crate) fn load(json: &Value, units: &[Unit], root: &Path) -> Option<Box<Props>> {
     if json["$schema"] != "openscp.lot-asset/1"
         || !units.iter().any(|u| u.family.starts_with("props:"))
     {

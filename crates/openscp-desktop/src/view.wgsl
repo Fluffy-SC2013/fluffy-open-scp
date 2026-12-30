@@ -80,7 +80,8 @@ fn altitude(p:vec2<i32>)->f32{
 @vertex fn mesh(@location(0) pos:vec3f,@location(1) normal:vec3f,@location(2) color:vec3f,
                 @builtin(instance_index) instance:u32)->Vary{
     let p=place(instance,pos,normal);
-    let light=0.36+0.64*max(0.,dot(normalize(p.normal),normalize(vec3f(-0.48,0.32,0.82))));
+    let key=select(normalize(vec3f(-0.48,0.32,0.82)),vec3f(c.sun.x,-c.sun.z,c.sun.y),c.preview.z>0.);
+    let light=0.36+0.64*max(0.,dot(normalize(p.normal),key));
     let albedo=select(color, vec3f(0.76,0.78,0.8), c.settings.x==4.);
     let intensity=select(1.,mix(0.22,1.,c.sun.w),c.zenith.w>0.);
     return Vary(c.vp*vec4f(p.pos,1.),vec2f(-1.),albedo*light*intensity,0,p.pos);
@@ -422,6 +423,7 @@ const paint_strip=array(
 );
 @fragment fn diffuse_pixel(v:Vary)->@location(0) vec4f {
     let albedo=textureSample(diffuse_map,diffuse_sampler,v.uv);
+    if c.preview.w>0. && albedo.a<0.3 { discard; }
     if v.prop<0 && albedo.a<0.5 { discard; }
     var color=albedo.rgb;
     if v.prop>0 { color=mix(paint_strip[v.prop-1],color,albedo.a); }
@@ -429,7 +431,8 @@ const paint_strip=array(
     // are both sRGB. Do not alpha-test vehicle glass or embedded prop maps.
     let eye=normalize(c.eye.xyz-v.world*c.eye.w);
     let n=normalize(v.color+1e-7*eye);
-    let key=max(0.,dot(n,normalize(vec3f(-0.48,0.32,0.82)+eye)));
+    let direction=select(normalize(vec3f(-0.48,0.32,0.82)+eye),vec3f(c.sun.x,-c.sun.z,c.sun.y),c.preview.z>0.);
+    let key=max(0.,dot(n,direction));
     let rim=pow(1.-min(1.,abs(dot(n,eye))),3.);
     let source=asset_incident(v.world*c.dims.w,n,c.preview.x);
     let linear=color*(1.6+2.2*key+rim+0.3*n.z)*mix(0.22,1.,c.sun.w)+color*source;

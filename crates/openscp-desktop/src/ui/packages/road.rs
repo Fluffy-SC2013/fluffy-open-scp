@@ -137,6 +137,7 @@ fn document(assets: RoadAssets, id: u32) -> anyhow::Result<document::Document> {
             budget += image.len();
             anyhow::ensure!(budget <= 512 * 1024 * 1024, "texture.size");
             Some(document::Diffuse {
+                vehicle: None,
                 image: Arc::new(image),
                 uv,
             })

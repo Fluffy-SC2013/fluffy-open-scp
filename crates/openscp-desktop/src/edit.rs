@@ -124,6 +124,8 @@ pub struct Editor {
     pub camera: Camera,
     pub white_model: bool,
     pub time_of_day: f32,
+    /// Azimuth and elevation in degrees, only in the mesh inspection card.
+    pub preview_light: Option<[f32;2]>,
     pub powered: bool,
     pub show_building: bool,
     pub show_units: bool,
@@ -175,6 +177,7 @@ impl Editor {
             camera,
             white_model: false,
             time_of_day: 12.,
+            preview_light: None,
             powered: true,
             show_building: true,
             show_units: true,

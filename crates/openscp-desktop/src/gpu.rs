@@ -50,10 +50,10 @@ impl Gpu {
         let common = self.for_format(format, true);
         common
             .diffuse
-            .get_or_init(|| materials::Pipeline::new(self, &common, false));
+            .get_or_init(|| materials::Pipeline::new(self, &common, materials::Kind::Diffuse));
         common
             .facade
-            .get_or_init(|| materials::Pipeline::new(self, &common, true));
+            .get_or_init(|| materials::Pipeline::new(self, &common, materials::Kind::Facade));
     }
     fn for_format(&self, format: w::TextureFormat, model: bool) -> Arc<Pipelines> {
         // Keep large brush canvases single-sampled. Resolve
@@ -200,6 +200,7 @@ struct Pipelines {
     format: w::TextureFormat,
     shader: w::ShaderModule,
     diffuse: OnceLock<materials::Pipeline>,
+    vehicle: OnceLock<materials::Pipeline>,
     facade: OnceLock<materials::Pipeline>,
     mips: [OnceLock<mipmaps::Pipeline>; 2],
     grid: w::RenderPipeline,
@@ -387,6 +388,7 @@ impl Pipelines {
             resolve: OnceLock::new(),
             shadow: OnceLock::new(),
             diffuse: OnceLock::new(),
+            vehicle: OnceLock::new(),
             facade: OnceLock::new(),
             mips: Default::default(),
         }
@@ -398,6 +400,7 @@ const FLOATS: usize = 124;
 #[path = "shadow.rs"]
 mod shadow;
 struct SceneObject {
+    animated_uv: Option<w::Buffer>,
     vertices: w::Buffer,
     count: u32,
     instances: std::ops::Range<u32>,
@@ -621,9 +624,10 @@ impl Painter {
                     let vertices = d.create_buffer_init(&w::util::BufferInitDescriptor {
                         label: Some("Lot mesh"),
                         contents: bytes,
-                        usage: w::BufferUsages::VERTEX,
+                        usage: w::BufferUsages::VERTEX | if instances.start == 0 { w::BufferUsages::COPY_DST } else { w::BufferUsages::empty() },
                     });
                     uploaded += bytes.len() as u64;
+                    let mut animated_uv = None;
                     let materials = materials::record(
                         gpu,
                         &pipelines,
@@ -632,8 +636,10 @@ impl Painter {
                         &bindings,
                         instances.clone(),
                         &mut uploaded,
+                        (instances.start == 0).then_some(&mut animated_uv),
                     );
                     draws.push(SceneObject {
+                        animated_uv,
                         vertices,
                         count: model.vertices.len() as u32,
                         instances,
@@ -781,6 +787,7 @@ impl Painter {
                 &self.bindings,
                 0..1,
                 &mut self.uploaded,
+                None,
             );
         }
 
@@ -797,6 +804,25 @@ impl Painter {
                 && (self.last_layers != preview::visibility(ed)
                     || ed.neon_anim && ed.show_decals && !ed.white_model)
     }
+    // Keep the immutable material bundles and placement matrices. A new
+    // pose updates just the building's affected vertex and tangent ranges.
+    pub(crate) fn animate_mesh(
+        &mut self,
+        gpu: &Gpu,
+        start: usize,
+        vertices: &[Vertex],
+        tangents: Option<(u64, &[[f32; 9]])>,
+    ) {
+        let Some(draw) = self.scene.as_ref().and_then(|scene| scene.draws.first())
+            .filter(|draw| draw.instances.start == 0) else { return };
+        gpu.queue.write_buffer(&draw.vertices, (start * size_of::<Vertex>()) as u64,
+            bytemuck::cast_slice(vertices));
+        if let (Some(buffer), Some((offset, coords))) = (&draw.animated_uv, tangents) {
+            gpu.queue.write_buffer(buffer, offset, bytemuck::cast_slice(coords));
+        }
+        self.shadow.last = None;
+    }
+
     pub fn draw(
         &mut self,
         gpu: &Gpu,
@@ -1095,7 +1121,8 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
             crate::lot_preview::material_params(&lot.meta, ed.doc.size, &mut params[44..80]);
         }
     }
-    if let Content::Scene { floor, .. } = &ed.doc.content {
+    if let Content::Scene { floor, json, .. } = &ed.doc.content {
+        params[123] = u8::from(json["actorPreview"] == true) as f32;
         if let Some(floor) = floor {
             params[28..44].copy_from_slice(floor.palette.as_flattened());
             params[44..80].copy_from_slice(&floor.material);
@@ -1122,6 +1149,13 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
     if !ed.white_model && (detailed || mode == 5.) {
         let sky = lighting::uniform(ed.time_of_day, ed.powered, ed.relief);
         params[80..100].copy_from_slice(sky.as_flattened());
+    }
+    if let Some([azimuth, elevation]) = ed.preview_light {
+        // ThreeViewer.setKeyLight uses the Y-up direction in our sun uniform.
+        let (sa, ca) = azimuth.to_radians().sin_cos();
+        let (se, ce) = elevation.to_radians().sin_cos();
+        params[80..83].copy_from_slice(&[ce * sa, se, ce * ca]);
+        params[122] = 1.;
     }
     params
 }

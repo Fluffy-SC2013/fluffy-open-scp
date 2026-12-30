@@ -97,6 +97,7 @@ pub struct Part {
     pub facade: Option<openscp_app::package_service::native_render::Facade>,
 }
 pub struct Diffuse {
+    pub vehicle: Option<Arc<openscp_app::package_service::native_render::Vehicle>>,
     pub image: std::sync::Arc<image::RgbaImage>,
     pub uv: Vec<[f32; 2]>,
 }
@@ -344,7 +345,13 @@ impl Document {
                     texture_bytes + materials.texture_bytes() <= 512 * 1024 * 1024,
                     "input.size"
                 );
+                let mut vehicle = None;
                 let (image, facade) = match native {
+                    Some(Paint::Vehicle(maps)) => {
+                        let image = maps.diffuse.clone();
+                        vehicle = Some(maps);
+                        (Some(image), None)
+                    }
                     Some(Paint::Facade(facade)) => {
                         colored += 1;
                         (None, Some(facade))
@@ -384,7 +391,7 @@ impl Document {
                 if start < end {
                     let texture = image
                         .filter(|_| uv.len() == (end - start) as usize)
-                        .map(|image| Diffuse { image, uv });
+                        .map(|image| Diffuse { image, vehicle, uv });
                     parts.push(Part {
                         range: start..end,
                         texture,
