@@ -220,3 +220,66 @@ fn hide_missing_decoders_without_losing_direct_exports_or_bank_inspection() {
         }
     }
 }
+
+#[cfg(all(feature = "overview-tests", feature = "shell-smoke", debug_assertions))]
+#[test]
+fn audio_source_layout_keeps_the_file_and_key_visible() {
+    use super::super::headless::{fixture, select};
+    use gpui::{TestAppContext, px, size};
+    let mut app = TestAppContext::single();
+    let (view, cx) = fixture(&mut app);
+    for (bank, width) in [(false, 358.), (true, 556.)] {
+        select(&view, cx, if bank { BANK_TYPE } else { AUDIO }, 40, false);
+        cx.simulate_resize(size(px(width), px(590.)));
+        cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                let b = &mut s.shell.browser;
+                b.media = Some(Panel {
+                    rows: vec![super::Sound {
+                        id: 255,
+                        object: 0,
+                        kind: 0,
+                        bank: bank.then(|| "Test_MEDIA".into()),
+                        references: 3,
+                        state: "ready".into(),
+                        target: Some(super::Target {
+                            package_id: 1,
+                            tgi: b.selected.clone().unwrap(),
+                            media_id: bank.then_some(255),
+                        }),
+                        file: "SimCity_Audio_Streams.package".into(),
+                        bytes: 123456,
+                        candidates: 1,
+                    }],
+                    notes: vec![],
+                    index: Some(0),
+                    page: 0,
+                    query: None,
+                    bank,
+                    video_bytes: 0,
+                    filtered: vec![0],
+                    pending: None,
+                    decode_error: None,
+                    player: None,
+                    report: None,
+                });
+                cx.notify()
+            })
+        });
+        cx.run_until_parked();
+        let file = cx.debug_bounds("audio-source-name").unwrap();
+        let key = cx.debug_bounds("audio-source-key").unwrap();
+        for rect in [file, key] {
+            assert!(
+                rect.size.width > px(100.)
+                    && rect.size.height > px(0.)
+                    && rect.right() <= px(width),
+                "{rect:?}"
+            );
+        }
+        assert!(
+            key.top() >= file.bottom() || key.left() >= file.right(),
+            "{file:?} {key:?}"
+        );
+    }
+}

@@ -144,6 +144,16 @@ fn package_preview_hides_unavailable_actions_and_copies_the_current_tgi() {
     visible(cx, "pkg-mode-preview", true);
     visible(cx, "pkg-export", true);
     visible(cx, "pkg-hex-bytes", true);
+    for width in [358., 570.] {
+        cx.simulate_resize(gpui::size(px(width), px(590.)));
+        cx.run_until_parked();
+        let [export, copy, notes] =
+            ["pkg-export", "pkg-copy", "pkg-notes"].map(|k| cx.debug_bounds(k).expect(k));
+        assert!((export.center().y - copy.center().y).abs() <= px(1.));
+        assert_eq!(copy.center().y, notes.center().y);
+        assert!(export.right() <= copy.left() && copy.right() <= notes.left());
+        assert!(export.left() >= px(0.) && notes.right() <= px(width));
+    }
     click(cx, "pkg-copy");
     cx.update(|_, cx| {
         assert_eq!(

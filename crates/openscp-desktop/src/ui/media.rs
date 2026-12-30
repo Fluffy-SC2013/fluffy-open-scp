@@ -478,8 +478,8 @@ impl Panel {
                             workspace::number(self.video_bytes as usize)
                         ),
                     )
-                    .flex_none()
-                    .truncate(),
+                    .w_full()
+                    .flex_none(),
                 )
             }
         }
@@ -492,19 +492,33 @@ impl Panel {
         if let Some(current) = self.current() {
             let mut actions = row().flex_wrap().flex_none();
             if let Some(target) = &current.target {
-                body = body.child(
-                    muted(
-                        p,
-                        format!(
-                            "{}  ·  {}  ·  0x{:08X} × {}",
-                            current.file,
-                            key(&target.tgi),
-                            current.id,
-                            current.references
-                        ),
+                // Keep source identity readable when the inspector is narrow. A bare
+                // truncated text node can measure against a zero-width flex basis.
+                let mut details = row()
+                    .w_full()
+                    .flex_none()
+                    .flex_wrap()
+                    .gap_y_0()
+                    .child(
+                        muted(p, current.location())
+                            .max_w_full()
+                            .debug_selector(|| "audio-source-name".into()),
                     )
-                    .truncate(),
-                );
+                    .child(
+                        muted(p, key(&target.tgi))
+                            .flex_none()
+                            .font_family("Consolas")
+                            .debug_selector(|| "audio-source-key".into()),
+                    );
+                if self.bank {
+                    details = details.child(
+                        muted(p, format!("0x{:08X} × {}", current.id, current.references))
+                            .flex_none(),
+                    );
+                } else {
+                    details = details.child(muted(p, source_size(current.bytes)).flex_none());
+                }
+                body = body.child(details);
                 if self.player.is_none() && self.pending.is_none() && codecs.audio {
                     actions = actions.child(ctl(
                         "audio-preview",
@@ -535,7 +549,7 @@ impl Panel {
             body = body.child(muted(p, report.clone()))
         }
         for note in self.notes.iter().take(2) {
-            body = body.child(muted(p, note.clone()).truncate())
+            body = body.child(muted(p, note.clone()).w_full().flex_none())
         }
         body
     }

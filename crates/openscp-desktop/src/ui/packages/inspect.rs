@@ -86,7 +86,7 @@ impl Studio {
             .cloned()
             .unwrap_or_else(|| b.workspace.name(t));
         let preview = b.workspace.preview_mode;
-        let model_menu = self
+        let export_menu = self
             .model_export_menu(cx)
             .or_else(|| self.source_export_menu(cx));
         let tab = |mode: bool| {
@@ -133,21 +133,18 @@ impl Studio {
                     .px_3()
                     .py_2()
                     .child(
-                        row()
-                            .child(
-                                heading(name.clone())
-                                    .text_size(px(13.))
-                                    .line_height(px(20.))
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .id("package-preview-title")
-                                    .tooltip(move |w, cx| {
-                                        gpui_component::tooltip::Tooltip::new(name.clone())
-                                            .build(w, cx)
-                                    }),
-                            )
-                            .when_some(model_menu, |d, menu| d.child(menu)),
+                        row().child(
+                            heading(name.clone())
+                                .text_size(px(13.))
+                                .line_height(px(20.))
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .id("package-preview-title")
+                                .tooltip(move |w, cx| {
+                                    gpui_component::tooltip::Tooltip::new(name.clone()).build(w, cx)
+                                }),
+                        ),
                     )
                     .child(
                         row()
@@ -165,6 +162,7 @@ impl Studio {
                                             .build(w, cx)
                                     }),
                             )
+                            .when_some(export_menu, |d, menu| d.child(menu))
                             .child(
                                 small_button(
                                     "pkg-copy",
