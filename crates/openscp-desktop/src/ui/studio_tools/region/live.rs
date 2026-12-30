@@ -287,8 +287,8 @@ mod tests {
         let texture = gpu.device.create_texture(&w::TextureDescriptor {
             label: None,
             size: w::Extent3d {
-                width: 1280,
-                height: 768,
+                width: 1920,
+                height: 1080,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -301,10 +301,10 @@ mod tests {
         let target = texture.create_view(&Default::default());
         ed.map_layers = [false, false, true, false];
         let mut render = |ed: &mut Editor| {
-            painter.draw(&gpu, ed, [1280, 768], &target).unwrap();
+            painter.draw(&gpu, ed, [1920, 1080], &target).unwrap();
             let mut pixels = image::RgbaImage::from_raw(
-                1280,
-                768,
+                1920,
+                1080,
                 crate::tests::read_frame(&gpu, &texture, texture.size()),
             )
             .unwrap();
@@ -313,6 +313,25 @@ mod tests {
             }
             pixels
         };
+        // Capture the normal project preview as well as the isolated forest comparisons.
+        if let Some(dir) = std::env::var_os("OPENSCP_EDGE_SHOTS") {
+            let camera = ed.camera;
+            ed.map_layers = [false, true, true, true];
+            for (label, zoom, pitch, yaw) in [
+                ("overview", 0.92, 0.83, -0.36),
+                ("landscape", 2.6, 1.03, -0.45),
+                ("valley", 4.2, 1.18, 0.62),
+            ] {
+                ed.camera.zoom = zoom;
+                ed.camera.pitch = pitch;
+                ed.camera.yaw = yaw;
+                render(&mut ed)
+                    .save(Path::new(&dir).join(format!("editor-{label}.png")))
+                    .unwrap();
+            }
+            ed.camera = camera;
+            ed.map_layers = [false, false, true, false];
+        }
         for view in ["far", "near"] {
             if view == "near" {
                 ed.camera.pivot =

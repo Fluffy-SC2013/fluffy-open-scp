@@ -1110,7 +1110,7 @@ fn biome_select(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
     let owner = cx.weak_entity();
     render_biomes(p, l, choices, selected, owner)
 }
-pub(super) fn biome_names(l: Locale) -> [&'static str; 5] {
+pub(super) fn biome_names(l: Locale) -> [&'static str; BIOMES.len()] {
     [
         l.t(
             "普通温带陆地（森林与草地）",
@@ -1132,12 +1132,13 @@ pub(super) fn biome_names(l: Locale) -> [&'static str; 5] {
             "金秋三角洲生态（花岗岩与河口草甸）",
             "Autumn delta (granite rock & river meadow)",
         ),
+        l.t("雪地苔原生态（积雪与岩壁）", "Snowy tundra (snow & cliffs)"),
     ]
 }
 fn render_biomes(
     p: Palette,
     l: Locale,
-    choices: [&'static str; 5],
+    choices: [&'static str; BIOMES.len()],
     selected: usize,
     owner: WeakEntity<Studio>,
 ) -> Div {

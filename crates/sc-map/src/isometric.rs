@@ -176,8 +176,11 @@ impl Scene<'_> {
             Biome::Temperate => ([133., 162., 50.], [47., 105., 42.]),
             Biome::Tropical => ([123., 175., 51.], [25., 105., 58.]),
             Biome::Delta => ([158., 169., 78.], [67., 110., 45.]),
+            Biome::Tundra => ([229., 234., 249.], [47., 105., 42.]),
         };
-        let beach = if desert {
+        let beach = if self.biome == Biome::Tundra {
+            [70., 61., 48.]
+        } else if desert {
             [224., 182., 119.]
         } else {
             [222., 195., 134.]
@@ -186,7 +189,11 @@ impl Scene<'_> {
         let trees = sat(forest * 1.6 + patch * 0.24) * sat(z / 12.);
         let foliage = blend(grass, tree, trees * (0.56 + grain * 0.84));
         let plain = blend(beach, foliage, (z - 5.) / 13. + patch * 0.22);
-        let rock = [189., 169., 150.];
+        let rock = if self.biome == Biome::Tundra {
+            [34., 35., 33.]
+        } else {
+            [189., 169., 150.]
+        };
         let stone = if desert {
             tint(
                 [160., 95., 37.],

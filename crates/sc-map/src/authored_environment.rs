@@ -5,6 +5,9 @@
 use dbpf::OverlayEntry;
 use sc_properties::{Key, Kind, PropType, Property, PropertyEncoding, PropertyFile, Value};
 
+// SimCity_Game, Tundra 00B1B104:9B54723D:51E7A18D. World height, independent of sea level.
+const SNOW_LEVEL_PROP: u32 = 0x00fe_aab3;
+const TUNDRA_SNOW_LEVEL: f32 = 224.0;
 pub const SEA_PROPERTY: u32 = 0x0e16_be1a;
 pub const DIFFUSE_CUBEMAP_PROP: u32 = 0x2687_c033;
 pub const NORMAL_CUBEMAP_PROP: u32 = 0xedb0_e3ae;
@@ -38,15 +41,18 @@ pub enum Biome {
     Desert,
     /// Autumn river delta & granite cliffs (`CaspianLake` `0x9E9B1FF0`).
     Delta,
+    /// Unused retail snow terrain template (Tundra, group 0x9B54723D).
+    Tundra,
 }
 
 impl Biome {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Temperate,
         Self::Coastal,
         Self::Tropical,
         Self::Desert,
         Self::Delta,
+        Self::Tundra,
     ];
 
     pub fn parse(id: &str) -> Result<Self, String> {
@@ -56,6 +62,7 @@ impl Biome {
             "tropical" => Ok(Self::Tropical),
             "desert" => Ok(Self::Desert),
             "delta" => Ok(Self::Delta),
+            "tundra" => Ok(Self::Tundra),
             _ => Err("mapEditor.invalidBiome".into()),
         }
     }
@@ -67,6 +74,7 @@ impl Biome {
             Self::Tropical => "tropical",
             Self::Desert => "desert",
             Self::Delta => "delta",
+            Self::Tundra => "tundra",
         }
     }
 
@@ -82,6 +90,7 @@ impl Biome {
             Self::Tropical => 0x511f_7359,
             Self::Desert => 0x4071_e8af,
             Self::Delta => 0x10ee_5b63,
+            Self::Tundra => 0x4ef6_517c,
         }
     }
 
@@ -93,13 +102,14 @@ impl Biome {
             Self::Tropical => 0x1a95_0f17,
             Self::Desert => 0xbd23_92e1,
             Self::Delta => 0x96ed_ad7d,
+            Self::Tundra => 0xee63_16c6,
         }
     }
 
     /// Regional lighting / sky configuration (`0xE20D7E34`), when overridden from stock `0xBDF863D8`.
     pub const fn lighting_config(self) -> Option<u32> {
         match self {
-            Self::Temperate | Self::Coastal | Self::Delta => None,
+            Self::Temperate | Self::Coastal | Self::Delta | Self::Tundra => None,
             Self::Tropical => Some(0xacec_da6b),
             Self::Desert => Some(0x5704_db7c),
         }
@@ -108,7 +118,7 @@ impl Biome {
     /// Regional 3D tree RW4 model instances in `SimCity_Graphics.package`.
     pub const fn tree_model_ids(self) -> [u32; 4] {
         match self {
-            Self::Temperate | Self::Coastal | Self::Delta => {
+            Self::Temperate | Self::Coastal | Self::Delta | Self::Tundra => {
                 [0x4df4_3690, 0xc2fb_d178, 0x1113_b131, 0x89d6_58df]
             }
             Self::Tropical => [0xef33_fbce, 0x4c6f_ddfb, 0x5043_649c, 0xcb7a_59c9],
@@ -194,7 +204,9 @@ fn encode_and_verify(props: &mut PropertyFile, context: &str) -> Result<Vec<u8>,
 fn patch_region_descriptor(props: &mut PropertyFile, biome: Biome) {
     // Clear optional biome overrides before applying the target preset.
     props.values.retain(|p| {
-        p.hash != LIGHTING_CONFIG_PROP && !(0x1018_9000..=0x1018_93ff).contains(&p.hash)
+        p.hash != LIGHTING_CONFIG_PROP
+            && !(p.hash == SNOW_LEVEL_PROP && p.kind == Kind::Scalar(Value::Float(TUNDRA_SNOW_LEVEL)))
+            && !(0x1018_9000..=0x1018_93ff).contains(&p.hash)
     });
     upsert_scalar(
         props,
@@ -214,6 +226,12 @@ fn patch_region_descriptor(props: &mut PropertyFile, biome: Biome) {
 
     match biome {
         Biome::Temperate | Biome::Coastal | Biome::Delta => {}
+        Biome::Tundra => upsert_scalar(
+            props,
+            SNOW_LEVEL_PROP,
+            PropType::Float,
+            Value::Float(TUNDRA_SNOW_LEVEL),
+        ),
         Biome::Tropical => {
             for (hash, val) in [
                 (0x1018_9000, 150.0f32),
@@ -337,6 +355,20 @@ fn patch_grass_palette(props: &mut PropertyFile, biome: Biome) {
     let (distance, seasons, ground_colors): (f32, [[f32; 3]; 4], [(u32, [f32; 3]); 4]) = match biome
     {
         Biome::Temperate => return,
+        // 00B1B104:9B54723D:FD3D2ED9. The grass face itself contains snow.
+        Biome::Tundra => {
+            upsert_scalar(props, 0x2c3b_146f, PropType::Vector3, Value::Vector3([1.; 3]));
+            (
+                750.0,
+                [[1.; 3]; 4],
+                [
+                    (0x21ba_0f03, [0.35; 3]),
+                    (0x794f_d85d, [0.98; 3]),
+                    (0xf9e6_39c2, [0.95; 3]),
+                    (0xfa1b_3695, [0.25; 3]),
+                ],
+            )
+        }
         Biome::Coastal => (
             750.0,
             [
@@ -475,6 +507,24 @@ pub fn apply_biome(map: &[u8], biome: Biome) -> Result<Vec<u8>, String> {
         != Some(&Kind::Scalar(key_zero(biome.diffuse_cubemap())))
     {
         return Err("Authored map biome cubemap differs from draft".into());
+    }
+    if biome == Biome::Tundra {
+        if parsed.get(NORMAL_CUBEMAP_PROP).map(|p| &p.kind)
+            != Some(&Kind::Scalar(key_zero(biome.normal_cubemap())))
+            || parsed.get(SNOW_LEVEL_PROP).map(|p| &p.kind)
+                != Some(&Kind::Scalar(Value::Float(TUNDRA_SNOW_LEVEL)))
+        {
+            return Err("Tundra normal cubemap or snow level missing from map".into());
+        }
+        for instance in [REGION_GRASS_INSTANCE, REGION_ENV_INSTANCE] {
+            if !check.iter().any(|r| {
+                r.id.type_id == 0x00b1_b104
+                    && r.id.group == AUTHORED_REGION_GROUP
+                    && r.id.instance == instance
+            }) {
+                return Err(format!("Missing Tundra environment resource {instance:08X}"));
+            }
+        }
     }
     Ok(out)
 }
@@ -659,7 +709,8 @@ mod tests {
         assert!(Biome::parse("mars").is_err());
         assert_eq!(apply_biome(&input, Biome::Temperate).unwrap(), input);
 
-        for biome in [Biome::Coastal, Biome::Tropical, Biome::Desert, Biome::Delta] {
+        for biome in Biome::ALL.into_iter().filter(|b| *b != Biome::Temperate) {
+            assert_eq!(Biome::parse(biome.as_str()).unwrap(), biome);
             let output = apply_biome(&input, biome).unwrap();
             let rows = dbpf::memory::entries(&output).unwrap();
             let desc = PropertyFile::parse(
@@ -709,6 +760,16 @@ mod tests {
             )
             .unwrap();
             grass.validate_declared_strides().unwrap();
+            if biome == Biome::Tundra {
+                assert_eq!(desc.get(SNOW_LEVEL_PROP).unwrap().kind, Kind::Scalar(Value::Float(224.)));
+                assert_eq!(grass.get(0x2c3b_146f).unwrap().kind, Kind::Scalar(Value::Vector3([1.; 3])));
+                assert_eq!(
+                    grass.get(GRASS_SEASON_COLORS_PROP).unwrap().kind,
+                    Kind::Array(vec![Value::Vector3([1.; 3]); 4])
+                );
+            } else {
+                assert!(desc.get(SNOW_LEVEL_PROP).is_none());
+            }
             let expected_dist = if biome == Biome::Desert { 0.0 } else { 750.0 };
             assert_eq!(
                 grass.get(GRASS_DISTANCE_PROP).unwrap().kind,
@@ -764,7 +825,7 @@ mod tests {
         assert_eq!(apply_biome(&built.map, Biome::Temperate).unwrap(), built.map);
 
         let scratch = std::env::temp_dir().join(format!("openscp-biome-e2e-{}.package", std::process::id()));
-        for biome in [Biome::Coastal, Biome::Tropical, Biome::Desert, Biome::Delta] {
+        for biome in Biome::ALL.into_iter().filter(|b| *b != Biome::Temperate) {
             let patched = apply_biome(&built.map, biome).unwrap();
             let rows = dbpf::memory::entries(&patched).unwrap();
             for row in rows.iter().filter(|r| {

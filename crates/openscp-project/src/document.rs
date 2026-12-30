@@ -120,7 +120,7 @@ pub struct Draft {
     legacy_cleanup: (),
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_shore: Option<bool>,
-    /// Regional ecology / biome preset (`temperate`, `coastal`, `tropical`, `desert`, `delta`).
+    /// Regional ecology / biome preset (`temperate`, `coastal`, `tropical`, `desert`, `delta`, `tundra`).
     #[serde(default = "default_biome", skip_serializing_if = "is_default_biome")]
     pub biome: String,
     pub side_meters: f64,

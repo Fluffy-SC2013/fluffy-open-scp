@@ -138,6 +138,8 @@ impl Appearance {
             if view.faces.len() != 4 {
                 let faces = match biome {
                     Biome::Temperate => terrain_detail_pngs(&app),
+                    Biome::Tundra => terrain_cubemap_pngs(&app, biome.diffuse_cubemap())
+                        .unwrap_or_default(),
                     custom => terrain_cubemap_pngs(&app, custom.diffuse_cubemap())
                         .unwrap_or_else(|| terrain_detail_pngs(&app)),
                 };

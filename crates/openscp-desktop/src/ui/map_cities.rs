@@ -54,12 +54,13 @@ enum Tab {
     Region,
     Entries(&'static str),
 }
-const BIOMES: [(&str, &str, &str); 5] = [
+const BIOMES: [(&str, &str, &str); 6] = [
     ("temperate", "温带", "Temperate"),
     ("coastal", "海岸", "Coastal"),
     ("tropical", "热带", "Tropical"),
     ("desert", "沙漠", "Desert"),
     ("delta", "三角洲", "Delta"),
+    ("tundra", "雪地苔原", "Snowy tundra"),
 ];
 fn set_biome(d: &mut Value, k: &str) {
     if k == "temperate" {
@@ -1228,6 +1229,8 @@ mod tests {
         assert_eq!(d["routes"][2], old[2]);
         set_biome(&mut d, "delta");
         assert_eq!(d["biome"], "delta");
+        set_biome(&mut d, "tundra");
+        assert_eq!(d["biome"], "tundra");
         set_biome(&mut d, "temperate");
         assert!(d.get("biome").is_none());
     }

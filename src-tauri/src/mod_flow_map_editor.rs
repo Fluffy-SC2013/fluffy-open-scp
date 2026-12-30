@@ -1348,7 +1348,7 @@ mod recipe_acceptance {
         assert_eq!(desert_preview["biome"], "desert");
         assert_eq!(desert_preview["desert"], true);
 
-        for valid in ["coastal", "tropical", "delta", "temperate"] {
+        for valid in ["coastal", "tropical", "delta", "tundra", "temperate"] {
             let mut next: Draft = serde_json::from_value(saved["draft"].clone()).unwrap();
             next.biome = valid.into();
             let p = preview(&root, &json!({"draft": next})).unwrap();

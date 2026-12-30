@@ -27,6 +27,13 @@ pub(crate) fn palette(name: &str) -> Palette {
             0.58,
             1.32,
         ),
+        // Average sRGB of 4EF6517C faces 0, 2, 4, 5 if the native texture is unavailable.
+        "tundra" => (
+            [0x0b1b0a, 0xe5eaf9, 0x222321, 0x463d30],
+            0x395c38,
+            0.6,
+            1.,
+        ),
         "delta" => (
             [0x6f5842, 0x69773c, 0x8a8d8b, 0x9f845c],
             0x5c6630,

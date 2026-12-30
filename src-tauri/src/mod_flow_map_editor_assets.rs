@@ -167,6 +167,7 @@ mod tests {
             ("tropical", 0xef33_fbce),
             ("desert", 0x395b_dbf2),
             ("delta", 0x4df4_3690),
+            ("tundra", 0x4df4_3690),
         ] {
             let custom = load(&json!({"directory":directory,"biome":biome})).unwrap();
             let custom_faces = custom["terrainTextures"].as_object().unwrap();
