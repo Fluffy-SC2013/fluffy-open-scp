@@ -11,10 +11,10 @@ Record a reproducible failed approach with `ctx deadend`; do not save routine ch
 Use `ctx import` to preview existing agent memories, and `ctx import --apply` to store candidates.
 <!-- fluffy-context:end -->
 
-## 工作分支（用户约定，2026-12-19）
+## 工作分支（用户约定，2026-12-30）
 
 每次工作先核对 `git branch --show-current`。
-- `dev/rendering-optimisation`（rendering）就是本项目的 dev 分支。除 SDK 外，所有开发（含网站、应用、编辑器、构建、渲染、文档和测试）只在此分支进行。
+- `dev/rust-refactor` 是本项目的开发主线。除 SDK 外，所有开发（含网站、应用、编辑器、构建、渲染、文档和测试）只在此分支进行。先完成 GPUI 迁移，后续功能均在迁移后的 GPUI 版本上继续开发。
 - 仅 SDK 开发与发布使用 `dev/native-sdk`。
 - 不自动新建分支或隔离工作树。保留已有未提交改动，只提交本次任务涉及的改动，不覆盖其他任务。
 
