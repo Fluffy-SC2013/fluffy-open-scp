@@ -368,9 +368,9 @@ fn native_graph_map_artwork_is_staged_by_role_and_survives_project_reopen() {
     let mut config = recipe.config.clone();
     let id = recipe.id.clone();
     for (kind, w, h, color) in [
-        ("thumb", 640, 400, 31),
+        ("thumb", 300, 135, 31),
         ("loadingBackdrop", 1280, 720, 71),
-        ("browseSellSheet", 1280, 720, 143),
+        ("browseSellSheet", 312, 400, 143),
     ] {
         let picture = image::RgbaImage::from_pixel(w, h, image::Rgba([color, 127, 255, 255]));
         let mut png = std::io::Cursor::new(vec![]);

@@ -1112,7 +1112,14 @@ pub fn build(root: &Path, requested: &IntermediateModel) -> Result<Value, String
                 }
                 map_recipe::apply_region_totals(&state.manifest, &mut built)?;
                 has_map_recipe = true;
-                entries.extend(dbpf::memory::entries(&built.map).map_err(|e|e.to_string())?);
+                let rows = dbpf::memory::entries(&built.map).map_err(|e| e.to_string())?;
+                let template = state.manifest["map_identity"]["template"].as_str().unwrap_or("OpenSCPHalfCoast");
+                for spec in sc_map::authored_artwork::COVERS {
+                    if is_8k || recipe.config["images"][spec.kind].is_string() {
+                        spec.verify(&rows, template)?;
+                    }
+                }
+                entries.extend(rows);
                 recipe_ui = built.ui;
             }
             "building-asset" => {

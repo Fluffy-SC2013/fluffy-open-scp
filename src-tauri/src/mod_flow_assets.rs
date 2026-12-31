@@ -88,12 +88,8 @@ fn cropped_map_image(kind: &str, encoded: &str) -> Result<(String, Vec<u8>), Str
 }
 
 pub(super) fn map_image_bytes(kind: &str, bytes: &[u8]) -> Result<(String, Vec<u8>), String> {
-    let (stem, size) = match kind {
-        "thumb" => ("region-thumb", (640, 400)),
-        "loadingBackdrop" => ("loading-backdrop", (1280, 720)),
-        "browseSellSheet" => ("browse-sell-sheet", (1280, 720)),
-        _ => return Err("Unknown map image kind".into()),
-    };
+    let spec = sc_map::authored_artwork::cover(kind).ok_or("Unknown map image kind")?;
+    let (stem, size) = (spec.stem, spec.size);
     if bytes.len() > 6 * 1024 * 1024 {
         return Err("Cropped map image too large".into());
     }
@@ -102,7 +98,7 @@ pub(super) fn map_image_bytes(kind: &str, bytes: &[u8]) -> Result<(String, Vec<u
     if dimensions != size {
         return Err(format!("Expected {}x{} map image", size.0, size.1));
     }
-    let png = sc_map::authored_artwork::normalize_png(&bytes)?;
+    let png = spec.encode(bytes)?;
     let hash = digest(&png);
     Ok((format!("assets/maps/images/{stem}-{}.png", &hash[..24]), png))
 }
@@ -115,15 +111,14 @@ fn cropped_map_image_checks_dimensions_before_import() {
         image::DynamicImage::new_rgba8(w, h).write_to(&mut out, image::ImageFormat::Png).unwrap();
         base64::engine::general_purpose::STANDARD.encode(out.into_inner())
     };
-    let card = sample(640, 400);
-    let wide = sample(1280, 720);
-    assert!(cropped_map_image("thumb", &wide).is_err());
     assert!(cropped_map_image("thumb", "invalid").is_err());
-    assert!(cropped_map_image("loadingBackdrop", &card).is_err());
-    assert!(cropped_map_image("thumb", &card).unwrap().0.starts_with("assets/maps/images/region-thumb-"));
-    for kind in ["loadingBackdrop", "browseSellSheet"] {
-        let (_, png) = cropped_map_image(kind, &wide).unwrap();
-        assert_eq!(image::load_from_memory(&png).unwrap().width(), 1280);
+    assert!(cropped_map_image("thumb", &sample(640, 400)).is_err());
+    assert!(cropped_map_image("browseSellSheet", &sample(1280, 720)).is_err());
+    for spec in sc_map::authored_artwork::COVERS {
+        let (w, h) = spec.size;
+        let (name, png) = cropped_map_image(spec.kind, &sample(w, h)).unwrap();
+        assert!(name.starts_with(&format!("assets/maps/images/{}-", spec.stem)));
+        assert_eq!(image::load_from_memory(&png).unwrap().to_rgba8().dimensions(), spec.size);
     }
 }
 
@@ -139,15 +134,12 @@ pub(super) fn import_map_image(root: &Path, payload: &Value) -> Result<Value, St
     if fs::metadata(&source).map_err(|e| e.to_string())?.len() > 32 * 1024 * 1024 {
         return Err("Map image exceeds 32 MiB".into());
     }
-    let relative = match payload["kind"].as_str().unwrap_or("") {
-        "loadingBackdrop" => "assets/maps/images/loading-backdrop.png",
-        "browseSellSheet" => "assets/maps/images/browse-sell-sheet.png",
-        "thumb" => "assets/maps/images/region-thumb.png",
-        _ => return Err("Unknown map image kind".into()),
-    };
+    let kind = payload["kind"].as_str().unwrap_or("");
+    let spec = sc_map::authored_artwork::cover(kind).ok_or("Unknown map image kind")?;
     let bytes = fs::read(&source).map_err(|e| e.to_string())?;
-    let png = sc_map::authored_artwork::normalize_png(&bytes)?;
-    let target = safe_path(root, relative)?;
+    let png = spec.encode(&bytes)?;
+    let relative = format!("assets/maps/images/{}-{}.png", spec.stem, &digest(&png)[..24]);
+    let target = safe_path(root, &relative)?;
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }

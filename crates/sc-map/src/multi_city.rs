@@ -2034,13 +2034,12 @@ pub fn build_with_artwork(
     entries.push(OverlayEntry::new(
         id(0x2f7d_0004, 0, fnv1_lower(crate::authored_artwork::ISOMETRIC_SLOT)), preview,
     ));
-    for name in [
-        crate::authored_artwork::LOADING_BACKDROP_SLOT,
-        crate::authored_artwork::BROWSE_SHELL_SLOT,
-        crate::authored_artwork::THUMB_SLOT,
-    ] {
-        if let Some(bytes) = uploads.get(name) {
-            entries.push(OverlayEntry::new(id(0x2f7d_0004, 0, fnv1_lower(name)), bytes.clone()));
+    for spec in crate::authored_artwork::COVERS {
+        if let Some(bytes) = uploads.get(spec.slot) {
+            entries.push(OverlayEntry::new(
+                id(0x2f7d_0004, 0, fnv1_lower(spec.slot)),
+                spec.encode(bytes)?,
+            ));
         }
     }
 

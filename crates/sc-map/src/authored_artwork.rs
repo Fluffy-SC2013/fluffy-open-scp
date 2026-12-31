@@ -2,6 +2,8 @@
 use crate::authored_environment::Biome;
 use image::{DynamicImage,ImageFormat};
 use std::io::Cursor;
+mod covers;
+pub use covers::*;
 
 pub fn png(heights:&[u16],side:usize,sea:f64,raw_per_meter:f64)->Result<Vec<u8>,String> {
     png_for_biome(heights,side,sea,raw_per_meter,Biome::Temperate)
@@ -12,7 +14,7 @@ pub fn png_for_biome(heights:&[u16],side:usize,sea:f64,raw_per_meter:f64,biome:B
 }
 
 /// The four UI artwork slots: the isometric view is always rendered from the authored
-/// samples; the card cover, loading backdrop and browse sheet are author-supplied images.
+/// samples; saved games, map selection and loading use independent author images.
 pub const ISOMETRIC_SLOT: &str = "OpenSCPHalfCoast_IsometricMap";
 pub const LOADING_BACKDROP_SLOT: &str = "OpenSCPHalfCoast_LoadingBackDrop";
 pub const BROWSE_SHELL_SLOT: &str = "BrowseSellSheet_OpenSCPHalfCoast";
@@ -28,8 +30,8 @@ pub fn normalize_png(bytes:&[u8])->Result<Vec<u8>,String> {
     Ok(out.into_inner())
 }
 
-/// Uploaded slot images keyed by slot name (see the slot constants). A slot without an entry
-/// keeps whatever the base recipe produced; the generated isometric is never copied across.
+/// A missing cover uses the recipe's landscape in the right aspect ratio.
+/// The generated isometric is never copied into a cover.
 pub fn replace(map:&[u8],heights:&[u16],side:usize,sea:f64,raw_per_meter:f64,uploads:&std::collections::BTreeMap<String,Vec<u8>>)->Result<Vec<u8>,String> {
     replace_for_biome(map,heights,side,sea,raw_per_meter,uploads,Biome::Temperate)
 }
@@ -47,18 +49,16 @@ pub fn replace_for_biome(map:&[u8],heights:&[u16],side:usize,sea:f64,raw_per_met
     } else {
         rows.push(zoom);
     }
-    for name in [ISOMETRIC_SLOT,LOADING_BACKDROP_SLOT,BROWSE_SHELL_SLOT,THUMB_SLOT] {
-        let Some(data)=uploads.get(name) else {
-            if name==ISOMETRIC_SLOT {
-                let key=sc_properties::region_3d::fnv1_lower(name);
-                let row=rows.iter_mut().find(|r|r.id.type_id==0x2f7d0004 && r.id.instance==key).ok_or("Missing authored map artwork")?;
-                row.data=png_for_biome(heights,side,sea,raw_per_meter,biome)?;
-            }
-            continue;
-        };
-        let key=sc_properties::region_3d::fnv1_lower(name);
-        let row=rows.iter_mut().find(|r|r.id.type_id==0x2f7d0004 && r.id.instance==key).ok_or("Missing authored map artwork")?;
-        row.data=data.clone();
+    let iso = rows.iter_mut().find(|r| r.id == artwork_id(ISOMETRIC_SLOT))
+        .ok_or("Missing authored map artwork")?;
+    iso.data = match uploads.get(ISOMETRIC_SLOT) {
+        Some(data) => data.clone(),
+        None => png_for_biome(heights,side,sea,raw_per_meter,biome)?,
+    };
+    for spec in COVERS {
+        let row = rows.iter_mut().find(|r| r.id == artwork_id(spec.slot))
+            .ok_or("Missing authored map artwork")?;
+        row.data = spec.encode(uploads.get(spec.slot).unwrap_or(&row.data))?;
     }
     crate::half_coast::write_overlay(&rows.into_iter().map(|r|dbpf::OverlayEntry::new(r.id,r.data)).collect::<Vec<_>>())
 }

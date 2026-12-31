@@ -59,7 +59,7 @@ pub(super) fn validate(config: &Value) -> Result<(), String> {
     if let Some(images) = config.get("images") {
         let object = images.as_object().ok_or("Invalid map images")?;
         for (key, value) in object {
-            if !["loadingBackdrop", "browseSellSheet", "thumb"].contains(&key.as_str()) {
+            if sc_map::authored_artwork::cover(key).is_none() {
                 return Err(format!("Unsupported map image {key}"));
             }
             if !value.as_str().is_some_and(|path| !path.trim().is_empty()) {
@@ -160,6 +160,19 @@ pub(super) fn new_identity(manifest:&Value)->Value {
 }
 
 pub(super) use super::map_boundary::snap_route_ends;
+
+fn cover_uploads(root: &std::path::Path, config: &Value) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let mut uploads = BTreeMap::new();
+    for spec in sc_map::authored_artwork::COVERS {
+        if let Some(relative) = config["images"][spec.kind].as_str().filter(|v| !v.is_empty()) {
+            let path = super::safe_path(root, relative)?;
+            let bytes = std::fs::read(path)
+                .map_err(|e| format!("Missing map image {}: {e}", spec.kind))?;
+            uploads.insert(spec.slot.to_string(), bytes);
+        }
+    }
+    Ok(uploads)
+}
 
 /// Build from the saved draft: authored terrain, resources, lanes and city box,
 /// on the verified stock scaffolding. The recipe material only supplies the
@@ -274,19 +287,7 @@ pub(super) fn build_draft(
             region_labels: labels,
             cities: &city_specs,
         };
-        let mut uploads = std::collections::BTreeMap::new();
-        for (key, slot) in [
-            ("loadingBackdrop", sc_map::authored_artwork::LOADING_BACKDROP_SLOT),
-            ("browseSellSheet", sc_map::authored_artwork::BROWSE_SHELL_SLOT),
-            ("thumb", sc_map::authored_artwork::THUMB_SLOT),
-        ] {
-            let Some(relative) = schema.config["images"][key].as_str().filter(|p| !p.is_empty()) else {
-                continue;
-            };
-            let path = super::safe_path(root, relative)?;
-            let bytes = std::fs::read(&path).map_err(|e| format!("Missing map image {key}: {e}"))?;
-            uploads.insert(slot.to_string(), sc_map::authored_artwork::normalize_png(&bytes)?);
-        }
+        let uploads = cover_uploads(root, &schema.config)?;
         let mut built = sc_map::multi_city::build_with_artwork(&sources, &region_spec, biome, &uploads)?;
         built.map = sc_map::authored_environment::sea_level(&built.map, draft.sea_level as f32)?;
         built.map = sc_map::authored_environment::apply_biome(&built.map, biome)?;
@@ -351,17 +352,7 @@ pub(super) fn build_draft(
     built.map=sc_map::authored_environment::apply_biome(&built.map,biome)?;
     built.map=sc_map::authored_forest_bounds::apply(&built.map)?;
     built.map = sc_map::runtime_targets::with_surface_targets(&built.map, &app, 8192)?;
-    let mut uploads=std::collections::BTreeMap::new();
-    for (key, slot) in [
-        ("loadingBackdrop", sc_map::authored_artwork::LOADING_BACKDROP_SLOT),
-        ("browseSellSheet", sc_map::authored_artwork::BROWSE_SHELL_SLOT),
-        ("thumb", sc_map::authored_artwork::THUMB_SLOT),
-    ] {
-        let Some(relative)=schema.config["images"][key].as_str().filter(|path|!path.is_empty()) else {continue};
-        let path=super::safe_path(root,relative)?;
-        let bytes=std::fs::read(&path).map_err(|e|format!("Missing map image {key}: {e}"))?;
-        uploads.insert(slot.to_string(),sc_map::authored_artwork::normalize_png(&bytes)?);
-    }
+    let mut uploads = cover_uploads(root, &schema.config)?;
     let preview = sc_map::isometric::Scene {
         heights: &compiled.heights, side: width, sea: draft.sea_level,
         raw_per_meter: super::map_editor_terrain::raw_per_meter(&draft),
