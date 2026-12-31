@@ -6,6 +6,23 @@ use std::{collections::BTreeMap, path::Path};
 
 include!("../../crates/openscp-project/src/registry.rs");
 
+// Recipe sources come from JSON objects. The desktop and standalone compiler
+// can iterate their keys in different orders depending on serde_json features.
+fn same_dependencies(saved: &Value, derived: &Value) -> bool {
+    if saved == derived {
+        return true;
+    }
+    let (Some(saved), Some(derived)) = (saved.as_array(), derived.as_array()) else {
+        return false;
+    };
+    fn ordered(rows: &[Value]) -> Vec<&Value> {
+        let mut items: Vec<_> = rows.iter().collect();
+        items.sort_by_key(|row| (row["node"].as_str(), row["kind"].as_str()));
+        items
+    }
+    ordered(saved) == ordered(derived)
+}
+
 pub(super) fn validate(
     root: &Path,
     manifest: &Value,
@@ -28,19 +45,20 @@ pub(super) fn validate(
         return inputs;
     }
     let (map, deps) = project_registry(manifest, schemas);
-    if manifest["map"] != map || manifest["dependencies"] != deps {
+    if manifest["map"] != map || !same_dependencies(&manifest["dependencies"], &deps) {
         diagnostics.push(Diagnostic {node:None,code:"map_registry".into(),detail:"Map package registry differs from saved schema revisions; save the map project again".into()});
         return inputs;
     }
     if let Some(node) = schemas.iter().find(|s| s.kind == "map-recipe" ||
         (s.kind == "noise-height" && manifest["workflow"] == "generated")) {
+        inputs.insert("map:artwork".into(), digest(b"save-card-region-thumb-loading-v2"));
         let recipe = super::map_8k::recipe(node, schemas);
         let is_8k = if manifest.get("map_editor").is_some() {
             let seed = recipe.config["seed"].as_u64().unwrap_or(523) as u32;
             super::map_editor::load(root, manifest, seed)
                 .map(|d| {
                     if !d.great_works.is_empty() {
-                        inputs.insert("map:great-works".into(), digest(b"single-city-multi-contributor-v3-scaled-border"));
+                        inputs.insert("map:great-works".into(), digest(b"single-city-multi-contributor-v4-link-graphics"));
                     }
                     super::map_editor::is_expanded_8k(&d)
                 })
@@ -52,6 +70,10 @@ pub(super) fn validate(
             let mut paths = super::map_recipe::input_paths(&recipe.config)?;
             if is_8k {
                 paths.insert("scripts".into(), super::map_8k::scripts_path(&recipe.config)?);
+                if inputs.contains_key("map:great-works") {
+                    let art = sc_map::native_8k::link_graphics_source(&paths["game"])?;
+                    inputs.insert("map:great-works:graphics".into(), digest(&art));
+                }
             }
             for (key, path) in paths {
                 inputs.insert(format!("map:native8k:{key}"), file_digest(&path)?);
@@ -183,6 +205,18 @@ mod tests {
             kind: kind.into(),
             config,
         }
+    }
+    #[test]
+    fn recipe_source_order_is_not_a_revision_change() {
+        let terrain = json!({"node":"recipe", "kind":"recipe-source-terrain", "path":"terrain.package"});
+        let locale = json!({"node":"recipe", "kind":"recipe-source-locale", "path":"locale.package"});
+        let saved = json!([terrain, locale]);
+        assert!(same_dependencies(&saved, &json!([locale, terrain])));
+        assert!(!same_dependencies(&saved, &json!([terrain, terrain])));
+        assert!(!same_dependencies(&saved, &json!([terrain])));
+        let mut changed = saved.clone();
+        changed[0]["path"] = json!("other.package");
+        assert!(!same_dependencies(&saved, &changed));
     }
     #[test]
     fn registry_tracks_grayscale_seed_text_and_assets() {

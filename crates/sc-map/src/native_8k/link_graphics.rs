@@ -38,6 +38,21 @@ fn parse(data: &[u8]) -> Result<PropertyFile, String> {
     PropertyFile::parse(data).map_err(|_| BAD.into())
 }
 
+/// Only this one resource from Graphics is used. Include it in the saved
+/// project's build inputs without hashing the entire texture package.
+pub fn link_graphics_source(game: &std::path::Path) -> Result<Vec<u8>, String> {
+    let file = Package::open(game.with_file_name("SimCity_Graphics.package"))
+        .map_err(|_| BAD.to_string())?;
+    read(
+        &file,
+        ResourceId {
+            type_id: PROP,
+            group: STOCK,
+            instance: LOCAL_LINK,
+        },
+    )
+}
+
 // Flatten only the link and its immediate parent. Keep the model-free root,
 // child overrides (including the attachment UI) and every non-model field.
 fn art(game: &Package, id: ResourceId) -> Result<OverlayEntry, String> {
@@ -46,10 +61,7 @@ fn art(game: &Package, id: ResourceId) -> Result<OverlayEntry, String> {
         group,
         instance,
     };
-    let stock = props(STOCK, LOCAL_LINK);
-    let file = Package::open(game.path().with_file_name("SimCity_Graphics.package"))
-        .map_err(|_| BAD.to_string())?;
-    let child = parse(&read(&file, stock)?)?;
+    let child = parse(&link_graphics_source(game.path())?)?;
     let parent = key(&child, PARENT)?;
     if parent.group != STOCK || parent.instance != 0x41b1_1966 || parent.type_id != PROP {
         return Err(BAD.into());

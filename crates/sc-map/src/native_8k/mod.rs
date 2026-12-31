@@ -1,6 +1,7 @@
 //! Finalize authored single-city 8K maps after identity isolation.
 mod baseline;
 mod link_graphics;
+pub use link_graphics::link_graphics_source;
 mod utilities;
 pub use utilities::utility_entry;
 pub mod release;
