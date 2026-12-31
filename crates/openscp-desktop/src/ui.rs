@@ -573,6 +573,7 @@ impl Studio {
                     Action::MapBrush(layer) => {
                         ed.map_sidebar.wind = false;
                         ed.map_sidebar.placing_exit = false;
+                        ed.map_sidebar.great_work = false;
                         ed.geometry_dirty |= ed.map_sidebar.city.take().is_some();
                         ed.switch_flatten(Tool::Paint);
                         ed.map_tab = 4;
@@ -581,6 +582,7 @@ impl Studio {
                     Action::Select(t) => {
                         ed.map_sidebar.wind = false;
                         ed.map_sidebar.placing_exit = false;
+                        ed.map_sidebar.great_work = false;
                         ed.geometry_dirty |= ed.map_sidebar.city.take().is_some();
                         if ed.map().is_some() {
                             if !matches!(t, Tool::Pan | Tool::Orbit) {
@@ -1621,6 +1623,14 @@ impl Studio {
                 "mapEditor.notMap" => l.t(
                     "请选择已有地图项目的 package.json",
                     "Choose package.json from a saved map project",
+                ),
+                "mapEditor.invalidGreatWork" => l.t(
+                    "单城仅支持一个伟大工程点，请选择城内陆地。",
+                    "Choose one Great Work site on land inside the CityBox.",
+                ),
+                "mapEditor.greatWorkAccess" => l.t(
+                    "工程无法接入高速，请移到靠近地面高速的连续陆地上。",
+                    "Move the site onto land with a clear connection to a ground highway.",
                 ),
                 "mapEditor.invalidRoute" => l.t(
                     "路线无效，请检查控制点位置、高度及数量。",

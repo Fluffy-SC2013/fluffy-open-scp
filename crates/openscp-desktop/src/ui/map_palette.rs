@@ -25,6 +25,7 @@ pub(crate) struct Sidebar {
     pub generator: usize,
     pub generator_kind: usize,
     pub placing_exit: bool,
+    pub great_work: bool,
     pub road_lift: Option<f32>,
     pub drawing_from: Option<usize>,
     inspector: Option<f32>,
@@ -328,7 +329,7 @@ fn tree(ed: &Editor, map: &MapProject, p: Palette, cx: &Context<Studio>) -> Div 
                 glyph,
                 route_name(&r.kind, l),
                 r.id.clone(),
-                ed.tool == Tool::Route && ed.route.lane == i,
+                ed.tool == Tool::Route && !ed.map_sidebar.great_work && ed.route.lane == i,
                 cx,
                 move |s, w, cx| {
                     s.action(Action::Select(Tool::Route), w, cx);
@@ -342,6 +343,12 @@ fn tree(ed: &Editor, map: &MapProject, p: Palette, cx: &Context<Studio>) -> Div 
             .debug_selector(move || format!("map-route-{i}")),
         );
     }
+    if let Some([x,y])=map.great_work() {
+        cities=cities.child(entry(
+            ("tree-greatwork",0usize),"Factory",l.t("伟大工程","Great Work"),
+            format!("{x:.0}, {y:.0}"),ed.map_sidebar.great_work,cx,select_great_work,
+        ).debug_selector(|| "map-work-site".to_string()));
+    }
     body = body.child(cities).child(lanes);
     if map.generators().next().is_none()
         && map.city_ids().next().is_none()
@@ -350,6 +357,15 @@ fn tree(ed: &Editor, map: &MapProject, p: Palette, cx: &Context<Studio>) -> Div 
         body = body.child(hint(p, l.t("没有组件", "No components")));
     }
     body
+}
+fn select_great_work(s:&mut Studio,w:&mut Window,cx:&mut Context<Studio>) {
+    s.action(Action::Select(Tool::Route), w, cx);
+    s.action(Action::MapLayer(0,true), w, cx);
+    if let Some(ed)=&mut s.editor {
+        ed.map_sidebar.great_work=true;
+        ed.map_sidebar.drawing_from=None;
+        ed.geometry_dirty=true;
+    }
 }
 fn library(ed: &Editor, map: &MapProject, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
@@ -363,7 +379,10 @@ fn library(ed: &Editor, map: &MapProject, p: Palette, cx: &Context<Studio>) -> D
                 ed.edit_settings(|d|d["cities"]=json!([{"uid":"1026","size":8192.,"x":0.,"y":0.,"nameZh":"","nameEn":""}]))?;
                 ed.map_sidebar.city=Some(0);ed.map_tab=0;Ok(())
             })
-        })])).child(heading(p,l.t("交通规划","Transport")))
+        }), tile(
+        "add-great-work","Factory",if map.great_work().is_some(){l.t("移动伟大工程","Move Great Work")}else{l.t("放置伟大工程","Place Great Work")},
+        ed.map_sidebar.great_work,map.city_ids().next().is_some(),cx,select_great_work,
+    ).debug_selector(||"map-add-greatwork".to_string())])).child(heading(p,l.t("交通规划","Transport")))
         .child(hint(p,if enabled{l.t("点击「高速公路」，在地图上拖动并松开画出第一段。满两个路径点后即可沿线放置出口。","Choose Highway and draw the first segment. Add exits once there are two control points.")}else{l.t("已达 256 条路线的上限。请先删除不需要的路线。","Limit of 256 routes. Remove a route first.")}));
     let mut routes = Vec::new();
     for kind in ["highway", "rail", "shipping"] {
@@ -541,6 +560,9 @@ pub(super) fn pending_controls(draft: Option<&Value>, p: Palette, cx: &Context<S
                 .unwrap_or(l.t("城市", "City"));
             cities = cities.child(line("MapPin", name.into(), &city["uid"]));
         }
+        if d["greatWorks"].get(0).is_some(){
+            cities=cities.child(line("Factory",l.t("伟大工程","Great Work").into(),&Value::Null));
+        }
         let mut routes = group(p, l.t("交通规划", "Transport"));
         for lane in d["routes"]
             .as_array()
@@ -643,7 +665,7 @@ pub(super) fn controls(ed: &Editor, map: &MapProject, l: Locale, cx: &Context<St
 }
 
 pub(crate) fn adjust_lift(ed: &mut Editor, delta: f32) {
-    if ed.map_sidebar.placing_exit {
+    if ed.map_sidebar.placing_exit || ed.map_sidebar.great_work {
         return;
     }
     if let Some(route) = ed

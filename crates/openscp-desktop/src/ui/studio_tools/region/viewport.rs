@@ -110,7 +110,7 @@ fn ruler_step(height: f32) -> f32 {
 
 // The great work marker is a world-space octahedron, drawn after the
 // terrain exactly like the depthTest=false overlay in MapViewer3D.
-fn gem_faces(center: Vec3, eye: Vec3) -> impl Iterator<Item = ([Vec3; 3], u32)> {
+pub(super) fn gem_faces(center: Vec3, eye: Vec3) -> impl Iterator<Item = ([Vec3; 3], u32)> {
     let sun = Vec3::new(9000., 8000., 22000.).normalize();
     (0..8).filter_map(move |i| {
         let sx = if i & 1 == 0 { 1. } else { -1. };

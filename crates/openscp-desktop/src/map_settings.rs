@@ -116,8 +116,13 @@ impl Editor {
             .get(self.route.lane)
             .filter(|lane| lane.kind == "highway")
             .ok_or("mapEditor.invalidExit")?;
-        let path: Vec<_> = lane
-            .vertices
+        // The click is on the resolved path (smoothed and extended to the
+        // region boundary). Store the fraction against that exact centreline.
+        let resolved = self
+            .map_transport()
+            .and_then(|network| network.highway_paths.iter().find(|(id, _)| id == &lane.id));
+        let path: Vec<_> = resolved
+            .map_or(&lane.vertices, |(_, path)| path)
             .iter()
             .map(|p| Vec2::new(p[0], p[1]))
             .collect();

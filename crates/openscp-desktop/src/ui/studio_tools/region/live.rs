@@ -48,8 +48,11 @@ impl Scene {
     pub(crate) fn project_assets(
         map: &MapProject,
         dir: Option<&Path>,
-    ) -> openscp_app::map_panel::Region3DDto {
-        authored::assets_with_game_data(map, dir)
+    ) -> (openscp_app::map_panel::Region3DDto, authored::Sources) {
+        (
+            authored::assets_with_game_data(map, dir),
+            authored::Sources::for_map(map, dir),
+        )
     }
     pub(crate) fn project(
         gpu: &Gpu,
@@ -57,23 +60,24 @@ impl Scene {
         input: &w::Texture,
         eco: &w::Texture,
         format: w::TextureFormat,
-        assets: Option<openscp_app::map_panel::Region3DDto>,
+        assets: Option<(openscp_app::map_panel::Region3DDto, authored::Sources)>,
         cancel: &AtomicBool,
     ) -> Result<Self> {
-        let dto = if map.field_image().is_none() {
-            authored::bare(map)
-        } else if let Some(assets) = assets {
-            assets
+        let (dto, sources) = if map.field_image().is_none() {
+            (authored::bare(map), None)
         } else {
-            authored::assets(map)
+            let (dto, sources) = assets.unwrap_or_else(|| Self::project_assets(map, None));
+            (dto, Some(sources))
         };
-        Self::build(gpu, &dto, vec![0; 4], cancel, Some((input, eco)), format)
+        let mut scene = Self::build(gpu, &dto, vec![0; 4], cancel, Some((input, eco)), format)?;
+        scene.road_stream = sources.map(super::project_roads::RoadStream::new);
+        Ok(scene)
     }
     pub(crate) fn continue_tiles(&mut self, other: &mut Self) {
         self.tiles.inherit_heights(&mut other.tiles);
     }
     pub(crate) fn streaming(&self) -> bool {
-        self.tiles.pending()
+        self.tiles.pending() || self.road_stream.as_ref().is_some_and(|s| s.pending())
     }
     pub(crate) fn tick(&mut self) -> bool {
         let now = self.start.elapsed();
@@ -98,6 +102,11 @@ impl Scene {
         ProjectSource {
             data,
             fields,
+            road_mask: self
+                .road_stream
+                .as_ref()
+                .map(|s| s.mask.clone())
+                .unwrap_or_default(),
             side: self.samples as u32,
             origin: self.origin,
             span: self.span,
@@ -122,6 +131,7 @@ impl Scene {
             return 0;
         };
         self.sea = ed.doc.sea;
+        self.refresh_roads(ed, data);
         self.select_tiles(self.map_matrix(ed.camera.matrix(view), self.sea));
         let mut bytes = 0;
         let fields = map.field_image();
@@ -199,6 +209,7 @@ impl Scene {
     }
 }
 struct ProjectSource<'a> {
+    road_mask: std::sync::Arc<[u8]>,
     side: u32,
     data: &'a [u16],
     fields: Option<(u32, &'a [u8])>,
@@ -227,7 +238,18 @@ impl ProjectSource<'_> {
                 METRES.min(self.span),
                 self.sea,
                 cells,
-                |p| fields[coord(p, width) * 4 + 1] as f32 / 255.,
+                |p| {
+                    let cell = ((p - self.origin) / 16.).as_ivec2();
+                    if super::tiles::near_road(
+                        &self.road_mask,
+                        (self.span / 16.) as i32,
+                        cell.x,
+                        cell.y,
+                    ) {
+                        return -1.;
+                    }
+                    fields[coord(p, width) * 4 + 1] as f32 / 255.
+                },
                 |p| self.data[coord(p, self.side)] as f32 / self.scale + self.bias,
             );
         });

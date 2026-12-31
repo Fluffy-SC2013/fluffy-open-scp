@@ -2,6 +2,8 @@ use super::*;
 #[cfg(all(feature = "shell-smoke", debug_assertions))]
 #[path = "smoke.rs"]
 mod smoke;
+#[path = "transport_preview.rs"]
+mod transport_preview;
 #[path = "toast.rs"]
 pub(super) mod toast;
 #[cfg(all(feature = "shell-smoke", debug_assertions, windows))]
@@ -896,6 +898,7 @@ impl Render for Studio {
             .shell
             .startup
             .frame(w, self.smoke || self.failed.is_some());
+        self.refresh_transport(cx);
         self.mount_buffer(w, cx);
         if self.project_dialog_open() {
             self.project_placeholders(w, cx);

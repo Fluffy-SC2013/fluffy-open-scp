@@ -21,6 +21,18 @@ fn labels(ed: &Editor, english: bool) -> Vec<Label> {
     if ed.map_layers[0]
         && let Some(map) = ed.map()
     {
+        if let Some([x, y]) = map.great_work() {
+            out.push(Label {
+                world: Vec3::new(x, y, 440.),
+                text: if english {
+                    "Great Work site"
+                } else {
+                    "伟大工程位"
+                }
+                .into(),
+                city: true,
+            });
+        }
         for (i, [x, y, _, _]) in map.city_boxes().enumerate() {
             let zh = map.city_names().nth(i);
             let en = map.city_names_en().nth(i);

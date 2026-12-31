@@ -52,6 +52,22 @@ impl Tiles {
     pub fn resident(&self, id: u32) -> bool {
         self.ready[id as usize]
     }
+    pub(super) fn refresh_road_tiles(&mut self, old: &[u8], new: &[u8]) {
+        // The package and live maps use the same 16 m mask. Include two
+        // neighbouring samples for the tree exclusion radius, across seams.
+        let side = self.n as usize * 128;
+        for i in 0..old.len().max(new.len()) {
+            if old.get(i).copied().unwrap_or(0) == new.get(i).copied().unwrap_or(0) {
+                continue;
+            }
+            let (x, y) = (i % side, i / side);
+            for v in y.saturating_sub(2) / 128..=(y + 2).min(side - 1) / 128 {
+                for u in x.saturating_sub(2) / 128..=(x + 2).min(side - 1) / 128 {
+                    self.ready[v * self.n as usize + u] = false;
+                }
+            }
+        }
+    }
     pub fn pending(&self) -> bool {
         !self.begun || !self.order.is_empty()
     }
@@ -169,17 +185,7 @@ impl Package {
     fn density(&self, point: Vec2) -> f32 {
         let n = self.eco.width() as i32;
         let [ix, iy] = point.as_ivec2().to_array();
-        if ix < 0
-            || iy < 0
-            || ix >= n
-            || iy >= n
-            || (-2..=2).any(|dy| {
-                (-2..=2).any(|dx| {
-                    let (x, y) = (ix + dx, iy + dy);
-                    x >= 0 && x < n && y >= 0 && y < n && self.mask[(y * n + x) as usize] == 1
-                })
-            })
-        {
+        if ix < 0 || iy < 0 || ix >= n || iy >= n || near_road(&self.mask, n, ix, iy) {
             return -1.;
         }
         self.eco.get_pixel(ix as u32, iy as u32)[1] as f32 / 255.
@@ -283,6 +289,23 @@ mod tests {
     }
 
     #[test]
+    fn live_road_mask_refreshes_both_sides_of_a_tile_boundary() {
+        let mut t = Tiles::new(4096.);
+        t.ready.fill(true);
+        let mut mask = vec![0; 256 * 256];
+        mask[127 + 256 * 16] = 1;
+        t.refresh_road_tiles(&[], &mask);
+        assert_eq!(t.ready, [false, false, true, true]);
+        assert!(super::near_road(&mask, 256, 129, 16));
+        assert!(!super::near_road(&mask, 256, 130, 16));
+        t.ready.fill(true);
+        t.refresh_road_tiles(&mask, &mask);
+        assert!(t.ready.iter().all(|x| *x));
+        t.refresh_road_tiles(&mask, &[]);
+        assert_eq!(t.ready, [false, false, true, true]);
+    }
+
+    #[test]
     fn map_tiles_follow_pan_cancel_stale_work_and_reuse_cached_heights() {
         let mut tiles = Tiles::new(16384.);
         let select = |tiles: &mut Tiles, x, w| {
@@ -311,4 +334,14 @@ mod tests {
         assert!(final_scene.visible(31));
         final_scene.batch(|_, _, height| assert!(!height));
     }
+}
+
+pub(super) fn near_road(mask: &[u8], n: i32, ix: i32, iy: i32) -> bool {
+    !mask.is_empty()
+        && (-2..=2).any(|dy| {
+            (-2..=2).any(|dx| {
+                let (x, y) = (ix + dx, iy + dy);
+                x >= 0 && x < n && y >= 0 && y < n && mask[(y * n + x) as usize] == 1
+            })
+        })
 }

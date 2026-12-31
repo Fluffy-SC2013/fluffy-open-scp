@@ -244,6 +244,8 @@ fn border(side: u32, i: u32, n: u32) -> u32 {
 }
 #[path = "live.rs"]
 mod live;
+#[path = "project_roads.rs"]
+mod project_roads;
 #[path = "tiles.rs"]
 mod tiles;
 
@@ -262,6 +264,8 @@ pub(crate) struct Scene {
     grids: [(w::Buffer, u32); 3],
     identity: w::Buffer,
     roads: Vec<Geometry>,
+    road_stream: Option<project_roads::RoadStream>,
+    road_layout: w::BindGroupLayout,
     forest: Vec<Forest>,
     target: Option<Target>,
     origin: Vec2,
@@ -313,6 +317,12 @@ impl Scene {
     pub fn targets(&self) -> (w::Texture, w::Buffer) {
         let frame = self.target.as_ref().expect("a completed frame");
         (frame.color.clone(), frame.pixels.clone())
+    }
+    pub(crate) fn gem_faces(
+        center: glam::Vec3,
+        eye: glam::Vec3,
+    ) -> impl Iterator<Item = ([glam::Vec3; 3], u32)> {
+        super::viewport::gem_faces(center, eye)
     }
     pub fn road_count(&self) -> usize {
         self.roads.len()
@@ -394,9 +404,15 @@ impl Scene {
             source: w::ShaderSource::Wgsl(
                 [
                     if live.is_some() {
-                        include_str!("project_samples.wgsl")
+                        concat!(
+                            "const LIVE_TERRAIN = true;\n",
+                            include_str!("project_samples.wgsl")
+                        )
                     } else {
-                        include_str!("package_samples.wgsl")
+                        concat!(
+                            "const LIVE_TERRAIN = false;\n",
+                            include_str!("package_samples.wgsl")
+                        )
                     },
                     concat!(
                         include_str!("../../../terrain_skirt.wgsl"),
@@ -680,6 +696,8 @@ impl Scene {
             canopy,
             billboard,
             roads,
+            road_layout: material,
+            road_stream: None,
             forest,
             grids: [1, 4, 16].map(|step| {
                 let (data, count) = grid(step);

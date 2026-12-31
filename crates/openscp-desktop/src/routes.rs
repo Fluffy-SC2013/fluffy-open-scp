@@ -127,6 +127,15 @@ impl Editor {
         let Some(pos) = self.route_hit(ndc, view) else {
             return Ok(());
         };
+        if self.map_sidebar.great_work {
+            if down {
+                if project.height_at(data, pos.x, pos.y)? <= project.water() as f32 {
+                    return Err("mapEditor.invalidGreatWork".into());
+                }
+                self.edit_settings(|d| d["greatWorks"] = serde_json::json!([pos.to_array()]))?;
+            }
+            return Ok(());
+        }
         if self.map_sidebar.placing_exit {
             if down {
                 self.add_exit_at(pos)?;
@@ -229,13 +238,13 @@ impl Editor {
             Vec::new()
         };
         let Some(map) = self.map() else { return out };
-        let editing = self.tool == Tool::Route && self.map_layers[3];
+        let editing =
+            self.tool == Tool::Route && !self.map_sidebar.great_work && self.map_layers[3];
         if editing {
             out.extend(self.route_vertices());
         }
         // MapViewer3D draws the plots on one plane, 10 m above the
-        // preview site's 24 m lift, independent of cliff height. Road
-        // vertices, in contrast, re-sample the current surface on every draw.
+        // preview site's 24 m lift, independent of cliff height.
         let span = self.doc.extent;
         let mut edge = |a: Vec2, b: Vec2, color: [f32; 3], half: f32, lift: Option<f32>| {
             let dir = b - a;
@@ -285,21 +294,52 @@ impl Editor {
                 }
             }
         }
-        if self.map_layers[3] && !editing {
-            for lane in map.lanes() {
-                // Leave invalid drafts visible for repair. Validation and packaging
-                // still reject paths exceeding the native sample limit.
-                let path = lane
-                    .preview_path()
-                    .unwrap_or_else(|_| std::borrow::Cow::Borrowed(&lane.vertices));
-                let (color, width) = match lane.kind.as_str() {
-                    "shipping" | "shore" => ([0.2, 0.83, 1.], 6.),
-                    "rail" => ([0.075, 0.074, 0.072], 7.),
-                    _ => ([0.046, 0.054, 0.059], 21.),
+        if self.map_layers[0]
+            && let Some([x, y]) = map.great_work()
+        {
+            let center = Vec2::new(x, y);
+            let point = |i| {
+                (center + Vec2::from_angle(std::f32::consts::TAU * i as f32 / 64.) * 768.) / span
+            };
+            for i in 0..64 {
+                edge(
+                    point(i),
+                    point(i + 1),
+                    [0.78, 0.035, 0.8],
+                    span * 0.00095 / self.camera.zoom,
+                    Some(34.),
+                );
+            }
+        }
+        // map-editor-routes.ts: water routes are planning lines, never
+        // opaque road ribbons. All land geometry belongs to the region scene.
+        if self.map_layers[3] {
+            let mut water = |v: &[[f32; 3]], shore: bool| {
+                let color = if shore {
+                    [0.07, 0.72, 0.63]
+                } else {
+                    [0.2, 0.83, 1.]
                 };
-                let pos = |p: [f32; 3]| Vec2::new(p[0], p[1]) / span;
-                for pair in path.windows(2) {
-                    edge(pos(pair[0]), pos(pair[1]), color, width, None);
+                let width = (span * 0.0009 / self.camera.zoom).max(if shore { 3. } else { 6. });
+                for pair in v.windows(2) {
+                    let pos = |p: [f32; 3]| Vec2::new(p[0], p[1]) / span;
+                    edge(pos(pair[0]), pos(pair[1]), color, width, Some(7.));
+                }
+            };
+            if let Some(network) = self.map_transport() {
+                use sc_map::transport::{SHIPPING_MAIN, SHIPPING_SHORE};
+                for r in &network.routes {
+                    if matches!(r.entry_id, SHIPPING_MAIN | SHIPPING_SHORE) {
+                        water(&r.vertices, r.entry_id == SHIPPING_SHORE);
+                    }
+                }
+            } else {
+                for r in map
+                    .lanes()
+                    .iter()
+                    .filter(|r| matches!(r.kind.as_str(), "shipping" | "shore"))
+                {
+                    water(&r.vertices, r.kind == "shore");
                 }
             }
         }
@@ -326,6 +366,20 @@ impl Editor {
                         Some(20.),
                     );
                 }
+            }
+        }
+        if self.map_layers[0]
+            && let Some([x, y]) = map.great_work()
+        {
+            let eye = self.camera.eye().truncate() * span;
+            for (face, rgb) in crate::ui::MapScene::gem_faces(Vec3::new(x, y, 254.), eye) {
+                let color =
+                    [16, 8, 0].map(|shift| (((rgb >> shift) & 255u32) as f32 / 255.).powf(2.2));
+                out.extend(face.map(|p| Vertex {
+                    pos: (p.truncate() / span).extend(-11.).into(),
+                    normal: [0., 0., p.z / span],
+                    color,
+                }));
             }
         }
         // src/components/map/wind-arrows.ts and region-map.ts::windArrowRotation.
@@ -380,12 +434,22 @@ impl Editor {
         let scale = 1. / self.camera.zoom;
         for (i, lane) in self.routes().iter().enumerate() {
             let selected = i == self.route.lane;
+            // Do not paint the raw control polygon over the textured network.
+            // The current stroke remains immediate while the next mesh compiles.
+            let resolved = self.map_transport().is_some_and(|v| v.warning.is_none());
+            if !selected && resolved {
+                continue;
+            }
             let color = if selected {
                 [0.08, 0.52, 1.]
             } else {
                 [0.97, 0.72, 0.18]
             };
-            for pair in lane.vertices.windows(2) {
+            for pair in lane
+                .vertices
+                .windows(2)
+                .filter(|_| !resolved || self.map_sidebar.drawing_from.is_some())
+            {
                 let (a, b) = (xy(&pair[0]), xy(&pair[1]));
                 let t = (b - a).normalize_or_zero().perp() * 0.002 * scale;
                 triangle(a - t, a + t, b + t, color, 1.9);

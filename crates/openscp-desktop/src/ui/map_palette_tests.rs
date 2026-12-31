@@ -103,6 +103,36 @@ fn studio_map_native_sidebar_edits_scene_and_reopens() {
         let ed = view.read(cx).editor.as_ref().unwrap();
         assert_eq!(ed.map().unwrap().city_names_en().next(), Some("lanzhou"));
     });
+    click(cx, "map-tab-1");
+    click(cx, "map-add-greatwork");
+    cx.update(|_, cx| {
+        view.update(cx, |s, _| {
+            let ed = s.editor.as_mut().unwrap();
+            assert!(ed.map_sidebar.great_work);
+            let set = |ed: &mut Editor, x: f32| {
+                ed.edit_settings(|d| d["greatWorks"] = json!([[x, 350.]]))
+            };
+            set(ed, 450.).unwrap();
+            set(ed, 610.).unwrap();
+            assert!(set(ed, 4100.).is_err());
+            ed.history(false);
+            assert_eq!(ed.map().unwrap().great_work(), Some([450., 350.]));
+            ed.history(true);
+            assert_eq!(ed.map().unwrap().great_work(), Some([610., 350.]));
+        })
+    });
+    click(cx, "map-tab-0");
+    click(cx, "map-work-site");
+    click(cx, "map-remove-greatwork");
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            let ed = s.editor.as_mut().unwrap();
+            assert!(ed.map().unwrap().great_work().is_none());
+            ed.history(false);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
     eprintln!("Editing roads");
     click(cx, "map-route-0");
     cx.update(|_, cx| {
@@ -192,6 +222,7 @@ fn studio_map_native_sidebar_edits_scene_and_reopens() {
     });
     cx.run_until_parked();
     let (saved, _) = openscp_project::MapProject::open(&root).unwrap();
+    assert_eq!(saved.great_work(), Some([610., 350.]));
     assert_eq!(saved.city_names_en().next(), Some("lanzhou"));
     assert_eq!(
         saved.generators().nth(2),

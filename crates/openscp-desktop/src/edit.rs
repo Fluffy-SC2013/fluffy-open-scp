@@ -3,6 +3,8 @@ use glam::{Mat4, Vec2, Vec3};
 use std::collections::VecDeque;
 #[path = "map_settings.rs"]
 mod map_settings;
+#[path = "transport_cache.rs"]
+mod transport_cache;
 #[path = "picking.rs"]
 mod picking;
 #[path = "projection.rs"]
@@ -164,6 +166,7 @@ pub struct Editor {
     pub map_tab: usize,
     pub map_sidebar: crate::ui::map_palette::Sidebar,
     pub map_layers: [bool; 4],
+    transport_cache: transport_cache::Cache,
     pub field_dirty: Option<Rect>,
     pub resource_limit: bool,
     undo: VecDeque<Stroke>,
@@ -230,6 +233,7 @@ impl Editor {
             map_tab: 0,
             map_sidebar: Default::default(),
             map_layers: [true; 4],
+            transport_cache: Default::default(),
             field_dirty: None,
             resource_limit: false,
             undo: VecDeque::new(),
@@ -761,6 +765,7 @@ impl Editor {
             return;
         }
         let mut stroke = std::mem::take(&mut self.pending);
+        self.transport_cache.invalidate(&stroke);
         self.serial += 1;
         stroke.before = self.revision;
         stroke.after = self.serial;
@@ -782,6 +787,7 @@ impl Editor {
         }) else {
             return;
         };
+        self.transport_cache.invalidate(&stroke);
         stroke.changes.reverse();
         for change in &mut stroke.changes {
             match change {

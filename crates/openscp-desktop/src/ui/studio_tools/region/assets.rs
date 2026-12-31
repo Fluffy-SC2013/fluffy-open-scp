@@ -10,6 +10,7 @@ pub type Vertex = [f32; 8];
 #[derive(Default)]
 pub struct Batch {
     pub model_id: Option<u32>,
+    pub texture_id: u32,
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
 }
@@ -139,7 +140,7 @@ fn sections(s: &RoadSweep, path: f32, model: f32) -> Vec<(f32, f32)> {
     }
     result
 }
-fn sweep(batch: &mut Batch, path: &Path, s: &RoadSweep, m: &MapModel, terrain: &Surface<'_>) {
+fn sweep(batch: &mut Batch, path: &Path, s: &RoadSweep, m: &MapModel, terrain: &RoadSurface<'_>) {
     let [x, y, z] = s.rotation.map(f32::to_radians);
     let transform = Mat3::from_euler(EulerRot::ZYX, z, y, x)
         * Mat3::from_diagonal(if s.instance {
@@ -212,10 +213,6 @@ pub struct Surface<'a> {
     pub eco: &'a RgbaImage,
 }
 impl Surface<'_> {
-    fn inside(&self, v: Vec3) -> bool {
-        let t = v.truncate() - Vec2::from(self.dto.origin_world);
-        t.min_element() >= 0. && t.max_element() < self.dto.size as f32 * self.dto.meters_per_pixel
-    }
     fn height(&self, p: Vec2) -> f32 {
         let coord = (p - Vec2::from(self.dto.origin_world)) / self.dto.meters_per_pixel;
         let [x, y] = coord
@@ -229,8 +226,40 @@ impl Surface<'_> {
         let (Some(layers), Some(art)) = (&self.dto.static_layers, &self.dto.road_assets) else {
             return vec![];
         };
+        RoadSurface {
+            origin: self.dto.origin_world.into(),
+            span: self.dto.size as f32 * self.dto.meters_per_pixel,
+            sample: &|p| self.height(p),
+            live: false,
+        }
+        .roads(art, &layers.sources, &art.instances)
+    }
+}
+
+/// Both stored EcoPaths and the editable transport network use this sweep,
+/// UV, ribbon and junction builder. Only the source of height samples differs.
+pub(super) struct RoadSurface<'a> {
+    pub origin: Vec2,
+    pub span: f32,
+    pub sample: &'a dyn Fn(Vec2) -> f32,
+    pub live: bool,
+}
+impl RoadSurface<'_> {
+    fn inside(&self, v: Vec3) -> bool {
+        let t = v.truncate() - self.origin;
+        t.min_element() >= 0. && t.max_element() < self.span
+    }
+    fn height(&self, p: Vec2) -> f32 {
+        (self.sample)(p)
+    }
+    pub(super) fn roads<'a>(
+        &self,
+        art: &'a sc_properties::map_assets::RoadAssets,
+        sources: &[sc_properties::region_state::StateSource],
+        instances: &[sc_properties::map_assets::RoadInstance],
+    ) -> Vec<(&'a str, Batch)> {
         let mut batches = BTreeMap::<(bool, u32), Batch>::new();
-        for source in layers.sources.iter().filter(|s| s.site == "0") {
+        for source in sources.iter().filter(|s| s.site == "0") {
             let mut records = BTreeMap::<(usize, u32), Vec<[Vec3; 4]>>::new();
             for record in &source.curves {
                 let c = record
@@ -268,10 +297,17 @@ impl Surface<'_> {
                             let (p, _, right) = path.point(d);
                             let along = Vec3::Z.cross(right);
                             for (edge, u) in [(-0.5, r.uv_start[0]), (0.5, r.uv_end[0])] {
-                                let q = p
+                                let mut q = p
                                     + right * (r.offset[0] + edge * width * cp * cy)
                                     + along * (edge * width * cp * sy)
                                     + Vec3::Z * (r.offset[2] + 0.12 - edge * width * sp);
+                                if self.live
+                                    && (sc_map::transport::is_ground_entry(record.entry_id)
+                                        || record.entry_id == sc_map::interchange::CITY_ROAD
+                                        || record.entry_id == sc_map::great_works::ACCESS)
+                                {
+                                    q.z = q.z.max(self.height(q.truncate()) + r.offset[2] + 0.12);
+                                }
                                 batch.vertices.push(vertex(
                                     q,
                                     Vec3::Z,
@@ -323,7 +359,7 @@ impl Surface<'_> {
                 }
             }
         }
-        for item in &art.instances {
+        for item in instances {
             let Some(m) = art.models.get(&item.model) else {
                 continue;
             };
@@ -335,12 +371,21 @@ impl Surface<'_> {
             batches
                 .entry((true, item.model))
                 .or_default()
-                .model(m, |v, n, uv| vertex(p + mat * v * item.scale, mat * n, uv));
+                .model(m, |v, n, uv| {
+                    let mut world = p + mat * v * item.scale;
+                    // The package has a graded roadbed. The live height grid
+                    // is untouched, including the ground under the ramp feet.
+                    if self.live {
+                        world.z = world.z.max(self.height(world.truncate()) + 0.12);
+                    }
+                    vertex(world, mat * n, uv)
+                });
         }
         batches
             .into_iter()
             .filter_map(|((model, id), mut b)| {
                 b.model_id = model.then_some(id);
+                b.texture_id = id;
                 let png = if model {
                     &art.models.get(&id)?.diffuse_png_base64
                 } else {

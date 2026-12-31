@@ -113,7 +113,12 @@ struct Asset {
     // Authored road geometry is already in world space. Tree assets use
     // map-native-assets.ts's local X quarter-turn followed by cellRandom(gx,gy,8).
     if all(v.placement.xyz == vec3f(0.)) {
-        return position(v.point, v.uv, v.normal);
+        var road=position(v.point, v.uv, v.normal);
+        // Live projects use the ungraded height field. A 12 cm ribbon lift
+        // can round back to the terrain depth at regional camera distances.
+        // Bias only these surfaces by four 24-bit depth units.
+        if LIVE_TERRAIN {road.clip.z-=road.clip.w*(4./16777216.);}
+        return road;
     }
     let cell=vec2i(floor(v.placement.xy / 32.));
     let angle=tree_random(cell,8u)*6.283185307179586;

@@ -73,15 +73,17 @@ struct Source {
     bytes: u64,
     modified: SystemTime,
 }
-#[derive(Debug, PartialEq, Eq)]
-struct Sources {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Sources {
+    game: Vec<Source>,
+    ep1: Vec<Source>,
     app: Vec<Source>,
     graphics: Vec<Source>,
     terrain: Vec<Source>,
     biome: Biome,
 }
 impl Sources {
-    fn for_map(map: &MapProject, game_data: Option<&Path>) -> Self {
+    pub(crate) fn for_map(map: &MapProject, game_data: Option<&Path>) -> Self {
         let source = |key| map.map_preview_source(key);
         let dirs = [
             source("game").and_then(Path::parent),
@@ -113,11 +115,74 @@ impl Sources {
             sources
         };
         Self {
+            game: inputs("game", "SimCity_Game.package"),
+            ep1: inputs("ep1", "SimCityDataEP1.package"),
             app: inputs("app", "SimCity_App.package"),
             graphics: inputs("graphics", "SimCity_Graphics.package"),
             terrain: inputs("terrain", "SimCity_RegionTerrain0.package"),
             biome: Biome::parse(map.biome()).unwrap_or_default(),
         }
+    }
+}
+impl Sources {
+    /// Load the editor's kit once per package revision, off the UI thread.
+    /// The instance here is a template. No junction exists until placed.
+    pub(crate) fn roads(&self) -> std::sync::Arc<sc_properties::map_assets::RoadAssets> {
+        use sc_map::transport::*;
+        use sc_properties::{map_assets::*, region_state::StateUnit};
+        use std::sync::Arc;
+        static RECENT: Mutex<Option<(Sources, Arc<RoadAssets>)>> = Mutex::new(None);
+        if let Ok(cache) = RECENT.lock()
+            && let Some((key, art)) = cache.as_ref()
+            && key == self
+        {
+            return art.clone();
+        }
+        let open = |choices: &[Source]| {
+            choices
+                .iter()
+                .find_map(|s| dbpf::Package::open(&s.path).ok())
+        };
+        let Some(game) = open(&self.game) else {
+            return Arc::default();
+        };
+        let packages = [open(&self.graphics), open(&self.app), open(&self.ep1)];
+        let textures: Vec<_> = packages.iter().flatten().collect();
+        let mut art = road_assets(
+            &game,
+            &textures,
+            &[
+                sc_map::great_works::ACCESS,
+                sc_map::interchange::CITY_ROAD,
+                HIGHWAY_GROUND,
+                HIGHWAY_BRIDGE,
+                HIGHWAY_TUNNEL,
+                RAIL_GROUND,
+                RAIL_BRIDGE,
+                RAIL_TRESTLE,
+                RAIL_TUNNEL,
+            ],
+        );
+        append_road_instances(
+            &mut art,
+            &game,
+            &textures,
+            &[StateUnit {
+                id: sc_map::interchange::UNIT,
+                graphics_group: 0,
+                graphics_state: 0,
+                scale: 1.,
+                rotation: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+                position: [0.; 3],
+            }],
+        );
+        let art = Arc::new(art);
+        if !art.textures.is_empty()
+            && let Ok(mut cache) = RECENT.lock()
+        {
+            *cache = Some((self.clone(), art.clone()));
+        }
+        art
     }
 }
 #[derive(Clone, Default)]
@@ -138,8 +203,9 @@ impl Appearance {
             if view.faces.len() != 4 {
                 let faces = match biome {
                     Biome::Temperate => terrain_detail_pngs(&app),
-                    Biome::Tundra => terrain_cubemap_pngs(&app, biome.diffuse_cubemap())
-                        .unwrap_or_default(),
+                    Biome::Tundra => {
+                        terrain_cubemap_pngs(&app, biome.diffuse_cubemap()).unwrap_or_default()
+                    }
                     custom => terrain_cubemap_pngs(&app, custom.diffuse_cubemap())
                         .unwrap_or_else(|| terrain_detail_pngs(&app)),
                 };

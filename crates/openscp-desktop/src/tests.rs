@@ -1084,6 +1084,55 @@ fn native_variant_scene_keeps_building_resident() {
 mod project_support;
 
 #[test]
+fn transport_cache_rejects_stale_results_and_tracks_undo() {
+    use sc_map::transport::SHIPPING_SHORE;
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tmp/map-auto-shore-20261231")
+        .join(format!("cache-{}", uuid::Uuid::new_v4()));
+    project_support::fixture(&root);
+    let mut ed = Editor::new(crate::document::open_project(&root, true).unwrap());
+    let Content::Height { data, .. } = &mut ed.doc.content else {
+        unreachable!()
+    };
+    for (i, h) in data.iter_mut().enumerate() {
+        let level = if i % 256 < 128 { -890. } else { -840. };
+        *h = sc_map::native_height::from_world(level).unwrap();
+    }
+    ed.edit_settings(|d| {
+        d["routes"] = json!([{
+            "id":"main", "kind":"shipping", "vertices":[[-300.,-1024.,-863.],[-300.,700.,-863.]]
+        }]);
+    })
+    .unwrap();
+    let (initial, off) = ed.begin_transport().unwrap();
+    ed.transport(false, true);
+    assert!(ed.begin_transport().is_none());
+    ed.finish_transport(initial, off.compile());
+    assert_eq!(ed.transport_revision(), 0);
+    let (current, on) = ed.begin_transport().unwrap();
+    let mut other = Editor::new(crate::document::open_project(&root, true).unwrap());
+    let (other_token, _) = other.begin_transport().unwrap();
+    assert_ne!(current, other_token);
+    other.finish_transport(current, Ok(Default::default()));
+    assert_eq!(other.transport_revision(), 0);
+    ed.finish_transport(current, on.compile());
+    let has_shore = |e: &Editor| {
+        e.map_transport().unwrap().routes.iter().any(|r| r.entry_id == SHIPPING_SHORE)
+    };
+    assert!(has_shore(&ed));
+    ed.camera.zoom_at(Vec2::ZERO, 100.);
+    assert!(ed.begin_transport().is_none());
+    for redo in [false, true] {
+        ed.history(redo);
+        let (token, job) = ed.begin_transport().unwrap();
+        ed.geometry_dirty = false;
+        ed.finish_transport(token, job.compile());
+        assert!(ed.geometry_dirty);
+        assert_eq!(has_shore(&ed), redo);
+    }
+}
+
+#[test]
 fn map_perspective_routes_follow_the_pointer_and_only_snap_misses() {
     use crate::edit::RouteAction;
     let root = project_dir("route-perspective");

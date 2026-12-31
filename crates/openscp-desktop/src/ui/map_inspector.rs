@@ -319,6 +319,47 @@ fn city(map: &MapProject, i: usize, p: Palette, cx: &Context<Studio>) -> Div {
 }
 #[path = "map_route_inspector.rs"]
 mod route;
+fn work_site(map: &MapProject, p: Palette, cx: &Context<Studio>) -> Div {
+    let l = p.language;
+    let mut out=column().gap_2().child(heading(p,l.t("伟大工程","Great Work"))).child(hint(p,l.t(
+        "点击城内陆地放置或移动工程点。选址须能接入地面高速公路。单城可连接一处伟大工程。",
+        "Click land in the CityBox to place or move the site. It needs access to a ground highway. One site per city."
+    )));
+    if let Some(site) = map.great_work() {
+        let mut coords = row().gap_2();
+        for (i, axis) in ["X", "Y"].into_iter().enumerate() {
+            coords = coords.child(column().flex_1().gap_1().child(hint(p, axis)).child(input(
+                format!("great-work-{axis}"),
+                site[i],
+                cx,
+                move |ed, text| {
+                    let v = number(text)?;
+                    ed.edit_settings(|d| {
+                        if let Some(pt) = d["greatWorks"].get_mut(0) {
+                            pt[i] = json!(v);
+                        }
+                    })
+                },
+            )));
+        }
+        out = out.child(coords).child(
+            control(
+                "delete-great-work",
+                l.t("移除工程点", "Remove site"),
+                true,
+                cx,
+                |s, w, cx| {
+                    change(s, cx, |ed| {
+                        ed.edit_settings(|d| d["greatWorks"] = json!([]))
+                    });
+                    s.action(Action::Select(Tool::Pan), w, cx);
+                },
+            )
+            .debug_selector(|| "map-remove-greatwork".to_string()),
+        );
+    }
+    out
+}
 pub(super) fn details(
     ed: &Editor,
     map: &MapProject,
@@ -329,6 +370,8 @@ pub(super) fn details(
     let b = selected(ed, map);
     let content = if let Some(kind) = b {
         brush(ed, kind, p, cx)
+    } else if ed.map_sidebar.great_work {
+        work_site(map, p, cx)
     } else if let Some(i) = ed.map_sidebar.city {
         city(map, i, p, cx)
     } else if ed.tool == Tool::Route && ed.route.lane < map.lanes().len() {
