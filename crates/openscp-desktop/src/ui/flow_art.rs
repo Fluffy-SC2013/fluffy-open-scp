@@ -337,15 +337,24 @@ impl Studio {
         )
     }
     fn recrop(&mut self, slot: CoverSpec, cx: &mut Context<Self>) {
-        let Some(i) = COVERS.iter().position(|v| v.kind == slot.kind) else {
+        let flow = &self.shell.flow;
+        let Some(layout) = &flow.cities else {
             return;
         };
-        let Some(Some(image)) = self.shell.flow.images.thumbs.get(i).cloned() else {
+        let Some(path) = flow.image_config()["images"][slot.kind].as_str() else {
             return;
         };
+        let (project, path) = (layout.project.clone(), path.to_owned());
         self.service(
             cx,
-            move |_| Crop::new(read_image(&image.bytes)?, slot, true),
+            move |a| {
+                // The thumbnail has already been center-cropped for the launcher.
+                // Reopen the project asset so legacy wide covers can still pan.
+                let bytes = workflow::artwork(a, &project, &path).map_err(support::invalid)?;
+                let image = read_image(&bytes)?;
+                let encoded = (image.width(), image.height()) == slot.size;
+                Crop::new(image, slot, encoded)
+            },
             |s, v, _| s.shell.flow.images.pending = Some(v),
         )
     }
