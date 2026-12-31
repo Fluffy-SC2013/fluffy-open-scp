@@ -186,6 +186,7 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
 #ifdef OPENSCP_SKYLINE_PHOTO
 #include "sdk_photo_test.h"
 #include "sdk_grass_test.h"
+#include "sdk_building_test.h"
 #endif
 static void checkMaterials(IDirect3DDevice9* dev,bool nature=false){
     wchar_t path[MAX_PATH]={};
@@ -210,6 +211,7 @@ static void checkMaterials(IDirect3DDevice9* dev,bool nature=false){
         unsigned size=contour::sdk_material(body,n,baseline,2048);
         assert(size && size<=2048);
 #ifdef OPENSCP_SKYLINE_PHOTO
+        if(!nature && n==1107)checkBuildingPixels(dev,data,baseline);
         if(nature && (n==583 || n==609)){
             assert(size<n+128);
             checkGrassPixels(dev,data,baseline,n);

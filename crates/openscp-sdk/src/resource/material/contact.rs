@@ -78,31 +78,22 @@ pub(super) fn combine(p: &mut Patch<'_>) -> Option<()> {
 }
 
 pub(super) fn sky_fill(p: &mut Patch<'_>, light: &str) -> Option<()> {
-    // Shadowed walls facing open sky retain their actual diffuse SH fill.
-    // Preserve the old floor in sheltered corners. The direct, lamp,
-    // emissive, reflection and interior terms have not been composed yet.
-    #[cfg(not(feature = "skyline-photo"))]
-    p.asm(&format!("mov_sat r31.xy {light}"))?;
-    #[cfg(not(feature = "skyline-photo"))]
-    p.asm("mul r29.y r31.y r31.y")?;
-    // An indirect path needs both visible sky and an illuminated neighbour.
-    // Weight the bounce v*(1-v) by v again so deep recesses stay sheltered.
+    // In the photo profile only the building receiver ignores ambient
+    // occlusion. Keep direct visibility (x) and the global shadow pass.
     #[cfg(feature = "skyline-photo")]
     {
-        p.asm(&format!(
-            "mad_sat r29.y -{light}.y {light}.y {light}.y
-         mad_sat r29.y r29.y {light}.y {light}.y
-         mad r31.y r29.y c221.w c221.z
-         lrp_sat r29.x {light}.x c220.x r31.y
-         mul {light}.y {light}.y r29.x"
-        ))
+        p.asm(&format!("mov {light}.y c220.x"))
     }
     #[cfg(not(feature = "skyline-photo"))]
-    p.asm(&format!(
-        "mad r31.y r29.y c221.w c221.z
-         lrp r29.x r31.x c220.x r31.y
-         mul {light}.y {light}.y r29.x"
-    ))
+    {
+        p.asm(&format!("mov_sat r31.xy {light}"))?;
+        p.asm("mul r29.y r31.y r31.y")?;
+        p.asm(&format!(
+            "mad r31.y r29.y c221.w c221.z
+             lrp r29.x r31.x c220.x r31.y
+             mul {light}.y {light}.y r29.x"
+        ))
+    }
 }
 
 #[test]
@@ -133,10 +124,6 @@ fn receiver_rejects_planes_and_disconnected_silhouettes() {
     #[cfg(feature = "skyline-photo")]
     {
         assert!(pair(0.02, 0.) > 0.89 && pair(0.09, 0.) < 0.03);
-        let fill = |v: f32| v + v * v * (1. - v);
-        assert!(fill(0.1) < 0.11 && fill(0.5) > 0.6);
         assert!(pair(0., 0.002) < 0.03);
-        assert_eq!((fill(0.), fill(1.)), (0., 1.));
-        assert!((1..=100).all(|i| fill((i - 1) as f32 / 100.) < fill(i as f32 / 100.)));
     }
 }

@@ -1,6 +1,8 @@
 // Retail 0469a3f7 / 40212004. Match complete instruction streams after
 // leading comments. Offsets in profiles are DWORD boundaries, never RVAs.
 // r26..31 and c218..223 are unused across all matched permutations.
+#[cfg(feature = "skyline-photo")]
+mod building;
 mod cache;
 #[cfg(feature = "skyline-contact")]
 mod contact;
@@ -253,6 +255,10 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
                 p.at(eye.0)?;
                 fresnel(p, eye.1)?;
             }
+            #[cfg(feature = "skyline-photo")]
+            if eye == NONE && sun != NONE {
+                building::ambient(p, n)?;
+            }
             if sun != NONE {
                 p.at(sun.0)?;
                 let s = sun.1;
@@ -263,6 +269,10 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
                     "c222"
                 };
                 p.asm(&format!("mul {s} {base} {color}"))?;
+            }
+            #[cfg(feature = "skyline-photo")]
+            if gloss != NONE {
+                building::exterior(p, n, gloss.0)?;
             }
             if eye != NONE {
                 // Capture glassMask = saturate(1 - wallMask) before the
