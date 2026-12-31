@@ -126,7 +126,11 @@ static class Launch49 {
         // Both sides of the pair share one view profile. Restore must remain
         // available even if the user removed the profile in Dawn.
         if(!Restore) {
+#if EA97
+            Launch48.VerifyMapConfig(ini);
+#else
             Launch48.Verify(ini,"65747EB62FA7F6FC34388988399DEAA90595E3986F394D8A3074C3AA36AF8CD6");
+#endif
             const string skyline="748925309bcdfaeecc8f61632c2e6dc37438ec6e12c1b42f988eff82815cce29";
 #if EA52
             const string camera="628bbc8750991110ca13237ba1442d2c905346196581ae901e463e76340d6767";
@@ -281,7 +285,10 @@ static class Launch49 {
                 var files=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Files");
                 var dawn=Activate(Bundle.Root,files);
                 if(Restore) {
-#if EA84
+#if EA97
+                    MessageBox.Show(Launch48.T("已恢复 96-EA。请从游戏目录运行 Dawn-96-EA.exe。地图配置保持不变。",
+                        "96-EA restored. Run Dawn-96-EA.exe in the game directory. Map settings are unchanged."),"OpenSCP");
+#elif EA84
                     var restored=Bundle.Version+"-EA";
                     MessageBox.Show(Launch48.T("已恢复 "+restored+"。请运行 Start-"+restored+".exe。",
                         "Restored "+restored+". Run Start-"+restored+".exe."),"OpenSCP");

@@ -27,6 +27,24 @@ static class Launch48 {
         using(var sha=SHA256.Create()) using(var f=File.OpenRead(path))
             Require(Array.IndexOf(digests,BitConverter.ToString(sha.ComputeHash(f)).Replace("-",""))>=0,path);
     }
+#if EA97
+    // scmod-install/native_8k.rs owns the [map] section. The EA runtime
+    // settings (system provider and local log) remain byte-pinned.
+    internal static void VerifyMapConfig(string path) {
+        const string runtimeSha="99A329C78704F0F185FEA41FDB496D30F60018A20CF03A4BE99C0617CAB3C621";
+        const string map="[map]\r\nenvironment=0x";
+        const string width="\r\nwidth=8192\r\n";
+        var text=Utf.GetString(File.ReadAllBytes(path));
+        int offset=text.IndexOf(map,StringComparison.Ordinal);
+        Require(offset>0 && Digest(Utf.GetBytes(text.Substring(0,offset)))==runtimeSha,path);
+        int start=offset+map.Length;
+        Require(text.Length==start+8+width.Length && text.EndsWith(width,StringComparison.Ordinal),path);
+        uint environment;
+        var value=text.Substring(start,8);
+        Require(UInt32.TryParse(value,NumberStyles.AllowHexSpecifier,CultureInfo.InvariantCulture,out environment)
+                && environment!=0 && value==environment.ToString("x8",CultureInfo.InvariantCulture),path);
+    }
+#endif
     internal static bool Switch(string path,bool restore) {
         var input=File.ReadAllBytes(path);
         string text=Utf.GetString(input);
