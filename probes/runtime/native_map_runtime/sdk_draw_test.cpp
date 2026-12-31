@@ -71,7 +71,7 @@ static bool city;
 extern "C" bool sdkMaterialsEnabled(){return true;}
 // Every retail instruction must survive in order, including alpha, light,
 // interior, sampler declarations and all output writes. Only the full
-// water profile can add SSR reads. Only nature ground adds an s5 detail read.
+// water profile can add SSR reads. Only grass additionally samples the blade colors at s3.
 // The optional shadow profile adds
 // exactly eight projected comparisons on the existing shadow sampler.
 static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,unsigned refine,
@@ -80,6 +80,12 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
     while((*src&65535)==65534)src+=1+((*src>>16)&32767);
     unsigned depth=0,hdr=0,reads=0,defs=0,loops=0,repeat=1;
     auto words=unsigned(end-src);
+#ifdef OPENSCP_SKYLINE_PHOTO
+    const bool blades=ground && (words==583 || words==609);
+#else
+    const bool blades=false;
+#endif
+    unsigned atlasDeclarations=0,atlasReads=0;
 #ifdef OPENSCP_SKYLINE_PHOTO
     unsigned waterConstants=0;
 #endif
@@ -92,7 +98,8 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
             if(words==688)assert(waterConstants==8);
 #endif
             if(ground){
-                assert(reads==1 && !defs && !loops && !depth && !hdr);
+                assert(atlasDeclarations==unsigned(blades) && atlasReads==unsigned(blades));
+                assert(reads==1+atlasReads && !defs && !loops && !depth && !hdr);
                 return;
             }
 #ifdef OPENSCP_SKYLINE_SHADOWS
@@ -114,7 +121,11 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
         else {
             unsigned op=token&65535;
             // PR 42 marches 14 steps, refines four times, then verifies depth.
-            if(op==48){
+            if(op==31){
+                assert(blades && token==0x0200001f && n==3 && dst[j+1]==0x90000000 &&
+                       dst[j+2]==0xa00f0803 && !atlasDeclarations);
+                ++atlasDeclarations;
+            }else if(op==48){
                 assert(words==688 && n==6 && defs<2);
                 assert(dst[j+1]==0xf00f0001u+defs && dst[j+2]==(defs?refine:14u));
                 ++defs;
@@ -145,7 +156,13 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
             if(op==66){
                 ++reads;
                 auto sampler=dst[j+3]&2047;
-                if(ground)assert(token==0x03000042 && n==4 && sampler==5);
+                if(ground){
+                    assert(token==0x03000042 && n==4);
+                    if(sampler==3){
+                        assert(blades && atlasDeclarations && dst[j+2]==0x80e40001);
+                        ++atlasReads;
+                    }else assert(sampler==5);
+                }
 #ifdef OPENSCP_SKYLINE_SHADOWS
                 if(words==121){
 #ifdef OPENSCP_SKYLINE_CONTACT
@@ -168,6 +185,7 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
 #endif
 #ifdef OPENSCP_SKYLINE_PHOTO
 #include "sdk_photo_test.h"
+#include "sdk_grass_test.h"
 #endif
 static void checkMaterials(IDirect3DDevice9* dev,bool nature=false){
     wchar_t path[MAX_PATH]={};
@@ -191,6 +209,12 @@ static void checkMaterials(IDirect3DDevice9* dev,bool nature=false){
         DWORD baseline[2048]={};
         unsigned size=contour::sdk_material(body,n,baseline,2048);
         assert(size && size<=2048);
+#ifdef OPENSCP_SKYLINE_PHOTO
+        if(nature && (n==583 || n==609)){
+            assert(size<n+128);
+            checkGrassPixels(dev,data,baseline,n);
+        }
+#endif
 #ifdef OPENSCP_SKYLINE_VULKAN
         if(nature && n==974){
             checkTerrainTiles(dev,body,baseline,size);

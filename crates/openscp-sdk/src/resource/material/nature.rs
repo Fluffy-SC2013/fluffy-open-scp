@@ -3,6 +3,9 @@
 //! shadow/depth, people, traffic, and the terrain control/contour passes.
 use super::Patch;
 
+#[cfg(feature = "skyline-photo")]
+mod blades;
+
 #[derive(Clone, Copy)]
 pub(super) enum Surface {
     // N.H site, sun constant, RGB output site, specular register.
@@ -55,6 +58,10 @@ fn pigment(p: &mut Patch, rgb: &str) -> Option<()> {
 }
 
 pub(super) fn apply(p: &mut Patch, surface: Surface) -> Option<()> {
+    #[cfg(feature = "skyline-photo")]
+    if let Grass(noise, base, shadow) = surface {
+        return blades::apply(p, noise, base, shadow);
+    }
     p.def(218, [0.2126, 0.7152, 0.0722, 0.16])?;
     p.def(219, [-0.34, 1.27, 0.33, 1.0])?;
     if let Crown(dot, sun, output, spec) = surface {
