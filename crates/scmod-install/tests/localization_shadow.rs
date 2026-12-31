@@ -411,3 +411,40 @@ fn localization_packages_in_simcitydata_and_locale_preserve_translations_merge_c
     .unwrap();
     assert!(err.starts_with("shadowed_map_ui_provider:"), "unexpected error: {err}");
 }
+
+#[test]
+fn ui_fast_remains_intact_and_the_winning_scripts_receive_all_map_cards() {
+    let root = test_root("ui-fast");
+    let game = root.join("game/SimCityData");
+    fs::create_dir_all(&game).unwrap();
+    let fast = game.join("!OpenSCP_UIFast_EA_v3_3.package");
+    let early = game.join("!!OpenSCP_MapUI.package");
+    let mut launcher = launcher_script("OpenSCP UI Fast", "");
+    launcher.extend_from_slice(b"IsometricMapController.prototype.IsBigMap=function(a){return false};");
+    let resources = dbpf::write_uncompressed_overlay(&[
+        OverlayEntry::new(LAUNCHER_JS, launcher),
+        OverlayEntry::new(GAME_JS, game_script("OpenSCP UI Fast", "")),
+    ]).unwrap();
+    fs::write(&fast, &resources).unwrap();
+    let targets = Targets {
+        game_data: game.clone(),
+        saves: root.join("saves"),
+        updates: Default::default(),
+    };
+    fs::create_dir_all(&targets.saves).unwrap();
+    let alpha = build_map_scmod(&root, "org.example.alpha", "OpenSCPMapAlpha");
+    let beta = build_map_scmod(&root, "org.example.beta", "OpenSCPMapBeta");
+    for (i, archive) in [&alpha, &beta].into_iter().enumerate() {
+        let stage = root.join(format!("stage-{i}"));
+        let plan = prepare_archive(archive, &targets, &stage, &Default::default(), &Default::default()).unwrap();
+        install_archive(&plan, &stage, |_| Ok(())).unwrap();
+        assert_eq!(fs::read(&fast).unwrap(), resources);
+        for id in [LAUNCHER_JS, GAME_JS] {
+            let text = read_js(&early, id);
+            assert!(text.contains("OpenSCP UI Fast"));
+            assert_eq!(text.matches("OpenSCPMapAlpha:{").count(), 1);
+            assert_eq!(text.matches("OpenSCPMapBeta:{").count(), i);
+            assert_eq!(text.matches("/*OpenSCP.centeredBox.v1*/").count(), usize::from(id == LAUNCHER_JS));
+        }
+    }
+}

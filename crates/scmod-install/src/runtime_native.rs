@@ -567,6 +567,7 @@ fn apply_ui(plans: &Value) -> Result<Value> {
         let name = plan["name"].as_str().ok_or(ERROR)?;
         if ![
             crate::map_ui::PRIORITY,
+            crate::map_ui::FAST_PRIORITY,
             "000_LauncherTweak.package",
             "openscp-panel-runtime-v1.package",
         ]

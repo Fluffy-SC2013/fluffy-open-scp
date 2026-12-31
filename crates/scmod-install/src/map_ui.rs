@@ -17,7 +17,7 @@ pub fn prepare(
     }
 }
 
-fn validated_cards<'a>(
+pub(crate) fn validated_cards<'a>(
     files: &[Value],
     declared: Option<&'a Value>,
 ) -> Result<Option<&'a [Value]>, String> {
@@ -58,6 +58,8 @@ fn validated_cards<'a>(
 }
 
 pub(crate) const PRIORITY: &str = "000_00000_000_000_OpenSCP_MapUI.package";
+// UI Fast sorts ahead of all 000_ providers. Compose over it, never edit it.
+pub(crate) const FAST_PRIORITY: &str = "!!OpenSCP_MapUI.package";
 const LAUNCHER: &str = "000_LauncherTweak.package";
 const PANEL: &str = "openscp-panel-runtime-v1.package";
 
@@ -73,6 +75,36 @@ fn read_script(package: &Package, id: ResourceId) -> Result<Vec<u8>, String> {
     package
         .read(package.entry(id).ok_or("mapEditor.runtimeUiInvalid")?)
         .map_err(error)
+}
+
+// IsBigMap infers scale from offsets. A centred 8 km box would send sites
+// through a 2048 m square instead of the half-canvas artwork's 16384 m frame.
+// Use the game's big-map transform, leaving world coordinates untouched.
+fn project_city_box(script: &mut String) -> Result<(), String> {
+    const METHOD: &str = "IsometricMapController.prototype.IsBigMap=function(";
+    const FIX: &str = concat!(
+        "/*OpenSCP.centeredBox.v1*/",
+        "var osRegion=this.mRegionData||{},osTemplate=osRegion.template||osRegion,",
+        "osMap=osRegion.map||{},osCities=osMap.cities||[],osCity=osCities[0];",
+        "if(this.osFullBox)this.mIsBigMap=false;",
+        "this.osFullBox=/^OpenSCPMap[0-9a-f]{16}$/i.test(osTemplate.name)",
+        "&&osCities.length===1&&String(osCity.uid)==='1026'&&+osCity.x===0&&+osCity.y===0",
+        "&&((+osTemplate.width===4&&+osTemplate.height===4)",
+        "||(osTemplate.width==null&&osTemplate.height==null&&osMap.greatWorks&&osMap.greatWorks.length>0));",
+        "if(this.osFullBox)return this.mIsBigMap=true;"
+    );
+    let Some(start) = script.find(METHOD) else {
+        return if script.contains("IsometricMapController.prototype.DrawCityPlates") {
+            Err("mapEditor.runtimeUiInvalid".into())
+        } else {
+            Ok(())
+        };
+    };
+    let body = start + script[start..].find('{').ok_or("mapEditor.runtimeUiInvalid")? + 1;
+    if !script[body..].starts_with(FIX) {
+        script.insert_str(body, FIX);
+    }
+    Ok(())
 }
 
 fn merge(original: &[u8], cards: &[Value], game: bool) -> Result<Vec<u8>, String> {
@@ -99,6 +131,9 @@ fn merge(original: &[u8], cards: &[Value], game: bool) -> Result<Vec<u8>, String
             script = crate::identity::template_trade_scope(&script, template).map_err(error)?;
             script = region_totals(&script, template)?;
         }
+    }
+    if !game {
+        project_city_box(&mut script)?;
     }
     if bundled {
         script = String::from_utf8(crate::panel::runtime_bundle::replace_base(
@@ -272,6 +307,32 @@ pub(crate) fn install(
     }
     let mut plan = crate::bundled::prepare(&selected, directory, staging)?;
 
+    let ui = effective_ui(files, incoming, directory, staging, panel_requested)?;
+    let rows = ui.as_array().ok_or("Invalid map UI plan")?;
+    for row in rows {
+        let row_dir = row["directory"]
+            .as_str()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| directory.to_path_buf());
+        plan.backups.push(backup(
+            row_dir.join(row["name"].as_str().ok_or("Missing UI name")?),
+            row["previousSha256"].as_str(),
+            row["sha256"].as_str().ok_or("Missing UI hash")?,
+        )?);
+    }
+    plan.ui = ui;
+    Ok(plan)
+}
+
+// Bundled SCMOD and direct project installs resolve the same winning scripts.
+// Archive creation still bundles only the two portable providers.
+pub(crate) fn effective_ui(
+    files: &[Value],
+    incoming: &[Value],
+    directory: &Path,
+    staging: &Path,
+    panel_requested: bool,
+) -> Result<Value, String> {
     // Older launchers registered maps on only one side. Recover their cards before
     // composing either script. The new archive wins for the same identity.
     // Also detect third-party localization / UI packages in SimCityData (priority -1000)
@@ -284,6 +345,9 @@ pub(crate) fn install(
     let mut external_launcher: Vec<(String, PathBuf)> = Vec::new();
     let mut external_panel: Vec<(String, PathBuf)> = Vec::new();
     let priority_lower = PRIORITY.to_ascii_lowercase();
+    let fast_target = directory.join(FAST_PRIORITY);
+    check_file(&fast_target)?;
+    let mut fast = None;
     let launcher_lower = LAUNCHER.to_ascii_lowercase();
     let panel_lower = PANEL.to_ascii_lowercase();
 
@@ -324,6 +388,7 @@ pub(crate) fn install(
             let lower = name.to_ascii_lowercase();
             if !lower.ends_with(".package")
                 || lower == priority_lower
+                || lower.eq_ignore_ascii_case(FAST_PRIORITY)
                 || lower == launcher_lower
                 || lower == panel_lower
                 || lower == "simcity_app.package"
@@ -340,6 +405,22 @@ pub(crate) fn install(
             let Ok(package) = Package::open(&path) else {
                 continue;
             };
+            if lower.starts_with("!openscp_uifast_")
+                && [0x696447ea, 0x7ccc548c].iter().any(|&i| package.entry(script_id(i)).is_some())
+            {
+                for instance in [0x696447ea, 0x7ccc548c] {
+                    let bytes = read_script(&package, script_id(instance))?;
+                    if !std::str::from_utf8(&bytes).map_err(error)?.contains("OpenSCP UI Fast") {
+                        return Err(format!("shadowed_map_ui_provider: {name}"));
+                    }
+                    paths.push((path.clone(), instance));
+                }
+                if fast.replace(package).is_some() {
+                    return Err("Multiple UI Fast providers".into());
+                }
+                shadow = true;
+                continue;
+            }
             if lower < launcher_lower && package.entry(script_id(0x696447ea)).is_some() {
                 if lower < priority_lower {
                     return Err(format!("shadowed_map_ui_provider: {name}"));
@@ -361,8 +442,10 @@ pub(crate) fn install(
     external_launcher.sort_by(|a, b| a.0.cmp(&b.0));
     external_panel.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let existing_priority = directory.join(PRIORITY);
-    if existing_priority.is_file() {
+    for existing_priority in [directory.join(PRIORITY), fast_target.clone()] {
+        if !existing_priority.is_file() {
+            continue;
+        }
         check_file(&existing_priority)?;
         let pkg = Package::open(&existing_priority).map_err(error)?;
         for instance in [0x7ccc548c, 0x696447ea] {
@@ -442,7 +525,13 @@ pub(crate) fn install(
     let panel_bundled = resolved_script(rows, PANEL, 0x7ccc548c)
         .is_ok_and(|bytes| crate::panel::runtime_bundle::inspect(&bytes).is_ok());
 
-    let target = directory.join(PRIORITY);
+    // Refresh a previous high-priority overlay even after UI Fast is removed.
+    let priority = if fast.is_some() || fast_target.is_file() {
+        FAST_PRIORITY
+    } else {
+        PRIORITY
+    };
+    let target = directory.join(priority);
     if shadow || target.is_file() || (!panel_requested && rows.iter().any(|r| r["name"] == PANEL)) {
         check_file(&target)?;
         let mut output = vec![];
@@ -452,7 +541,10 @@ pub(crate) fn install(
         ] {
             let id = script_id(instance);
             let default_bytes = resolved_script(rows, name, instance)?;
-            let bytes = if let Some(pkg) = filter.as_ref().filter(|pkg| pkg.entry(id).is_some()) {
+            let bytes = if let Some(pkg) = &fast {
+                // A fallback here would silently drop UI Fast's own patches.
+                compose_overlay_script(&read_script(pkg, id)?, &cards, name == PANEL, panel_bundled)?
+            } else if let Some(pkg) = filter.as_ref().filter(|pkg| pkg.entry(id).is_some()) {
                 compose_overlay_script(&read_script(pkg, id)?, &cards, name == PANEL, panel_bundled)?
             } else if let Some((_, ext_path)) = external {
                 let ext_pkg = Package::open(ext_path).map_err(error)?;
@@ -472,9 +564,9 @@ pub(crate) fn install(
         };
         let hash = digest(&bytes);
         if previous.as_ref() != Some(&hash) {
-            let candidate = staging.join(PRIORITY);
+            let candidate = staging.join(priority);
             fs::write(&candidate, bytes).map_err(error)?;
-            rows.push(json!({"name":PRIORITY,"candidate":candidate,"directory":directory,"sha256":hash,"previousSha256":previous}));
+            rows.push(json!({"name":priority,"candidate":candidate,"directory":directory,"sha256":hash,"previousSha256":previous}));
         }
     }
 
@@ -570,17 +662,5 @@ pub(crate) fn install(
     if !panel_requested {
         rows.retain(|row| row["name"] != PANEL);
     }
-    for row in rows {
-        let row_dir = row["directory"]
-            .as_str()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| directory.to_path_buf());
-        plan.backups.push(backup(
-            row_dir.join(row["name"].as_str().ok_or("Missing UI name")?),
-            row["previousSha256"].as_str(),
-            row["sha256"].as_str().ok_or("Missing UI hash")?,
-        )?);
-    }
-    plan.ui = ui;
-    Ok(plan)
+    Ok(ui)
 }

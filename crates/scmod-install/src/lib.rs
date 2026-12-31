@@ -296,14 +296,20 @@ fn prepare_selected(
         None if infer_legacy && !extensions.contains_key(native_8k::EXTENSION) => map_runtime::prepare(files, None, directory, staging)?,
         None => Value::Null,
     };
-    let mut ui = match extensions.get(map_ui::EXTENSION) {
-        Some(cards) => map_ui::prepare(files, Some(cards), directory, staging)?,
-        None if infer_legacy => map_ui::prepare(files, None, directory, staging)?,
-        None => Value::Null,
+    let ui = if let Some(declared) = extensions.get(map_ui::EXTENSION) {
+        let cards = map_ui::validated_cards(files, Some(declared))?.ok_or("Missing map template")?;
+        map_ui::effective_ui(files, cards, directory, staging, panel_requested)?
+    } else {
+        let mut ui = if infer_legacy {
+            map_ui::prepare(files, None, directory, staging)?
+        } else {
+            Value::Null
+        };
+        if panel_requested {
+            panel::prepare(files, directory, staging, &mut ui)?;
+        }
+        ui
     };
-    if panel_requested {
-        panel::prepare(files, directory, staging, &mut ui)?;
-    }
     let mut backups = Vec::new();
     if runtime["changed"] == true {
         backups.push(backup(
@@ -319,6 +325,8 @@ fn prepare_selected(
     for row in ui.as_array().into_iter().flatten() {
         let name = row["name"].as_str().ok_or("Invalid shared UI name")?;
         if ![
+            map_ui::PRIORITY,
+            map_ui::FAST_PRIORITY,
             "000_LauncherTweak.package",
             "openscp-panel-runtime-v1.package",
         ]
@@ -327,7 +335,7 @@ fn prepare_selected(
             return Err("Invalid shared UI target".into());
         }
         backups.push(backup(
-            directory.join(name),
+            row["directory"].as_str().map(Path::new).unwrap_or(directory).join(name),
             row["previousSha256"].as_str(),
             row["sha256"].as_str().ok_or("Invalid shared UI hash")?,
         )?);
