@@ -2,6 +2,82 @@ use super::{map_editor, map_editor_terrain};
 use serde_json::json;
 
 #[test]
+#[ignore = "requires OPENSCP_MAP_SOURCE_DIR and offline retail scripts"]
+fn great_work_with_highway_exit_8k() {
+    let source = std::path::PathBuf::from(std::env::var_os("OPENSCP_MAP_SOURCE_DIR").unwrap());
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tmp/lib-tests").join(format!(
+        "great-work-8k-{}-{}", std::process::id(), crate::asset_build_m1::events::now_ms()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    super::initialize(&root, "Great Works", "OpenSCP", "Single city", "map", "half-coast").unwrap();
+    let initial = map_editor::open(&root).unwrap();
+    let mut recipe = initial["recipe"].clone();
+    for (key, file) in [
+        ("terrain", "SimCity_RegionTerrain0.package"),
+        ("ep1", "SimCityDataEP1.package"),
+        ("app", "SimCity_App.package"),
+        ("game", "SimCity_Game.package"),
+        ("locale", "Locale/en-us/Data.package"),
+    ] {
+        recipe["sources"][key] = json!(source.join(file));
+    }
+    recipe["shared_sources"]["launcher"] = json!(source.join("SimCity_App.package"));
+    recipe["shared_sources"]["panel"] = json!(source.join("SimCity_Game.package"));
+    let mut draft = map_editor::defaults(523);
+    draft.great_works.push([1420.25, 512.5]);
+    draft.highway_exits = serde_json::from_value(json!([
+        {"routeId":"route-0","cityUid":"1026","fraction":0.28,"side":"left"}
+    ])).unwrap();
+    map_editor::save(&root, &json!({
+        "revision":initial["revision"],"draft":draft,"recipe":recipe
+    })).unwrap();
+    assert_eq!(map_editor::open(&root).unwrap()["draft"]["greatWorks"], json!(draft.great_works));
+    let ticket = super::map_project::project_schema(&root).unwrap().unwrap();
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let built = super::map_project::build_saved(&root, &ticket, tx).unwrap();
+    let bytes = std::fs::read(&built.path).unwrap();
+    assert_eq!(super::digest(&bytes), built.sha256);
+    let package = dbpf::Package::open(&built.path).unwrap();
+    let city = sc_map::runtime_contract::inspect(&package).unwrap();
+    assert_eq!(city.len(), 1);
+    sc_map::native_8k::release::verify(&bytes, city[0].environment).unwrap();
+    let templates = sc_properties::region_3d::parse_region_templates(&package);
+    assert_eq!(templates.len(), 1);
+    assert_eq!(templates[0].cities.len(), 1);
+    assert_eq!(templates[0].great_works, vec![("Region_GreatWorks_Empty".into(), 1420.25, 512.5)]);
+    let ledger = super::read_json(&built.path.parent().unwrap().join("build.json")).unwrap();
+    assert_eq!(ledger["native8k"]["highwayConnectionControllers"], 2);
+    assert!(ledger["native8k"]["cityHighwayUtilityPaths"].as_u64().unwrap() >= 3);
+    for stock in [sc_map::transport::HIGHWAY_GROUND, sc_map::great_works::ACCESS, sc_map::interchange::INTERNAL] {
+        let instance = sc_map::native_8k::utility_entry(city[0].environment, stock);
+        assert!(package.entry(dbpf::ResourceId { type_id: 0x00b1b104, group: 0x40e0c400, instance }).is_some());
+    }
+    for sidecar in ledger["shared_ui"].as_array().unwrap() {
+        let text = std::fs::read_to_string(root.join(sidecar["path"].as_str().unwrap())).unwrap();
+        if sidecar["tgi"].as_str().unwrap().ends_with(":7CCC548C") {
+            assert!(text.contains("openSCPRegionTemplates"));
+        } else {
+            // Both the isometric icon layer and saved-region total are data-driven.
+            assert!(text.contains("mRegionData.map.greatWorks"));
+            assert!(text.contains(".greatWorks.length"));
+        }
+    }
+    let published = crate::distribution::finalize(&root, &built).unwrap().unwrap();
+    let scmod = root.join(published["path"].as_str().unwrap());
+    let archive = scmod::read_manifest(
+        std::fs::File::open(&scmod).unwrap(),
+        &scmod::Limits::default(),
+    ).unwrap();
+    assert!(archive.manifest.extensions.contains_key("org.openscp.native-8k"));
+    let card = &archive.manifest.extensions["org.openscp.map-ui"]["cards"][0];
+    assert_eq!(card["template"], templates[0].name);
+    assert!(card["body"].as_str().unwrap().contains("1026:{"));
+    println!("Great Works 8K {} {}", built.sha256, built.path.display());
+    drop(package);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn native_gray_and_noise_preview_sample_the_packaged_field_and_keep_sea_independent() {
     let root=crate::test_scratch::scratch_base().join(format!("native-map-fields-{}",std::process::id()));
     std::fs::create_dir_all(&root).unwrap();

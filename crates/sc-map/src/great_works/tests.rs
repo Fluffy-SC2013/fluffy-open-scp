@@ -1,0 +1,101 @@
+use super::*;
+
+#[test]
+fn splits_only_compiled_ground_highway_and_shares_the_junction() {
+    let mut routes = vec![
+        Route {
+            entry_id: crate::transport::HIGHWAY_BRIDGE,
+            vertices: vec![[-500., 200., 0.], [500., 200., 0.]],
+        },
+        Route {
+            entry_id: HIGHWAY_GROUND,
+            vertices: vec![[-500., 0., 0.], [500., 0., 0.]],
+        },
+    ];
+    let placement = connect(&mut routes, [100., 240.], -10., |_, _| 0.).unwrap();
+    assert_eq!(placement.junction, [100., 0., 0.]);
+    assert_eq!(routes[0].vertices.len(), 2);
+    assert_eq!(routes[1].vertices[1], routes[2].vertices[0]);
+    assert_eq!(routes[2].vertices[0], routes[3].vertices[0]);
+    assert_eq!(routes[3].vertices.last(), Some(&[100., 240., 0.]));
+    assert_eq!(routes[3].entry_id, ACCESS);
+    assert!(!crate::transport::is_highway_entry(ACCESS));
+    assert!(crate::transport::encode_paths_smooth(&routes).is_ok());
+}
+
+#[test]
+fn cannot_place_in_water_outside_city_or_across_an_inlet() {
+    let input = vec![Route {
+        entry_id: HIGHWAY_GROUND,
+        vertices: vec![[-500., 0., 0.], [500., 0., 0.]],
+    }];
+    let mut routes = input.clone();
+    for p in [[f32::NAN, 1.], [5000., 0.], [0., 100.]] {
+        assert_eq!(
+            connect(&mut routes, p, -10., |_, _| -20.).err().as_deref(),
+            Some(BAD)
+        );
+    }
+    assert_eq!(
+        connect(&mut routes, [0., 400.], -10., |_, y| {
+            if (80.0..160.).contains(&y) { -20. } else { 0. }
+        })
+        .err()
+        .as_deref(),
+        Some(DISCONNECTED)
+    );
+    assert_eq!(input, routes);
+}
+
+#[test]
+#[ignore = "needs OPENSCP_GAME_DATA pointing at an offline retail SimCityData"]
+fn authored_city_and_region_link_a_single_site_and_preserve_the_city_card() {
+    use sc_properties::region_authoring::{RegionLocale, RetailSources, build_coastal_region};
+    let root = std::path::PathBuf::from(std::env::var_os("OPENSCP_GAME_DATA").unwrap());
+    let open = |f: &str| Package::open(root.join(f)).unwrap();
+    let sources = RetailSources {
+        ep1: &open("SimCityDataEP1.package"),
+        terrain: &open("SimCity_RegionTerrain0.package"),
+        game: &open("SimCity_Game.package"),
+        app: &open("SimCity_App.package"),
+        locale: &open("Locale/en-us/Data.package"),
+        language: RegionLocale::EnUs,
+    };
+    let base = build_coastal_region(&sources, Default::default()).unwrap();
+    verify(&dbpf::memory::entries(&base).unwrap()).unwrap();
+    let mut routes = crate::half_coast::routes();
+    let site = connect(&mut routes, [1480.125, 204.5], -870., |_, _| -846.).unwrap();
+    let paths = crate::transport::encode_paths_smooth(&routes).unwrap();
+    let mut built = crate::half_coast::overlay_with_paths(
+        &sources,
+        &base,
+        &routes,
+        &paths,
+        &crate::half_coast::STARTERS,
+        4096.,
+        4096.,
+    )
+    .unwrap();
+    built.map = crate::half_coast::authored_region_highways_smooth(&built.map, &routes).unwrap();
+    built.map = install(&built.map, sources.ep1, &site).unwrap();
+    let built = crate::identity::isolate(
+        built,
+        "OpenSCPMap9876543210123456",
+        "1012233445",
+        sources.app,
+        sources.game,
+    )
+    .unwrap();
+    let mut rows = dbpf::memory::entries(&built.map).unwrap();
+    verify(&rows).unwrap();
+    let meta = index(&rows, 0x0a98_eaf0, META).unwrap();
+    let mut data: Value = serde_json::from_slice(&rows[meta].data).unwrap();
+    assert_eq!(location(&data).unwrap(), Some([1480.125, 204.5]));
+    let routes = index(&rows, 0x0806_8aee, ROUTES).unwrap();
+    rows[routes].data[65] ^= 1;
+    assert!(verify(&rows).is_err());
+    rows[routes].data[65] ^= 1;
+    data["map"]["greatWorks"][0]["x"] = json!(222.);
+    rows[meta].data = serde_json::to_vec(&data).unwrap();
+    assert!(verify(&rows).is_err());
+}

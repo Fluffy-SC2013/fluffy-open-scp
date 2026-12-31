@@ -129,6 +129,9 @@ pub struct Draft {
     pub sea_level: f64,
     pub generation: Generation,
     pub cities: Vec<City>,
+    /// World XY, in metres. The supported single CityBox connects to one site.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub great_works: Vec<[f32; 2]>,
     pub strokes: Vec<Stroke>,
     #[serde(default, skip_serializing_if="Vec::is_empty")]
     pub highway_exits: Vec<super::map_exits::Exit>,
@@ -183,6 +186,7 @@ pub(super) fn defaults(seed: u32) -> Draft {
         strokes: vec![],
         resource_layers: vec![],
         highway_exits: vec![],
+        great_works: vec![],
         // The recipe's own network is part of the verified map, not an editor preset.
         routes: recipe_routes(),
     }
@@ -271,6 +275,14 @@ pub(super) fn validate(d: &Draft) -> Result<(), String> {
         {
             return Err("mapEditor.invalidCity".into());
         }
+    }
+    if d.great_works.len() > 1 || d.great_works.iter().any(|&[x, y]| {
+        !x.is_finite() || !y.is_finite() || !d.cities.iter().any(|city| {
+            let (w, h) = city.extent();
+            (f64::from(x) - city.x).abs() <= w * 0.5 && (f64::from(y) - city.y).abs() <= h * 0.5
+        })
+    }) {
+        return Err("mapEditor.invalidGreatWork".into());
     }
     for s in &d.strokes {
         if ![s.x, s.y, s.radius, s.strength]

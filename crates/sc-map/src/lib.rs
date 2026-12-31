@@ -17,6 +17,7 @@ pub mod native_height;
 pub mod procedural;
 pub mod transport;
 pub mod interchange;
+pub mod great_works;
 
 use sc_properties::region_state::{
     StateMap,

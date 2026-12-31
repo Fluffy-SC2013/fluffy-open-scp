@@ -43,6 +43,7 @@ fn single<'a>(
 pub fn verify(map: &[u8], env: u32) -> Result<(), String> {
     verify_discovery(map, env)?;
     let rows = dbpf::memory::entries(map).map_err(|e| e.to_string())?;
+    crate::great_works::verify(&rows)?;
     for quality in 0..4 {
         let lib = single(&rows, |k| {
             k.type_id == 0x0469a3f7 && k.group == 0x40212004 && k.instance == quality
@@ -97,6 +98,7 @@ pub fn verify(map: &[u8], env: u32) -> Result<(), String> {
             return Err(BAD.into());
         }
         crate::deposit_bins::verify(&raw)?;
+        super::utilities::verify(&rows, &state)?;
         found = true;
         let script = u32::from_be_bytes(raw.get(4..8).ok_or(BAD)?.try_into().unwrap());
         let sim = single(&rows, |k| {

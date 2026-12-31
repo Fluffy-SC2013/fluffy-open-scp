@@ -185,6 +185,46 @@ pub(super) fn connect_shipping(draft: &mut Draft, heights: &[u16]) {
     });
 }
 
+/// Work on the loaded build copy before smoothing, roadbeds, exits and
+/// bootstrap generation. Keep interior junctions and authored elevations exact.
+pub(super) fn snap_route_ends(draft: &mut super::map_editor::Draft) -> Result<(), String> {
+    let expanded = super::map_editor::is_expanded_8k(draft);
+    if expanded { resolve(draft)?; }
+    let half = (draft.side_meters / 2.) as f32;
+    for route in &mut draft.routes {
+        if expanded && through(&route.kind) { continue; }
+        let points = &mut route.vertices;
+        if points.len() < 2 {
+            continue;
+        }
+        for first in [true, false] {
+            let i = if first { 0 } else { points.len() - 1 };
+            let [x, y, z] = points[i];
+            if x.abs() < half && y.abs() < half {
+                continue;
+            }
+            let snapped = [x.clamp(-half, half).trunc(), y.clamp(-half, half).trunc(), z];
+            if points[i] == snapped {
+                continue;
+            }
+            points[i] = snapped;
+            // A stroke drawn past an existing border point must not create
+            // a zero-length segment. Keep the endpoint's height.
+            loop {
+                let neighbor = if first { 1 } else { points.len() - 2 };
+                if points[neighbor][..2] != snapped[..2] {
+                    break;
+                }
+                if points.len() == 2 {
+                    return Err(format!("map.routes.zeroLength: {}", route.id));
+                }
+                points.remove(neighbor);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

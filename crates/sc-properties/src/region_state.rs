@@ -562,7 +562,24 @@ pub fn observe_unit_ranges(
 
 fn read_state_observing_units(
     bytes: &[u8],
+    observe: impl FnMut(u32, std::ops::Range<usize>),
+) -> Result<(RegionState, Reader<'_>), String> {
+    read_state_observing(bytes, observe, |_, _| {})
+}
+
+/// Observe only the live v6 path table records, never equal words in maps, units,
+/// tangent data or free slots. Offsets refer to the uncompressed bootstrap.
+pub fn observe_path_entries(
+    bytes: &[u8],
+    observe: impl FnMut(u32, usize),
+) -> Result<RegionState, String> {
+    read_state_observing(bytes, |_, _| {}, observe).map(|(state, _)| state)
+}
+
+fn read_state_observing(
+    bytes: &[u8],
     mut observe: impl FnMut(u32, std::ops::Range<usize>),
+    mut observe_path: impl FnMut(u32, usize),
 ) -> Result<(RegionState, Reader<'_>), String> {
     let (mut r, version, environment, n, map_version) = map_reader(bytes)?;
     let mut maps = Vec::new();
@@ -676,6 +693,7 @@ fn read_state_observing_units(
             continue;
         }
         let id = r.u()?;
+        observe_path(id, r.pos - 4);
         r.take(20)?;
         *path = Some(id);
     }

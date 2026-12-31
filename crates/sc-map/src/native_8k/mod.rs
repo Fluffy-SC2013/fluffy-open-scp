@@ -1,5 +1,7 @@
 //! Finalize authored single-city 8K maps after identity isolation.
 mod baseline;
+mod utilities;
+pub use utilities::utility_entry;
 pub mod release;
 pub mod ratings;
 mod discovery;
@@ -32,6 +34,7 @@ pub struct Receipt {
     pub preserved_resource_count: usize,
     pub contour_variants: usize,
     pub highway_traffic_starters: usize,
+    pub city_highway_utility_paths: usize,
     pub highway_connection_controllers: usize,
     pub script_version: u32,
     pub confirmed_baseline: Vec<&'static str>,
@@ -107,7 +110,7 @@ pub fn process(
             if raw.get(8..12) != Some(script_version.to_be_bytes().as_slice()) {
                 return Err("City bootstrap and supplied simulation script revisions differ".into());
             }
-            let state = sc_properties::region_state::read_state(&raw)?;
+            let (state, paths) = utilities::Bindings::inspect(&raw, cities[0].environment)?;
             if state.maps.is_empty()
                 || state
                     .maps
@@ -151,7 +154,7 @@ pub fn process(
                 highway_traffic_starters += actual.len();
                 highway_connection_controllers += controllers.len();
             }
-            city_ids.push((id, uid, raw));
+            city_ids.push((id, uid, raw, paths));
         }
     }
     // Retain the accepted collision/road stamp/height sampling resource family.
@@ -189,8 +192,16 @@ pub fn process(
             ));
         }
     }
-    let isolated = crate::native_scripts::isolate(source, scripts, game, namespace)?;
+    let isolated = crate::native_scripts::isolate_with_city_paths(
+        source, scripts, game, namespace, |id, raw| {
+            let (_, _, _, paths) = city_ids.iter().find(|(key, ..)| *key == id)
+                .ok_or("Unregistered city bootstrap")?;
+            paths.bind(raw)
+        },
+    )?;
     let mut rows = dbpf::memory::entries(&isolated).map_err(|e| e.to_string())?;
+    let roads = utilities::entries(city_ids.iter().map(|(_, _, _, paths)| paths), scripts, game, source)?;
+    rows.extend(roads.iter().cloned());
     let mut changed = Vec::new();
     for row in &mut rows {
         if row.id.type_id == 0x0469a3f7 && row.id.group == 0x40212004 {
@@ -216,6 +227,11 @@ pub fn process(
             .map(|r| r.data.as_slice())
             .ok_or("8K output resource missing".to_string())
     };
+    for road in &roads {
+        if get(road.id)? != road.data {
+            return Err("City highway utility property failed readback".into());
+        }
+    }
     let mut preserved = 0;
     for e in source.entries() {
         let actual = get(e.id)?;
@@ -223,9 +239,11 @@ pub fn process(
             if actual != dataview::patch(&read(source, e.id)?)? {
                 return Err("Contour readback differs".into());
             }
-        } else if let Some((_, uid, before)) = city_ids.iter().find(|(id, _, _)| *id == e.id) {
-            let after = unpack(actual)?;
-            // Entire maps, paths, starter units, links and bins remain byte-identical.
+        } else if let Some((_, uid, before, paths)) = city_ids.iter().find(|(id, ..)| *id == e.id) {
+            let mut after = unpack(actual)?;
+            // Require every private ID at its decoded live slot before comparing
+            // all source bytes, including the incidence rings and portal units.
+            paths.restore_checked(&mut after)?;
             if before[..4] != after[..4] || before[8..] != after[8..] {
                 return Err("Native city state changed beyond script identity".into());
             }
@@ -302,6 +320,7 @@ pub fn process(
         preserved_resource_count: preserved,
         contour_variants: 16,
         highway_traffic_starters,
+        city_highway_utility_paths: city_ids.iter().map(|(_, _, _, paths)| paths.len()).sum(),
         highway_connection_controllers,
         script_version,
         confirmed_baseline: vec![
@@ -315,6 +334,7 @@ pub fn process(
         pending_game_acceptance: vec![
             "statistical overlays on the new map",
             "road heights",
+            "water, power and sewage across city highways and interchanges",
             "initial highway traffic, global market deliveries and commuting",
             "full building operation and RCI growth",
         ],

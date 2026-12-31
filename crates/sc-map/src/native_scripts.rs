@@ -84,6 +84,18 @@ pub fn isolate(
     game_source: &Package,
     namespace: &str,
 ) -> Result<Vec<u8>, String> {
+    isolate_with_city_paths(map, script_source, game_source, namespace, |_, _| Ok(()))
+}
+
+/// The 8K processor binds city-only road entries before gzip. The standalone
+/// script isolator above still preserves all path IDs.
+pub(crate) fn isolate_with_city_paths(
+    map: &Package,
+    script_source: &Package,
+    game_source: &Package,
+    namespace: &str,
+    mut bind: impl FnMut(ResourceId, &mut [u8]) -> Result<(), String>,
+) -> Result<Vec<u8>, String> {
     if namespace.is_empty() || !namespace.bytes().all(|c| c.is_ascii_alphanumeric()) {
         return Err("Invalid script namespace".into());
     }
@@ -249,6 +261,7 @@ pub fn isolate(
                 graphics.encode_canonical().map_err(|e| e.to_string())?,
             ));
             data[4..8].copy_from_slice(&new_script.to_be_bytes());
+            bind(id, &mut data)?;
             let mut compressed = flate2::write::GzEncoder::new(vec![], flate2::Compression::best());
             compressed.write_all(&data).map_err(|e| e.to_string())?;
             row.data = compressed.finish().map_err(|e| e.to_string())?;

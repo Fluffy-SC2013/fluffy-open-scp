@@ -4,9 +4,12 @@ use super::*;
 use serde_json::{Value, json};
 
 impl MapProject {
+    pub fn great_work(&self) -> Option<[f32; 2]> {
+        self.draft.great_works.first().copied()
+    }
     pub fn sidebar_settings(&self) -> Value {
         let d = &self.draft;
-        json!({"cities":d.cities,"routes":d.routes,"highwayExits":d.highway_exits,
+        json!({"cities":d.cities,"greatWorks":d.great_works,"routes":d.routes,"highwayExits":d.highway_exits,
           "generation":{"seed":d.generation.seed, "offset": d.generation.offset},
           "seaLevel":d.sea_level,"resourceLayers":d.resource_layers})
     }
@@ -33,6 +36,9 @@ impl MapProject {
         let mut d = self.draft.clone();
         if let Some(v) = patch.get("cities") {
             d.cities = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
+        }
+        if let Some(v) = patch.get("greatWorks") {
+            d.great_works = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
         }
         if let Some(v) = patch.get("routes") {
             d.routes = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;

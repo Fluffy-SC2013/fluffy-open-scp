@@ -1290,6 +1290,22 @@ pub(crate) fn transport_routes(
     compiled: &[CompiledRoute],
     heights: &[u16],
 ) -> Result<Vec<sc_map::transport::Route>, String> {
+    let out = transport_spans(draft, compiled, heights)?;
+    if !out
+        .iter()
+        .any(|route| sc_map::transport::is_highway_entry(route.entry_id))
+    {
+        return Err("mapEditor.highwayRequired".into());
+    }
+    Ok(out)
+}
+
+/// A preview can contain water or rail before the required highway is drawn.
+pub(crate) fn transport_spans(
+    draft: &Draft,
+    compiled: &[CompiledRoute],
+    heights: &[u16],
+) -> Result<Vec<sc_map::transport::Route>, String> {
     let mut out = Vec::new();
     let mut occupied = std::collections::HashSet::<[u32; 3]>::new();
 
@@ -1365,14 +1381,7 @@ pub(crate) fn transport_routes(
             }
         }else{directed.push(lane.clone());}
     }
-    let out=directed;
-    if !out
-        .iter()
-        .any(|route| sc_map::transport::is_highway_entry(route.entry_id))
-    {
-        return Err("mapEditor.highwayRequired".into());
-    }
-    Ok(out)
+    Ok(directed)
 }
 
 #[cfg(test)]
@@ -1514,10 +1523,20 @@ mod tests {
         let bytes = serde_json::to_vec(&draft).unwrap();
         let loaded: Draft = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(loaded.routes[0].snap_to_ground, Some(true));
-        let terrain = super::super::map_editor_terrain::terrain(&root, &loaded).unwrap();
-        let resolved = resolve(&loaded, &terrain.heights).unwrap();
+        // Production resolves open highway endpoints on a copy before sampling
+        // terrain. The preview must preserve the authored controls separately.
+        let mut build = loaded.clone();
+        super::super::map_boundary::snap_route_ends(&mut build).unwrap();
+        assert_eq!(build.routes[0].vertices, [[-4096., 0., 99.], [4096., 0., 99.]]);
+        let terrain = super::super::map_editor_terrain::terrain(&root, &build).unwrap();
+        super::super::map_boundary::connect_shipping(&mut build, &terrain.heights);
+        let resolved = resolve(&build, &terrain.heights).unwrap();
         let preview =
             super::super::map_editor::preview(&root, &serde_json::json!({"draft": loaded})).unwrap();
+        assert_eq!(
+            preview["resolvedRouteSpans"][0]["controls"],
+            serde_json::json!([[-100., 0., 99.], [100., 0., 99.]])
+        );
         assert_eq!(
             preview["resolvedRoutes"],
             serde_json::to_value(&resolved).unwrap()

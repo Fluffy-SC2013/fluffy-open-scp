@@ -17,7 +17,9 @@ mod lod;
 pub(crate) mod map_project;
 #[path = "mod_flow_map_recipe.rs"]
 mod map_recipe;
-#[path = "mod_flow_map_boundary.rs"]
+#[path = "../../crates/openscp-project/src/map_transport.rs"]
+mod map_transport;
+#[path = "../../crates/openscp-project/src/map_boundary.rs"]
 mod map_boundary;
 #[path = "mod_flow_native_8k.rs"]
 mod map_8k;

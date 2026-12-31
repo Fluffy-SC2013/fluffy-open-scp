@@ -159,45 +159,7 @@ pub(super) fn new_identity(manifest:&Value)->Value {
     }
 }
 
-/// Work on the loaded build copy before smoothing, roadbeds, exits and
-/// bootstrap generation. Keep interior junctions and authored elevations exact.
-pub(super) fn snap_route_ends(draft: &mut super::map_editor::Draft) -> Result<(), String> {
-    let expanded = super::map_editor::is_expanded_8k(draft);
-    if expanded { super::map_boundary::resolve(draft)?; }
-    let half = (draft.side_meters / 2.) as f32;
-    for route in &mut draft.routes {
-        if expanded && super::map_boundary::through(&route.kind) { continue; }
-        let points = &mut route.vertices;
-        if points.len() < 2 {
-            continue;
-        }
-        for first in [true, false] {
-            let i = if first { 0 } else { points.len() - 1 };
-            let [x, y, z] = points[i];
-            if x.abs() < half && y.abs() < half {
-                continue;
-            }
-            let snapped = [x.clamp(-half, half).trunc(), y.clamp(-half, half).trunc(), z];
-            if points[i] == snapped {
-                continue;
-            }
-            points[i] = snapped;
-            // A stroke drawn past an existing border point must not create
-            // a zero-length segment. Keep the endpoint's height.
-            loop {
-                let neighbor = if first { 1 } else { points.len() - 2 };
-                if points[neighbor][..2] != snapped[..2] {
-                    break;
-                }
-                if points.len() == 2 {
-                    return Err(format!("map.routes.zeroLength: {}", route.id));
-                }
-                points.remove(neighbor);
-            }
-        }
-    }
-    Ok(())
-}
+pub(super) use super::map_boundary::snap_route_ends;
 
 /// Build from the saved draft: authored terrain, resources, lanes and city box,
 /// on the verified stock scaffolding. The recipe material only supplies the
@@ -243,17 +205,14 @@ pub(super) fn build_draft(
         None => super::map_editor_terrain::height_field(root, &draft)?,
     };
     let expanded = super::map_editor::is_expanded_8k(&draft);
+    if !draft.great_works.is_empty() && (!expanded || draft.great_works.len() != 1) {
+        return Err("mapEditor.invalidGreatWork".into());
+    }
     if expanded && generated.is_some_and(|c| c["input_mode"] == "grayscale") {
         let side = super::map_editor_terrain::dims(&draft)?.0;
         sc_map::gray_coast::condition(&mut heights, side, draft.side_meters, draft.sea_level, 32., 100);
     }
-    super::map_boundary::connect_shipping(&mut draft, &heights);
-    super::map_editor_terrain::apply_coastal_freeboard(&draft, &mut heights)?;
-    let mut compiled_routes = super::map_ground_routes::compile(&draft, &heights)?;
-    super::map_ground_routes::roadbed_compiled(&draft, &mut compiled_routes, &mut heights);
-    if expanded {
-        sc_map::native_8k::release::finish_water(&mut heights, draft.sea_level)?;
-    }
+    let compiled_routes = super::map_transport::prepare(&mut draft, &mut heights)?;
     let mut routes = super::map_ground_routes::transport_routes(&draft, &compiled_routes, &heights)?;
     let exits = super::map_exits::build(&draft, &compiled_routes, &heights, &mut routes)?;
     let add_exits = |built: &mut sc_map::half_coast::Build| -> Result<(), String> {
@@ -275,12 +234,7 @@ pub(super) fn build_draft(
     let biome = sc_map::authored_environment::Biome::parse(&draft.biome)?;
 
     if !super::map_editor::is_expanded_8k(&draft) {
-        routes.sort_by_key(|r| !sc_map::transport::is_highway_entry(r.entry_id));
-        super::map_shore::append(&draft, &heights, &mut routes)?;
-        if draft.auto_shore == Some(true) {
-            super::map_shore::split_junctions(&mut routes);
-            super::map_shore::guard_curves(&draft, &heights, &mut routes);
-        }
+        super::map_transport::resolve_shipping(&draft, &heights, &mut routes)?;
         let region_maps: std::collections::BTreeMap<u32, Vec<i32>> =
             super::map_editor_terrain::region_resources(&draft, &heights)?
                 .into_iter()
@@ -344,12 +298,12 @@ pub(super) fn build_draft(
     let mut compiled = super::map_editor_terrain::terrain_from_field(&draft, heights)?;
     compiled.highway = super::map_editor_terrain::highway(&draft)?;
     let resources = super::map_editor_terrain::resources(&draft, &compiled)?;
-    routes.sort_by_key(|r| !sc_map::transport::is_highway_entry(r.entry_id));
-    super::map_shore::append(&draft, &compiled.heights, &mut routes)?;
-    if draft.auto_shore == Some(true) {
-        super::map_shore::split_junctions(&mut routes);
-        super::map_shore::guard_curves(&draft, &compiled.heights, &mut routes);
-    }
+    super::map_transport::resolve_shipping(&draft, &compiled.heights, &mut routes)?;
+    let work = draft.great_works.first().map(|&point| {
+        sc_map::great_works::connect(&mut routes, point, draft.sea_level as f32, |x, y| {
+            super::map_ground_routes::sample_height(&draft, &compiled.heights, width, x, y)
+        })
+    }).transpose()?;
     let city = super::map_editor_terrain::connected_city(&draft)?;
     sc_map::native_8k::validate_highway_ends(&routes, &city.markers)?;
     let maps: std::collections::BTreeMap<u32, Vec<i32>> = resources
@@ -414,6 +368,9 @@ pub(super) fn build_draft(
     }.render(&routes)?;
     uploads.insert(sc_map::authored_artwork::ISOMETRIC_SLOT.into(), preview);
     built.map=sc_map::authored_artwork::replace_for_biome(&built.map,&compiled.heights,width,draft.sea_level,super::map_editor_terrain::raw_per_meter(&draft),&uploads,biome)?;
+    if let Some(work) = work {
+        built.map = sc_map::great_works::install(&built.map, &ep1, &work)?;
+    }
     add_exits(&mut built)?;
     shared_ui(built,&paths)
 }

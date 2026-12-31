@@ -12,7 +12,7 @@ pub struct Placement {
     pub rotation: [f32; 9],
 }
 pub fn regional(entry: u32) -> bool {
-    crate::transport::is_highway_entry(entry) || matches!(entry, INTERNAL | CITY_ROAD)
+    crate::transport::is_highway_entry(entry) || matches!(entry, INTERNAL | CITY_ROAD | crate::great_works::ACCESS)
 }
 fn word(b: &[u8], at: usize) -> Result<u32, String> {
     Ok(u32::from_be_bytes(

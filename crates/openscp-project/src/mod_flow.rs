@@ -61,6 +61,14 @@ impl Route {
     }
 }
 
+#[path = "map_boundary.rs"]
+mod map_boundary;
+#[path = "map_transport.rs"]
+mod map_transport;
+#[path = "map_transport_preview.rs"]
+mod map_transport_preview;
+pub use map_transport_preview::{MapTransport, TransportInput};
+
 #[path = "mod_flow_draft.rs"]
 mod draft_session;
 #[path = "landform_preview.rs"]
