@@ -24,7 +24,7 @@ struct Motion {
         if(!f.moving)return;
         clock+=dt;
         // Saturate visual bend before the simulation's highest wind speeds.
-        const float scale=1.f/(7.f+std::sqrt(f.x*f.x+f.y*f.y));
+        const float scale=1.f/(3.5f+std::sqrt(f.x*f.x+f.y*f.y));
         const float blend=float(dt/(.45+dt));
         x+=(f.x*scale-x)*blend;
         y+=(f.y*scale-y)*blend;
@@ -32,8 +32,8 @@ struct Motion {
         driftY+=y*dt*1.4;
     }
     void trees(float* out) const{
-        const float bend=.32f+.15f*float(std::sin(clock*1.82))+.08f*float(std::sin(clock*3.21));
-        const float flutter=.13f*float(std::sin(clock*2.64));
+        const float bend=.72f+.67f*float(std::sin(clock*1.82))+.24f*float(std::sin(clock*3.21));
+        const float flutter=.53f*float(std::sin(clock*2.64));
         out[0]=x*bend;out[1]=y*bend;
         out[2]=x*flutter;out[3]=y*flutter;
     }

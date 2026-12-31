@@ -1,6 +1,7 @@
 #pragma once
 // All windows belong to one exclusive, read-only EA FileStream. Do not
 // virtualize a writable or write-shared file, even for a short read.
+namespace rain {static void atmosphere(Byte*,unsigned);}
 namespace files {
 extern "C" unsigned sdk_file_window();
 extern "C" unsigned sdk_file_offset(unsigned,unsigned,unsigned);
@@ -456,7 +457,7 @@ static unsigned refill(Slot& s,File file,Byte* dst,unsigned n){
     }
     return got;
 }
-static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
+static unsigned consumeRaw(File file,Byte* dst,unsigned n){
     auto s=find(file);
     if(!s || !n)return read(file,dst,n);
     if(!dst)return UINT_MAX;
@@ -527,6 +528,13 @@ static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
     }
     unsigned got=refill(*s,file,dst+done,n-done);
     return got==UINT_MAX?got:done+got;
+}
+// Raw DBPF entries bypass RefPack. Only edit a complete caller-owned
+// collection, never a cached page, partial read, or file on disk.
+static unsigned __fastcall consume(File file,void*,Byte* dst,unsigned n){
+    const unsigned got=consumeRaw(file,dst,n);
+    if(got==n && (n==1173215 || n==1181826))rain::atmosphere(dst,n);
+    return got;
 }
 static bool readU32Fast(File file,unsigned& out,bool& ok){
     auto s=find(file);

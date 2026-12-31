@@ -139,6 +139,7 @@ static HRESULT submitShader(Device* d,IDirect3DPixelShader9* value,SetShader met
 static bool scenePass(Device* d){return eligible(d);}
 #endif
 #ifdef OPENSCP_OCEAN_PHASE
+static bool weatherPass(Device* d){return current==d && !recording && !disabled;}
 // VS c255 is outside all four stock vertex banks (highest constant 248).
 // Restore the previous value only if no intervening client changed it.
 struct Canopy {Device* device;float saved[4],value[4];};
@@ -163,7 +164,8 @@ static HRESULT WINAPI begin(Device* d){
     invalidate();
 #ifdef OPENSCP_OCEAN_PHASE
     cityWind::active=false;
-    ocean::wet=0;
+    ocean::wet=ocean::mist=ocean::flash=0;
+    ocean::enabledSky=false;
 #endif
     HRESULT hr=start.get(d)(d);
 #ifdef OPENSCP_SKYLINE_COMPARE
@@ -196,6 +198,9 @@ static HRESULT WINAPI begin(Device* d){
             weather=rainSky::read(epoch,device);
 #ifdef OPENSCP_OCEAN_PHASE
             ocean::wet=weather.wet;
+            ocean::mist=weather.mist;
+            ocean::flash=weather.flash;
+            ocean::enabledSky=true;
             cityWind::begin(epoch,device);
 #endif
         }
@@ -219,7 +224,8 @@ static HRESULT WINAPI end(Device* d){
     ocean::restore(d);
     restoreWind(d);
     cityWind::active=false;
-    ocean::wet=0;
+    ocean::wet=ocean::mist=ocean::flash=0;
+    ocean::enabledSky=false;
 #endif
 #ifdef OPENSCP_SCENE74
     const bool resolved=composite::end(d);
@@ -596,16 +602,37 @@ template<bool ps> static HRESULT WINAPI setConstants(Device* d,UINT first,const 
         invalidate();
         return send();
     }
-    if(!eligible(d))return send();
+    const bool cached=eligible(d);
+#ifdef OPENSCP_OCEAN_PHASE
+    // A bulk constant upload can include the unused slot after binding.
+    // Preserve the newer game value for restoration, and cache only what
+    // we actually submit. Single explicit writes keep their normal priority.
+    if(weatherPass(d) && n>1){
+        constexpr unsigned slot=ps?215:255;
+        if(first<=slot && slot-first<n){
+            auto keep=[&](auto& binding){
+                if(binding.device!=d)return;
+                static thread_local float weatherBank[256*4];
+                const unsigned offset=4*(slot-first);
+                memcpy(weatherBank,p,n*16);
+                memcpy(binding.saved,p+offset,16);
+                memcpy(weatherBank+offset,binding.value,16);
+                p=weatherBank;
+            };
+            if constexpr(ps)keep(ocean::phase);
+            else keep(canopy);
+        }
+    }
+#endif
 #if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
     // Shadow the values actually sent, including partial dirty uploads.
     // Dry scenes only need the complete five-register SunSky tail.
-    if(skyReady && (n>=5 || weather.cover || weather.mist || weather.clearing)){
+    if(current==d && !recording && !disabled && skyReady && (n>=5 || weather.cover || weather.mist || weather.clearing)){
         static thread_local float adjusted[256*4];
         p=rainSky::adjust(p,n,weather,adjusted);
     }
 #endif
-    if(drawCacheOff())return send();
+    if(!cached || drawCacheOff())return send();
     unsigned index=first+(ps?256:0);
     if(n>=4){
         const auto pair=n>=34?sdk_draw_uploads(&state,index,p,n):sdk_draw_dirty(&state,index,p,n);

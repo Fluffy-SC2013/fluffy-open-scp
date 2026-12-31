@@ -5,12 +5,13 @@ namespace ocean {
 using Shader=IDirect3DPixelShader9;
 using Device=IDirect3DDevice9;
 extern "C" unsigned sdk_ocean_variant(const DWORD*,unsigned,DWORD*,unsigned,bool);
-// c215 is scoped to a single bound water or road program. Reuse the
+// c215 is scoped to a single bound water, atmosphere or road program. Reuse the
 // existing save / restore guards for state blocks, device loss and reset.
-static std::atomic<Shader*> programs[64]{};
-static thread_local float wet;
-static bool track(Shader* shader,bool road=false){
-    const unsigned first=road?32:0;
+static std::atomic<Shader*> programs[96]{};
+static thread_local float wet,mist,flash;
+static thread_local bool enabledSky;
+static bool track(Shader* shader,bool road=false,bool fog=false){
+    const unsigned first=fog?64:road?32:0;
     for(unsigned i=first;i<first+32;++i){
         auto& slot=programs[i];
         Shader* empty=nullptr;
@@ -25,8 +26,8 @@ static void forget(Shader* shader){
     }
 }
 static unsigned kind(Shader* shader){
-    if(shader)for(unsigned i=0;i<64;++i)
-        if(programs[i].load(std::memory_order_relaxed)==shader)return i<32?1:2;
+    if(shader)for(unsigned i=0;i<96;++i)
+        if(programs[i].load(std::memory_order_relaxed)==shader)return i<32?1:i<64?2:3;
     return 0;
 }
 [[maybe_unused]] static bool matches(Shader* shader){return kind(shader)==1;}
@@ -57,11 +58,18 @@ static void restore(Device* d){
 static void update(Device* d,Shader* shader){
     const unsigned type=kind(shader);
     if(!type || FAILED(d->GetPixelShaderConstantF(215,phase.saved,1)))return;
-    if(type==2){
-        phase.value[0]=-.18f*wet;
-        phase.value[1]=.58f*wet;
-        phase.value[2]=.46f*wet;
-        phase.value[3]=.065f*wet;
+    if(type==3){
+        // Dawn uses the shader's own c13 solar direction, including
+        // split uploads. Distance is derived from the native depth map.
+        phase.value[0]=enabledSky?.49f*(1-mist):0;
+        phase.value[1]=.46f*mist;
+        phase.value[2]=.29f*flash;
+        phase.value[3]=1.f/340.f;
+    }else if(type==2){
+        phase.value[0]=-.39f*wet;
+        phase.value[1]=1.35f*wet;
+        phase.value[2]=.8f*wet;
+        phase.value[3]=.18f*wet;
     }else{
         LARGE_INTEGER now{},rate{};
         if(!QueryPerformanceFrequency(&rate) || !QueryPerformanceCounter(&now))return;

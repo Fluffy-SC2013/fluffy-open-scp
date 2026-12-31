@@ -88,7 +88,19 @@ static void linkWeather(){
     sim16::put(rain+0x14,0x12345678u);group();assert(!p.peak);
     sim16::put(rain+0x14,0xc13bfd38u);sim16::put(rain+0x28,2u);group();assert(!p.peak);
     sim16::put(rain+0x28,0u);
-    assert(swarm::split(&p,0x693cae,rain,dt,stats)==dt && !p.peak);
+    assert(!swarm::split(&p,0x693cae,rain,0,stats) && !p.peak);
+    sim16::put(rain+0x14,UINT_MAX);sim16::put(rain+0x18,UINT_MAX);
+    group();assert(!p.peak);
+    sim16::put(rain+0x4c,1.f);sim16::put(rain+0x50,200.f);
+    sim16::put(rain+0x144,0x1000u);
+    assert(swarm::split(&p,0x693cae,rain,dt,stats)==dt && p.peak==1);
+    p.peak=0;
+    sim16::put(rain+0x1c,0x0200006du);
+    group();assert(!p.peak);
+    sim16::put(rain+0x14,0xa10671b0u);sim16::put(rain+0x18,0u);
+    group();assert(p.peak>.7f && p.peak<1);
+    sim16::put(rain+0x1c,0x0200006fu);sim16::put(rain+0x14,0xc13bfd38u);
+    sim16::put(rain+0x144,0x1058u);
     assert(!intensity(0,0) && !intensity(7,0) && !intensity(2,1.1f));
     assert(intensity(4,.5f)<intensity(3,1) && intensity(4,.5f)>intensity(5,0));
     group();sim16::put(rain+0x44,5u);group();assert(p.peak==1);
@@ -96,7 +108,14 @@ static void linkWeather(){
     assert(step(0).cover==first.cover);
     sim16::put(rain+0x44,1u);
     // Run past the five-second fill before checking the longer dry tail.
-    for(int i=0;i<48;++i){group();step(dt);}
+    unsigned pulses=0;
+    float prior=0;
+    for(int i=0;i<48;++i){
+        group();const float flash=step(dt).flash;
+        if(flash>prior){++pulses;assert(step(0).flash==flash);}
+        prior=flash;
+    }
+    assert(pulses==1 && !prior);
     auto wet=read(8,2);
     assert(wet.cover==1 && wet.mist==1 && wet.wet==1 && !read(9,2).cover && !read(8,4).mist);
     float sky[24]={0,0,0,1, 0,0,1,.99995703f, .25f,.3f,1,.5f,
@@ -128,6 +147,10 @@ static void linkWeather(){
     sky[4]=-1;assert(adjust(sky,6,{},out)==sky);
     assert(!dawn(-1,0) && !dawn(0,1));
 }
+static unsigned __fastcall rawRead(Byte* source,void*,Byte* dst,unsigned n){
+    memcpy(dst,source,n);
+    return n;
+}
 static int replay(const wchar_t* path){
     linkWeather();
     std::ifstream file(path,std::ios::binary);
@@ -143,12 +166,26 @@ static int replay(const wchar_t* path){
     assert(8ull+28ull*count==word(header.data()+44));
     const auto index=read(word(header.data()+64),8+28*count);
     assert(word(index.data())==4);
-    unsigned tiers=0,other=0;
+    unsigned tiers=0,other=0,raw=0;
     for(unsigned i=0;i<count;++i){
         const auto e=index.data()+8+28*i;
         if(word(e)!=0xea5118b0)continue;
         const auto group=word(e+4),id=word(e+8);
         const unsigned n=word(e+16)&0x7fffffff,size=word(e+20);
+        if(n==size && !(word(e+24)&65535)){
+            if(id!=0x622b9cd7 || group-0x40804300u>=3)continue;
+            auto source=read(word(e+12),n);
+            const auto before=source;
+            Bytes out(n);
+            loadtest::mock(files::read,rawRead);
+            assert(files::consume(source.data(),nullptr,out.data(),n-1)==n-1);
+            assert(!memcmp(out.data(),source.data(),n-1));
+            assert(files::consume(source.data(),nullptr,out.data(),n)==n);
+            assert(before==source);
+            check(before,out,n,group==0x40804300);
+            raw|=1u<<(group-0x40804300u);
+            continue;
+        }
         assert(n>6 && size && size<2000000 && (word(e+24)&65535)==65535);
         const auto packed=read(word(e+12),n);
         const auto p=packed.data();
@@ -164,6 +201,11 @@ static int replay(const wchar_t* path){
             assert(first==out);
             tiers|=1u<<(group-0x40804300u);
         }else{assert(stock==out);++other;}
+    }
+    if(raw){
+        assert(raw==7);
+        puts("PASS raw map: three complete collections, short reads, preserved map edits, native lightning");
+        return 0;
     }
     assert(tiers==7 && other==6);
     puts("PASS rain: 3 native tiers, dawn, clearing, wetness, smoke, 4 rain emitters, native lightning, sound unchanged, 6 untouched collections, modified assets and decode guards");

@@ -7,9 +7,8 @@
 // and 111. Keep all four emitters in the moving, native weather volume.
 namespace rain {
 static bool original(Byte* data,unsigned size){
-    // SimCity_App EA5118B0:40804300/01/02:622B9CD7. Only these three
-    // unmodified v2 collections have the layout below. Never tune a mod
-    // or a partial decode, even if it contains the same particle records.
+    // App + the two installed OpenSCP map layouts. The latter are raw,
+    // with different non-weather records. Keep the full-payload guard.
     if(!data || (size!=1173215 && size!=1181826) ||
        memcmp(data,"\x00\x04\x00\x01\x00\x02",6))return false;
     BCRYPT_ALG_HANDLE alg=nullptr;
@@ -20,9 +19,18 @@ static bool original(Byte* data,unsigned size){
     if(rc<0)return false;
     char hex[65]={};
     for(unsigned i=0;i<32;++i)sprintf_s(hex+2*i,3,"%02x",unsigned(hash[i]));
-    if(size==1173215)return !strcmp(hex,"8a65e35480bb8d8cc8e78e81f7aaabaa11c450220304995afb44c22eda3e7ee6");
-    return !strcmp(hex,"517f4e00c3289cfe7774e64addb213c18d25dcc7e2a1623b32f02c4906c61189") ||
-           !strcmp(hex,"56854e1b1736daa0e3c1257befd9317b7d2a6639f8ce061eb6850803b854a55a");
+    constexpr const char* known[]={
+        "8a65e35480bb8d8cc8e78e81f7aaabaa11c450220304995afb44c22eda3e7ee6",
+        "517f4e00c3289cfe7774e64addb213c18d25dcc7e2a1623b32f02c4906c61189",
+        "56854e1b1736daa0e3c1257befd9317b7d2a6639f8ce061eb6850803b854a55a",
+        "8623d94f3b8ae17cb216b286f30999c9bb676657bdb08239537eaf1ee9b8f1b4",
+        "c0f6718ffa8261a79b99f47fc09e7bc303739fb26c487884603c1ec7cd03f635",
+        "d043cb42c580b237e0ca95f129b9e1c3b08114c5555891156e0fcc89ec41a087",
+        "e367907cab918ccdadebb2392aa8093c8d2df5546479563027153a76594d9fc1",
+        "835dfd683364a6c32b69291e8f533ad1590426da4760d8f855b25a2d3507a252",
+        "7743b5d402601ee30809b3eeb88d340b35a2f0b9aaaeec6ce3c03f3547708a46"};
+    for(auto expected:known)if(!strcmp(hex,expected))return true;
+    return false;
 }
 
 // Big-endian Swarm v2 floats, including unaligned curve keys. Offsets

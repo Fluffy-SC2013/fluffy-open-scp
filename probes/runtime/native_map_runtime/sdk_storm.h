@@ -4,7 +4,7 @@
 #include <cmath>
 // Only numeric, city-scoped values cross from Swarm to the scene.
 namespace rainSky {
-struct Weights {float cover,mist,wet,clearing;};
+struct Weights {float cover,mist,wet,clearing,flash;};
 struct Frame {
     unsigned epoch,device;
     Weights value;
@@ -19,7 +19,7 @@ inline Weights read(unsigned epoch,unsigned device){
 // Rain_Drops has distance keys at 1, 200, 800, 1000, 1200, 2000,
 // 3000. The rain sheets in the last band should barely shade the city.
 inline float intensity(unsigned lod,float lerp){
-    constexpr float strength[]={1.f,1.f,.86f,.58f,.34f,.14f,0.f};
+    constexpr float strength[]={1.f,1.f,.96f,.86f,.71f,.36f,0.f};
     if(!lod || lod>6 || !(lerp>=0 && lerp<=1))return 0;
     return strength[lod-1]+(strength[lod]-strength[lod-1])*lerp;
 }
@@ -30,6 +30,19 @@ inline float approach(float value,float goal,float step){
 struct Envelope {
     unsigned epoch,device,owner;
     Weights weights;
+    float untilFlash;
+    unsigned strikes;
+    // Cloud illumination follows sustained local rain. Leave bolts and
+    // sound to the game's effect graph. One soft decay per distant strike.
+    void storm(float peak,float dt){
+        weights.flash=approach(weights.flash,0,dt/.42f);
+        if(peak<.52f){untilFlash=0;return;}
+        if(untilFlash<=0)untilFlash=2.25f;
+        untilFlash-=dt;
+        if(untilFlash>0)return;
+        weights.flash=peak;
+        untilFlash=7.f+float((++strikes*2654435769u)>>28)*.45f;
+    }
     void advance(unsigned city,unsigned generation,unsigned previous,unsigned serial,
                  float peak,float dt){
         if(epoch!=city || device!=generation || serial<owner){
@@ -40,11 +53,12 @@ struct Envelope {
         // that carried the rain can clear it. Expire a retired owner too.
         if(!peak && (!owner || (previous!=owner && serial-owner<256)))return;
         owner=serial;
+        storm(peak,dt);
         weights.cover=approach(weights.cover,peak,dt/(peak>weights.cover?2.8f:4.5f));
         weights.mist=approach(weights.mist,peak*peak,dt/(peak*peak>weights.mist?3.8f:6.f));
         // Asphalt fills more slowly than cloud cover, and dries well
         // after the rain veil clears. Distant sheets never wet the camera.
-        const float local=peak>.4f?(peak-.4f)/.6f:0.f;
+        const float local=peak>.22f?(peak-.22f)/.78f:0.f;
         weights.wet=approach(weights.wet,local,dt/(local>weights.wet?5.f:36.f));
         // Store the strength of the last shower. Direct sun must come
         // back before the short warm break in the clouds is visible.
@@ -100,6 +114,10 @@ inline const float* adjust(const float* input,unsigned count,Weights w,float* co
             q[8]*=1-.54f*shade;
             q[9]*=1-.47f*shade;
             q[10]*=1-.37f*shade;
+            q[6]+=w.flash*.24f;
+            q[8]+=w.flash*.48f;
+            q[9]+=w.flash*.56f;
+            q[10]+=w.flash*.7f;
             float clear=w.clearing*day*(1-w.cover);
             q[8]*=1+.12f*clear;
             q[9]*=1+.065f*clear;

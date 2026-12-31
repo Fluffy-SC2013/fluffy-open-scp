@@ -606,7 +606,63 @@ static void checkSectionReadback(IDirect3DDevice9* dev);
 #endif
 #if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
 #ifdef OPENSCP_OCEAN_PHASE
-// Length-prefixed SM3 bodies from the stock road and forest collections.
+// Draw the actual depth atmosphere pass, including its native depth
+// unpack, solar direction and final alpha. A split solar upload must
+// still raise dawn mist, and the first 20 metres must stay clear.
+static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IDirect3DStateBlock9> state;
+    ComPtr<IDirect3DSurface9> prior,target,copy,depth;
+    ComPtr<IDirect3DTexture9> tex;
+    assert(SUCCEEDED(d->CreateStateBlock(D3DSBT_ALL,&state)));
+    assert(SUCCEEDED(d->GetRenderTarget(0,&prior)));
+    constexpr D3DFORMAT format=D3DFMT_A8R8G8B8;
+    assert(SUCCEEDED(d->CreateRenderTarget(4,4,format,D3DMULTISAMPLE_NONE,0,FALSE,&target,nullptr)));
+    assert(SUCCEEDED(d->CreateOffscreenPlainSurface(4,4,format,D3DPOOL_SYSTEMMEM,&copy,nullptr)));
+    assert(SUCCEEDED(d->CreateTexture(4,4,1,D3DUSAGE_RENDERTARGET,format,D3DPOOL_DEFAULT,&tex,nullptr)));
+    assert(SUCCEEDED(tex->GetSurfaceLevel(0,&depth)));
+    assert(SUCCEEDED(d->ColorFill(depth.Get(),nullptr,0xff800000)));
+    assert(SUCCEEDED(d->SetRenderTarget(0,target.Get())));
+    assert(SUCCEEDED(d->SetRenderState(D3DRS_ZENABLE,FALSE)));
+    assert(SUCCEEDED(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE)));
+    assert(SUCCEEDED(d->SetVertexShader(nullptr)));
+    assert(SUCCEEDED(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1|D3DFVF_TEXCOORDSIZE3(0))));
+    assert(SUCCEEDED(d->SetTexture(15,tex.Get())));
+    assert(SUCCEEDED(d->SetTexture(11,tex.Get())));
+    auto draw=[&](float east,float elevation,float farPlane,float rain,float flash){
+        rainSky::latest.store({unsigned(testRenderEpoch),sceneDevice::current(),{rain,rain,rain,0,flash}});
+        assert(SUCCEEDED(d->BeginScene()));
+        assert(SUCCEEDED(d->SetPixelShader(ps)));
+        const float info[]={4,4,.25f,.25f, 0,0,20,0};
+        const float sun[]={east,0,elevation,0};
+        const float air[]={0,2,2.5f,.001f};
+        assert(SUCCEEDED(d->SetPixelShaderConstantF(0,info,2)));
+        assert(SUCCEEDED(d->SetPixelShaderConstantF(13,sun,1)));
+        assert(SUCCEEDED(d->SetPixelShaderConstantF(17,air,1)));
+        const float v[][7]={{-1,-1,0,1,0,0,-farPlane},{10,-1,0,1,0,0,-farPlane},{-1,10,0,1,0,0,-farPlane}};
+        assert(SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,v,sizeof(v[0]))));
+        assert(SUCCEEDED(d->SetPixelShader(nullptr)));
+        assert(SUCCEEDED(d->EndScene()));
+        assert(SUCCEEDED(d->GetRenderTargetData(target.Get(),copy.Get())));
+        D3DLOCKED_RECT locked{};
+        assert(SUCCEEDED(copy->LockRect(&locked,nullptr,D3DLOCK_READONLY)));
+        const DWORD value=static_cast<DWORD*>(locked.pBits)[1];
+        assert(SUCCEEDED(copy->UnlockRect()));
+        return value;
+    };
+    const DWORD day=draw(0,1,800,0,0),dusk=draw(-1,0,800,0,0);
+    const DWORD dawn=draw(1,0,800,0,0),nearby=draw(1,0,20,0,0);
+    const DWORD rain=draw(0,1,800,1,0),flash=draw(0,1,800,1,1);
+    printf("Atmosphere ARGB day=%08lx dusk=%08lx dawn=%08lx near=%08lx rain=%08lx flash=%08lx\n",
+           day,dusk,dawn,nearby,rain,flash);
+    fflush(stdout);
+    assert((day>>24)>250 && (dusk>>24)>250 && (nearby>>24)>250);
+    assert((dawn>>24)<160 && (rain>>24)<160 && (rain>>24)==(flash>>24));
+    assert((flash&255)>(rain&255)+50);
+    assert(SUCCEEDED(d->SetRenderTarget(0,prior.Get())));
+    assert(SUCCEEDED(state->Apply()));
+}
+// Length-prefixed SM3 bodies from the stock road, tree and atmosphere collections.
 static void checkWeatherPrograms(IDirect3DDevice9* dev){
     wchar_t path[MAX_PATH]={};
     if(!GetEnvironmentVariableW(L"OPENSCP_WEATHER_FIXTURE",path,MAX_PATH))return;
@@ -621,6 +677,7 @@ static void checkWeatherPrograms(IDirect3DDevice9* dev){
     assert(bend[0]>0 && !bend[1] && waves[0]>0 && waves[2]>waves[0]);
     east.moving=false;wind.step(east,1.5);
     assert(wind.clock==.25);
+    cityWind::motion=wind;
     cityWind::publish(epoch,device,5,0,true);
     rainSky::latest.store({epoch,device,{1,1,1,0}});
     city=frameReady=true;
@@ -631,15 +688,38 @@ static void checkWeatherPrograms(IDirect3DDevice9* dev){
     assert(SUCCEEDED(dev->SetPixelShaderConstantF(215,sentinel,1)));
     assert(SUCCEEDED(dev->SetVertexShaderConstantF(255,sentinel,1)));
     assert(SUCCEEDED(dev->BeginScene()));
-    assert(SUCCEEDED(dev->GetVertexShaderConstantF(255,got,1)) && got[1]==0);
+    // Advance the same scene clock to avoid a zero-only first-frame test.
+    auto& motion=cityWind::motion;
+    motion.step({epoch,device,5,0,true},motion.last+.25);
+    contour::draw::restoreWind(dev);
+    contour::draw::bindWind(dev);
+    assert(SUCCEEDED(dev->GetVertexShaderConstantF(255,got,1)) && got[0]>.05f && !got[1]);
+    const float bank[]={0,0,0,0, .4f,.3f,.2f,.1f};
+    assert(SUCCEEDED(dev->SetVertexShaderConstantF(254,bank,2)));
+    assert(SUCCEEDED(dev->GetVertexShaderConstantF(255,got,1)) && got[0]>.05f && !got[1]);
     FILE* file=nullptr;
     assert(!_wfopen_s(&file,path,L"rb") && file);
     DWORD code[1024],bytes=0,out[1024];
-    unsigned roads=0,trees=0;
+    unsigned roads=0,trees=0,fog=0;
+    IDirect3DPixelShader9* atmosphere=nullptr;
     while(fread(&bytes,4,1,file)==1){
         assert(bytes<=sizeof(code) && bytes>=8 && fread(code,1,bytes,file)==bytes);
         const unsigned n=bytes/4-1;
         if(code[0]==0xffff0300){
+            if(wm::fog(code+1,n,out)){
+                IDirect3DPixelShader9* ps=nullptr;
+                assert(SUCCEEDED(dev->CreatePixelShader(code,&ps)) && wave::kind(ps)==3);
+                assert(SUCCEEDED(dev->SetPixelShader(ps)));
+                assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,got,1)));
+                assert(got[0]==0 && got[1]>.4f && got[3]>0);
+                assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+                assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,got,1)) && !memcmp(got,sentinel,16));
+                atmosphere=ps;
+                code[n-1]^=1;
+                assert(!wm::fog(code+1,n,out));
+                ++fog;
+                continue;
+            }
             auto words=wm::road(code+1,n,out);
             assert(words>n && out[words-1]==0xffff);
             IDirect3DPixelShader9* ps=nullptr;
@@ -647,8 +727,11 @@ static void checkWeatherPrograms(IDirect3DDevice9* dev){
             assert(SUCCEEDED(dev->SetPixelShader(ps)));
             assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,got,1)));
             assert(got[0]<0 && got[1]>0 && got[2]>0);
+            assert(SUCCEEDED(dev->SetPixelShaderConstantF(214,bank,2)));
+            assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,got,1)) && got[0]<0);
             assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
-            assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,got,1)) && !memcmp(got,sentinel,16));
+            assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,got,1)) && !memcmp(got,bank+4,16));
+            assert(SUCCEEDED(dev->SetPixelShaderConstantF(215,sentinel,1)));
             ps->Release();
             code[n-1]^=1;
             assert(!wm::road(code+1,n,out));
@@ -667,15 +750,17 @@ static void checkWeatherPrograms(IDirect3DDevice9* dev){
         }
     }
     fclose(file);
-    assert(roads==12 && trees==7);
+    assert(roads==12 && trees==11 && fog==1);
     assert(SUCCEEDED(dev->EndScene()));
-    assert(SUCCEEDED(dev->GetVertexShaderConstantF(255,got,1)) && !memcmp(got,sentinel,16));
+    assert(SUCCEEDED(dev->GetVertexShaderConstantF(255,got,1)) && !memcmp(got,bank+4,16));
     assert(SUCCEEDED(dev->SetPixelShaderConstantF(215,original,1)));
     assert(SUCCEEDED(dev->SetVertexShaderConstantF(255,vsOriginal,1)));
+    checkFogPixels(dev,atmosphere);
+    atmosphere->Release();
     city=frameReady=false;
     cityWind::field.store({});
     rainSky::latest.store({});
-    puts("PASS D3D9 weather: 12 road programs, 7 forest programs, lamp, wind, wave and register guards");
+    puts("PASS D3D9 weather: 12 road programs, 11 tree programs, depth atmosphere, lamp, wind, wave and register guards");
 }
 #endif
 static void checkRainSky(IDirect3DDevice9* dev){

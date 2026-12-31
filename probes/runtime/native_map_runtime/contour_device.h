@@ -222,6 +222,7 @@ static void publishVariants(bool changed=true){
 
 #if defined(OPENSCP_SCENE84) && defined(OPENSCP_SKYLINE_PHOTO) && defined(OPENSCP_SDK_PRELOAD)
 #define OPENSCP_OCEAN_PHASE 1
+namespace draw {static bool weatherPass(IDirect3DDevice9*);}
 #include "sdk_ocean.h"
 #include "sdk_weather_material.h"
 #endif
@@ -399,7 +400,7 @@ static bool compactWater(){
 struct Alternatives {
 #ifdef OPENSCP_OCEAN_PHASE
     DWORD ocean[1600];
-    bool road;
+    bool road,fog;
 #endif
     DWORD light[SHADER_WORDS];
 #ifdef OPENSCP_SKYLINE_FOCUS
@@ -425,9 +426,10 @@ static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,u
     if(auto words=lotAtlas::protect(body,n+1,out))return words;
 #endif
 #ifdef OPENSCP_OCEAN_PHASE
-    if(alt && weatherMaterial::road(body,n+1,alt->ocean)){
+    if(alt && ((alt->fog=weatherMaterial::fog(body,n+1,alt->ocean)) ||
+               weatherMaterial::road(body,n+1,alt->ocean))){
         // The stock body remains the fallback if variant creation fails.
-        alt->road=true;
+        alt->road=!alt->fog;
         out[0]=0xffff0300;
         memcpy(out+1,body,(n+1)*4);
         return n+2;
@@ -527,7 +529,7 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
             if(SUCCEEDED(create(device,alt->ocean,&moving)) && moving){
                 bind(moving,2,releaseShader,originalShaderRelease);
                 if((*reinterpret_cast<void***>(moving))[2]==reinterpret_cast<void*>(releaseShader) &&
-                   ocean::track(moving,alt->road)){
+                   ocean::track(moving,alt->road,alt->fog)){
                     remember(moving,nullptr);
                     resident::keep(device,moving,material,count,headroom);
                     *result=moving;
@@ -797,7 +799,9 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
 #if defined(OPENSCP_SKYLINE_FOCUS) && defined(OPENSCP_SDK_PRELOAD)
     const auto selected=selectShader(device,shader,showReference,cityFocus());
 #ifdef OPENSCP_OCEAN_PHASE
-    if(selected==D3D_OK && draw::scenePass(device))ocean::update(device,shader);
+    // Foreign writes invalidate the draw cache, not the current scene.
+    if(selected==D3D_OK && draw::weatherPass(device))
+        ocean::update(device,shader);
 #endif
 #ifdef OPENSCP_SCENE74
     composite::shaderBound(device,shader,selected);

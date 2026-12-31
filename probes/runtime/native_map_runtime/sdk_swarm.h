@@ -81,17 +81,36 @@ static float elapsed(Pass& p,Byte* component,float dt){
     g.pending-=use;
     return float(use);
 }
+// A named visual has an export ID (692449). Internal children keep
+// the constructor's -1 ID. Require the native LOD interval as well as
+// the local descriptor number for those, since collections reuse indices.
+static float rainfall(const Byte* c){
+    const unsigned index=word(c+0x1c)&0xffffff;
+    if(index!=111 && index!=109)return 0;
+    const unsigned lod=word(c+0x44);
+    const float blend=scene::scalar(c+0x48);
+    if(!lod || lod>(index==111?6u:5u) || !(blend>=0 && blend<=1) ||
+       !word(c+0x24) || (word(c+0x28)&2))return 0;
+    const unsigned id=word(c+0x14),high=word(c+0x18);
+    if(id==UINT_MAX && high==UINT_MAX){
+        constexpr float sheets[]={1,200,800,1000,1200,2000,3000};
+        constexpr float clouds[]={0,600,1000,2000,3000,10000};
+        const auto keys=index==111?sheets:clouds;
+        if(scene::scalar(c+0x4c)!=keys[lod-1] || scene::scalar(c+0x50)!=keys[lod])return 0;
+    }else if(high || id!=(index==111?0xc13bfd38u:0xa10671b0u))return 0;
+    // The cloud and rain sheets change bands at different distances.
+    // Ignore remote cloud decks. A culled child list does not end a shower.
+    if(index==111)return rainSky::intensity(lod,blend);
+    constexpr float strength[]={.84f,.78f,.58f,.24f,0,0};
+    return strength[lod-1]+blend*(strength[lod]-strength[lod-1]);
+}
 static float split(Pass* p,unsigned caller,Byte* component,float dt,Byte* stats){
     if(!p || !component || !stats || stats!=p->stats)return dt;
-    // DoUpdate has already selected running groups and updated their
-    // LOD. Rain_Drops normally runs on the real-time branch (693C8A).
-    // Do not change that branch's native group timing.
-    if((caller==0x693c55 || caller==0x693c8a) &&
-       word(component+0x14)==0xc13bfd38 && !word(component+0x18) &&
-       (word(component+0x1c)&0xffffff)==111 && word(component+0x24) &&
-       !(word(component+0x28)&2) && word(component+0x140) &&
-       word(component+0x144)>word(component+0x140)){
-        float rain=rainSky::intensity(word(component+0x44),scene::scalar(component+0x48));
+    // The third return site is shared by real time and manual pause.
+    // Observe active groups without changing their clock selection.
+    if(caller==0x693c55 || caller==0x693c8a ||
+       (caller==0x693cae && dt>0 && !(word(component+0x28)&1))){
+        float rain=rainfall(component);
         if(rain>p->peak)p->peak=rain;
     }
     if(caller==0x693c55 || (caller==0x693c8a && p->gameClock))
@@ -116,16 +135,19 @@ static void __fastcall world(Byte* object,void*,float dt,float real,Byte* stats)
         if(clocks){
             pass=begin(*clocks,object,real,stats,city12::epoch(),sceneDevice::current());
             activePass=&pass;
-            // cEffectsWorld::DoUpdate (69392B) saves the global XY wind
-            // before adding local point forces. Never publish the latter.
-            const auto params=reinterpret_cast<const Byte*>(word(object+0x18));
-            if(params && stats && word(object+0x20)<=1)
-                cityWind::publish(city12::epoch(),sceneDevice::current(),
-                    scene::scalar(params+0xbc),scene::scalar(params+0xc0),dt>0);
         }
     }
     nativeWorld(object,dt,real,stats);
     if(activePass && stats && inSdkCity()){
+        // DoUpdate refreshes each world's local copy at 69346C, and
+        // may temporarily add point forces. Read the common manager field
+        // used by cGraphicsGame instead of the previous world's copy.
+        const auto manager=reinterpret_cast<const Byte*>(word(object+0x14));
+        if(manager && word(object+0x20)<=1){
+            const auto global=manager+0xac;
+            cityWind::publish(city12::epoch(),sceneDevice::current(),
+                scene::scalar(global+0xbc),scene::scalar(global+0xc0),dt>0);
+        }
         pass.clocks->sky.advance(city12::epoch(),sceneDevice::current(),
                                  pass.previous,pass.current,pass.peak,dt>0?real:0);
     }
