@@ -9,7 +9,7 @@ static float scalar(const Byte* p){
 }
 static void check(const Bytes& stock,Bytes out,unsigned size,bool low){
     // Independent allowlist of edited floats. Restore those spans, then
-    // compare everything else including materials, audio, rates and padding.
+    // compare everything else including materials, audio, unrelated rates and padding.
     assert(out!=stock);
     const auto drops=out.data()+102527;
     assert(scalar(drops+60)<420 && scalar(drops+64)>420);
@@ -25,10 +25,37 @@ static void check(const Bytes& stock,Bytes out,unsigned size,bool low){
             const unsigned at=start+i*4;
             const float value=scalar(out.data()+at);
             assert(value>0 && value!=scalar(stock.data()+at));
-            if(at>=102527+320 || (at>=102527+166 && at<=102527+202))assert(value<1);
+            if((at>=102527+320 && at<102527+356) || (at>=102527+166 && at<=102527+202))assert(value<1);
             memcpy(out.data()+at,stock.data()+at,4);
         }
     };
+    for(unsigned base=75802;base<78027;base+=445){
+        assert(scalar(out.data()+base+100)==1.5f*scalar(stock.data()+base+100));
+        assert(scalar(out.data()+base+178)<.5f);
+        restore(base+100,1);restore(base+178,1);restore(base+194,3);
+    }
+    for(unsigned base:{101196u,101641u}){
+        assert(scalar(out.data()+base+100)==(low?4.f:13.f));
+        assert(scalar(out.data()+base+178)==.81f);
+        restore(base+100,1);restore(base+178,1);
+    }
+    auto fade=[&](unsigned first,unsigned peak,unsigned count){
+        assert(scalar(out.data()+first-4)==0 && scalar(out.data()+first+count*4)==0);
+        for(unsigned i=0;i<count;++i){
+            const auto p=out.data()+first+i*4;
+            assert(scalar(p)<1 && (i<=peak?scalar(p)>scalar(p-4):scalar(p)<scalar(p-4)));
+        }
+        restore(first,count);
+    };
+    fade(78027+174,2,10);restore(78027+226,3);
+    for(unsigned base:{203159u,203668u}){
+        assert(scalar(out.data()+base+134)<scalar(stock.data()+base+134));
+        assert(scalar(out.data()+base+142)>scalar(stock.data()+base+142));
+        assert(scalar(out.data()+base+234)<scalar(out.data()+base+258));
+        restore(base+134,4);fade(base+190,1,8);restore(base+234,9);restore(base+270,3);
+    }
+    for(unsigned base:{204177u,204662u}){fade(base+178,0,2);restore(base+198,12);}
+    fade(205147+194,2,16);restore(205147+270,9);
     for(unsigned base:{101196u,101641u}){restore(base+194,3);restore(base+268,1);}
     restore(102086+170,2);restore(102086+190,3);
     restore(102527+60,2);restore(102527+126,2);restore(102527+170,3);
@@ -208,7 +235,7 @@ static int replay(const wchar_t* path){
         return 0;
     }
     assert(tiers==7 && other==6);
-    puts("PASS rain: 3 native tiers, dawn, clearing, wetness, smoke, 4 rain emitters, native lightning, sound unchanged, 6 untouched collections, modified assets and decode guards");
+    puts("PASS rain: 3 native tiers, dawn, clearing, wetness, 7 cloud emitters, 5 plumes, haze, 4 rain emitters, native lightning, sound unchanged, 6 untouched collections, modified assets and decode guards");
     return 0;
 }
 }

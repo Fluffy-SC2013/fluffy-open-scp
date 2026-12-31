@@ -62,12 +62,62 @@ static void lightning(Byte* data,unsigned size){
     keys(meta+8,{.55f,.9f,0.f,3.5f,7.f,1.f,8.f});
     keys(meta+68,{-110.f,-110.f,140.f,110.f,110.f,260.f});
 }
+// Swarm visuals 63/64 use five BD643918 cloud billboards. Increase
+// coverage with more, thinner fragments. Preserve transparent endpoints.
+static void clouds(Byte* data,bool low){
+    constexpr float tint[][3]={
+        {.76f,.805f,.865f},{.34f,.405f,.495f},{.955f,.965f,.985f},
+        {.68f,.745f,.825f},{.79f,.83f,.89f}};
+    for(unsigned i=0;i<5;++i){
+        auto p=data+75802+i*445;
+        keys(p+100,{i==2?4.5f:2.25f});
+        keys(p+178,{i==1?.315f:.39f});
+        keys(p+194,{tint[i][0],tint[i][1],tint[i][2]});
+    }
+    // Visual 109: retain the low tier's reduced emitter budget.
+    for(auto p:{data+101196,data+101641}){
+        keys(p+100,{low?4.f:13.f});
+        keys(p+178,{.81f});
+    }
+}
+
+// Shared building effects, not the large E345D710 pollution volume.
+// Preserve the wind, lift, rate, attachment and native material animation.
+static void smoke(Byte* data){
+    // FAF7382D and 8250D1BD: dense warm core, cool expanding tail.
+    // Reduce the original 60% size spread and repeated opacity peaks.
+    auto large=data+203159;
+    auto smallStack=data+203668;
+    for(auto stack:{large,smallStack}){
+        keys(stack+146,{.31f});
+        keys(stack+190,{.62f,.68f,.59f,.46f,.325f,.19f,.092f,.035f});
+        keys(stack+270,{.032f,.032f,.032f});
+    }
+    keys(large+134,{3.2f,12.f,31.f});
+    keys(smallStack+134,{2.5f,7.5f,17.f});
+    keys(large+234,{.112f,.101f,.094f, .205f,.201f,.20f, .389f,.416f,.449f});
+    keys(smallStack+234,{.196f,.181f,.166f, .31f,.312f,.322f, .514f,.545f,.58f});
+
+    // Steam 97D8E40C / D242CEE8 and small chimney 895CA8F8.
+    for(auto p:{data+204177,data+204662}){
+        keys(p+178,{.42f,.165f});
+        keys(p+198,{.84f,.88f,.93f, .76f,.804f,.85f, .685f,.73f,.785f, .57f,.62f,.685f});
+    }
+    auto chimney=data+205147;
+    keys(chimney+194,{.19f,.48f,.635f,.61f,.55f,.49f,.426f,.36f,
+                      .305f,.247f,.193f,.147f,.103f,.065f,.035f,.014f});
+    keys(chimney+270,{.289f,.277f,.261f, .395f,.401f,.41f, .54f,.58f,.619f});
+
+    auto haze=data+78027;
+    keys(haze+174,{.067f,.116f,.137f,.13f,.119f,.105f,.084f,.058f,.034f,.013f});
+    keys(haze+226,{.43f,.392f,.36f});
+    keys(haze+300,{1.75f});
+}
 static void atmosphere(Byte* data,unsigned size){
     if(!original(data,size))return;
     lightning(data,size);
-    // E345D710 / visual 67 / smoke 149. Use the same native horizontal
-    // wind as rain 201. Keep the buoyancy, drag and lifetime of the plume.
-    keys(data+78027+300,{1.75f});
+    clouds(data,size==1173215);
+    smoke(data);
     auto base=data+101196;  // 198, lower cloud
     auto crown=data+101641; // 199, upper cloud
     auto veil=data+102086;  // 200, distant rain sheets

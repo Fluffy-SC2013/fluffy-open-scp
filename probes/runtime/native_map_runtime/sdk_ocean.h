@@ -61,10 +61,10 @@ static void update(Device* d,Shader* shader){
     if(type==3){
         // Dawn uses the shader's own c13 solar direction, including
         // split uploads. Distance is derived from the native depth map.
-        phase.value[0]=enabledSky?.49f*(1-mist):0;
-        phase.value[1]=.46f*mist;
-        phase.value[2]=.29f*flash;
-        phase.value[3]=1.f/340.f;
+        phase.value[0]=cityWind::active?float(cityWind::motion.driftX):0;
+        phase.value[1]=cityWind::active?float(cityWind::motion.driftY):0;
+        phase.value[2]=enabledSky?.29f*flash:0;
+        phase.value[3]=enabledSky?1.f+mist:0;
     }else if(type==2){
         phase.value[0]=-.39f*wet;
         phase.value[1]=1.35f*wet;

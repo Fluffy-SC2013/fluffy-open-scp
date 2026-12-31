@@ -20,38 +20,24 @@ static bool match(const DWORD* body,unsigned n,const Program (&list)[N]){
 static bool fog(const DWORD* body,unsigned n,DWORD* out){
     constexpr Program atmosphere[]={{323,0xac9128143a45bc3cULL}};
     if(!match(body,n,atmosphere))return false;
-    // c18 = reciprocal dawn elevation range, east gain, near cut (20 m),
-    // low sky fill. c215 = dawn weight, rain weight, flash, inverse range.
-    constexpr DWORD constants[]={0x05000051,0xa00f0012,0x405ccccc,0x3fd33333,0xbd70f0f1,0x3e23d70a};
-    constexpr DWORD depth[]={
-        0x02000001,0x800f0005,0xa0e40012,                        // one PS constant port
-        0x02000001,0x800f0006,0xa0e4000d,
-        0x03000008,0x80010004,0x90e40000,0x90e40000,             // dot(farRay,farRay)
-        0x02000007,0x80010004,0x80000004,
-        0x02000006,0x80010004,0x80000004,
-        0x03000005,0x80010004,0x80000004,0x80000000,             // * decoded depth
-        0x04000004,0x80110004,0x80000004,0xa0ff00d7,0x80aa0005,
-        0x04000004,0x80120004,0x8caa0006,0x80000005,0xa0550002, // 1 - abs(sun.z)*3.45
-        0x03000005,0x80140004,0x80000006,0x80550005,             // east only
-        0x03000005,0x80020004,0x80550004,0x80aa0004,
-        0x04000004,0x80020004,0x80550004,0xa00000d7,0xa05500d7,
-        0x03000005,0x80020004,0x80550004,0x80000004};
-    constexpr DWORD scatter[]={
-        0x04000004,0x80010000,0x81550004,0x80000000,0x80000000}; // T *= 1 - fog
+    #include "sdk_clouds.inl"
+    // 64 follows the depth unpack, 169 follows (1-T). Keep the retail
+    // sky scattering calculation intact. Composite the extra layer in
+    // front of it: RGB = L + T_layer * RGB_native, A = T_layer * T_native.
+    constexpr DWORD transmit[]={0x03000005,0x80010000,0x80000000,0x80ff001f};
     constexpr DWORD color[]={
-        0x04000004,0x80010004,0x80550004,0x80ff0005,0xa0aa00d7,
-        0x04000004,0x80270800,0x80000000,0x80e40001,0x80000004,
-        D3DSIO_END};
-    // 64 is after depth unpack, 165 after exp(-density^2), 318 the
-    // final RGB multiply. Alpha still comes from the original mov.
+        0x04000004,0x80270800,0x80000000,0x80e40001,0x80e4001f,D3DSIO_END};
+    static_assert(1+_countof(cloudConstants)+318+_countof(cloudBody)+
+                  2*_countof(transmit)+_countof(color)<=1600);
     auto emit=[&](const DWORD* p,size_t words){memcpy(out,p,words*4);out+=words;};
     *out++=0xffff0300;
-    emit(constants,_countof(constants));
+    emit(cloudConstants,_countof(cloudConstants));
     emit(body,64);
-    emit(depth,_countof(depth));
-    emit(body+64,165-64);
-    emit(scatter,_countof(scatter));
-    emit(body+165,318-165);
+    emit(cloudBody,_countof(cloudBody));
+    emit(body+64,169-64);
+    emit(transmit,_countof(transmit));
+    emit(body+169,318-169);
+    emit(transmit,_countof(transmit));
     emit(color,_countof(color));
     return true;
 }

@@ -653,12 +653,15 @@ static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
     assert(SUCCEEDED(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1|D3DFVF_TEXCOORDSIZE3(0))));
     assert(SUCCEEDED(d->SetTexture(15,tex.Get())));
     assert(SUCCEEDED(d->SetTexture(11,tex.Get())));
+    float worldX=0,worldY=0,altitude=20,energy=1;
     auto draw=[&](float east,float elevation,float farPlane,float rain,float flash){
         rainSky::latest.store({unsigned(testRenderEpoch),sceneDevice::current(),{rain,rain,rain,0,flash}});
         assert(SUCCEEDED(d->BeginScene()));
         assert(SUCCEEDED(d->SetPixelShader(ps)));
-        const float info[]={4,4,.25f,.25f, 0,0,20,0};
+        const float info[]={4,4,.25f,.25f, worldX,worldY,altitude,0};
         const float sun[]={east,0,elevation,0};
+        const float light[]={energy,energy,energy,0};
+        assert(SUCCEEDED(d->SetPixelShaderConstantF(15,light,1)));
         const float air[]={0,2,2.5f,.001f};
         assert(SUCCEEDED(d->SetPixelShaderConstantF(0,info,2)));
         assert(SUCCEEDED(d->SetPixelShaderConstantF(13,sun,1)));
@@ -683,6 +686,41 @@ static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
     assert((day>>24)>250 && (dusk>>24)>250 && (nearby>>24)>250);
     assert((dawn>>24)<160 && (rain>>24)<160 && (rain>>24)==(flash>>24));
     assert((flash&255)>(rain&255)+50);
+    // A 50% depth texel sees the two layers when looking up 400 m,
+    // but not through a rooftop at 150 m. Compare identical geometry.
+    unsigned thick=255,thin=0,bright=0,rainier=0;
+    for(unsigned i=0;i<16;++i){
+        worldX=137.f*i;
+        worldY=53.f*i;
+        const auto clear=draw(0,1,-800,0,0),dark=draw(0,1,-800,1,0);
+        const auto alpha=clear>>24;
+        if(alpha<thick)thick=alpha;
+        if(alpha>thin)thin=alpha;
+        if((dark>>24)<alpha)++rainier;
+        assert((dark>>24)<=alpha);
+        assert((draw(0,1,-300,0,0)>>24)>250);
+        if(alpha<200){
+            energy=0;
+            const auto night=draw(0,1,-800,0,0);
+            energy=1;
+            assert((night>>24)==alpha && (clear&255)>(night&255)+10);
+            ++bright;
+        }
+    }
+    worldX=worldY=0;
+    const auto still=draw(0,1,-800,0,0);
+    cityWind::motion.driftX=120;
+    const auto drifting=draw(0,1,-800,0,0);
+    assert(drifting!=still && drifting==draw(0,1,-800,0,0));
+    frameReady=false;
+    assert((draw(0,1,-800,1,0)>>24)==255);
+    frameReady=true;
+    altitude=550;
+    const auto aerial=draw(0,1,1100,0,0);
+    printf("Cloud transmittance %u..%u, sunlit %u, thicker in rain %u, aerial %lu\n",
+           thick,thin,bright,rainier,aerial>>24);
+    fflush(stdout);
+    assert(thick<145 && thin>200 && bright>=3 && rainier>=5 && (aerial>>24)>=210);
     assert(SUCCEEDED(d->SetRenderTarget(0,prior.Get())));
     assert(SUCCEEDED(state->Apply()));
 }
@@ -723,7 +761,7 @@ static void checkWeatherPrograms(IDirect3DDevice9* dev){
     assert(SUCCEEDED(dev->GetVertexShaderConstantF(255,got,1)) && got[0]>.05f && !got[1]);
     FILE* file=nullptr;
     assert(!_wfopen_s(&file,path,L"rb") && file);
-    DWORD code[1024],bytes=0,out[1024];
+    DWORD code[1024],bytes=0,out[1600];
     unsigned roads=0,trees=0,fog=0;
     IDirect3DPixelShader9* atmosphere=nullptr;
     while(fread(&bytes,4,1,file)==1){
@@ -735,7 +773,7 @@ static void checkWeatherPrograms(IDirect3DDevice9* dev){
                 assert(SUCCEEDED(dev->CreatePixelShader(code,&ps)) && wave::kind(ps)==3);
                 assert(SUCCEEDED(dev->SetPixelShader(ps)));
                 assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,got,1)));
-                assert(got[0]==0 && got[1]>.4f && got[3]>0);
+                assert(got[3]>1.9f && got[3]<=2);
                 assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
                 assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,got,1)) && !memcmp(got,sentinel,16));
                 atmosphere=ps;
@@ -779,6 +817,8 @@ static void checkWeatherPrograms(IDirect3DDevice9* dev){
     assert(SUCCEEDED(dev->GetVertexShaderConstantF(255,got,1)) && !memcmp(got,bank+4,16));
     assert(SUCCEEDED(dev->SetPixelShaderConstantF(215,original,1)));
     assert(SUCCEEDED(dev->SetVertexShaderConstantF(255,vsOriginal,1)));
+    cityWind::publish(epoch,device,5,0,false);
+    cityWind::motion={};
     checkFogPixels(dev,atmosphere);
     atmosphere->Release();
     city=frameReady=false;
