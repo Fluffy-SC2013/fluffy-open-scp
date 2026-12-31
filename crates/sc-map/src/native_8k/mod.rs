@@ -1,5 +1,6 @@
 //! Finalize authored single-city 8K maps after identity isolation.
 mod baseline;
+mod link_graphics;
 mod utilities;
 pub use utilities::utility_entry;
 pub mod release;
@@ -97,6 +98,7 @@ pub fn process(
     }
     let script_version = crate::native_scripts::city_revision(scripts, crate::half_coast::CITY_SCRIPT)?;
     let mut city_ids = Vec::new();
+    let mut link_art = None;
     let mut highway_traffic_starters = 0;
     let mut highway_connection_controllers = 0;
     for binding in sc_properties::region_bootstrap::catalog(source)? {
@@ -154,6 +156,9 @@ pub fn process(
                 highway_traffic_starters += actual.len();
                 highway_connection_controllers += controllers.len();
             }
+            if state.units.iter().any(|u| u.id == crate::great_works::LOCAL_LINK) {
+                link_art = Some(link_graphics::Binding::prepare(&raw, game, source)?);
+            }
             city_ids.push((id, uid, raw, paths));
         }
     }
@@ -196,12 +201,19 @@ pub fn process(
         source, scripts, game, namespace, |id, raw| {
             let (_, _, _, paths) = city_ids.iter().find(|(key, ..)| *key == id)
                 .ok_or("Unregistered city bootstrap")?;
-            paths.bind(raw)
+            paths.bind(raw)?;
+            if let Some(binding) = &link_art {
+                binding.bind(raw)?;
+            }
+            Ok(())
         },
     )?;
     let mut rows = dbpf::memory::entries(&isolated).map_err(|e| e.to_string())?;
     let roads = utilities::entries(city_ids.iter().map(|(_, _, _, paths)| paths), scripts, game, source)?;
     rows.extend(roads.iter().cloned());
+    if let Some(binding) = &link_art {
+        rows.push(binding.art.clone());
+    }
     let mut changed = Vec::new();
     for row in &mut rows {
         if row.id.type_id == 0x0469a3f7 && row.id.group == 0x40212004 {
@@ -232,6 +244,11 @@ pub fn process(
             return Err("City highway utility property failed readback".into());
         }
     }
+    if let Some(binding) = &link_art {
+        if get(binding.art.id)? != binding.art.data {
+            return Err("mapEditor.invalidExpandedOutput".into());
+        }
+    }
     let mut preserved = 0;
     for e in source.entries() {
         let actual = get(e.id)?;
@@ -244,6 +261,9 @@ pub fn process(
             // Require every private ID at its decoded live slot before comparing
             // all source bytes, including the incidence rings and portal units.
             paths.restore_checked(&mut after)?;
+            if let Some(binding) = &link_art {
+                binding.restore_checked(&mut after)?;
+            }
             if before[..4] != after[..4] || before[8..] != after[8..] {
                 return Err("Native city state changed beyond script identity".into());
             }

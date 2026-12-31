@@ -10,6 +10,7 @@ mod tests;
 mod units;
 
 pub const ACCESS: u32 = 0xbfe0_1791;
+pub(crate) const LOCAL_LINK: u32 = 0x8c21_4a11;
 const BAD: &str = "mapEditor.invalidGreatWork";
 const DISCONNECTED: &str = "mapEditor.greatWorkAccess";
 const MALFORMED: &str = "mapEditor.invalidExpandedOutput";

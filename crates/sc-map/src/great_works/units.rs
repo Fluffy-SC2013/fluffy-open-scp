@@ -12,7 +12,6 @@ const REPRESENTATIVE: u32 = 0x8c9c_3f0f;
 const EMPTY: u32 = 0x0eaa_3965;
 const CONTRIBUTOR: u32 = 0xda9f_c2ba;
 const PROXY: u32 = 0x3232_4e80;
-const LOCAL_LINK: u32 = 0x8c21_4a11;
 const TARGET: u32 = 0x29bf_e583;
 const MATERIALS: [u32; 8] = [
     0xeb18_0582,

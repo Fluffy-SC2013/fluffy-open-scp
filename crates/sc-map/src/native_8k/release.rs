@@ -99,6 +99,7 @@ pub fn verify(map: &[u8], env: u32) -> Result<(), String> {
         }
         crate::deposit_bins::verify(&raw)?;
         super::utilities::verify(&rows, &state)?;
+        super::link_graphics::verify(&rows, &state)?;
         found = true;
         let script = u32::from_be_bytes(raw.get(4..8).ok_or(BAD)?.try_into().unwrap());
         let sim = single(&rows, |k| {
