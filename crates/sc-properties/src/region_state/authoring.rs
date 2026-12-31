@@ -2,11 +2,14 @@
 use super::{read_state_observing_units, read_state_prefix};
 
 const GOLDEN_HALF: f32 = 4096.;
-const GOLDEN_STARTERS: [(u32, u32, [f32; 3]); 11] = [
+/// Centred 8 km recipe. Slot 25 is the region-to-box origin subtracted by
+/// GetRegionalTransform / RegionalTransformToBoxTransform, not a portal.
+/// Keep the donor's vertical datum but never its Cape Trinity XY offset.
+pub const CENTERED_STARTERS: [(u32, u32, [f32; 3]); 11] = [
     (0, 0xe9708da6, [0., 0., 0.]),
     (2, 0xead38a03, [0., 0., -846.]),
     (8, 0xfdc12539, [0., 0., -200.]),
-    (25, 0x9085e5ac, [1600., -1856., -846.]),
+    (25, 0x9085e5ac, [0., 0., -846.]),
     (11, 0xf9cb4467, [0., -4000., -55.3]),
     (12, 0xc557a5d1, [0., 4000., -55.3]),
     (15, 0x4109a3cd, [2048., 0., 244.7]),
@@ -229,7 +232,7 @@ fn is_golden_half_coast(
 ) -> bool {
     half == GOLDEN_HALF
         && half_height == GOLDEN_HALF
-        && starters == GOLDEN_STARTERS
+        && starters == CENTERED_STARTERS
         && segs
             .iter()
             .filter(|s| s.entry_id == 0x017a430a)

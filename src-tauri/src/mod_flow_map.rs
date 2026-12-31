@@ -40,7 +40,7 @@ pub(super) fn validate(
             super::map_editor::load(root, manifest, seed)
                 .map(|d| {
                     if !d.great_works.is_empty() {
-                        inputs.insert("map:great-works".into(), digest(b"single-city-multi-contributor-v2"));
+                        inputs.insert("map:great-works".into(), digest(b"single-city-multi-contributor-v3-scaled-border"));
                     }
                     super::map_editor::is_expanded_8k(&d)
                 })
@@ -61,6 +61,7 @@ pub(super) fn validate(
             inputs.insert("map:transport-boundary".into(), digest(b"single-rail-and-water-portal-v1"));
             inputs.insert("map:automatic-shore".into(), digest(b"water-right-degree4-v2"));
             if is_8k {
+                inputs.insert("map:native8k:regional-origin".into(), digest(b"citybox-center-v1"));
                 inputs.insert("map:native8k:highway-utilities".into(), digest(b"city-pipe-networks-v1"));
                 inputs.insert("map:native8k:release".into(), digest(sc_map::native_8k::release::CONTRACT.as_bytes()));
                 inputs.insert("map:native8k:contract".into(), digest(sc_map::native_8k::CONTRACT.as_bytes()));

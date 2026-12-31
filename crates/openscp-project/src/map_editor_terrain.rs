@@ -912,19 +912,8 @@ mod route_tests {
 /// The recipe's city is one 8192 m box at the region centre; its bootstrap
 /// controllers sit at fixed offsets. A draft box moves and scales them.
 const RECIPE_CITY_METERS: f64 = 8192.;
-const RECIPE_STARTERS: [(u32, u32, [f32; 3]); 11] = [
-    (0, 0xe9708da6, [0., 0., 0.]),
-    (2, 0xead38a03, [0., 0., -846.]),
-    (8, 0xfdc12539, [0., 0., -200.]),
-    (25, 0x9085e5ac, [1600., -1856., -846.]),
-    (11, 0xf9cb4467, [0., -4000., -55.3]),
-    (12, 0xc557a5d1, [0., 4000., -55.3]),
-    (15, 0x4109a3cd, [2048., 0., 244.7]),
-    (16, 0xa70fd2ca, [2048., -4032., -846.]),
-    (17, 0xa30b4f58, [2112., -4032., -846.]),
-    (18, 0xb9426eca, [-1024., 0., -863.]),
-    (19, 0xc069767c, [2048., 3800., -155.3]),
-];
+const RECIPE_STARTERS: [(u32, u32, [f32; 3]); 11] =
+    sc_properties::region_state::authoring::CENTERED_STARTERS;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CityPlacement {

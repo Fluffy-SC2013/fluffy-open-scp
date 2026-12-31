@@ -96,6 +96,36 @@ fn authored_sites(points: &[[f32; 2]]) {
     .unwrap();
     let mut rows = dbpf::memory::entries(&built.map).unwrap();
     verify(&rows).unwrap();
+    // A valid route table alone cannot detect a displaced ring or a 2 km
+    // border. Reject either defect even when all site IDs still agree.
+    for (instance, id, field, wrong) in [
+        (CITY, 0x9085_e5acu32, 0, 1600f32),
+        (REGION, 0x8c9c_3f0f, 1, 1f32),
+    ] {
+        let i = index(&rows, BOOT, instance).unwrap();
+        let mut raw = crate::multi_city::unpack_gz(&rows[i].data).unwrap();
+        let mut ranges = vec![];
+        let (state, _) =
+            sc_properties::region_state::observe_unit_ranges(&raw, |_, r| ranges.push(r)).unwrap();
+        let unit = state.units.iter().position(|u| u.id == id).unwrap();
+        assert_eq!(state.units[unit].position[..2], [0., 0.]);
+        let start = ranges[unit].start;
+        let flags = raw[start + 29];
+        let offset = if field == 1 {
+            assert_eq!(state.units[unit].scale, 4.);
+            30
+        } else {
+            assert_ne!(flags & 4, 0);
+            30 + 4 * usize::from(flags & 1) + 36 * usize::from(flags & 2 != 0)
+        };
+        raw[start + offset..start + offset + 4].copy_from_slice(&wrong.to_be_bytes());
+        let original = std::mem::replace(
+            &mut rows[i].data,
+            crate::multi_city::gzip_deterministic(&raw).unwrap(),
+        );
+        assert!(verify(&rows).is_err());
+        rows[i].data = original;
+    }
     let meta = index(&rows, 0x0a98_eaf0, META).unwrap();
     let mut data: Value = serde_json::from_slice(&rows[meta].data).unwrap();
     assert_eq!(locations(&data).unwrap(), points);

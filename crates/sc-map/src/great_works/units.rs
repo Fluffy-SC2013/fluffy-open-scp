@@ -5,6 +5,9 @@ use crate::multi_city::{gzip_deterministic, unpack_gz};
 use sc_properties::region_state::{RegionState, observe_unit_ranges};
 use std::ops::Range;
 
+// cToolRegion creates the 2048 m border effects from the regional city's
+// transform. Only this representative scales, never the sites or their links.
+const BORDER_SCALE: f32 = 2. * HALF / 2048.;
 const REPRESENTATIVE: u32 = 0x8c9c_3f0f;
 const EMPTY: u32 = 0x0eaa_3965;
 const CONTRIBUTOR: u32 = 0xda9f_c2ba;
@@ -91,29 +94,35 @@ impl Table {
 
 struct Record<'a> {
     bytes: &'a [u8],
+    transform: usize,
     links: usize,
     slot: u32,
     uid: u32,
 }
 impl<'a> Record<'a> {
     fn parse(bytes: &'a [u8]) -> Result<Self, String> {
-        // All five records have explicit orientation and position, no scale.
-        if bytes.get(28..30) != Some(&[0, 14]) {
-            return Err(MALFORMED.into());
-        }
-        let links = 98 + 8 * word(bytes, 94)? as usize;
+        // v17 writes the optional uniform scale before the rotation matrix.
+        let transform = match bytes.get(28..30) {
+            Some([0, 14]) => 30,
+            Some([0, 15]) if word(bytes, 4)? == REPRESENTATIVE => 34,
+            _ => return Err(MALFORMED.into()),
+        };
+        let links = transform + 68 + 8 * word(bytes, transform + 64)? as usize;
         if links + 4 + 4 * word(bytes, links)? as usize != bytes.len() {
             return Err(MALFORMED.into());
         }
         Ok(Self {
             bytes,
+            transform,
             links,
             slot: word(bytes, 0)?,
             uid: word(bytes, 8)?,
         })
     }
     fn pos(&self) -> [f32; 3] {
-        std::array::from_fn(|i| f32::from_bits(word(self.bytes, 66 + 4 * i).unwrap()))
+        std::array::from_fn(|i| {
+            f32::from_bits(word(self.bytes, self.transform + 36 + 4 * i).unwrap())
+        })
     }
     fn connected(&self, expected: &[u32]) -> bool {
         self.bytes[self.links + 4..]
@@ -122,7 +131,7 @@ impl<'a> Record<'a> {
             .eq(expected.iter().copied())
     }
     fn bin(&self, id: u32) -> Option<u32> {
-        self.bytes[98..self.links]
+        self.bytes[self.transform + 68..self.links]
             .chunks_exact(8)
             .find(|b| b[..4] == id.to_be_bytes())
             .map(|b| u32::from_be_bytes(b[4..].try_into().unwrap()))
@@ -161,7 +170,16 @@ impl<'a> Record<'a> {
         links: &[u32],
     ) {
         let start = out.len();
-        out.extend_from_slice(&self.bytes[..self.links]);
+        let city = uid == CITY_UID;
+        out.extend_from_slice(&self.bytes[..30]);
+        let transform = if city {
+            out[start + 29] |= 1;
+            out.extend_from_slice(&BORDER_SCALE.to_be_bytes());
+            34
+        } else {
+            30
+        };
+        out.extend_from_slice(&self.bytes[self.transform..self.links]);
         let b = &mut out[start..];
         put(b, 0, slot);
         put(b, 8, uid);
@@ -174,12 +192,12 @@ impl<'a> Record<'a> {
             .chain(pos)
             .enumerate()
         {
-            put(b, 30 + k * 4, v.to_bits());
+            put(b, transform + k * 4, v.to_bits());
         }
         // The one-city region has no trade partners. Never inherit the
         // highway, rail, water or air partner counts of the donor city.
-        if uid == CITY_UID {
-            for bin in b[98..].chunks_exact_mut(8) {
+        if city {
+            for bin in b[transform + 68..].chunks_exact_mut(8) {
                 if matches!(
                     word(bin, 0),
                     Ok(0x6c70_c8c2 | 0x02ec_1cac | 0x7ebf_2822 | 0x065b_bc0e)
@@ -341,6 +359,16 @@ pub(super) fn verify(
         }
     }
     if sites.len() != points.len() || links.len() != points.len() {
+        return Err(MALFORMED.into());
+    }
+    let (origin, scale) = if region {
+        (REPRESENTATIVE, BORDER_SCALE)
+    } else {
+        (0x9085_e5ac, 1.)
+    };
+    let mut anchors = table.state.units.iter().filter(|u| u.id == origin);
+    let anchor = anchors.next().ok_or(MALFORMED)?;
+    if anchors.next().is_some() || anchor.position[..2] != [0., 0.] || anchor.scale != scale {
         return Err(MALFORMED.into());
     }
     let city = if region {
