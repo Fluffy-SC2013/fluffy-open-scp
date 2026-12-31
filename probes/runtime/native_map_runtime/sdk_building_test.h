@@ -63,11 +63,21 @@ static void checkBuildingPixels(IDirect3DDevice9* d,const DWORD* stock,const DWO
     };
     const auto original=draw(native.Get(),0,0);
     const auto shaded=draw(wall.Get(),0,0);
-    const auto clear=draw(wall.Get(),255,0xff00);
+    const auto partial=draw(wall.Get(),0,0x8000);
+    const auto clear=draw(wall.Get(),0,0xff00);
     const auto sun=draw(wall.Get(),0,0xff0000);
-    assert(shaded==draw(wall.Get(),0,0xff00) && shaded==draw(wall.Get(),255,0));
-    assert(shaded==clear && (shaded>>24)==255 && (shaded&255)>(original&255)+10);
-    assert((sun&255)>(shaded&255)+10);
+    const auto full=draw(wall.Get(),255,0xffff00);
+    // Vary baked visibility independently. Only the screen-space factor
+    // should remain, and the direct sun increment must not depend on it.
+    assert(shaded==draw(wall.Get(),255,0) && partial==draw(wall.Get(),255,0x8000));
+    assert(clear==draw(wall.Get(),255,0xff00));
+    assert((shaded>>24)==255 && (shaded&255)>(original&255)+10);
+    for(unsigned shift:{0u,8u,16u}){
+        auto value=[shift](DWORD pixel){return int((pixel>>shift)&255);};
+        const int low=value(shaded),mid=value(partial),high=value(clear);
+        assert(low<mid && mid<high && abs(low*5-high*3)<=4 && abs(mid*5-high*4)<=4);
+        assert(value(sun)>low+10 && abs((value(sun)-low)-(value(full)-high))<=1);
+    }
     c[10][2]=0; // no sky or direct light
     assert(draw(wall.Get(),0,0)==0xff000000);
     bindTex(2,0); // fully transparent wall, show interior
@@ -75,8 +85,8 @@ static void checkBuildingPixels(IDirect3DDevice9* d,const DWORD* stock,const DWO
     bindTex(4,0x08103050);
     const auto lit=draw(wall.Get(),0,0);
     assert((lit&255)>(off&255)+10 && lit==draw(wall.Get(),255,0xff00));
-    printf("Building ARGB stock=%08lx shaded=%08lx clear=%08lx sun=%08lx room=%08lx/%08lx\n",
-           original,shaded,clear,sun,off,lit);
+    printf("Building ARGB stock=%08lx shaded=%08lx mid=%08lx clear=%08lx sun=%08lx room=%08lx/%08lx\n",
+           original,shaded,partial,clear,sun,off,lit);
     assert(SUCCEEDED(d->SetRenderTarget(0,prior.Get())));
     assert(SUCCEEDED(state->Apply()));
 }

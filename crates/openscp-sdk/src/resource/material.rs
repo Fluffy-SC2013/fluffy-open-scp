@@ -197,7 +197,16 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
             }
             p.def(220, [1., 0.957, 0.043, 0.12])?;
             p.def(221, [1.45, 0.55, 0.79, 0.21])?;
-            p.def(222, [1.004, 1., 0.997, 1.09])?;
+            // The color passes with AO have no tangent normal adjustment.
+            // Share c222.w without adding another constant to the SM3 pass.
+            let response = 1.09;
+            #[cfg(feature = "skyline-photo")]
+            let response = match (gloss, normal) {
+                (NONE, _) => response,
+                (_, NONE) => building::AO_STRENGTH,
+                _ => return None,
+            };
+            p.def(222, [1.004, 1., 0.997, response])?;
             p.def(223, [0.2126, 0.7152, 0.0722, 0.075])?;
             // A mild contrast curve on the wall palette before emissives
             // and interior compositing. Do not touch mixed alpha channels.

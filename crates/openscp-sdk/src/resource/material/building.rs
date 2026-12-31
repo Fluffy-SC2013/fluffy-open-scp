@@ -3,6 +3,17 @@
 //! intact: normal alpha also drives future glow, shader alpha mixes rooms.
 use super::{Patch, contact};
 
+pub(super) const AO_STRENGTH: f32 = 0.4;
+
+// Visibility = lerp(1, visibility, strength). A fully occluded point
+// retains 60% of its incident light, while darkness stays dark at night.
+pub(super) fn soften(p: &mut Patch<'_>, channel: &str) -> Option<()> {
+    p.asm(&format!(
+        "mov r31.x c220.x
+         lrp {channel} c222.w {channel} r31.x"
+    ))
+}
+
 // Medium detail reads s13 later than reflective facades. Use the same
 // y-only override just after texld. Low detail has no lightScalarSampler.
 pub(super) fn ambient(p: &mut Patch<'_>, n: usize) -> Option<()> {
@@ -37,7 +48,13 @@ pub(super) fn exterior(p: &mut Patch<'_>, n: usize, gloss: usize) -> Option<()> 
         _ => return None,
     };
     p.at(n.checked_sub(tail)?)?;
-    p.asm(&format!("mov {channel} c220.x"))
+    // Only the four low-detail variants lack s13. Use their baked AO
+    // as the single shading layer. Never multiply the two masks together.
+    if tail == 61 {
+        soften(p, channel)
+    } else {
+        p.asm(&format!("mov {channel} c220.x"))
+    }
 }
 
 #[test]
@@ -45,7 +62,6 @@ fn visibility_overrides_are_single_channel_and_bounded() {
     let body = [0u32; 1303];
     let mut out = [0u32; 1400];
     for (n, gloss, at, dst) in [
-        (913, 531, 852, 0x80080002),
         (904, 610, 847, 0x80010001),
         (1268, 839, 1216, 0x80080003),
         (1268, 842, 1216, 0x80080001),
@@ -54,8 +70,25 @@ fn visibility_overrides_are_single_channel_and_bounded() {
         exterior(&mut Patch::new(&body[..n], &mut out), n, gloss).unwrap();
         assert_eq!(&out[at..at + 3], &[0x02000001, dst, 0xa00000dc]);
     }
-    ambient(&mut Patch::new(&body, &mut out), 973).unwrap();
-    assert_eq!(&out[851..854], &[0x02000001, 0x80020007, 0xa00000dc]);
+    for (n, gloss, at, dst, src) in [
+        (906, 622, 845, 0x80010000, 0x80000000),
+        (944, 549, 883, 0x80010000, 0x80000000),
+        (875, 604, 814, 0x80010001, 0x80000001),
+        (913, 531, 852, 0x80080002, 0x80ff0002),
+        (973, 0, 851, 0x80020007, 0x80550007),
+    ] {
+        let mut p = Patch::new(&body[..n], &mut out);
+        if gloss == 0 {
+            ambient(&mut p, n).unwrap();
+        } else {
+            exterior(&mut p, n, gloss).unwrap();
+        }
+        assert_eq!(&out[at..at + 3], &[0x02000001, 0x8001001f, 0xa00000dc]);
+        assert_eq!(
+            &out[at + 3..at + 8],
+            &[0x04000012, dst, 0xa0ff00de, src, 0x8000001f]
+        );
+    }
     let mut p = Patch::new(&body, &mut out[..853]);
     assert!(ambient(&mut p, 973).is_none());
     assert!(exterior(&mut p, 1268, 0).is_none());

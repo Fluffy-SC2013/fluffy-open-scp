@@ -78,11 +78,11 @@ pub(super) fn combine(p: &mut Patch<'_>) -> Option<()> {
 }
 
 pub(super) fn sky_fill(p: &mut Patch<'_>, light: &str) -> Option<()> {
-    // In the photo profile only the building receiver ignores ambient
-    // occlusion. Keep direct visibility (x) and the global shadow pass.
+    // Bound the building's indirect response only. Keep the separate
+    // direct visibility (x), deferred lamps and global shadow pass intact.
     #[cfg(feature = "skyline-photo")]
     {
-        p.asm(&format!("mov {light}.y c220.x"))
+        super::building::soften(p, &format!("{light}.y"))
     }
     #[cfg(not(feature = "skyline-photo"))]
     {
