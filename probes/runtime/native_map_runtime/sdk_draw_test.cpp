@@ -69,8 +69,9 @@ static void checkDynamicUpload(IDirect3DDevice9* dev){
 
 static bool city;
 extern "C" bool sdkMaterialsEnabled(){return true;}
-// Every retail instruction must survive in order, including alpha, light,
-// interior, sampler declarations and all output writes. Only the full
+// Only the two known WaterNormalMap programs replace their five fixed
+// sampling instructions. All other retail instructions, including alpha, light,
+// interior, sampler declarations and output writes must survive in order. The full
 // water profile can add SSR reads. Only grass additionally samples the blade colors at s3.
 // The optional shadow profile adds
 // exactly eight projected comparisons on the existing shadow sampler.
@@ -87,15 +88,27 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
 #endif
     unsigned atlasDeclarations=0,atlasReads=0;
 #ifdef OPENSCP_SKYLINE_PHOTO
-    unsigned waterConstants=0;
+    unsigned waterConstants=0,waterSamples=0;
+    const DWORD* fixedUV=nullptr;
+    if(words==353 && src[60]==0x03000005 && src[62]==0xa0500000)fixedUV=src+60;
+    if(words==190 && src[137]==0x03000005 && src[139]==0xa0500002)fixedUV=src+137;
+    if(fixedUV){
+        assert(fixedUV[3]==0x90440000 && fixedUV[4]==0x03000042 && fixedUV[7]==0xa0e40801);
+        assert(fixedUV[8]==0x03000042 && fixedUV[11]==0xa0e40801);
+        assert(fixedUV[12]==0x04000004 && fixedUV[17]==0x04000004 && fixedUV[22]==0x04000004);
+    }
 #endif
     for(unsigned j=1;j<2048;){
+#ifdef OPENSCP_SKYLINE_PHOTO
+        if(src==fixedUV)src+=22;
+#endif
         DWORD token=dst[j];
         if(token==65535){
             assert(src+1==end && *src==65535);
             assert(repeat==1);
 #ifdef OPENSCP_SKYLINE_PHOTO
             if(words==688)assert(waterConstants==8);
+            if(fixedUV)assert(waterSamples==8);
 #endif
             if(ground){
                 assert(atlasDeclarations==unsigned(blades) && atlasReads==unsigned(blades));
@@ -153,6 +166,13 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
                 }
                 else assert((dst[j+1]&0x70001800)==0);
             }
+#ifdef OPENSCP_SKYLINE_PHOTO
+            if(op==93){
+                assert(fixedUV && src==fixedUV+22 && token==0x0500005d && n==6);
+                assert(dst[j+3]==0xa0e40801 && dst[j+4]==0x80e40015 && dst[j+5]==0x80ee0015);
+                ++waterSamples;
+            }
+#endif
             if(op==66){
                 ++reads;
                 auto sampler=dst[j+3]&2047;

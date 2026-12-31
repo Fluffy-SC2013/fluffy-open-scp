@@ -77,6 +77,13 @@ impl<'a> Patch<'a> {
         self.read = end;
         Some(())
     }
+    #[cfg(feature = "skyline-photo")]
+    pub fn skip(&mut self, words: usize) -> Option<()> {
+        let end = self.read.checked_add(words)?;
+        self.body.get(self.read..end)?;
+        self.read = end;
+        Some(())
+    }
     pub fn def(&mut self, n: u32, v: [f32; 4]) -> Option<()> {
         self.put(&[0x05000051, 0xa00f0000 | n])?;
         self.put(&v.map(f32::to_bits))
@@ -133,6 +140,8 @@ impl<'a> Patch<'a> {
                 "rcp" => (6, 1),
                 "rsq" => (7, 1),
                 "dp3" => (8, 2),
+                #[cfg(feature = "skyline-photo")]
+                "dp4" => (9, 2),
                 "min" => (10, 2),
                 "max" => (11, 2),
                 "exp" => (14, 1),
@@ -147,6 +156,8 @@ impl<'a> Patch<'a> {
                 "cmp" => (88, 3),
                 "dsx" => (91, 1),
                 "dsy" => (92, 1),
+                #[cfg(feature = "skyline-photo")]
+                "texldd" => (93, 4),
                 #[cfg(feature = "skyline-optics")]
                 "texldl" => (95, 2),
                 _ => return None,

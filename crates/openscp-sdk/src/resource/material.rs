@@ -27,6 +27,8 @@ mod profiles;
 mod shadow;
 mod water;
 #[cfg(feature = "skyline-photo")]
+mod water_normals;
+#[cfg(feature = "skyline-photo")]
 pub use water::ocean_variant;
 use patch::Patch;
 type Site = (usize, &'static str);
@@ -37,6 +39,8 @@ enum Pass {
     #[cfg(feature = "skyline-nature")]
     Nature(nature::Surface),
     Water,
+    #[cfg(feature = "skyline-photo")]
+    WaterNormals,
     Shallow,
     Glass,
     Film,
@@ -54,7 +58,7 @@ pub fn material_candidate(words: usize) -> bool {
         return true;
     }
     #[cfg(feature = "skyline-photo")]
-    if photo::candidate(words) {
+    if words == 190 || photo::candidate(words) {
         return true;
     }
     profiles::candidate(words)
@@ -97,6 +101,10 @@ fn identify(body: &[u32]) -> Option<Pass> {
     #[cfg(feature = "skyline-nature")]
     if let Some(surface) = nature::lookup(body.len(), hash) {
         return Some(Pass::Nature(surface));
+    }
+    #[cfg(feature = "skyline-photo")]
+    if (body.len(), hash) == (190, 0x6866c5c35ee23517) {
+        return Some(Pass::WaterNormals);
     }
     #[cfg(feature = "skyline-photo")]
     if let Some(layer) = photo::lookup(body.len(), hash) {
@@ -370,12 +378,16 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
         }
         #[cfg(feature = "skyline-photo")]
         Photo(layer) => photo::apply(p, layer)?,
+        #[cfg(feature = "skyline-photo")]
+        WaterNormals => water_normals::sample(p, water_normals::Path::Screen)?,
         Water => water::ocean(p, compact)?,
         Shallow => {
             #[cfg(feature = "skyline-photo")]
             p.def(220, [0.58, 0.94, 1.07, 0.76])?;
             #[cfg(not(feature = "skyline-photo"))]
             p.def(220, [0.75, 0.91, 0.97, 0.76])?;
+            #[cfg(feature = "skyline-photo")]
+            water_normals::sample(p, water_normals::Path::Direct)?;
             p.at(314)?;
             p.asm("mul r0.x r0.x c220.w")?;
             p.at(328)?;

@@ -38,7 +38,7 @@ struct Motion {
         out[2]=x*flutter;out[3]=y*flutter;
     }
     void waves(float* out) const{
-        // Project integrated motion onto the three wave trains in water.rs.
+        // Project integrated motion onto the three temporal weights in water.rs.
         // Changing the wind cannot reset the existing dispersion clock.
         constexpr double k[][2]={{.020,.012},{.047,-.018},{.039,.104}};
         for(unsigned i=0;i<3;++i){

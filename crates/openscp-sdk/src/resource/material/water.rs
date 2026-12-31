@@ -30,70 +30,25 @@ pub fn ocean_variant(body: &[u32], out: &mut [u32], compact: bool) -> usize {
     p.len
 }
 
-// Frequencies in cycles per world metre. Each vector carries the matching
-// gradient of A*cos(2*pi*phase). The third train crosses the first two.
-#[cfg(feature = "skyline-photo")]
-const SWELL: [(f32, f32, f32); 3] = [
-    (0.020, 0.012, 0.41),
-    (0.047, -0.018, 0.19),
-    (0.039, 0.104, 0.065),
-];
-
-// Oblique, independently scaled wave fronts in world metres. Mixing two
-// scales per band breaks the shared lattice without frame or camera noise.
-#[cfg(feature = "skyline-photo")]
-const BEND_X: [f32; 4] = [-0.00617, 0.00973, -0.03559, 0.];
-#[cfg(feature = "skyline-photo")]
-const BEND_Y: [f32; 4] = [0.01033, 0.01913, 0.01287, 0.];
-#[cfg(feature = "skyline-photo")]
-const BEND_GAIN: [f32; 4] = [0.80, 0.84, 0.89, 0.];
-#[cfg(feature = "skyline-photo")]
-const CROSS_GAIN: [f32; 4] = [0.36, -0.45, 0.60, 0.];
-
 #[cfg(feature = "skyline-photo")]
 fn waves(p: &mut Patch) -> Option<()> {
-    // v1 is the same world position used by the clip-depth calculation.
-    // t = 2*frac(dot(world, bend))-1. t*(1-t*t) joins with equal value
-    // and derivative at +/-1. Offset the shared height/normal phase, then
-    // filter its unwrapped change across both pixel axes before sincos.
-    // Keep the carrier slope bounds, wind clock and shoreline mask intact.
+    // r2 is the decoded, animated screen normal. Only use the three c215
+    // clocks as temporal weights on this signal. A flat input stays flat at
+    // every world position. No additional plane waves in the lighting pass.
+    // t*(1-t*t) has matching value and slope at the clock wrap. Each weight
+    // is bounded by 2/(3*sqrt(3)), so the height stays within 0.55 metres
+    // for a unit normal. The native shore ramp fades both contributions.
     p.at(227)?;
     p.asm(
-        "mul r9.xyz v1.x c211
-         mad r9.xyz v1.y c212 r9
-         mul r14.xyz v1.x c208
-         mad r14.xyz v1.y c209 r14
-         frc r14.xyz r14
-         mad r14.xyz r14 c9.x c9.y
-         mad r15.xyz -r14 r14 c7.z
-         mul r14.xyz r14 r15
-         mad r9.xyz r14 c210 r9
-         mad r9.xyz r14.yzx c214 r9
-         dsx r10.xyz r9
-         dsy r11.xyz r9
-         abs r10.xyz r10
-         abs r11.xyz r11
-         add r10.xyz r10 r11
-         mul r10.xyz r10 c29.x
-         add_sat r10.xyz r10 c7.z
-         mul r10.xyz r10 r26.w
-         add r9.xyz r9 -c215
-         frc r9.xyz r9
-         mad r9.xyz r9 c7.x c7.y
-         sincos r11.xy r9.x
-         sincos r12.xy r9.y
-         sincos r13.xy r9.z
-         mov r11.z r12.x
-         mov r11.w r13.x
-         mov r12.x r11.y
-         mov r12.z r13.y
-         mul r11.xyz r11.xzw r10
-         mul r12.xyz r12 r10
-         dp3 r8.y r11 c213
-         mul r12.xyz r12 c213
-         dp3 r9.x r12 c211
-         dp3 r9.y r12 c212
-         mad r2.xy r9 c7.x r2
+        "mov r9.xyz c215
+         mad r9.xyz r9 c9.x c9.y
+         mad r10.xyz -r9 r9 c7.z
+         mul r9.xyz r9 r10
+         mul r10.xy r2 r9
+         add r8.y r10.x r10.y
+         mul r8.y r8.y r26.w
+         mul r10.x r8.y r9.z
+         mad r2.xy r2 r10.x r2
          dp3 r9.w r2 r2
          max r9.w r9.w c221.x
          rsq r9.w r9.w
@@ -107,15 +62,6 @@ fn profile(p: &mut Patch, compact: bool, animated: bool) -> Option<()> {
     // across the native sky calculation and c216..217 for this pass only.
     #[cfg(feature = "skyline-photo")]
     {
-        if animated {
-            p.def(208, BEND_X)?;
-            p.def(209, BEND_Y)?;
-            p.def(210, BEND_GAIN)?;
-            p.def(214, CROSS_GAIN)?;
-            p.def(211, [SWELL[0].0, SWELL[1].0, SWELL[2].0, 0.])?;
-            p.def(212, [SWELL[0].1, SWELL[1].1, SWELL[2].1, 0.])?;
-            p.def(213, [SWELL[0].2, SWELL[1].2, SWELL[2].2, 0.])?;
-        }
         p.def(216, BASIN)?;
         p.def(217, SHELF)?;
     }
@@ -374,42 +320,6 @@ fn profile(p: &mut Patch, compact: bool, animated: bool) -> Option<()> {
 
 #[cfg(all(test, feature = "skyline-photo"))]
 #[test]
-fn wave_fronts_lose_the_carrier_grid_without_wrap_seams() {
-    let bend = |u: f32| {
-        let t = 2. * (u - u.floor()) - 1.;
-        t * (1. - t * t)
-    };
-    // The two sides of a tile meet with derivative -4 in phase space.
-    for u in [-0.0001, 0.0001] {
-        assert!((bend(u) / u + 4.).abs() < 0.01);
-    }
-    let offset = |x: f32, y: f32| {
-        let n = [0, 1, 2].map(|i| bend(x * BEND_X[i] + y * BEND_Y[i]));
-        [0, 1, 2].map(|i| n[i] * BEND_GAIN[i] + n[(i + 1) % 3] * CROSS_GAIN[i])
-    };
-    // All three old trains repeated exactly at these world translations.
-    // Compare phase differences so the test is independent of wind and time.
-    for (dx, dy) in [(1000., 0.), (0., 500.)] {
-        let mut correlation = [0.; 3];
-        for j in -32..32 {
-            for k in -32..32 {
-                let (x, y) = (j as f32 * 7., k as f32 * 7.);
-                let a = offset(x, y);
-                let b = offset(x + dx, y + dy);
-                for i in 0..3 {
-                    let shift = SWELL[i].0 * dx + SWELL[i].1 * dy + b[i] - a[i];
-                    correlation[i] += (std::f32::consts::TAU * shift).cos();
-                }
-            }
-        }
-        for value in correlation {
-            assert!((value / 4096.).abs() < 0.35);
-        }
-    }
-}
-
-#[cfg(all(test, feature = "skyline-photo"))]
-#[test]
 fn wave_pass_has_bounded_displacement_and_two_ssr_profiles() {
     let body = [0; 688];
     let mut dst = [0; 1700];
@@ -421,14 +331,14 @@ fn wave_pass_has_bounded_displacement_and_two_ssr_profiles() {
         p.at(body.len()).unwrap();
         let count = p.len;
         assert!(count < 1600);
-        assert_eq!(dst[..count].iter().filter(|&&w| w == 0x02000025).count(), 3);
+        // The lighting pass must not regenerate a periodic wave lattice.
+        assert!(!dst[..count].contains(&0x02000025));
     }
-    let height: f32 = SWELL.iter().map(|s| s.2).sum();
-    let slope: f32 = SWELL
-        .iter()
-        .map(|s| s.0.hypot(s.1) * s.2 * std::f32::consts::TAU)
-        .sum();
-    assert!(height < 0.7 && slope < 0.18);
+    for i in 0..=256 {
+        let t = i as f32 / 128. - 1.;
+        let pulse = t * (1. - t * t);
+        assert!(pulse.abs() * std::f32::consts::SQRT_2 < 0.55);
+    }
 }
 
 #[cfg(all(test, feature = "skyline-photo"))]
