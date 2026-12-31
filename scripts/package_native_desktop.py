@@ -36,8 +36,11 @@ def resources():
 
 def build(profile):
     flags = ["--locked", "--package", PACKAGE]
+    cargo = ["cargo"]
+    if config := os.environ.get("OPENSCP_INSTALLER_CARGO_CONFIG"):
+        cargo.extend(["--config", str(Path(config).resolve(strict=True))])
     tree = subprocess.check_output(
-        ["cargo", "tree", *flags, "--edges", "normal,build", "--prefix", "none"],
+        [*cargo, "tree", *flags, "--edges", "normal,build", "--prefix", "none"],
         cwd=ROOT, text=True, encoding="utf-8",
     )
     deps = {row.split()[0].lower() for row in tree.splitlines() if row.strip()}
@@ -45,7 +48,7 @@ def build(profile):
         ("tauri", "webview", "webkit", "wry", "tao-", "cef-")) or name == "tao")
     if legacy or not {"gpui", "wgpu"} <= deps:
         raise RuntimeError(f"Unexpected native dependencies {legacy}")
-    command = ["cargo"]
+    command = cargo.copy()
     if profile == "dev":
         command += [
             "--config", 'profile.dev.package."*".opt-level=0',

@@ -52,6 +52,8 @@ def build(profile: str, env: dict[str, str]) -> Path:
         "cargo", "test", "--manifest-path", str(ROOT / "src-tauri" / "Cargo.toml"),
         "--lib", "--no-run", "--message-format=json-render-diagnostics",
     ]
+    if config := env.get("OPENSCP_INSTALLER_CARGO_CONFIG"):
+        command[1:1] = ["--config", str(Path(config).resolve(strict=True))]
     if profile == "release":
         command.append("--release")
     built = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True)
