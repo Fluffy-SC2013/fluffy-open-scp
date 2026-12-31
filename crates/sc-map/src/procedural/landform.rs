@@ -139,9 +139,10 @@ impl Plan {
 
     /// Positive on land. All tributaries meet the same trunk at their
     /// junction, including after domain warping, with no independent seams.
-    fn shore(&self, u: f64, v: f64) -> f64 {
+    fn shore(&self, u: f64, v: f64, coast: f64) -> f64 {
         let w = self.water;
-        let width = 0.009 + w * 0.036;
+        // Keep channel centres submerged even at the driest setting.
+        let width = (0.009 + w * 0.036) * (1. + (coast * 7.).clamp(-0.42, 0.55));
         let channel = || {
             v - self.warp
                 * (0.063 * (u * self.bend + self.phase).sin()
@@ -153,9 +154,10 @@ impl Plan {
             Style::Hills => {
                 let pool =
                     |(x, y): (f64, f64), r: f64| ((u - x).powi(2) + (v - y).powi(2)).sqrt() - r;
-                pool((self.fork, -0.16), 0.072 + 0.16 * w)
-                    .min(pool((-0.28, 0.21), 0.035 + 0.12 * w))
-                    .min(pool((0.31, 0.14), 0.025 + 0.1 * w))
+                0.7 * coast
+                    + pool((self.fork, -0.16), 0.072 + 0.16 * w)
+                        .min(pool((-0.28, 0.21), 0.035 + 0.12 * w))
+                        .min(pool((0.31, 0.14), 0.025 + 0.1 * w))
             }
             Style::River => {
                 let d = channel();
@@ -172,30 +174,34 @@ impl Plan {
                     .min((d - fan * 0.79).abs() - width * 0.62)
                     .min((d + fan).abs() - width * 0.57);
                 // Mouth extends seaward between two recessed bays.
-                bank.min(0.38 - 0.27 * w - u - 0.34 * v.abs() + 0.04 * (v * 24.).cos())
+                bank.min(coast + 0.38 - 0.27 * w - u - 0.34 * v.abs() + 0.04 * (v * 24.).cos())
             }
             Style::Lake => {
                 let r = ((u * 0.75).powi(2) + (v * 1.17).powi(2)).sqrt();
                 let island = 0.036 - (u.powi(2) + v.powi(2)).sqrt();
-                (r - 0.10 - w * 0.23).max(if self.fork > 0. { island } else { -1. })
+                (coast + r - 0.10 - w * 0.23).max(if self.fork > 0. { island } else { -1. })
             }
             Style::Bay => {
                 let inlet = ((u - 0.24).powi(2) * 0.46 + v.powi(2)).sqrt() - 0.115 - 0.21 * w;
-                let coast = 0.50 - w * 0.32 - u - 0.065 * (v * 16. + self.phase).sin();
-                inlet
-                    .min(coast)
+                let edge = 0.50 - w * 0.32 - u - 0.065 * (v * 16. + self.phase).sin();
+                (inlet.min(edge) + coast)
                     .max(0.046 - ((u - 0.32).powi(2) + (v + self.fork).powi(2)).sqrt())
             }
             Style::Islands => {
                 let scale = 1.23 - w * 0.48;
                 let center = 0.262 * scale - ((u * 1.15).powi(2) + (v * 0.86).powi(2)).sqrt();
-                self.islands.iter().fold(center, |d, &(x, y, r)| {
+                let satellites = self.islands.iter().fold(-1_f64, |d, &(x, y, r)| {
                     d.max(r * scale - ((u - x).powi(2) + (v - y).powi(2)).sqrt())
-                })
+                });
+                // A shared coastline perturbation may otherwise bridge every
+                // satellite into the mainland. Keep a water gap along the
+                // warped bisector where the two island fields meet.
+                let strait = (center - satellites + 0.38 * coast).abs() * 0.5 - 0.012 - 0.019 * w;
+                (center.max(satellites) + 0.82 * coast).min(strait)
             }
             Style::Atoll => {
                 let r = ((u * 0.92).powi(2) + (v * 1.08).powi(2)).sqrt();
-                let ring = 0.186 - 0.14 * w - (r - 0.303).abs();
+                let ring = 0.62 * coast + 0.186 - 0.14 * w - (r - 0.303).abs();
                 let gap = (v - 0.04 * (u * 14.).sin()).abs() - width;
                 ring.min(gap).min((u - self.fork).abs() - width * 0.72)
             }
@@ -211,15 +217,23 @@ impl Plan {
             * (0.14 * noise(71, 3.6) + 0.033 * noise(111, 11.) + 0.009 * noise(17, 38.));
         let b = v + self.warp
             * (0.14 * noise(83, 3.6) + 0.033 * noise(109, 11.) + 0.009 * noise(19, 38.));
-        let d = self.shore(a, b);
+        // Rotate the octave axes independently of the planned basins. Broad
+        // inlets and small coves should not line up with each other or with
+        // the lake's major axis. Keep the finest octave above 8 m sampling.
+        let coast = self.warp
+            * (0.185 * (value(self.seed ^ 201, (x + 0.6 * y) * 4.7, (y - 0.6 * x) * 4.7) - 0.5)
+                + 0.090 * noise(203, 11.)
+                + 0.041 * (value(self.seed ^ 207, x * 23., y * 23.) - 0.5)
+                + 0.019 * noise(211, 49.)
+                + 0.009 * noise(221, 103.));
+        let d = self.shore(a, b, coast);
         // Ease into shallow banks, then leave the floodplain almost level.
         let plain = 0.12 + 0.026 * noise(53, 3.) + 0.005 * noise(31, 12.);
         if d < 0. {
             return -0.47 * ramp(0., 0.071, -d) - 0.025 * ramp(0., 0.006, -d);
         }
-        let bank = plain * ramp(0., 0.033, d);
-        let region =
-            0.5 + 0.78 * value(self.seed ^ 43, a * 3.4, b * 3.4) - 0.39 + 0.22 * noise(47, 7.5);
+        let bank = plain * ramp(0., 0.024, d);
+        let region = 0.11 + 0.78 * value(self.seed ^ 43, a * 3.4, b * 3.4) + 0.22 * noise(47, 7.5);
         let threshold = 0.15 + 0.59 * self.plains;
         let hills = ramp(threshold, threshold + 0.28, region);
         let edge = ramp(0.026, 0.106, d);

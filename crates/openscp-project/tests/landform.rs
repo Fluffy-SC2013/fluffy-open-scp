@@ -51,3 +51,47 @@ fn landform_roundtrip_and_processed_coverage() {
     d["generation"]["mode"] = json!("grayscale");
     assert!(LandformPreview::generate(d).is_err());
 }
+
+#[test]
+fn archipelago_keeps_separate_islands_after_processing() {
+    for seed in [523, 524, 525] {
+        let draft = json!({"version":1,"sideMeters":8192.,"seaLevel":-870.,
+            "cities":[{"uid":"1026","x":0.,"y":0.,"size":8192.,"nameZh":"城","nameEn":"City"}],
+            "strokes":[],"routes":[],"generation":{"mode":"noise","seed":seed,"frequency":4.,"asset":"",
+            "amplitude":140.,"base":-870.,"nativeHeights":true,"realistic":true,
+            "processing":{"coast":100,"leveling":0,"erosion":40},"landform":{"style":"islands"}}});
+        let data = LandformPreview::generate(draft).unwrap();
+        let n = data.side;
+        let mut dry = data
+            .heights
+            .iter()
+            .map(|&z| sc_map::native_height::world(z) > data.sea_level)
+            .collect::<Vec<_>>();
+        let mut islands = 0;
+        for i in 0..dry.len() {
+            if !dry[i] {
+                continue;
+            }
+            let mut stack = vec![i];
+            dry[i] = false;
+            let mut count = 0;
+            while let Some(j) = stack.pop() {
+                count += 1;
+                let (x, y) = (j % n, j / n);
+                for ny in y.saturating_sub(1)..=(y + 1).min(n - 1) {
+                    for nx in x.saturating_sub(1)..=(x + 1).min(n - 1) {
+                        let k = ny * n + nx;
+                        if std::mem::take(&mut dry[k]) {
+                            stack.push(k);
+                        }
+                    }
+                }
+            }
+            if count >= n * n / 100 {
+                islands += 1;
+            }
+        }
+        eprintln!("Islands at seed {seed}: {islands} over 1% of map");
+        assert!(islands >= 3);
+    }
+}
