@@ -1,6 +1,7 @@
 //! Shared implementation of BuildActionsPanel.vue. The queue remains the
 //! source of truth. Selection and disclosure belong to a single panel.
 use super::*;
+use gpui_component::{Sizable, spinner::Spinner};
 use serde_json::Value;
 
 #[derive(Clone, Default)]
@@ -152,11 +153,36 @@ fn elapsed(job: &BuildJob, now: u64) -> u64 {
             .saturating_sub(job.started_at_ms.unwrap_or(job.submitted_at_ms))
     })
 }
+const LOADER: &str = "lucide/LoaderCircle.svg";
+
+// The button, job row and step row each scope Spinner's animation to their own ID.
+fn build_icon(path: &'static str, size: f32, color: u32) -> AnyElement {
+    let icon = Icon::default().path(path).text_color(rgb(color));
+    if path == LOADER {
+        Spinner::new()
+            .icon(icon)
+            .with_size(px(size))
+            .into_any_element()
+    } else {
+        icon.size(px(size)).into_any_element()
+    }
+}
+
+fn step_icon(status: BuildJobStatus, event: &StageEventKind, p: Palette) -> (&'static str, u32) {
+    match event {
+        StageEventKind::Started if status == BuildJobStatus::Running => (LOADER, p.primary),
+        // An interrupted job may have no final event for its last step.
+        StageEventKind::Started => ("lucide/Circle.svg", p.muted),
+        StageEventKind::Finished => ("lucide/Check.svg", p.ink),
+        StageEventKind::Failed => ("lucide/X.svg", p.danger),
+    }
+}
+
 fn status(job: &BuildJob, p: Palette) -> (&'static str, &'static str, u32) {
     let l = p.language;
     match job.status {
         BuildJobStatus::Queued => (l.t("排队中", "Queued"), "lucide/Clock.svg", p.muted),
-        BuildJobStatus::Running => (l.t("构建中", "Running"), "lucide/LoaderCircle.svg", p.brand),
+        BuildJobStatus::Running => (l.t("构建中", "Running"), LOADER, p.brand),
         BuildJobStatus::Finished => (
             l.t("已完成", "Finished"),
             "lucide/Check.svg",
@@ -307,15 +333,15 @@ impl Studio {
                 }
             }))
             .child(
-                row().rounded(px(4.)).p_2().bg(rgba(0xffffff24)).child(
-                    Icon::default()
-                        .path(if busy {
-                            "lucide/LoaderCircle.svg"
-                        } else {
-                            "lucide/Hammer.svg"
-                        })
-                        .size(px(16.)),
-                ),
+                row()
+                    .rounded(px(4.))
+                    .p_2()
+                    .bg(rgba(0xffffff24))
+                    .child(build_icon(
+                        if busy { LOADER } else { "lucide/Hammer.svg" },
+                        16.,
+                        0xffffff,
+                    )),
             )
             .child(
                 stack()
@@ -483,12 +509,7 @@ impl Studio {
                                 .bg(tint)
                                 .justify_center()
                                 .flex_none()
-                                .child(
-                                    Icon::default()
-                                        .path(path)
-                                        .size(px(12.))
-                                        .text_color(rgb(color)),
-                                ),
+                                .child(build_icon(path, 12., color)),
                         )
                         .child(
                             stack()
@@ -591,11 +612,7 @@ impl Studio {
         for (index, event) in stages::steps(&job.events).into_iter().enumerate() {
             let expanded = ui.stage.as_ref() == Some(&event.stage);
             let name = event.stage.clone();
-            let (icon, color) = match event.kind {
-                StageEventKind::Started => ("lucide/LoaderCircle.svg", p.primary),
-                StageEventKind::Finished => ("lucide/Check.svg", p.ink),
-                StageEventKind::Failed => ("lucide/X.svg", p.danger),
-            };
+            let (icon, color) = step_icon(job.status, &event.kind, p);
             out = out.child(
                 row()
                     .id(("stage-event", index))
@@ -611,12 +628,7 @@ impl Studio {
                         s.shell.project.build_ui_mut(home).toggle_stage(&name);
                         cx.notify()
                     }))
-                    .child(
-                        Icon::default()
-                            .path(icon)
-                            .size(px(12.))
-                            .text_color(rgb(color)),
-                    )
+                    .child(build_icon(icon, 12., color))
                     .child(
                         div()
                             .flex_1()
@@ -835,6 +847,22 @@ impl Studio {
 #[cfg(test)]
 mod runtime_tests {
     use super::needs_runtime;
+    #[test]
+    fn studio_build_steps_spin_only_while_running() {
+        use super::{
+            BuildJobStatus as Job, LOADER, Locale, Palette, StageEventKind as Step, step_icon,
+        };
+        let p = Palette::new(Locale(false), true);
+        for job in [Job::Queued, Job::Running, Job::Finished, Job::Failed] {
+            assert_eq!(
+                step_icon(job, &Step::Started, p).0 == LOADER,
+                job == Job::Running
+            );
+            assert_eq!(step_icon(job, &Step::Finished, p).0, "lucide/Check.svg");
+            assert_eq!(step_icon(job, &Step::Failed, p).0, "lucide/X.svg");
+        }
+    }
+
     #[test]
     fn studio_panel_runtime_requirement_preserves_legacy_paths() {
         use serde_json::json;
