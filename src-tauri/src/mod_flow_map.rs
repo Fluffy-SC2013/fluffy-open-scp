@@ -40,7 +40,7 @@ pub(super) fn validate(
             super::map_editor::load(root, manifest, seed)
                 .map(|d| {
                     if !d.great_works.is_empty() {
-                        inputs.insert("map:great-works".into(), digest(b"single-city-contributor-v1"));
+                        inputs.insert("map:great-works".into(), digest(b"single-city-multi-contributor-v2"));
                     }
                     super::map_editor::is_expanded_8k(&d)
                 })

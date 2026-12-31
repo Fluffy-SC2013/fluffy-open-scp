@@ -24,7 +24,7 @@ fn great_work_with_highway_exit_8k() {
     recipe["shared_sources"]["launcher"] = json!(source.join("SimCity_App.package"));
     recipe["shared_sources"]["panel"] = json!(source.join("SimCity_Game.package"));
     let mut draft = map_editor::defaults(523);
-    draft.great_works.push([1420.25, 512.5]);
+    draft.great_works.extend([[1420.25, 512.5], [2050.75, -1250.5]]);
     draft.highway_exits = serde_json::from_value(json!([
         {"routeId":"route-0","cityUid":"1026","fraction":0.28,"side":"left"}
     ])).unwrap();
@@ -44,7 +44,10 @@ fn great_work_with_highway_exit_8k() {
     let templates = sc_properties::region_3d::parse_region_templates(&package);
     assert_eq!(templates.len(), 1);
     assert_eq!(templates[0].cities.len(), 1);
-    assert_eq!(templates[0].great_works, vec![("Region_GreatWorks_Empty".into(), 1420.25, 512.5)]);
+    assert_eq!(templates[0].great_works, vec![
+        ("Region_GreatWorks_Empty".into(), 1420.25, 512.5),
+        ("Region_GreatWorks_Empty".into(), 2050.75, -1250.5),
+    ]);
     let ledger = super::read_json(&built.path.parent().unwrap().join("build.json")).unwrap();
     assert_eq!(ledger["native8k"]["highwayConnectionControllers"], 2);
     assert!(ledger["native8k"]["cityHighwayUtilityPaths"].as_u64().unwrap() >= 3);

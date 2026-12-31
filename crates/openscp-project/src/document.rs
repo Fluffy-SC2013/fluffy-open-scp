@@ -129,7 +129,7 @@ pub struct Draft {
     pub sea_level: f64,
     pub generation: Generation,
     pub cities: Vec<City>,
-    /// World XY, in metres. The supported single CityBox connects to one site.
+    /// Each entry is a separate Great Works site in world metres, in placement order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub great_works: Vec<[f32; 2]>,
     pub strokes: Vec<Stroke>,
@@ -276,8 +276,11 @@ pub(super) fn validate(d: &Draft) -> Result<(), String> {
             return Err("mapEditor.invalidCity".into());
         }
     }
-    if d.great_works.len() > 1 || d.great_works.iter().any(|&[x, y]| {
-        !x.is_finite() || !y.is_finite() || !d.cities.iter().any(|city| {
+    let mut sites = std::collections::BTreeSet::new();
+    if d.great_works.iter().any(|&[x, y]| {
+        !x.is_finite() || !y.is_finite()
+            || !sites.insert([(x + 0.).to_bits(), (y + 0.).to_bits()])
+            || !d.cities.iter().any(|city| {
             let (w, h) = city.extent();
             (f64::from(x) - city.x).abs() <= w * 0.5 && (f64::from(y) - city.y).abs() <= h * 0.5
         })

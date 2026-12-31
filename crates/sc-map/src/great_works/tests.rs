@@ -50,6 +50,11 @@ fn cannot_place_in_water_outside_city_or_across_an_inlet() {
 #[test]
 #[ignore = "needs OPENSCP_GAME_DATA pointing at an offline retail SimCityData"]
 fn authored_city_and_region_link_a_single_site_and_preserve_the_city_card() {
+    authored_sites(&[[1480.125, 204.5]]);
+    authored_sites(&[[1480.125, 204.5], [-1350., 1260.], [860., -560.]]);
+}
+
+fn authored_sites(points: &[[f32; 2]]) {
     use sc_properties::region_authoring::{RegionLocale, RetailSources, build_coastal_region};
     let root = std::path::PathBuf::from(std::env::var_os("OPENSCP_GAME_DATA").unwrap());
     let open = |f: &str| Package::open(root.join(f)).unwrap();
@@ -64,7 +69,10 @@ fn authored_city_and_region_link_a_single_site_and_preserve_the_city_card() {
     let base = build_coastal_region(&sources, Default::default()).unwrap();
     verify(&dbpf::memory::entries(&base).unwrap()).unwrap();
     let mut routes = crate::half_coast::routes();
-    let site = connect(&mut routes, [1480.125, 204.5], -870., |_, _| -846.).unwrap();
+    let sites: Vec<_> = points
+        .iter()
+        .map(|&p| connect(&mut routes, p, -870., |_, _| -846.).unwrap())
+        .collect();
     let paths = crate::transport::encode_paths_smooth(&routes).unwrap();
     let mut built = crate::half_coast::overlay_with_paths(
         &sources,
@@ -77,7 +85,7 @@ fn authored_city_and_region_link_a_single_site_and_preserve_the_city_card() {
     )
     .unwrap();
     built.map = crate::half_coast::authored_region_highways_smooth(&built.map, &routes).unwrap();
-    built.map = install(&built.map, sources.ep1, &site).unwrap();
+    built.map = install_all(&built.map, sources.ep1, &sites).unwrap();
     let built = crate::identity::isolate(
         built,
         "OpenSCPMap9876543210123456",
@@ -90,12 +98,35 @@ fn authored_city_and_region_link_a_single_site_and_preserve_the_city_card() {
     verify(&rows).unwrap();
     let meta = index(&rows, 0x0a98_eaf0, META).unwrap();
     let mut data: Value = serde_json::from_slice(&rows[meta].data).unwrap();
-    assert_eq!(location(&data).unwrap(), Some([1480.125, 204.5]));
+    assert_eq!(locations(&data).unwrap(), points);
+    if points.len() > 1 {
+        let city = index(&rows, BOOT, CITY).unwrap();
+        let mut raw = crate::multi_city::unpack_gz(&rows[city].data).unwrap();
+        let wrong = [
+            0x29bf_e583u32.to_be_bytes(),
+            site_ids(1).unwrap().0.to_be_bytes(),
+        ]
+        .concat();
+        let i = raw
+            .windows(wrong.len())
+            .position(|bytes| bytes == wrong)
+            .unwrap();
+        raw[i + 4..i + 8].copy_from_slice(&WORK_UID.to_be_bytes());
+        let original = std::mem::replace(
+            &mut rows[city].data,
+            crate::multi_city::gzip_deterministic(&raw).unwrap(),
+        );
+        assert!(
+            verify(&rows).is_err(),
+            "a second city proxy targeting the first site must fail"
+        );
+        rows[city].data = original;
+    }
     let routes = index(&rows, 0x0806_8aee, ROUTES).unwrap();
     rows[routes].data[65] ^= 1;
     assert!(verify(&rows).is_err());
     rows[routes].data[65] ^= 1;
-    data["map"]["greatWorks"][0]["x"] = json!(222.);
+    data["map"]["greatWorks"][points.len() - 1]["x"] = json!(222.);
     rows[meta].data = serde_json::to_vec(&data).unwrap();
     assert!(verify(&rows).is_err());
 }

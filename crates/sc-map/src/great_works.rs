@@ -1,4 +1,4 @@
-//! One native, unbuilt Great Works site for a full-width 8192 m CityBox.
+//! Native, unbuilt Great Works sites for a full-width 8192 m CityBox.
 //! The launcher uses map.greatWorks for both the save browser and the isometric
 //! map. The simulation instead uses two bootstraps and the two ROUTES tables.
 use crate::transport::{HIGHWAY_GROUND, Route};
@@ -145,16 +145,30 @@ pub fn connect(
     Err(DISCONNECTED.into())
 }
 
-fn route_table() -> Vec<u8> {
-    // Cape Trinity's unclaimed city 1026, filtered to its identity and the
-    // contributor pair. Do not give an engineering site a city claim slot.
-    let units = [
-        (CITY_UID, 0xcccc_ccc2),
-        (WORK_UID, 0xdddd_ddd2),
-        (LINK_UID, 0xeeee_eee2),
-    ];
+// Preserve Cape Trinity's first pair (including single-site package bytes).
+// Each further site gets its own two UIDs above the original high water mark.
+fn site_ids(index: usize) -> Result<(u32, u32), String> {
+    if index == 0 {
+        return Ok((WORK_UID, LINK_UID));
+    }
+    let offset = u32::try_from(index)
+        .ok()
+        .and_then(|i| i.checked_mul(2))
+        .ok_or(MALFORMED)?;
+    let link = LINK_UID.checked_add(offset).ok_or(MALFORMED)?;
+    Ok((link - 1, link))
+}
+
+fn route_table(count: usize) -> Result<Vec<u8>, String> {
+    // Only the city gets a claim slot. Every site and contributor appears in
+    // both directions of ROUTES with the same city as the owner.
+    let mut units = vec![(CITY_UID, 0xcccc_ccc2)];
+    for i in 0..count {
+        let (work, link) = site_ids(i)?;
+        units.extend([(work, 0xdddd_ddd2), (link, 0xeeee_eee2)]);
+    }
     let mut words = vec![0, units.len() as u32];
-    for (uid, tag) in units {
+    for &(uid, tag) in &units {
         words.extend([uid, uid, tag, CITY_UID]);
     }
     words.extend([
@@ -165,10 +179,10 @@ fn route_table() -> Vec<u8> {
         0xcccc_ccc2,
         CITY_UID,
     ]);
-    for (uid, tag) in units {
+    for &(uid, tag) in &units {
         words.extend([CITY_UID, tag, uid, tag, CITY_UID]);
     }
-    words.into_iter().flat_map(u32::to_be_bytes).collect()
+    Ok(words.into_iter().flat_map(u32::to_be_bytes).collect())
 }
 
 fn index(rows: &[OverlayEntry], ty: u32, instance: u32) -> Result<usize, String> {
@@ -183,50 +197,65 @@ fn index(rows: &[OverlayEntry], ty: u32, instance: u32) -> Result<usize, String>
     Ok(i)
 }
 
-fn location(meta: &Value) -> Result<Option<[f32; 2]>, String> {
-    let Some(sites) = meta["map"]["greatWorks"].as_array() else {
-        return Err(MALFORMED.into());
-    };
-    if sites.is_empty() {
-        return Ok(None);
-    }
-    let site = &sites[0];
-    if sites.len() != 1
-        || site["name"] != "Region_GreatWorks_Empty"
-        || meta["map"]["cities"].as_array().map(Vec::len) != Some(1)
-        || meta["map"]["cities"][0]["uid"] != "1026"
-        || meta["boxes"].as_array().map(Vec::len) != Some(1)
+fn locations(meta: &Value) -> Result<Vec<[f32; 2]>, String> {
+    let sites = meta["map"]["greatWorks"].as_array().ok_or(MALFORMED)?;
+    if !sites.is_empty()
+        && (meta["map"]["cities"].as_array().map(Vec::len) != Some(1)
+            || meta["map"]["cities"][0]["uid"] != "1026"
+            || meta["boxes"].as_array().map(Vec::len) != Some(1))
     {
         return Err(MALFORMED.into());
     }
-    let point = [
-        site["x"].as_f64().ok_or(MALFORMED)? as f32,
-        site["y"].as_f64().ok_or(MALFORMED)? as f32,
-    ];
-    if !inside(point) {
-        return Err(MALFORMED.into());
+    let mut points = Vec::with_capacity(sites.len());
+    for site in sites {
+        let point = [
+            site["x"].as_f64().ok_or(MALFORMED)? as f32,
+            site["y"].as_f64().ok_or(MALFORMED)? as f32,
+        ];
+        if site["name"] != "Region_GreatWorks_Empty" || !inside(point) || points.contains(&point) {
+            return Err(MALFORMED.into());
+        }
+        points.push(point);
     }
-    Ok(Some(point))
+    Ok(points)
 }
 
 pub fn install(map: &[u8], ep1: &Package, placement: &Placement) -> Result<Vec<u8>, String> {
+    install_all(map, ep1, std::slice::from_ref(placement))
+}
+
+pub fn install_all(map: &[u8], ep1: &Package, placements: &[Placement]) -> Result<Vec<u8>, String> {
+    if placements.is_empty() {
+        return Ok(map.to_vec());
+    }
     let mut rows = dbpf::memory::entries(map).map_err(|e| e.to_string())?;
     let meta = index(&rows, 0x0a98_eaf0, META)?;
     let routes = index(&rows, 0x0806_8aee, ROUTES)?;
     let mut data: Value = serde_json::from_slice(&rows[meta].data).map_err(|_| MALFORMED)?;
-    if location(&data)?.is_some() || rows[routes].data != [0; 12] {
+    if !locations(&data)?.is_empty() || rows[routes].data != [0; 12] {
         return Err(MALFORMED.into());
     }
-    let [x, y, _] = placement.site;
-    data["map"]["greatWorks"] = json!([{"name":"Region_GreatWorks_Empty","x":x,"y":y}]);
-    if location(&data)? != Some([x, y]) {
+    data["map"]["greatWorks"] = Value::Array(
+        placements
+            .iter()
+            .map(|p| {
+                let [x, y, _] = p.site;
+                json!({"name":"Region_GreatWorks_Empty","x":x,"y":y})
+            })
+            .collect(),
+    );
+    if !locations(&data)?
+        .iter()
+        .zip(placements)
+        .all(|(point, p)| *point == p.site[..2])
+    {
         return Err(MALFORMED.into());
     }
     rows[meta].data = serde_json::to_vec(&data).map_err(|e| e.to_string())?;
-    rows[routes].data = route_table();
+    rows[routes].data = route_table(placements.len())?;
     for instance in [REGION, CITY] {
         let i = index(&rows, BOOT, instance)?;
-        rows[i].data = units::append(&rows[i].data, ep1, instance, placement)?;
+        rows[i].data = units::append(&rows[i].data, ep1, instance, placements)?;
     }
     crate::half_coast::write_overlay(&rows)
 }
@@ -236,14 +265,15 @@ pub(crate) fn verify(rows: &[OverlayEntry]) -> Result<(), String> {
     let meta = index(rows, 0x0a98_eaf0, META)?;
     let data: Value = serde_json::from_slice(&rows[meta].data).map_err(|_| MALFORMED)?;
     let routes = index(rows, 0x0806_8aee, ROUTES)?;
-    let Some(point) = location(&data)? else {
+    let points = locations(&data)?;
+    if points.is_empty() {
         return if rows[routes].data == [0; 12] {
             Ok(())
         } else {
             Err(MALFORMED.into())
         };
     };
-    if rows[routes].data != route_table() {
+    if rows[routes].data != route_table(points.len())? {
         return Err(MALFORMED.into());
     }
     let inspect = |instance| {
@@ -251,7 +281,7 @@ pub(crate) fn verify(rows: &[OverlayEntry]) -> Result<(), String> {
         if row.id.group != rows[meta].id.group || row.id.group != rows[routes].id.group {
             return Err(MALFORMED.into());
         }
-        units::verify(&row.data, instance, point)
+        units::verify(&row.data, instance, &points)
     };
     if inspect(REGION)? != inspect(CITY)? {
         return Err(MALFORMED.into());

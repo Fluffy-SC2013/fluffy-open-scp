@@ -127,6 +127,30 @@ impl<'a> Record<'a> {
             .find(|b| b[..4] == id.to_be_bytes())
             .map(|b| u32::from_be_bytes(b[4..].try_into().unwrap()))
     }
+    // Both local records must target their own regional site, never the donor
+    // or the first site. Rewrite only the existing retail reference bin.
+    fn emit_local(
+        &self,
+        out: &mut Vec<u8>,
+        slot: u32,
+        uid: u32,
+        pos: [f32; 3],
+        axis: [f32; 2],
+        peer: u32,
+        target: u32,
+    ) -> Result<(), String> {
+        let start = out.len();
+        self.emit(out, slot, uid, pos, axis, &[peer]);
+        let bin = out[start + 98..start + self.links]
+            .chunks_exact_mut(8)
+            .find(|bin| bin[..4] == TARGET.to_be_bytes())
+            .ok_or(MALFORMED)?;
+        if word(bin, 4)? != WORK_UID {
+            return Err(MALFORMED.into());
+        }
+        put(bin, 4, target);
+        Ok(())
+    }
     fn emit(
         &self,
         out: &mut Vec<u8>,
@@ -173,7 +197,7 @@ pub(super) fn append(
     packed: &[u8],
     ep1: &Package,
     instance: u32,
-    p: &Placement,
+    sites: &[Placement],
 ) -> Result<Vec<u8>, String> {
     let raw = unpack_gz(packed)?;
     let current = Table::parse(&raw)?;
@@ -189,25 +213,35 @@ pub(super) fn append(
     let donor = Table::parse(&stock)?;
     let mut out = raw[..current.end].to_vec();
     let region = instance == REGION;
-    let n = if region { 3 } else { 2 };
+    let count = u32::try_from(sites.len()).map_err(|_| MALFORMED)?;
+    let pairs = count.checked_mul(2).ok_or(MALFORMED)?;
+    let n = pairs.checked_add(u32::from(region)).ok_or(MALFORMED)?;
     let slot = current.slots;
     let uid = word(&raw, current.next)?;
     let next_uid = if region {
-        uid.max(LINK_UID + 1)
+        uid.max(
+            site_ids(sites.len() - 1)?
+                .1
+                .checked_add(1)
+                .ok_or(MALFORMED)?,
+        )
     } else {
-        uid.checked_add(2).ok_or(MALFORMED)?
+        uid.checked_add(pairs).ok_or(MALFORMED)?
     };
     put(&mut out, current.next, next_uid);
-    put(&mut out, current.header, current.rows.len() as u32 + n);
-    put(&mut out, current.header + 4, slot + n);
-    let [dx, dy] = p.axis;
-    let site_axis = [-dy, dx];
-    let link_axis = [-dx, -dy];
-    // In both Cape Trinity bootstrap layers the controller is offset to the
-    // left of the access junction, facing back along the access road.
-    let [x, y, z] = p.junction;
-    let link = [x - 15.45 * dy, y + 15.45 * dx, z];
-    if region {
+    put(
+        &mut out,
+        current.header,
+        (current.rows.len() as u32)
+            .checked_add(n)
+            .ok_or(MALFORMED)?,
+    );
+    put(
+        &mut out,
+        current.header + 4,
+        slot.checked_add(n).ok_or(MALFORMED)?,
+    );
+    let (work, controller) = if region {
         let city = donor.unit(&stock, REPRESENTATIVE, Some(2))?;
         let work = donor.unit(&stock, EMPTY, Some(7))?;
         let controller = donor.unit(&stock, CONTRIBUTOR, Some(55))?;
@@ -216,47 +250,64 @@ pub(super) fn append(
         {
             return Err(MALFORMED.into());
         }
+        let links: Vec<_> = (0..count)
+            .flat_map(|i| [slot + 2 * i + 2, slot + 2 * i + 1])
+            .collect();
         city.emit(
             &mut out,
             slot,
             CITY_UID,
-            [0., 0., p.site[2]],
+            [0., 0., sites[0].site[2]],
             [1., 0.],
-            &[slot + 2, slot + 1],
+            &links,
         );
-        work.emit(
-            &mut out,
-            slot + 1,
-            WORK_UID,
-            p.site,
-            site_axis,
-            &[slot + 2, slot],
-        );
-        controller.emit(
-            &mut out,
-            slot + 2,
-            LINK_UID,
-            link,
-            link_axis,
-            &[slot, slot + 1],
-        );
+        (work, controller)
     } else {
-        donor.unit(&stock, PROXY, Some(5))?.emit(
-            &mut out,
-            slot,
-            uid,
-            p.site,
-            site_axis,
-            &[slot + 1],
-        );
-        donor.unit(&stock, LOCAL_LINK, Some(24))?.emit(
-            &mut out,
-            slot + 1,
-            uid + 1,
-            link,
-            link_axis,
-            &[slot],
-        );
+        (
+            donor.unit(&stock, PROXY, Some(5))?,
+            donor.unit(&stock, LOCAL_LINK, Some(24))?,
+        )
+    };
+    for (i, p) in sites.iter().enumerate() {
+        let (work_uid, link_uid) = site_ids(i)?;
+        let offset = i as u32 * 2;
+        let base = slot + offset + u32::from(region);
+        let [dx, dy] = p.axis;
+        let site_axis = [-dy, dx];
+        let link_axis = [-dx, -dy];
+        // Retail controller sits to the left of the junction, facing the road.
+        let [x, y, z] = p.junction;
+        let link = [x - 15.45 * dy, y + 15.45 * dx, z];
+        if region {
+            work.emit(
+                &mut out,
+                base,
+                work_uid,
+                p.site,
+                site_axis,
+                &[base + 1, slot],
+            );
+            controller.emit(&mut out, base + 1, link_uid, link, link_axis, &[slot, base]);
+        } else {
+            work.emit_local(
+                &mut out,
+                base,
+                uid + offset,
+                p.site,
+                site_axis,
+                base + 1,
+                work_uid,
+            )?;
+            controller.emit_local(
+                &mut out,
+                base + 1,
+                uid + offset + 1,
+                link,
+                link_axis,
+                base,
+                work_uid,
+            )?;
+        }
     }
     out.extend_from_slice(&raw[current.end..]);
     gzip_deterministic(&out)
@@ -265,43 +316,46 @@ pub(super) fn append(
 pub(super) fn verify(
     packed: &[u8],
     instance: u32,
-    point: [f32; 2],
-) -> Result<[[f32; 3]; 2], String> {
+    points: &[[f32; 2]],
+) -> Result<Vec<[[f32; 3]; 2]>, String> {
     let raw = unpack_gz(packed)?;
     let table = Table::parse(&raw)?;
     let mut ids = std::collections::BTreeSet::new();
+    let mut slots = std::collections::BTreeSet::new();
     let next = word(&raw, table.next)?;
-    for r in &table.rows {
+    let region = instance == REGION;
+    let mut sites = Vec::new();
+    let mut links = Vec::new();
+    for (u, r) in table.state.units.iter().zip(&table.rows) {
         let uid = word(&raw, r.start + 8)?;
-        if uid >= next || !ids.insert(uid) {
+        let slot = word(&raw, r.start)?;
+        if uid >= next || !ids.insert(uid) || slot >= table.slots || !slots.insert(slot) {
             return Err(MALFORMED.into());
+        }
+        match (region, u.id) {
+            (true, EMPTY) | (false, PROXY) => sites.push(Record::parse(&raw[r.clone()])?),
+            (true, CONTRIBUTOR) | (false, LOCAL_LINK) => {
+                links.push(Record::parse(&raw[r.clone()])?)
+            }
+            _ => {}
         }
     }
-    let one = |id| table.unit(&raw, id, None);
-    let (site, controller) = if instance == REGION {
-        let c = one(REPRESENTATIVE)?;
-        let w = one(EMPTY)?;
-        let link = one(CONTRIBUTOR)?;
-        if [c.uid, w.uid, link.uid] != [CITY_UID, WORK_UID, LINK_UID]
-            || !c.connected(&[link.slot, w.slot])
-            || !w.connected(&[link.slot, c.slot])
-            || !link.connected(&[c.slot, w.slot])
-            || MATERIALS.iter().any(|&id| link.bin(id).is_none())
-        {
+    if sites.len() != points.len() || links.len() != points.len() {
+        return Err(MALFORMED.into());
+    }
+    let city = if region {
+        let city = table.unit(&raw, REPRESENTATIVE, None)?;
+        let expected: Vec<_> = links
+            .iter()
+            .zip(&sites)
+            .flat_map(|(l, s)| [l.slot, s.slot])
+            .collect();
+        if city.uid != CITY_UID || !city.connected(&expected) {
             return Err(MALFORMED.into());
         }
-        (w, link)
+        Some(city)
     } else {
-        let proxy = one(PROXY)?;
-        let link = one(LOCAL_LINK)?;
-        if !proxy.connected(&[link.slot])
-            || !link.connected(&[proxy.slot])
-            || proxy.bin(TARGET) != Some(WORK_UID)
-            || link.bin(TARGET) != Some(WORK_UID)
-        {
-            return Err(MALFORMED.into());
-        }
-        (proxy, link)
+        None
     };
     // The pre-isolation city uses stock entries. Only its final, private
     // utility network receives new IDs. The region keeps its stock entries.
@@ -315,27 +369,58 @@ pub(super) fn verify(
     };
     let access_id = entry(ACCESS);
     let highway_id = entry(HIGHWAY_GROUND);
-    let mut access = table
+    // A site has its own access path. Validate each path as a continuous
+    // chain and match by endpoint, independent of the path serialization order.
+    let mut paths = std::collections::BTreeMap::new();
+    for curve in table
         .state
         .curves
         .iter()
-        .filter(|c| c.entry_id == access_id);
-    let first = access.next().ok_or(MALFORMED)?;
-    let junction = first.controls[0];
-    let mut end = first.controls[3];
-    for c in access {
-        if c.controls[0] != end || c.path != first.path {
+        .filter(|c| c.entry_id == access_id)
+    {
+        let (_, end) = paths
+            .entry(curve.path)
+            .or_insert((curve.controls[0], curve.controls[0]));
+        if *end != curve.controls[0] {
             return Err(MALFORMED.into());
         }
-        end = c.controls[3];
+        *end = curve.controls[3];
     }
-    if site.pos()[..2] != point
-        || end != site.pos()
-        || !table.state.curves.iter().any(|c| {
-            c.entry_id == highway_id && (c.controls[0] == junction || c.controls[3] == junction)
-        })
-    {
+    if paths.len() != points.len() {
         return Err(MALFORMED.into());
     }
-    Ok([site.pos(), controller.pos()])
+    let mut result = Vec::with_capacity(points.len());
+    for (i, ((site, link), point)) in sites.iter().zip(&links).zip(points).enumerate() {
+        let (work_uid, link_uid) = site_ids(i)?;
+        if let Some(c) = &city {
+            if site.uid != work_uid
+                || link.uid != link_uid
+                || !site.connected(&[link.slot, c.slot])
+                || !link.connected(&[c.slot, site.slot])
+                || MATERIALS.iter().any(|&id| link.bin(id).is_none())
+            {
+                return Err(MALFORMED.into());
+            }
+        } else if !site.connected(&[link.slot])
+            || !link.connected(&[site.slot])
+            || site.bin(TARGET) != Some(work_uid)
+            || link.bin(TARGET) != Some(work_uid)
+        {
+            return Err(MALFORMED.into());
+        }
+        let pos = site.pos();
+        let &(junction, _) = paths
+            .values()
+            .find(|(_, end)| *end == pos)
+            .ok_or(MALFORMED)?;
+        if pos[..2] != *point
+            || !table.state.curves.iter().any(|c| {
+                c.entry_id == highway_id && (c.controls[0] == junction || c.controls[3] == junction)
+            })
+        {
+            return Err(MALFORMED.into());
+        }
+        result.push([pos, link.pos()]);
+    }
+    Ok(result)
 }

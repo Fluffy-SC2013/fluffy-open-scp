@@ -125,6 +125,36 @@ fn preview_updates_existing_network_for_sites_terrain_and_invalid_lanes() {
     );
     encode_paths_smooth(&result.routes).unwrap();
 
+    // Place two on the same highway and ensure no entry overwrites another.
+    patch["greatWorks"] = json!([[1200., 480.], [900., -920.]]);
+    project.apply_sidebar(&patch).unwrap();
+    let multi = project.transport_input(&heights).compile().unwrap();
+    assert_eq!(multi.warning, None);
+    let ends: Vec<_> = multi
+        .routes
+        .iter()
+        .filter(|r| r.entry_id == sc_map::great_works::ACCESS)
+        .map(|r| &r.vertices.last().unwrap()[..2])
+        .collect();
+    assert_eq!(ends, vec![&[1200., 480.][..], &[900., -920.][..]]);
+    encode_paths_smooth(&multi.routes).unwrap();
+    patch["greatWorks"] = json!([[1200., 480.], [1200., 480.]]);
+    assert!(project.apply_sidebar(&patch).is_err());
+    assert_eq!(project.great_works(), &[[1200., 480.], [900., -920.]]);
+    patch["greatWorks"] = json!([[-1200., 480.], [900., -920.]]);
+    project.apply_sidebar(&patch).unwrap();
+    let partial = project.transport_input(&heights).compile().unwrap();
+    assert_eq!(
+        partial.warning.as_deref(),
+        Some("mapEditor.invalidGreatWork")
+    );
+    assert!(
+        partial
+            .routes
+            .iter()
+            .any(|r| r.entry_id == sc_map::great_works::ACCESS
+                && r.vertices.last().unwrap()[..2] == [900., -920.])
+    );
     patch["greatWorks"] = json!([[-1200., 480.]]);
     project.apply_sidebar(&patch).unwrap();
     let submerged = project.transport_input(&heights).compile().unwrap();

@@ -4,8 +4,8 @@ use super::*;
 use serde_json::{Value, json};
 
 impl MapProject {
-    pub fn great_work(&self) -> Option<[f32; 2]> {
-        self.draft.great_works.first().copied()
+    pub fn great_works(&self) -> &[[f32; 2]] {
+        &self.draft.great_works
     }
     pub fn sidebar_settings(&self) -> Value {
         let d = &self.draft;

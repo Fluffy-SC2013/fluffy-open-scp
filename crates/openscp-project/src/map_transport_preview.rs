@@ -111,13 +111,14 @@ impl TransportInput {
             }
         }
         map_transport::resolve_shipping(&work, &heights, &mut routes)?;
-        if let Some(&site) = work.great_works.first()
-            && let Err(error) =
+        for &site in &work.great_works {
+            if let Err(error) =
                 sc_map::great_works::connect(&mut routes, site, work.sea_level as f32, |x, y| {
                     map_ground_routes::sample_height(&work, &heights, side, x, y)
                 })
-        {
-            warning.get_or_insert(error);
+            {
+                warning.get_or_insert(error);
+            }
         }
         if work.auto_shore == Some(true)
             && routes

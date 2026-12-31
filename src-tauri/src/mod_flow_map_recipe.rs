@@ -205,7 +205,7 @@ pub(super) fn build_draft(
         None => super::map_editor_terrain::height_field(root, &draft)?,
     };
     let expanded = super::map_editor::is_expanded_8k(&draft);
-    if !draft.great_works.is_empty() && (!expanded || draft.great_works.len() != 1) {
+    if !draft.great_works.is_empty() && !expanded {
         return Err("mapEditor.invalidGreatWork".into());
     }
     if expanded && generated.is_some_and(|c| c["input_mode"] == "grayscale") {
@@ -299,11 +299,12 @@ pub(super) fn build_draft(
     compiled.highway = super::map_editor_terrain::highway(&draft)?;
     let resources = super::map_editor_terrain::resources(&draft, &compiled)?;
     super::map_transport::resolve_shipping(&draft, &compiled.heights, &mut routes)?;
-    let work = draft.great_works.first().map(|&point| {
-        sc_map::great_works::connect(&mut routes, point, draft.sea_level as f32, |x, y| {
+    let mut works = Vec::with_capacity(draft.great_works.len());
+    for &point in &draft.great_works {
+        works.push(sc_map::great_works::connect(&mut routes, point, draft.sea_level as f32, |x, y| {
             super::map_ground_routes::sample_height(&draft, &compiled.heights, width, x, y)
-        })
-    }).transpose()?;
+        })?);
+    }
     let city = super::map_editor_terrain::connected_city(&draft)?;
     sc_map::native_8k::validate_highway_ends(&routes, &city.markers)?;
     let maps: std::collections::BTreeMap<u32, Vec<i32>> = resources
@@ -368,8 +369,8 @@ pub(super) fn build_draft(
     }.render(&routes)?;
     uploads.insert(sc_map::authored_artwork::ISOMETRIC_SLOT.into(), preview);
     built.map=sc_map::authored_artwork::replace_for_biome(&built.map,&compiled.heights,width,draft.sea_level,super::map_editor_terrain::raw_per_meter(&draft),&uploads,biome)?;
-    if let Some(work) = work {
-        built.map = sc_map::great_works::install(&built.map, &ep1, &work)?;
+    if !works.is_empty() {
+        built.map = sc_map::great_works::install_all(&built.map, &ep1, &works)?;
     }
     add_exits(&mut built)?;
     shared_ui(built,&paths)
