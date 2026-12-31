@@ -60,7 +60,7 @@ impl Editor {
         if let Some(id) = &cache.drawing_highway
             && (self.tool != super::Tool::Route
                 || self.map_sidebar.placing_exit
-                || self.map_sidebar.great_work
+                || self.map_sidebar.great_work.is_some()
                 || map
                     .lanes()
                     .get(self.route.lane)

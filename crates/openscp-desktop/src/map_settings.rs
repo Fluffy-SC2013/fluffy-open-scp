@@ -98,6 +98,12 @@ impl Editor {
                 .get(self.route.lane)
                 .is_some_and(|r| *i < r.vertices.len())
         });
+        if let Some(crate::ui::map_palette::WorkTool::Move(index)) = self.map_sidebar.great_work
+            && index >= project.great_works().len()
+        {
+            self.map_sidebar.great_work = None;
+            self.tool = Tool::Pan;
+        }
         self.map_sidebar.city = self
             .map_sidebar
             .city

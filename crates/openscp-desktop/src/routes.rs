@@ -1,5 +1,6 @@
 use super::*;
 use crate::document::Vertex;
+use crate::ui::map_palette::WorkTool;
 use openscp_project::Route;
 
 #[derive(Clone, Copy)]
@@ -135,12 +136,23 @@ impl Editor {
         let Some(pos) = self.route_hit(ndc, view) else {
             return Ok(());
         };
-        if self.map_sidebar.great_work {
+        if let Some(tool) = self.map_sidebar.great_work {
             if down {
                 if project.height_at(data, pos.x, pos.y)? <= project.water() as f32 {
                     return Err("mapEditor.invalidGreatWork".into());
                 }
-                self.edit_settings(|d| d["greatWorks"] = serde_json::json!([pos.to_array()]))?;
+                self.edit_settings(|d| {
+                    let sites = d["greatWorks"].as_array_mut().unwrap();
+                    let point = serde_json::json!(pos.to_array());
+                    match tool {
+                        WorkTool::Place => sites.push(point),
+                        WorkTool::Move(index) => {
+                            if let Some(site) = sites.get_mut(index) {
+                                *site = point;
+                            }
+                        }
+                    }
+                })?;
             }
             return Ok(());
         }
@@ -254,7 +266,7 @@ impl Editor {
         };
         let Some(map) = self.map() else { return out };
         let editing =
-            self.tool == Tool::Route && !self.map_sidebar.great_work && self.map_layers[3];
+            self.tool == Tool::Route && self.map_sidebar.great_work.is_none() && self.map_layers[3];
         if editing {
             out.extend(self.route_vertices());
         }
@@ -309,9 +321,7 @@ impl Editor {
                 }
             }
         }
-        if self.map_layers[0]
-            && let Some([x, y]) = map.great_work()
-        {
+        for &[x, y] in map.great_works().iter().filter(|_| self.map_layers[0]) {
             let center = Vec2::new(x, y);
             let point = |i| {
                 (center + Vec2::from_angle(std::f32::consts::TAU * i as f32 / 64.) * 768.) / span
@@ -383,9 +393,7 @@ impl Editor {
                 }
             }
         }
-        if self.map_layers[0]
-            && let Some([x, y]) = map.great_work()
-        {
+        for &[x, y] in map.great_works().iter().filter(|_| self.map_layers[0]) {
             let eye = self.camera.eye().truncate() * span;
             for (face, rgb) in crate::ui::MapScene::gem_faces(Vec3::new(x, y, 254.), eye) {
                 let color =

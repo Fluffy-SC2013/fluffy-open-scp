@@ -52,8 +52,8 @@ fn transport_warning(problem: &str) -> Notice {
             "No nearshore route can reach the main lane. Check water depth and lane placement.",
         ),
         "mapEditor.invalidGreatWork" => Notice::Warning(
-            "伟大工程点位需放在城市范围内的陆地上。",
-            "Place the Great Works site on land within the city.",
+            "请在城内陆地选择未被其他伟大工程使用的点位。",
+            "Choose a distinct Great Work site on land inside the CityBox.",
         ),
         "mapEditor.greatWorkAccess" => Notice::Warning(
             "伟大工程无法接入高速公路，请靠近地面路段放置。",

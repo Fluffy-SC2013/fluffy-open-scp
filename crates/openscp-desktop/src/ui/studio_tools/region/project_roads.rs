@@ -340,24 +340,36 @@ mod tests {
         assert_eq!(n, count);
         assert!(before == removed);
         ed.map_layers[0] = true;
-        ed.map_sidebar.great_work = true;
+        use crate::ui::map_palette::WorkTool;
+        ed.map_sidebar.great_work = Some(WorkTool::Place);
         ed.map_sidebar.placing_exit = false;
         let view = Vec2::new(1280., 768.);
         let target = glam::Vec3::new(-120., 180., 32.) / ed.doc.extent;
         let pos = ed.camera.matrix(view).project_point3(target).truncate();
         ed.route_pointer(pos, view, true).unwrap();
         assert!(
-            Vec2::from(ed.map().unwrap().great_work().unwrap()).distance(Vec2::new(-120., 180.))
+            Vec2::from(ed.map().unwrap().great_works()[0]).distance(Vec2::new(-120., 180.))
                 < 0.1
         );
-        ed.camera.zoom = 5.5;
+        let original = ed.map().unwrap().great_works()[0];
+        ed.camera.zoom = 2.4;
+        let place = |ed: &mut Editor, x, y| {
+            let target = glam::Vec3::new(x, y, 32.) / ed.doc.extent;
+            let pos = ed.camera.matrix(view).project_point3(target).truncate();
+            ed.route_pointer(pos, view, true).unwrap();
+        };
+        place(&mut ed, 1350., -430.);
+        assert_eq!(ed.map().unwrap().great_works().len(), 2);
+        ed.map_sidebar.great_work = Some(WorkTool::Move(1));
+        place(&mut ed, 1570., -580.);
+        let sites = ed.map().unwrap().great_works();
+        assert_eq!(sites.len(), 2);
+        assert_eq!(sites[0], original);
+        assert!(Vec2::from(sites[1]).distance(Vec2::new(1570., -580.)) < 0.1);
         let (site, _) = render(&mut ed, "great-work");
-        assert!(
-            ed.map_transport()
-                .unwrap()
-                .routes
-                .iter()
-                .any(|r| r.entry_id == sc_map::great_works::ACCESS)
+        assert_eq!(
+            ed.map_transport().unwrap().routes.iter()
+                .filter(|r| r.entry_id == sc_map::great_works::ACCESS).count(), 2
         );
         assert!(
             site.pixels()
@@ -366,6 +378,10 @@ mod tests {
                 > 50
         );
         ed.history(false);
-        assert_eq!(ed.map().unwrap().great_work(), None);
+        assert_eq!(ed.map().unwrap().great_works().len(), 2);
+        ed.history(false);
+        assert_eq!(ed.map().unwrap().great_works(), &[original]);
+        ed.history(false);
+        assert!(ed.map().unwrap().great_works().is_empty());
     }
 }

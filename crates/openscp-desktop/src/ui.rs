@@ -573,7 +573,7 @@ impl Studio {
                     Action::MapBrush(layer) => {
                         ed.map_sidebar.wind = false;
                         ed.map_sidebar.placing_exit = false;
-                        ed.map_sidebar.great_work = false;
+                        ed.map_sidebar.great_work = None;
                         ed.geometry_dirty |= ed.map_sidebar.city.take().is_some();
                         ed.switch_flatten(Tool::Paint);
                         ed.map_tab = 4;
@@ -582,7 +582,7 @@ impl Studio {
                     Action::Select(t) => {
                         ed.map_sidebar.wind = false;
                         ed.map_sidebar.placing_exit = false;
-                        ed.map_sidebar.great_work = false;
+                        ed.map_sidebar.great_work = None;
                         ed.geometry_dirty |= ed.map_sidebar.city.take().is_some();
                         if ed.map().is_some() {
                             if !matches!(t, Tool::Pan | Tool::Orbit) {
@@ -1625,8 +1625,8 @@ impl Studio {
                     "Choose package.json from a saved map project",
                 ),
                 "mapEditor.invalidGreatWork" => l.t(
-                    "单城仅支持一个伟大工程点，请选择城内陆地。",
-                    "Choose one Great Work site on land inside the CityBox.",
+                    "请在城内陆地选择未被其他伟大工程使用的点位。",
+                    "Choose a distinct Great Work site on land inside the CityBox.",
                 ),
                 "mapEditor.greatWorkAccess" => l.t(
                     "工程无法接入高速，请移到靠近地面高速的连续陆地上。",

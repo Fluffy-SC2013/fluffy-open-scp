@@ -108,26 +108,32 @@ fn studio_map_native_sidebar_edits_scene_and_reopens() {
     cx.update(|_, cx| {
         view.update(cx, |s, _| {
             let ed = s.editor.as_mut().unwrap();
-            assert!(ed.map_sidebar.great_work);
+            use crate::ui::map_palette::WorkTool;
+            assert_eq!(ed.map_sidebar.great_work, Some(WorkTool::Place));
             let set = |ed: &mut Editor, x: f32| {
-                ed.edit_settings(|d| d["greatWorks"] = json!([[x, 350.]]))
+                ed.edit_settings(|d| d["greatWorks"] = json!([[450., 350.], [x, 350.]]))
             };
-            set(ed, 450.).unwrap();
-            set(ed, 610.).unwrap();
+            set(ed, 1650.).unwrap();
+            set(ed, 2610.).unwrap();
             assert!(set(ed, 4100.).is_err());
+            assert!(set(ed, 450.).is_err());
             ed.history(false);
-            assert_eq!(ed.map().unwrap().great_work(), Some([450., 350.]));
+            assert_eq!(ed.map().unwrap().great_works(), &[[450., 350.], [1650., 350.]]);
             ed.history(true);
-            assert_eq!(ed.map().unwrap().great_work(), Some([610., 350.]));
+            assert_eq!(ed.map().unwrap().great_works(), &[[450., 350.], [2610., 350.]]);
         })
     });
     click(cx, "map-tab-0");
-    click(cx, "map-work-site");
+    click(cx, "map-work-site-1");
+    cx.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.as_ref().unwrap().map_sidebar.great_work,
+            Some(crate::ui::map_palette::WorkTool::Move(1)));
+    });
     click(cx, "map-remove-greatwork");
     cx.update(|_, cx| {
         view.update(cx, |s, cx| {
             let ed = s.editor.as_mut().unwrap();
-            assert!(ed.map().unwrap().great_work().is_none());
+            assert_eq!(ed.map().unwrap().great_works(), &[[450., 350.]]);
             ed.history(false);
             cx.notify();
         })
@@ -222,7 +228,7 @@ fn studio_map_native_sidebar_edits_scene_and_reopens() {
     });
     cx.run_until_parked();
     let (saved, _) = openscp_project::MapProject::open(&root).unwrap();
-    assert_eq!(saved.great_work(), Some([610., 350.]));
+    assert_eq!(saved.great_works(), &[[450., 350.], [2610., 350.]]);
     assert_eq!(saved.city_names_en().next(), Some("lanzhou"));
     assert_eq!(
         saved.generators().nth(2),

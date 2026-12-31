@@ -21,15 +21,18 @@ fn labels(ed: &Editor, english: bool) -> Vec<Label> {
     if ed.map_layers[0]
         && let Some(map) = ed.map()
     {
-        if let Some([x, y]) = map.great_work() {
+        for (i, &[x, y]) in map.great_works().iter().enumerate() {
             out.push(Label {
                 world: Vec3::new(x, y, 440.),
-                text: if english {
-                    "Great Work site"
-                } else {
-                    "伟大工程位"
-                }
-                .into(),
+                text: format!(
+                    "{} {}",
+                    if english {
+                        "Great Work site"
+                    } else {
+                        "伟大工程位"
+                    },
+                    i + 1
+                ),
                 city: true,
             });
         }

@@ -519,7 +519,7 @@ impl Studio {
                 ed.tool == crate::edit::Tool::Route
                     && r.manual_elevation == Some(true)
                     && !ed.map_sidebar.placing_exit
-                    && !ed.map_sidebar.great_work
+                    && ed.map_sidebar.great_work.is_none()
                     && !self.busy
                     && !self.shell.working
             })

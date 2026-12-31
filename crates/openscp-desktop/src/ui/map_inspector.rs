@@ -319,23 +319,33 @@ fn city(map: &MapProject, i: usize, p: Palette, cx: &Context<Studio>) -> Div {
 }
 #[path = "map_route_inspector.rs"]
 mod route;
-fn work_site(map: &MapProject, p: Palette, cx: &Context<Studio>) -> Div {
+fn work_site(tool: WorkTool, map: &MapProject, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
-    let mut out=column().gap_2().child(heading(p,l.t("伟大工程","Great Work"))).child(hint(p,l.t(
-        "点击城内陆地放置或移动工程点。选址须能接入地面高速公路。单城可连接一处伟大工程。",
-        "Click land in the CityBox to place or move the site. It needs access to a ground highway. One site per city."
-    )));
-    if let Some(site) = map.great_work() {
+    let WorkTool::Move(index) = tool else {
+        return column().gap_2()
+            .child(heading(p, l.t("放置伟大工程", "Place Great Work")))
+            .child(hint(p, l.t(
+                "点击城内陆地可连续添加工程点，每处都需能接入地面高速。选中组件树中的工程点可移动或删除。",
+                "Click land inside the city to add sites. Each needs access to a ground highway. Select a site in the tree to move or remove it.",
+            )));
+    };
+    let mut out = column().gap_2()
+        .child(heading(p, format!("{} {}", l.t("伟大工程", "Great Work"), index + 1)))
+        .child(hint(p, l.t(
+            "点击城内陆地或修改坐标，移动选中的工程点。",
+            "Click land inside the city or edit the coordinates to move this site.",
+        )));
+    if let Some(site) = map.great_works().get(index) {
         let mut coords = row().gap_2();
         for (i, axis) in ["X", "Y"].into_iter().enumerate() {
             coords = coords.child(column().flex_1().gap_1().child(hint(p, axis)).child(input(
-                format!("great-work-{axis}"),
+                format!("great-work-{index}-{axis}"),
                 site[i],
                 cx,
                 move |ed, text| {
                     let v = number(text)?;
                     ed.edit_settings(|d| {
-                        if let Some(pt) = d["greatWorks"].get_mut(0) {
+                        if let Some(pt) = d["greatWorks"].get_mut(index) {
                             pt[i] = json!(v);
                         }
                     })
@@ -348,9 +358,13 @@ fn work_site(map: &MapProject, p: Palette, cx: &Context<Studio>) -> Div {
                 l.t("移除工程点", "Remove site"),
                 true,
                 cx,
-                |s, w, cx| {
+                move |s, w, cx| {
                     change(s, cx, |ed| {
-                        ed.edit_settings(|d| d["greatWorks"] = json!([]))
+                        ed.edit_settings(|d| {
+                            if let Some(sites) = d["greatWorks"].as_array_mut().filter(|s| index < s.len()) {
+                                sites.remove(index);
+                            }
+                        })
                     });
                     s.action(Action::Select(Tool::Pan), w, cx);
                 },
@@ -370,8 +384,8 @@ pub(super) fn details(
     let b = selected(ed, map);
     let content = if let Some(kind) = b {
         brush(ed, kind, p, cx)
-    } else if ed.map_sidebar.great_work {
-        work_site(map, p, cx)
+    } else if let Some(tool) = ed.map_sidebar.great_work {
+        work_site(tool, map, p, cx)
     } else if let Some(i) = ed.map_sidebar.city {
         city(map, i, p, cx)
     } else if ed.tool == Tool::Route && ed.route.lane < map.lanes().len() {
