@@ -4,7 +4,8 @@
 param(
     [Parameter(Mandatory)][string]$Current,
     [Parameter(Mandatory)][string]$Previous,
-    [string]$Root = 'D:\real-ea'
+    [string]$Root = 'D:\real-ea',
+    [string]$MapUiLauncher
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'EaDeliveryAccess.ps1')
@@ -117,16 +118,44 @@ if (Test-Path -LiteralPath $workerPath) {
         throw "图形程序版本不匹配 / Unknown graphics worker $workerPath"
     }
 }
+# The separately delivered MapUI launcher can still be running on the
+# previous runtime. Require an explicit, checksummed source and all four
+# matching resources. Its Dawn cannot satisfy either standard kit.
+$mapUiDawn = $null
+if ($MapUiLauncher) {
+    $source = Get-Item -LiteralPath $MapUiLauncher
+    $expected = "Start-$Previous-MapUI.exe"
+    $digest = (Get-FileHash -LiteralPath $source.FullName).Hash
+    $sums = Get-Content -LiteralPath (Join-Path $source.DirectoryName 'SHA256SUMS.txt')
+    if ($source.Name -ne $expected -or "$digest  $expected" -notin $sums) {
+        throw "地图界面启动器校验失败 / Invalid MapUI launcher $MapUiLauncher"
+    }
+    $ui = Read-EaBundle $source.FullName
+    foreach ($part in 'runtime', 'traffic39', 'skyline64', 'capture86') {
+        if (!$ui[$part] -or $ui[$part] -ne $pair[$Previous][$part]) {
+            throw "地图界面组件不匹配 / Unpaired MapUI component $part"
+        }
+    }
+    $mapUiDawn = "Dawn-$Previous-MapUI.exe"
+}
 $installed = @{}
 foreach ($exe in Get-ChildItem -LiteralPath $game -File -Force -Filter '*.exe') {
     if ($exe.Name -notmatch '^(Dawn|Traffic64|Start|Restore)-\d+') { continue }
     $role = @{ Dawn = 'dawn39'; Traffic64 = 'traffic39' }[$Matches[1]]
     [OpenScp.EaDelivery]::CheckLabel($exe.FullName)
     $hash = (Get-FileHash -LiteralPath $exe.FullName).Hash
+    if ($exe.Name -eq $mapUiDawn) {
+        if ($hash -ne $ui.dawn39) { throw "地图界面程序不匹配 / Unpaired MapUI Dawn $mapUiDawn" }
+        $installed[$exe.Name] = $hash
+        continue
+    }
     if (!$role -or $hash -notin @($pair[$Current][$role], $pair[$Previous][$role])) {
         throw "过期程序 / Stale program $($exe.FullName)"
     }
     $installed[$exe.Name] = $hash
+}
+if ($mapUiDawn -and !$installed.ContainsKey($mapUiDawn)) {
+    throw "缺少地图界面程序 / Missing MapUI Dawn $mapUiDawn"
 }
 # An empty game directory used to pass the stale-program check. Require the
 # actual named files from both builds, even if a launcher's payload is complete.
