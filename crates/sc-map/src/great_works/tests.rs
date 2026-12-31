@@ -96,11 +96,10 @@ fn authored_sites(points: &[[f32; 2]]) {
     .unwrap();
     let mut rows = dbpf::memory::entries(&built.map).unwrap();
     verify(&rows).unwrap();
-    // A valid route table alone cannot detect a displaced ring or a 2 km
-    // border. Reject either defect even when all site IDs still agree.
+    // Reject a displaced ring or double scaling of the 8 km picking area.
     for (instance, id, field, wrong) in [
         (CITY, 0x9085_e5acu32, 0, 1600f32),
-        (REGION, 0x8c9c_3f0f, 1, 1f32),
+        (REGION, 0x8c9c_3f0f, 1, 4f32),
     ] {
         let i = index(&rows, BOOT, instance).unwrap();
         let mut raw = crate::multi_city::unpack_gz(&rows[i].data).unwrap();
@@ -112,7 +111,7 @@ fn authored_sites(points: &[[f32; 2]]) {
         let start = ranges[unit].start;
         let flags = raw[start + 29];
         let offset = if field == 1 {
-            assert_eq!(state.units[unit].scale, 4.);
+            assert_eq!(state.units[unit].scale, 1.);
             30
         } else {
             assert_ne!(flags & 4, 0);

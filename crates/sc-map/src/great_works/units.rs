@@ -5,9 +5,9 @@ use crate::multi_city::{gzip_deterministic, unpack_gz};
 use sc_properties::region_state::{RegionState, observe_unit_ranges};
 use std::ops::Range;
 
-// cToolRegion creates the 2048 m border effects from the regional city's
-// transform. Only this representative scales, never the sites or their links.
-const BORDER_SCALE: f32 = 2. * HALF / 2048.;
+// cToolRegion transforms the full PlayArea for picking. The visible edges
+// have their own beam lengths and offsets in the city's Swarm collection.
+const CITY_SCALE: f32 = 1.;
 const REPRESENTATIVE: u32 = 0x8c9c_3f0f;
 const EMPTY: u32 = 0x0eaa_3965;
 const CONTRIBUTOR: u32 = 0xda9f_c2ba;
@@ -173,7 +173,7 @@ impl<'a> Record<'a> {
         out.extend_from_slice(&self.bytes[..30]);
         let transform = if city {
             out[start + 29] |= 1;
-            out.extend_from_slice(&BORDER_SCALE.to_be_bytes());
+            out.extend_from_slice(&CITY_SCALE.to_be_bytes());
             34
         } else {
             30
@@ -361,7 +361,7 @@ pub(super) fn verify(
         return Err(MALFORMED.into());
     }
     let (origin, scale) = if region {
-        (REPRESENTATIVE, BORDER_SCALE)
+        (REPRESENTATIVE, CITY_SCALE)
     } else {
         (0x9085_e5ac, 1.)
     };

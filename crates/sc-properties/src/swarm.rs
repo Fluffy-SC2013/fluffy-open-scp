@@ -34,6 +34,8 @@ pub struct Section {
 pub struct VisualBlock {
     pub type_code: u8,
     pub flags: u32,
+    /// Byte position of the three big-endian translation floats in this collection.
+    pub translation_at: usize,
     pub transform: BlockTransform,
     pub component_index: i32,
 }
@@ -219,6 +221,7 @@ fn read_visual_effect(r: &mut Reader<'_>) -> Result<VisualEffect, SwarmError> {
             // Transform floats are big-endian like the rest of the stream.
             *value = f32::from_bits(r.u32()?);
         }
+        let translation_at = r.pos;
         let mut offset = [0.0; 3];
         for value in &mut offset {
             *value = f32::from_bits(r.u32()?);
@@ -231,6 +234,7 @@ fn read_visual_effect(r: &mut Reader<'_>) -> Result<VisualEffect, SwarmError> {
         blocks.push(VisualBlock {
             type_code,
             flags,
+            translation_at,
             transform: BlockTransform {
                 scale,
                 rotation,
@@ -342,6 +346,7 @@ mod tests {
         }
         block.extend_from_slice(&[0, 0]); // LOD begin/end
         assert_eq!(block.len(), 56);
+        let translation_at = bytes.len() + 42;
         bytes.extend_from_slice(&block);
         bytes.extend_from_slice(&0u32.to_be_bytes());
         bytes.extend_from_slice(&[0; 40]);
@@ -362,6 +367,7 @@ mod tests {
             vec![VisualBlock {
                 type_code: 1,
                 flags: 9,
+                translation_at,
                 transform: BlockTransform {
                     scale: 1.0,
                     rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],

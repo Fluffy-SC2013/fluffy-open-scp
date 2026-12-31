@@ -695,6 +695,7 @@ mod tests {
                     flags: 0,
                     blocks: vec![VisualBlock {
                         type_code: 2,
+                        translation_at: 0,
                         flags: 0,
                         transform: identity_transform([1.0, 0.0, 0.0], 2.0),
                         component_index: 0,
@@ -704,6 +705,7 @@ mod tests {
                     flags: 0,
                     blocks: vec![VisualBlock {
                         type_code: 1,
+                        translation_at: 0,
                         flags: 0,
                         transform: identity_transform([0.0, 3.0, 0.0], 0.5),
                         component_index: 0,
@@ -757,6 +759,7 @@ mod tests {
                 flags: 0,
                 blocks: vec![VisualBlock {
                     type_code: 0,
+                    translation_at: 0,
                     flags: 0,
                     transform: identity_transform([0.0; 3], 1.0),
                     component_index: 0,

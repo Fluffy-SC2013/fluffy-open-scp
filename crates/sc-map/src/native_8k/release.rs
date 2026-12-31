@@ -3,7 +3,7 @@ use super::{unpack, verify_discovery};
 use dbpf::OverlayEntry;
 use sc_properties::{PropertyFile, Value};
 
-pub const CONTRACT: &str = "openscp.map-output/8k-20261220";
+pub const CONTRACT: &str = "openscp.map-output/8k-20270101-border";
 const BAD: &str = "mapEditor.invalidExpandedOutput";
 const SHALLOW: &str = "mapEditor.shallowExpandedWater";
 
@@ -106,6 +106,7 @@ pub fn verify(map: &[u8], env: u32) -> Result<(), String> {
             k.type_id == 0x00b1b104 && k.group == 0x40800200 && k.instance == script
         })?;
         let prop = PropertyFile::parse(sim).map_err(|_| BAD)?;
+        super::region_border::verify(&rows, script)?;
         let Some([Value::BoundingBox { min, max }]) = prop.get(0x07e0ac05).and_then(|p| p.array())
         else {
             return Err(BAD.into());

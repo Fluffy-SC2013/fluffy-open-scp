@@ -41,6 +41,25 @@ fn great_work_with_highway_exit_8k() {
     let city = sc_map::runtime_contract::inspect(&package).unwrap();
     assert_eq!(city.len(), 1);
     sc_map::native_8k::release::verify(&bytes, city[0].environment).unwrap();
+    let mut rows = dbpf::memory::entries(&bytes).unwrap();
+    for tier in 0x40804300..=0x40804302 {
+        let row = rows.iter_mut().find(|row| row.id.type_id == 0xea5118b0
+            && row.id.group == tier && row.id.instance != 0x622b9cd7).unwrap();
+        let fx = sc_properties::swarm::SwarmCollection::parse(&row.data).unwrap();
+        let edges: Vec<_> = fx.visual_effects.iter().flat_map(|v| &v.blocks)
+            .filter(|b| b.type_code == 16 && (1..=3).contains(&b.component_index)).collect();
+        assert_eq!(edges.len(), 12);
+        for edge in &edges {
+            let [x, y, z] = edge.transform.offset;
+            assert_eq!([x.abs()+y.abs(), z], [4096., 0.]);
+        }
+        if tier == 0x40804302 {
+            let pos = edges[0].translation_at;
+            row.data[pos..pos+4].copy_from_slice(&(-1024f32).to_be_bytes());
+        }
+    }
+    let stale = dbpf::write_uncompressed_overlay(&rows).unwrap();
+    assert!(sc_map::native_8k::release::verify(&stale, city[0].environment).is_err());
     let templates = sc_properties::region_3d::parse_region_templates(&package);
     assert_eq!(templates.len(), 1);
     assert_eq!(templates[0].cities.len(), 1);

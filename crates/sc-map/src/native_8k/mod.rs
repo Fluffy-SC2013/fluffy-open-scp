@@ -1,6 +1,7 @@
 //! Finalize authored single-city 8K maps after identity isolation.
 mod baseline;
 mod link_graphics;
+mod region_border;
 pub use link_graphics::link_graphics_source;
 mod utilities;
 pub use utilities::utility_entry;
@@ -210,6 +211,7 @@ pub fn process(
         },
     )?;
     let mut rows = dbpf::memory::entries(&isolated).map_err(|e| e.to_string())?;
+    region_border::bind(&mut rows)?;
     let roads = utilities::entries(city_ids.iter().map(|(_, _, _, paths)| paths), scripts, game, source)?;
     rows.extend(roads.iter().cloned());
     if let Some(binding) = &link_art {
@@ -321,7 +323,7 @@ pub fn process(
                     instance: script,
                     ..graphics
                 })?,
-                &[0x094c1884, 0x0b105d2c],
+                region_border::SPATIAL,
             )?;
         } else {
             if actual != read(source, e.id)? {
