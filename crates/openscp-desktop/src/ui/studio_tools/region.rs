@@ -239,7 +239,7 @@ fn prepare(
         .collect();
     #[cfg(test)]
     eprintln!("map prepare state grids: {:?}", start.elapsed());
-    let engine = Scene::new(gpu, &dto, &fields, cancel)?;
+    let engine = Scene::new(gpu, &dto, fields, cancel)?;
     Ok(Plan {
         origin,
         spacing,
@@ -691,7 +691,11 @@ mod tests {
         let engine = plan.engine.as_mut().unwrap();
         let original = shot;
         let bindings = engine.resident_objects();
-        let frame = engine.draw(shot).unwrap();
+        let first = engine.draw(shot).unwrap();
+        assert!(engine.streaming(), "a complete region must span multiple frames");
+        let frame = engine.draw_settled(shot).unwrap();
+        assert!(!engine.streaming());
+        assert!(first != frame);
         let targets = engine.targets();
         let rendered = start.elapsed();
         assert!(frame.pixels().filter(|p| p.0 != [23, 15, 11, 255]).count() > 32000);
@@ -699,7 +703,7 @@ mod tests {
         shot.layers[2] = false;
         shot.resource = Some(0);
         let switch_at = std::time::Instant::now();
-        let soil = engine.draw(shot).unwrap();
+        let soil = engine.draw_settled(shot).unwrap();
         let overlay = switch_at.elapsed();
         let pixels = |a: &image::RgbaImage, b: &image::RgbaImage| {
             a.pixels().zip(b.pixels()).filter(|(a, b)| a != b).count()
@@ -707,16 +711,16 @@ mod tests {
         assert!(pixels(&soil, &frame) > 24000);
         shot.camera.drag(Vec2::new(110., 20.), 640., false);
         let orbit_at = std::time::Instant::now();
-        let rotated = engine.draw(shot).unwrap();
+        let rotated = engine.draw_settled(shot).unwrap();
         let moved = orbit_at.elapsed();
         assert!(pixels(&soil, &rotated) > 24000);
         let roads = engine.road_count();
         let mut changed = 0;
         if roads > 0 {
             shot.camera.scroll(680., plan.extent);
-            let on = engine.draw(shot).unwrap();
+            let on = engine.draw_settled(shot).unwrap();
             shot.layers[3] = false;
-            let off = engine.draw(shot).unwrap();
+            let off = engine.draw_settled(shot).unwrap();
             changed = pixels(&on, &off);
             assert!(changed > 0);
         }
@@ -766,7 +770,7 @@ mod tests {
             bindings.1.len()
         );
         eprintln!(
-            "regions={} sites={} layers={:?} road materials={} changed road pixels={} load={:?} prepare={:?} first={:?} switch={:?} orbit={:?}",
+            "regions={} sites={} layers={:?} road materials={} changed road pixels={} load={:?} prepare={:?} settled={:?} switch={:?} orbit={:?}",
             regions.len(),
             plan.sites.len(),
             plan.available,

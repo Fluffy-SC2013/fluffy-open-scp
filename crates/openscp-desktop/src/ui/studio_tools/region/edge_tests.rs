@@ -163,7 +163,7 @@ fn studio_map_edge_real_region_views() {
         resource: None,
         opacity: 0.75,
     };
-    let home_frame = engine.draw(shot).unwrap();
+    let home_frame = engine.draw_settled(shot).unwrap();
     save(&home_frame, "region-full");
     let native = engine.forest.iter().filter(|v| v.tree.is_some()).count();
     if native > 0 {
@@ -173,7 +173,7 @@ fn studio_map_edge_real_region_views() {
         );
         let mut bare = shot;
         bare.layers[1] = false;
-        let alternate = engine.draw(bare).unwrap();
+        let alternate = engine.draw_settled(bare).unwrap();
         let pixels = home_frame
             .pixels()
             .zip(alternate.pixels())
@@ -192,7 +192,7 @@ fn studio_map_edge_real_region_views() {
         shot.camera.target = middle.extend(bottom + 150.);
         shot.camera.radius = [3800., 7800., 15200., 4900.][i];
         shot.resource = (i == 3).then_some(0);
-        let frame = engine.draw(shot).unwrap();
+        let frame = engine.draw_settled(shot).unwrap();
         save(&frame, &format!("region-view-{i}"));
         let anchor = shot
             .camera

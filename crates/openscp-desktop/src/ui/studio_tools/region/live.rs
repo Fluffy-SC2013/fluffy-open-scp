@@ -11,61 +11,9 @@ use glam::{Mat4, Vec3};
 use openscp_project::MapProject;
 use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
 
-const METRES: f32 = 2048.;
+use super::tiles::{METRES, Tiles};
 const CELLS: u32 = 256;
 const TREES: u32 = 64 * 64;
-
-pub(super) struct Tiles {
-    n: u32,
-    visible: Vec<bool>,
-    order: Vec<u32>,
-    last_wave: Duration,
-    #[cfg(test)]
-    sample: Option<(usize, [f32; 4])>,
-}
-impl Tiles {
-    pub(super) fn new(span: f32) -> Self {
-        let n = (span / METRES).round().max(1.) as u32;
-        Self {
-            n,
-            visible: vec![true; (n * n) as usize],
-            order: Vec::new(),
-            last_wave: Duration::ZERO,
-            #[cfg(test)]
-            sample: None,
-        }
-    }
-    pub(super) fn visible(&self, id: u32) -> bool {
-        self.visible[id as usize]
-    }
-    pub(super) fn pending(&self) -> bool {
-        !self.order.is_empty()
-    }
-    fn start(&mut self) {
-        self.visible.fill(false);
-        let n = self.n;
-        self.order = (0..n * n).collect();
-        self.order.sort_by_key(|i| {
-            let d = |x: u32| (2 * x + 1).abs_diff(n).pow(2);
-            std::cmp::Reverse(d(i % n) + d(i / n))
-        });
-    }
-    fn pop(&mut self, side: u32) -> Option<Rect> {
-        let id = self.order.pop()?;
-        self.visible[id as usize] = true;
-        let x = (id % self.n) * CELLS;
-        let y = (id / self.n) * CELLS;
-        // One texel of overlap for the stitched edge, one more for normals.
-        let lo_x = x.saturating_sub(1);
-        let lo_y = y.saturating_sub(1);
-        Some(Rect {
-            x: lo_x,
-            y: lo_y,
-            w: (x + CELLS + 2).min(side) - lo_x,
-            h: (y + CELLS + 2).min(side) - lo_y,
-        })
-    }
-}
 
 pub(super) fn species(
     d: &w::Device,
@@ -83,7 +31,7 @@ pub(super) fn species(
         })
         .collect();
     let instances = d.create_buffer(&w::BufferDescriptor {
-        label: Some("Editable forest tiles"),
+        label: Some("Region forest tiles"),
         size: u64::from(n * n * TREES) * 16,
         usage: w::BufferUsages::VERTEX | w::BufferUsages::COPY_DST,
         mapped_at_creation: false,
@@ -119,31 +67,81 @@ impl Scene {
         } else {
             authored::assets(map)
         };
-        let mut scene = Self::build(gpu, &dto, &[0; 4], cancel, Some((input, eco)), format)?;
-        if map.field_image().is_none() {
-            scene.live.as_mut().unwrap().start();
-        }
-        Ok(scene)
+        Self::build(gpu, &dto, vec![0; 4], cancel, Some((input, eco)), format)
     }
     pub(crate) fn continue_tiles(&mut self, other: &mut Self) {
-        self.live = other.live.take();
-    }
-    pub(crate) fn next_tile(&mut self) -> Option<Rect> {
-        self.live.as_mut()?.pop(self.samples as u32)
+        self.tiles.inherit_heights(&mut other.tiles);
     }
     pub(crate) fn streaming(&self) -> bool {
-        self.live.as_ref().is_some_and(Tiles::pending)
+        self.tiles.pending()
     }
     pub(crate) fn tick(&mut self) -> bool {
         let now = self.start.elapsed();
-        let Some(tiles) = self.live.as_mut() else {
-            return false;
-        };
+        let tiles = &mut self.tiles;
         if now.saturating_sub(tiles.last_wave) < Duration::from_secs_f32(1. / 30.) {
             return false;
         }
         tiles.last_wave = now;
         true
+    }
+    fn map_matrix(&self, matrix: Mat4, sea: f32) -> Mat4 {
+        matrix
+            * (Mat4::from_scale(Vec3::splat(1. / self.span))
+                * Mat4::from_translation(-Vec3::Z * sea))
+    }
+    fn project_source<'a>(
+        &self,
+        data: &'a [u16],
+        fields: Option<(u32, &'a [u8])>,
+        sea: f32,
+    ) -> ProjectSource<'a> {
+        ProjectSource {
+            data,
+            fields,
+            side: self.samples as u32,
+            origin: self.origin,
+            span: self.span,
+            scale: self.height_div,
+            bias: self.height_bias,
+            sea,
+        }
+    }
+    pub(crate) fn stream_project(
+        &mut self,
+        ed: &Editor,
+        view: Vec2,
+        input: &w::Texture,
+        eco: &w::Texture,
+    ) -> u64 {
+        let Content::Height {
+            project: Some(map),
+            data,
+            ..
+        } = &ed.doc.content
+        else {
+            return 0;
+        };
+        self.sea = ed.doc.sea;
+        self.select_tiles(self.map_matrix(ed.camera.matrix(view), self.sea));
+        let mut bytes = 0;
+        let fields = map.field_image();
+        let source = self.project_source(data, fields, self.sea);
+        self.tiles.batch(|tiles, id, height| {
+            if height {
+                bytes += super::tiles::upload(
+                    &self.gpu,
+                    input,
+                    cast_slice(data),
+                    2,
+                    tiles.rect(id, input.width()),
+                );
+            }
+            if let Some((side, pixels)) = fields {
+                bytes += super::tiles::upload(&self.gpu, eco, pixels, 4, tiles.rect(id, side));
+                source.plant(&self.gpu, tiles, &mut self.forest, id);
+            }
+        });
+        bytes
     }
     pub(crate) fn update_trees(&mut self, doc: &Document, dirty: Rect) {
         let Content::Height {
@@ -154,61 +152,16 @@ impl Scene {
         else {
             return;
         };
-        self.replant(map, data, dirty)
-    }
-    pub(crate) fn replant(&mut self, map: &MapProject, data: &[u16], dirty: Rect) {
-        if self.forest.is_empty() {
-            return;
-        }
-        let Some((width, fields)) = map.field_image() else {
-            return;
-        };
-        let tiles = self.live.as_mut().unwrap();
-        let n = tiles.n;
-        let coord = |p: Vec2, side: u32| {
-            let [x, y] = ((p - self.origin) * (side as f32 / self.span))
-                .as_uvec2()
-                .min(glam::UVec2::splat(side - 1))
-                .to_array();
-            (y * side + x) as usize
-        };
-        let mut cells = vec![Vec::new(); self.forest.len()];
+        let source = self.project_source(data, map.field_image(), doc.sea);
+        let n = self.tiles.n;
         // Gradient sampling spans 16 metres beyond the dirty rectangle.
         for y in dirty.y.saturating_sub(2) / CELLS..=((dirty.y + dirty.h + 2) / CELLS).min(n - 1) {
             for x in
                 dirty.x.saturating_sub(2) / CELLS..=((dirty.x + dirty.w + 2) / CELLS).min(n - 1)
             {
-                let i = y * n + x;
-                let origin = self.origin + Vec2::new(x as f32, y as f32) * METRES;
-                for batch in &mut cells {
-                    batch.clear();
-                }
-                place_forest(
-                    origin,
-                    METRES.min(self.span),
-                    self.sea,
-                    &mut cells,
-                    |p| fields[coord(p, width) * 4 + 1] as f32 / 255.,
-                    |p| {
-                        data[coord(p, self.samples as u32)] as f32 / self.height_div
-                            + self.height_bias
-                    },
-                );
-                for (species, v) in self.forest.iter_mut().zip(&cells) {
-                    let start = i * TREES;
-                    let z = v.iter().map(|p| p[2]).sum::<f32>() / v.len().max(1) as f32;
-                    species.tiles[i as usize].update(z, start..start + v.len() as u32);
-                    #[cfg(test)]
-                    if v.len() > tiles.sample.map_or(0, |(len, _)| len) {
-                        tiles.sample = Some((v.len(), v[v.len() / 2]));
-                    }
-                    if !v.is_empty() {
-                        self.gpu.queue.write_buffer(
-                            &species.instances,
-                            u64::from(start) * 16,
-                            cast_slice(v),
-                        );
-                    }
+                let id = y * n + x;
+                if self.tiles.resident(id) {
+                    source.plant(&self.gpu, &mut self.tiles, &mut self.forest, id);
                 }
             }
         }
@@ -221,9 +174,7 @@ impl Scene {
     ) {
         let sea = Vec3::Z * ed.doc.sea;
         self.sea = ed.doc.sea;
-        let transform =
-            Mat4::from_scale(Vec3::splat(1. / self.span)) * Mat4::from_translation(-sea);
-        let matrix = Mat4::from_cols_slice(&params[..16]) * transform;
+        let matrix = self.map_matrix(Mat4::from_cols_slice(&params[..16]), self.sea);
         let eye = ed.camera.eye().truncate() * self.span + sea;
         let resource = ed.channel.checked_sub(1).map(|v| v as usize);
         self.render(
@@ -242,11 +193,74 @@ impl Scene {
                 opacity: 0.8,
                 tint: Some(params[32..35].try_into().unwrap()),
                 brush: params[24..28].try_into().unwrap(),
-                time: self.live.as_ref().unwrap().last_wave.as_secs_f32(),
+                time: self.tiles.last_wave.as_secs_f32(),
             },
         );
     }
 }
+struct ProjectSource<'a> {
+    side: u32,
+    data: &'a [u16],
+    fields: Option<(u32, &'a [u8])>,
+    origin: Vec2,
+    span: f32,
+    scale: f32,
+    bias: f32,
+    sea: f32,
+}
+impl ProjectSource<'_> {
+    fn plant(&self, gpu: &Gpu, tiles: &mut Tiles, forest: &mut [Forest], id: u32) {
+        let Some((width, fields)) = self.fields else {
+            return;
+        };
+        let coord = |p: Vec2, side: u32| {
+            let [x, y] = ((p - self.origin) * (side as f32 / self.span))
+                .as_uvec2()
+                .min(glam::UVec2::splat(side - 1))
+                .to_array();
+            (y * side + x) as usize
+        };
+        let origin = self.origin + Vec2::new((id % tiles.n) as f32, (id / tiles.n) as f32) * METRES;
+        plant_tile(gpu, tiles, forest, id, |cells| {
+            place_forest(
+                origin,
+                METRES.min(self.span),
+                self.sea,
+                cells,
+                |p| fields[coord(p, width) * 4 + 1] as f32 / 255.,
+                |p| self.data[coord(p, self.side)] as f32 / self.scale + self.bias,
+            );
+        });
+    }
+}
+
+pub(super) fn plant_tile(
+    gpu: &Gpu,
+    _tiles: &mut Tiles,
+    forest: &mut [Forest],
+    id: u32,
+    fill: impl FnOnce(&mut [Vec<[f32; 4]>]),
+) {
+    if forest.is_empty() {
+        return;
+    }
+    let mut cells = vec![Vec::new(); forest.len()];
+    fill(&mut cells);
+    for (species, v) in forest.iter_mut().zip(&cells) {
+        let start = id * TREES;
+        let z = v.iter().map(|p| p[2]).sum::<f32>() / v.len().max(1) as f32;
+        species.tiles[id as usize].update(z, start..start + v.len() as u32);
+        #[cfg(test)]
+        if v.len() > _tiles.sample.map_or(0, |(len, _)| len) {
+            _tiles.sample = Some((v.len(), v[v.len() / 2]));
+        }
+        if !v.is_empty() {
+            gpu.queue
+                .write_buffer(&species.instances, u64::from(start) * 16, cast_slice(v));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,25 +279,14 @@ mod tests {
             "project maps must skip the standalone Lot shader"
         );
         let scene = painter.map_scene();
-        assert!(!scene.forest.is_empty());
+        assert!(scene.streaming());
         assert!(
             scene
                 .forest
                 .iter()
-                .all(|s| s.tree.is_some() && s.far.is_some())
+                .flat_map(|s| &s.tiles)
+                .all(|t| t.instances.is_empty())
         );
-        let count = scene
-            .forest
-            .iter()
-            .flat_map(|s| &s.tiles)
-            .map(|t| t.instances.len())
-            .sum::<usize>();
-        let (_, tree) = scene
-            .live
-            .as_ref()
-            .unwrap()
-            .sample
-            .expect("no trees placed");
         let texture = gpu.device.create_texture(&w::TextureDescriptor {
             label: None,
             size: w::Extent3d {
@@ -299,9 +302,32 @@ mod tests {
             view_formats: &[],
         });
         let target = texture.create_view(&Default::default());
+        painter.draw(&gpu, &mut ed, [1920, 1080], &target).unwrap();
+        assert!(painter.map_streaming());
+        while painter.map_streaming() {
+            painter.draw(&gpu, &mut ed, [1920, 1080], &target).unwrap();
+        }
+        let scene = painter.map_scene();
+        assert!(!scene.forest.is_empty());
+        assert!(
+            scene
+                .forest
+                .iter()
+                .all(|s| s.tree.is_some() && s.far.is_some())
+        );
+        let count = scene
+            .forest
+            .iter()
+            .flat_map(|s| &s.tiles)
+            .map(|t| t.instances.len())
+            .sum::<usize>();
+        let (_, tree) = scene.tiles.sample.expect("no trees placed");
         ed.map_layers = [false, false, true, false];
         let mut render = |ed: &mut Editor| {
             painter.draw(&gpu, ed, [1920, 1080], &target).unwrap();
+            while painter.map_streaming() {
+                painter.draw(&gpu, ed, [1920, 1080], &target).unwrap();
+            }
             let mut pixels = image::RgbaImage::from_raw(
                 1920,
                 1080,
@@ -357,25 +383,5 @@ mod tests {
             ed.map_layers[2] = true;
             assert!(render(&mut ed) == on);
         }
-    }
-
-    #[test]
-    fn studio_map_streams_central_tiles_first_and_finishes_all_borders() {
-        let mut tiles = Tiles::new(8192.);
-        tiles.start();
-        assert_eq!(tiles.order.len(), 16);
-        let mut coverage = vec![false; 1024 * 1024];
-        for i in 0..16 {
-            let r = tiles.pop(1024).unwrap();
-            if i < 4 {
-                assert!(r.x >= 255 && r.y >= 255 && r.x < 768 && r.y < 768);
-            }
-            for y in r.y..r.y + r.h {
-                coverage[(y * 1024 + r.x) as usize..(y * 1024 + r.x + r.w) as usize].fill(true);
-            }
-            assert_eq!(tiles.visible.iter().filter(|x| **x).count(), i + 1);
-        }
-        assert!(coverage.iter().all(|v| *v));
-        assert!(!tiles.pending());
     }
 }

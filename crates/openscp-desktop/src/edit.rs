@@ -178,7 +178,14 @@ pub struct Editor {
 impl Editor {
     pub fn new(doc: Document) -> Self {
         let camera = Camera::framed(&doc, doc.has_models());
-        let dirty = Some(Rect::full(doc.size));
+        let dirty = (!matches!(
+            doc.content,
+            Content::Height {
+                project: Some(_),
+                ..
+            }
+        ))
+        .then(|| Rect::full(doc.size));
         Self {
             lot_slot: doc
                 .lot

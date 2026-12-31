@@ -84,7 +84,7 @@ impl Terrain {
         }
         None
     }
-    pub(super) fn upload(&self, engine: &Scene, site: &service::resources::Site, id: u32) {
+    pub(super) fn upload(&self, engine: &mut Scene, site: &service::resources::Site, id: u32) {
         let Some(i) = slot(id) else { return };
         let Some(g) = site.grids.iter().find(|m| m.id == id) else {
             return;
@@ -219,7 +219,7 @@ mod tests {
         let engine = plan.engine.as_mut().unwrap();
         let mut render = |doc: &Document| {
             terrain.upload(engine, &doc.sites[0], coal);
-            engine.draw(shot).unwrap()
+            engine.draw_settled(shot).unwrap()
         };
         let base = render(&doc);
         doc.stamp(

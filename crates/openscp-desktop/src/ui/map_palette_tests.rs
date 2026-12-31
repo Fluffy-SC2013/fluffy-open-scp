@@ -117,6 +117,22 @@ fn studio_map_native_sidebar_edits_scene_and_reopens() {
             assert_eq!(ed.map_tab, 0);
             assert_eq!(ed.routes().len(), 3);
             assert_eq!(ed.routes()[2].manual_elevation, Some(true));
+            ed.camera.frame_map(&ed.doc);
+            let view = glam::Vec2::new(1072., 850.);
+            for (ndc, down) in [
+                (glam::Vec2::new(-0.18, 0.), true),
+                (glam::Vec2::new(0.18, 0.), false),
+            ] {
+                let hit = ed.brush_hit(ndc, view).unwrap();
+                let target = (hit / ed.doc.size[0] as f32 - 0.5) * ed.doc.extent;
+                ed.route_pointer(ndc, view, down).unwrap();
+                let p = ed.routes()[2].vertices.last().unwrap();
+                assert!(target.distance(glam::Vec2::new(p[0], p[1])) < 0.1);
+            }
+            ed.finish();
+            assert_eq!(ed.routes()[2].vertices.len(), 2);
+            ed.history(false);
+            assert!(ed.routes()[2].vertices.is_empty());
             ed.history(false);
             assert_eq!(ed.routes().len(), 2);
             ed.history(true);

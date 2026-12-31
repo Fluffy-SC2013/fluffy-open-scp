@@ -156,7 +156,7 @@ impl ResourcePreview {
         }
     }
     fn draw(&mut self, size: [u32; 2], doc: &Document, cx: &mut Context<Studio>) {
-        let Some(engine) = self.data.engine.as_ref() else {
+        let Some(engine) = self.data.engine.as_mut() else {
             return;
         };
         engine.constrain(&mut self.camera);
@@ -167,7 +167,10 @@ impl ResourcePreview {
             resource: self.resource,
             opacity: 0.75,
         };
-        if self.dirty.is_empty() && self.frame.as_ref().is_some_and(|v| v.0 == shot) {
+        if !engine.streaming()
+            && self.dirty.is_empty()
+            && self.frame.as_ref().is_some_and(|v| v.0 == shot)
+        {
             return;
         }
         for (site, id) in self.dirty.drain(..) {

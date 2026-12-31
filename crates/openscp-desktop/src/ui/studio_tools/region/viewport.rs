@@ -344,7 +344,7 @@ impl Panel {
         let still = self.frame.as_ref().is_some_and(|(s, _)| *s == shot);
         // Animation must never take the scene away from an incoming gesture.
         // Only the timer sleeps. Input while a wave is pending starts immediately.
-        if still {
+        if still && !engine.streaming() {
             if !shot.layers[2] || self.wave_pending {
                 return;
             }

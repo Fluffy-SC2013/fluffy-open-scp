@@ -1,5 +1,5 @@
 //! Offscreen scene shared by the inline and fullscreen views. Camera and
-//! resource changes upload 160 bytes only. Static meshes and maps stay resident.
+//! resource changes reuse resident tiles. New views page in visible tiles first.
 use super::{
     KINDS, Region3DDto,
     assets::{Batch, Surface},
@@ -81,45 +81,23 @@ fn upload(d: &w::Device, usage: w::BufferUsages, contents: &[u8]) -> w::Buffer {
 fn decode(value: &str) -> Result<RgbaImage> {
     Ok(image::load_from_memory(&STANDARD.decode(value)?)?.into_rgba8())
 }
-fn texture(
-    g: &Gpu,
-    width: u32,
-    height: u32,
-    count: u32,
-    format: w::TextureFormat,
-    pixels: &[u8],
-) -> w::TextureView {
+fn tile_texture(g: &Gpu, side: u32, layers: u32, format: w::TextureFormat) -> w::TextureView {
     g.device
-        .create_texture_with_data(
-            &g.queue,
-            &w::TextureDescriptor {
-                label: None,
-                size: w::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: count,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: w::TextureDimension::D2,
-                format,
-                usage: w::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
+        .create_texture(&w::TextureDescriptor {
+            label: Some("Region tile cache"),
+            size: w::Extent3d {
+                width: side,
+                height: side,
+                depth_or_array_layers: layers,
             },
-            w::util::TextureDataOrder::LayerMajor,
-            pixels,
-        )
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: w::TextureDimension::D2,
+            format,
+            usage: w::TextureUsages::TEXTURE_BINDING | w::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
         .create_view(&Default::default())
-}
-fn rgba(g: &Gpu, pixels: &RgbaImage) -> w::TextureView {
-    texture(
-        g,
-        pixels.width(),
-        pixels.height(),
-        1,
-        w::TextureFormat::Rgba8Unorm,
-        pixels,
-    )
 }
 
 use crate::gpu::map_ground::{Palette, linear_color, palette};
@@ -266,9 +244,12 @@ fn border(side: u32, i: u32, n: u32) -> u32 {
 }
 #[path = "live.rs"]
 mod live;
+#[path = "tiles.rs"]
+mod tiles;
 
 pub(crate) struct Scene {
-    live: Option<live::Tiles>,
+    tiles: tiles::Tiles,
+    package: Option<tiles::Package>,
     gpu: Gpu,
     params: w::Buffer,
     group: w::BindGroup,
@@ -339,7 +320,7 @@ impl Scene {
     pub fn new(
         gpu: &Gpu,
         dto: &Region3DDto,
-        fields: &[u8],
+        fields: Vec<u8>,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<Self> {
         Self::build(gpu, dto, fields, cancel, None, COLOR)
@@ -347,7 +328,7 @@ impl Scene {
     fn build(
         gpu: &Gpu,
         dto: &Region3DDto,
-        fields: &[u8],
+        fields: Vec<u8>,
         cancel: &std::sync::atomic::AtomicBool,
         live: Option<(&w::Texture, &w::Texture)>,
         format: w::TextureFormat,
@@ -393,10 +374,10 @@ impl Scene {
                 h.create_view(&Default::default()),
                 e.create_view(&Default::default()),
             ),
-            None => {
-                let (h, e) = decoded.as_ref().unwrap();
-                (rgba(gpu, h), rgba(gpu, e))
-            }
+            None => (
+                tile_texture(gpu, dto.size, 1, w::TextureFormat::Rgba8Unorm),
+                tile_texture(gpu, dto.size, 1, w::TextureFormat::Rgba8Unorm),
+            ),
         };
         let origin = Vec2::from(dto.origin_world);
         let span = dto.size as f32 * dto.meters_per_pixel;
@@ -503,14 +484,7 @@ impl Scene {
         // ecology grid. A harmless array keeps the common pipeline layout.
         let field_side = if live.is_some() { 1 } else { dto.size };
         let count = fields.len() as u32 / (field_side * field_side * 2);
-        let resources = texture(
-            gpu,
-            field_side,
-            field_side,
-            count,
-            w::TextureFormat::Rg8Unorm,
-            fields,
-        );
+        let resources = tile_texture(gpu, field_side, count, w::TextureFormat::Rg8Unorm);
         let group = d.create_bind_group(&w::BindGroupDescriptor {
             label: None,
             layout: &layout,
@@ -662,46 +636,9 @@ impl Scene {
         #[cfg(test)]
         checkpoint("road images and uploads");
         ensure!(current());
-        let trees = if let Some(surface) = &surface {
-            surface.forest(&vegetation::road_mask(surface.eco))
-        } else {
-            vec![Vec::new(); dto.forest_models.len()]
-        };
-        #[cfg(test)]
-        {
-            checkpoint("vegetation placement");
-            eprintln!(
-                "map forest placements={}",
-                trees.iter().map(Vec::len).sum::<usize>()
-            );
-        }
-        ensure!(current());
-        let forest = trees
-            .into_iter()
-            .enumerate()
-            .filter(|(_, v)| live.is_some() || !v.is_empty())
-            .map(|(species, mut v)| {
-                let tile = |p: &[f32; 4]| {
-                    (
-                        ((p[0] - origin.x) / 2048.) as i32,
-                        ((p[1] - origin.y) / 2048.) as i32,
-                    )
-                };
-                v.sort_unstable_by_key(tile);
-                let mut first = 0;
-                let tiles = v
-                    .chunk_by(|a, b| tile(a) == tile(b))
-                    .map(|part| {
-                        let (x, y) = tile(&part[0]);
-                        let from = first;
-                        first += part.len() as u32;
-                        let xy = origin
-                            + (Vec2::new(x as f32 + 0.5, y as f32 + 0.5) * 2048.)
-                                .min(Vec2::splat(span));
-                        let z = part.iter().map(|p| p[2]).sum::<f32>() / part.len() as f32;
-                        forest_atlas::Tile::new(xy.extend(z), from..first)
-                    })
-                    .collect();
+        let count = dto.forest_models.len().max(usize::from(decoded.is_some()));
+        let forest = (0..count)
+            .map(|species| {
                 let (tree, far) = dto
                     .forest_models
                     .get(species)
@@ -720,22 +657,19 @@ impl Scene {
                         Some((Some(tree), far))
                     })
                     .unwrap_or_default();
-                if live.is_some() {
-                    return live::species(d, origin, span, tree, far);
-                }
-                Forest {
-                    tree,
-                    far,
-                    instances: upload(d, w::BufferUsages::VERTEX, cast_slice(&v)),
-                    tiles,
-                }
+                live::species(d, origin, span, tree, far)
             })
             .collect();
         #[cfg(test)]
         checkpoint("vegetation batches + uploads");
+        let mask = surface.as_ref().map(|s| vegetation::road_mask(s.eco));
+        let package = decoded
+            .zip(mask)
+            .map(|(images, mask)| tiles::Package::new(images, mask, fields, height_view, eco_view));
         let water = dto.water_params.as_ref();
         Ok(Self {
-            live: live.map(|_| live::Tiles::new(span)),
+            tiles: tiles::Tiles::new(span),
+            package,
             gpu: gpu.clone(),
             params,
             group,
@@ -777,8 +711,23 @@ impl Scene {
         self.collision.clone()
     }
 
-    pub(super) fn update_field(&self, slot: usize, start: [u32; 2], size: [u32; 2], pixels: &[u8]) {
+    pub(super) fn update_field(
+        &mut self,
+        slot: usize,
+        start: [u32; 2],
+        size: [u32; 2],
+        pixels: &[u8],
+    ) {
         let [width, height] = size;
+        // Future neighbouring uploads overlap the border by two texels.
+        // Keep the staging data coherent with live resource brush edits.
+        if let Some(source) = &mut self.package {
+            let side = self.samples;
+            for (dy, row) in pixels.chunks_exact(width as usize * 2).enumerate() {
+                let index = ((slot * side + start[1] as usize + dy) * side + start[0] as usize) * 2;
+                source.fields[index..index + row.len()].copy_from_slice(row);
+            }
+        }
         self.gpu.queue.write_texture(
             w::TexelCopyTextureInfo {
                 texture: self.resources.texture(),
@@ -803,9 +752,19 @@ impl Scene {
             },
         );
     }
+    #[cfg(test)]
+    pub(super) fn draw_settled(&mut self, shot: Shot) -> Result<RgbaImage> {
+        loop {
+            let frame = self.draw(shot)?;
+            if !self.streaming() {
+                return Ok(frame);
+            }
+        }
+    }
     pub(super) fn draw(&mut self, shot: Shot) -> Result<RgbaImage> {
         let [width, height] = shot.size;
         ensure!(width > 0 && width % 64 == 0 && height > 0);
+        self.stream_package(shot);
         let d = &self.gpu.device;
         if !self
             .target
@@ -951,7 +910,7 @@ impl Scene {
             .collect();
         pass.set_pipeline(&self.terrain);
         for i in 0..n * n {
-            if self.live.as_ref().is_some_and(|v| !v.visible(i)) {
+            if !self.tiles.visible(i) {
                 continue;
             }
             let lod = lods[i as usize];
@@ -963,7 +922,7 @@ impl Scene {
         for side in 0..4 {
             for j in 0..n {
                 let i = border(side, j, n);
-                if self.live.as_ref().is_some_and(|v| !v.visible(i)) {
+                if !self.tiles.visible(i) {
                     continue;
                 }
                 let lod = lods[i as usize];
@@ -983,11 +942,11 @@ impl Scene {
         }
         if shot.layers[1] {
             for species in &mut self.forest {
-                for tile in &mut species.tiles {
+                for (id, tile) in species.tiles.iter_mut().enumerate() {
+                    if !self.tiles.visible(id as u32) || tile.instances.is_empty() {
+                        continue;
+                    }
                     if let Some(tree) = &species.tree {
-                        if tile.instances.is_empty() {
-                            continue;
-                        }
                         if tile.use_far_zoom(eye, shot.zoom)
                             && let Some(far) = &species.far
                         {
@@ -1005,10 +964,12 @@ impl Scene {
                 }
             }
         }
-        if self.live.as_ref().is_some_and(|v| v.pending()) {
-            return;
-        }
         pass.set_pipeline(&self.lake);
-        pass.draw(0..6, 0..1 + u32::from(shot.layers[2]));
+        for i in 0..n * n {
+            if self.tiles.visible(i) {
+                let first = 2 * i;
+                pass.draw(0..6, first..first + 1 + u32::from(shot.layers[2]));
+            }
+        }
     }
 }

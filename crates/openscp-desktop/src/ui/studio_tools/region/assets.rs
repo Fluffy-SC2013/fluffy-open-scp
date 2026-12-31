@@ -350,39 +350,10 @@ impl Surface<'_> {
             })
             .collect()
     }
-    pub fn forest(&self, roads: &[u8]) -> Vec<Vec<[f32; 4]>> {
-        let mut trees = vec![vec![]; self.dto.forest_models.len().max(1)];
-        let step = self.dto.meters_per_pixel;
-        let origin = Vec2::from(self.dto.origin_world);
-        let n = self.dto.size as i32;
-        place_forest(
-            origin,
-            n as f32 * step,
-            self.dto.water_z,
-            &mut trees,
-            |p| {
-                let [ix, iy] = ((p - origin) / step).as_ivec2().to_array();
-                if ix >= n
-                    || iy >= n
-                    || (-2..=2).any(|dy| {
-                        (-2..=2).any(|dx| {
-                            let (x, y) = (ix + dx, iy + dy);
-                            x >= 0 && x < n && y >= 0 && y < n && roads[(y * n + x) as usize] == 1
-                        })
-                    })
-                {
-                    return -1.;
-                }
-                self.eco.get_pixel(ix as u32, iy as u32)[1] as f32 / 255.
-            },
-            |p| self.height(p),
-        );
-        trees
-    }
 }
 
 /// MapViewer3D uses the same seeded 32 m lattice for stored and live fields.
-/// Regions generate it once. The editor can regenerate just a touched tile.
+/// Regions and projects generate the same tile lattice on demand.
 pub(super) fn place_forest(
     origin: Vec2,
     span: f32,

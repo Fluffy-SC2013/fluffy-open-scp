@@ -173,7 +173,11 @@ impl Viewport {
         let painter = if let Some(painter) = prepared.filter(|p| p.format() == config.format) {
             painter
         } else {
-            ed.dirty = Some(crate::edit::Rect::full(ed.doc.size));
+            // A fresh project scene requests its own visible tiles.
+            ed.dirty = ed
+                .map()
+                .is_none()
+                .then(|| crate::edit::Rect::full(ed.doc.size));
             ed.geometry_dirty = true;
             Painter::new(&gpu, config.format, ed)?
         };
@@ -256,9 +260,6 @@ impl Viewport {
             self.painter.tick_map_water();
             window.request_animation_frame();
         }
-        if self.painter.map_streaming() {
-            window.request_animation_frame();
-        }
         let interactive = resized || labels_changed || self.painter.changed(editor, dims);
         if !interactive {
             let Some(index) = self.idle_sample else {
@@ -306,6 +307,10 @@ impl Viewport {
                 [self.config.width, self.config.height],
                 &view,
             )?;
+            // A drag can expose uncached tiles even after streaming went idle.
+            if self.painter.map_streaming() {
+                window.request_animation_frame();
+            }
             // Map and raster brushes keep their exact one-sample pixel grid.
             self.idle_sample = editor.doc.has_models().then_some(0);
             if self.idle_sample.is_some() {

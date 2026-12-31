@@ -89,8 +89,10 @@ fn brush_ring(uv:vec2f)->bool{
     if brush_ring(v.uv) {return vec4f(1.,.85,.4,1.);}
     return fog(v.p,terrain_light(rgb,n));
 }
-@vertex fn lake(@builtin(vertex_index) i:u32,@builtin(instance_index) layer:u32)->Out{
-    let uv=array<vec2f,6>(vec2f(0.,0.),vec2f(1.,0.),vec2f(1.,1.),vec2f(0.,0.),vec2f(1.,1.),vec2f(0.,1.))[i];
+@vertex fn lake(@builtin(vertex_index) i:u32,@builtin(instance_index) instance:u32)->Out{
+    let layer=instance%2u;
+    let corner=array<vec2u,6>(vec2u(0,0),vec2u(1,0),vec2u(1,1),vec2u(0,0),vec2u(1,1),vec2u(0,1))[i];
+    let uv=tile_uv(corner*256u,instance/2u);
     return position(vec3f(u.map.xy+uv*u.map.z,u.map.w-select(0.,6.,layer==0u)),uv,vec3f(0.,0.,f32(layer)));
 }
 

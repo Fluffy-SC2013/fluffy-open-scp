@@ -1,7 +1,7 @@
 //! Open the map shell before compiling a height field. The first scene only
 //! needs the grid. The finished scene reuses its writable textures and camera.
 use super::*;
-use crate::{edit::Rect, gpu::Painter};
+use crate::gpu::Painter;
 use std::{
     sync::{
         Arc,
@@ -85,7 +85,7 @@ impl Studio {
             let fields = executor.spawn(async move {
                 anyhow::ensure!(!abort.load(Ordering::Acquire));
                 project.load_fields(&values).map_err(anyhow::Error::msg)?;
-                Ok::<_, anyhow::Error>((project, values))
+                Ok::<_, anyhow::Error>(project)
             });
             let abort = stop.clone();
             let assets = executor.spawn(async move {
@@ -159,10 +159,10 @@ impl Studio {
             let complete = cx
                 .background_executor()
                 .spawn(async move {
-                    let (project, values) = fields.await?;
+                    let project = fields.await?;
                     let dto = assets.await?;
                     anyhow::ensure!(!stop.load(Ordering::Acquire));
-                    let mut scene = MapScene::project(
+                    let scene = MapScene::project(
                         &gpu,
                         &project,
                         &input,
@@ -171,8 +171,6 @@ impl Studio {
                         Some(dto),
                         &stop,
                     )?;
-                    upload_fields(&gpu, &project, &eco, &stop)?;
-                    scene.replant(&project, &values, Rect::full([project.side() as u32; 2]));
                     gpu.queue.submit([]);
                     Ok::<_, anyhow::Error>((scene, project))
                 })
@@ -206,7 +204,7 @@ impl Studio {
                                 // early textures. Rebind both fields on the next paint.
                                 s.viewport = None;
                                 s.prepared = None;
-                                ed.dirty = Some(Rect::full(ed.doc.size));
+                                ed.dirty = None;
                             }
                             ed.geometry_dirty = true;
                             if s.smoke {
@@ -228,40 +226,4 @@ impl Studio {
         self.failed = Some(err.to_string());
         cx.notify();
     }
-}
-
-fn upload_fields(
-    gpu: &crate::gpu::Gpu,
-    project: &openscp_project::MapProject,
-    eco: &wgpu::Texture,
-    stop: &AtomicBool,
-) -> anyhow::Result<()> {
-    let (side, bytes) = project
-        .field_image()
-        .ok_or_else(|| anyhow::anyhow!("map.terrain.invalidGrid"))?;
-    // Each 16 m ecology tile covers the same 2048 m as one terrain tile.
-    for y in (0..side).step_by(128) {
-        for x in (0..side).step_by(128) {
-            anyhow::ensure!(!stop.load(Ordering::Acquire));
-            let (w, h) = ((side - x).min(128), (side - y).min(128));
-            gpu.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    origin: wgpu::Origin3d { x, y, z: 0 },
-                    ..eco.as_image_copy()
-                },
-                &bytes[((y * side + x) * 4) as usize..],
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(side * 4),
-                    rows_per_image: None,
-                },
-                wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
-    }
-    Ok(())
 }

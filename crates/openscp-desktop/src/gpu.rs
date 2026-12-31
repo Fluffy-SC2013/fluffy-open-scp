@@ -109,6 +109,9 @@ impl Gpu {
                 painter.set_geometry(self, doc, &vertices)?;
                 painter.upload(self, doc, Rect::full(doc.size));
             }
+            Content::Height {
+                project: Some(_), ..
+            } => {}
             _ => painter.upload(self, doc, Rect::full(doc.size)),
         }
         // Flush the queue's pending texture writes without blocking for the GPU.
@@ -560,7 +563,8 @@ impl Painter {
                 project: Some(p), ..
             } if p.field_image().is_some() => {
                 let (n, rgba) = p.field_image().unwrap();
-                ([n, n], Some(rgba))
+                ensure!(rgba.len() == n as usize * n as usize * 4, "region.ecology");
+                ([n, n], None)
             }
             Content::Height {
                 project: Some(p), ..
@@ -763,7 +767,7 @@ impl Painter {
                 project: Some(map), ..
             } = &doc.content
             {
-                let mut scene = crate::ui::MapScene::project(
+                let scene = crate::ui::MapScene::project(
                     gpu,
                     map,
                     &input,
@@ -772,7 +776,6 @@ impl Painter {
                     None,
                     &Default::default(),
                 )?;
-                scene.update_trees(doc, Rect::full(doc.size));
                 Some(scene)
             } else {
                 None
@@ -962,17 +965,9 @@ impl Painter {
         target: &w::TextureView,
         offset: [f32; 2],
     ) -> Result<()> {
-        // Spread initial uploads over frames. An ordinary stroke only updates
-        // the dirty rectangle and its neighbouring vegetation cells.
-        for _ in 0..4 {
-            let Some(tile) = self
-                .map_ground
-                .as_mut()
-                .and_then(crate::ui::MapScene::next_tile)
-            else {
-                break;
-            };
-            self.upload(gpu, &ed.doc, tile);
+        if let Some(scene) = &mut self.map_ground {
+            let view = Vec2::new(size[0] as f32, size[1] as f32);
+            self.uploaded += scene.stream_project(ed, view, &self.input, &self.ecology);
         }
         let mut replant = ed.dirty;
         if let Some(r) = ed.field_dirty.take()
