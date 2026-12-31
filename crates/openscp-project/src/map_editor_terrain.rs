@@ -386,6 +386,7 @@ pub(crate) fn bake_field(root: &std::path::Path, draft: &mut Draft, heights: &[u
     }
     draft.generation.processing = None;
     draft.generation.realistic = false;
+    draft.generation.landform = None;
     draft.generation.flatten_plains = false;
     draft.generation.auto_water_depth = false;
     draft.generation.gray_view = None;
@@ -1222,7 +1223,9 @@ pub(super) fn native_base(root: &std::path::Path, draft: &Draft) -> Result<Terra
         sc_map::native_height::import(&bytes,draft.side_meters,draft.sea_level)?
     } else if draft.generation.mode == "noise" {
         let side=width.min(2048);
-        let heights=if draft.generation.realistic {
+        let heights=if let Some(settings) = draft.generation.landform {
+            settings.generate(draft.generation.seed,side,draft.generation.base,draft.generation.amplitude)
+        } else if draft.generation.realistic {
             sc_map::procedural::landscape(draft.generation.seed,side,draft.generation.base,draft.generation.amplitude)
         } else if let Some(settings)=&draft.generation.noise {
             sc_map::procedural::source_field(settings,draft.generation.seed,draft.generation.frequency,side,draft.generation.processing.is_none())?

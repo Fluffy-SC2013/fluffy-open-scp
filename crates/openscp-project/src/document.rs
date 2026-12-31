@@ -23,6 +23,8 @@ pub struct Generation {
     pub processing: Option<Processing>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub realistic: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landform: Option<sc_map::procedural::landform::Landform>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub native_heights: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -153,7 +155,7 @@ pub(super) fn defaults(seed: u32) -> Draft {
         side_meters: 8192.,
         sea_level: -870.,
         generation: Generation {
-            gray_view: None, processing: None, realistic: false,
+            gray_view: None, processing: None, realistic: false, landform: None,
             native_heights: false,
             max_elevation: None,
             mode: "coastal".into(),
@@ -212,6 +214,12 @@ const MAX_STROKES: usize = 16384;
 
 pub(super) fn validate(d: &Draft) -> Result<(), String> {
     sc_map::authored_environment::Biome::parse(&d.biome)?;
+    if let Some(settings) = d.generation.landform {
+        if !d.generation.realistic || d.generation.noise.is_some() {
+            return Err("mapEditor.invalidDraft".into());
+        }
+        settings.validate()?;
+    }
     if let Some(settings) = &d.generation.noise {settings.validate()?;}
     super::map_editor_generation::validate(&d.resource_layers)?;
     super::map_exits::validate(d)?;

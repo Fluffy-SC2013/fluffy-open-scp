@@ -63,6 +63,9 @@ impl Route {
 
 #[path = "mod_flow_draft.rs"]
 mod draft_session;
+#[path = "landform_preview.rs"]
+mod landform_preview;
+pub use landform_preview::LandformPreview;
 
 #[path = "map_brush.rs"]
 mod map_brush;

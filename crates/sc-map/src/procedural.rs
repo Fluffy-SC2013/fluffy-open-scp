@@ -2,6 +2,7 @@
 //! No game resources or global random state.
 use crate::terrain::Terrain;
 use serde::{Deserialize, Serialize};
+pub mod landform;
 
 pub const ALGORITHMS: [&str; 7] = [
     "value",
