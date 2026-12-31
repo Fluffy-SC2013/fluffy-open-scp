@@ -21,6 +21,7 @@ pub struct MapTransport {
 pub struct TransportInput {
     draft: Draft,
     heights: Vec<u16>,
+    drawing_highway: Option<String>,
 }
 
 impl MapProject {
@@ -31,15 +32,27 @@ impl MapProject {
         } else {
             Vec::new()
         };
-        TransportInput { draft, heights }
+        TransportInput {
+            draft,
+            heights,
+            drawing_highway: None,
+        }
     }
 }
 
 impl TransportInput {
+    /// While laying a road, only its authored span is visible. Exit placement
+    /// and finished previews use the full production centreline.
+    pub fn drawing_highway(mut self, id: Option<&str>) -> Self {
+        self.drawing_highway = id.map(str::to_owned);
+        self
+    }
+
     pub fn compile(self) -> Result<MapTransport, String> {
         let Self {
             mut draft,
             mut heights,
+            drawing_highway,
         } = self;
         draft
             .routes
@@ -54,6 +67,15 @@ impl TransportInput {
 
         // Skip a broken control polygon only in the display copy. Re-resolve
         // from the original points: a rejected route is no longer a junction.
+        // Resolve the existing network without the unfinished highway so it
+        // cannot shorten another road by acting as a premature junction.
+        let drawing = drawing_highway.and_then(|id| {
+            let i = draft
+                .routes
+                .iter()
+                .position(|r| r.kind == "highway" && r.id == id)?;
+            Some((i, draft.routes.remove(i)))
+        });
         let mut warning = None;
         let mut work = draft.clone();
         while let Err(error) = map_boundary::snap_route_ends(&mut work) {
@@ -68,6 +90,9 @@ impl TransportInput {
             work.clone_from(&draft);
         }
 
+        if let Some((index, route)) = drawing {
+            work.routes.insert(index.min(work.routes.len()), route);
+        }
         let compiled = map_transport::prepare(&mut work, &mut heights)?;
         let mut routes = map_ground_routes::transport_spans(&work, &compiled, &heights)?;
         let mut exits = Vec::new();

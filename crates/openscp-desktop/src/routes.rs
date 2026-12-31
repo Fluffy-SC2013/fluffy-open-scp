@@ -36,6 +36,14 @@ impl Editor {
         };
         if lanes != p.lanes() {
             let old = p.replace_lanes(lanes)?;
+            if let Some(lane) = p.lanes().get(selection.lane)
+                && lane.kind == "highway"
+                && old
+                    .get(selection.lane)
+                    .is_some_and(|prior| prior.id == lane.id && prior.vertices != lane.vertices)
+            {
+                self.transport_cache.drawing_highway = Some(lane.id.clone());
+            }
             if self.pending.changes.is_empty() {
                 self.pending.bytes = old
                     .iter()
@@ -151,11 +159,18 @@ impl Editor {
             // MapProjectWorkbench.vue::layRoad. Keep a single live endpoint
             // while dragging, so a whole segment undoes in one step.
             if down {
-                self.map_sidebar.drawing_from = Some(r.vertices.len());
+                self.map_sidebar.drawing_from = Some((r.vertices.len(), ndc));
             }
-            let Some(start) = self.map_sidebar.drawing_from else {
+            let Some((start, press)) = self.map_sidebar.drawing_from else {
                 return Ok(());
             };
+            // A single screen pixel can span tens of metres at region zoom.
+            // A click starts one point, even with slight pointer jitter. Keep
+            // the world-space spacing rule for intentional drags and clicks.
+            let click = start == 0 && ((ndc - press) * view * 0.5).length() < 4.;
+            if !down && click && r.vertices.len() == 1 {
+                return Ok(());
+            }
             let mut lanes = project.lanes().to_vec();
             let points = &mut lanes[sel.lane].vertices;
             points.truncate(start.max(1));
@@ -169,7 +184,7 @@ impl Editor {
             let pt = pos;
             if points
                 .last()
-                .is_none_or(|v| pt.distance(Vec2::new(v[0], v[1])) >= 1.)
+                .is_none_or(|v| !click && pt.distance(Vec2::new(v[0], v[1])) >= 1.)
             {
                 if points.len() >= 1024 {
                     return Err("mapEditor.invalidRoute".into());

@@ -747,6 +747,9 @@ impl Editor {
         }
     }
     pub fn finish(&mut self) {
+        if self.map_sidebar.drawing_from.take().is_some() {
+            self.geometry_dirty = true;
+        }
         self.finish_flatten();
         self.target = None;
         if !self.covered.is_empty() {

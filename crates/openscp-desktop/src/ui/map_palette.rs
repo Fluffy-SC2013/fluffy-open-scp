@@ -27,7 +27,7 @@ pub(crate) struct Sidebar {
     pub placing_exit: bool,
     pub great_work: bool,
     pub road_lift: Option<f32>,
-    pub drawing_from: Option<usize>,
+    pub drawing_from: Option<(usize, glam::Vec2)>,
     inspector: Option<f32>,
     resizing: Option<(Pixels, f32)>,
 }

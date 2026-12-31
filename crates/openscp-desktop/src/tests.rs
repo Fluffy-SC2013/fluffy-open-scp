@@ -1133,6 +1133,71 @@ fn transport_cache_rejects_stale_results_and_tracks_undo() {
 }
 
 #[test]
+fn second_highway_ignores_click_jitter_and_extends_only_on_finish() {
+    use std::fs;
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/map-draft-20261231").join(format!("second-highway-{}", uuid::Uuid::new_v4()));
+    project_support::fixture(&root);
+    let file = root.join("schemas/map/original.json");
+    let mut draft: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    draft["sideMeters"] = json!(8192.);
+    draft["cities"][0]["size"] = json!(8192.);
+    draft["generation"]["mode"] = json!("baked");
+    draft["generation"]["asset"] = json!("flat.png");
+    draft["routes"] = json!([
+        {"id":"first","kind":"highway","vertices":[[-1000.,-1500.,0.],[1000.,-1500.,0.]],"snapToGround":true,"manualElevation":true},
+        {"id":"second","kind":"highway","vertices":[],"snapToGround":true,"manualElevation":true}
+    ]);
+    fs::write(file, draft.to_string()).unwrap();
+    let land = sc_map::native_height::from_world(-838.).unwrap();
+    image::ImageBuffer::from_pixel(1024, 1024, image::Luma([land]))
+        .save(root.join("flat.png"))
+        .unwrap();
+    let mut ed = Editor::new(crate::document::open_project(&root, true).unwrap());
+    ed.tool = Tool::Route;
+    ed.route.lane = 1;
+    ed.camera.frame_map(&ed.doc);
+    let view = Vec2::new(1190., 845.);
+    let matrix = ed.camera.matrix(view);
+    let project = |x| matrix.project_point3(Vec3::new(x, 630., 32.) / 8192.).truncate();
+    let first = project(-1569.);
+    let last = project(-680.);
+    let preview = |ed: &mut Editor| {
+        let (token, input) = ed.begin_transport().unwrap();
+        assert_eq!(ed.finish_transport(token, input.compile()), None);
+        ed.map_transport().unwrap().highway_paths.clone()
+    };
+    let completed = preview(&mut ed);
+    assert_eq!(completed.len(), 1);
+    assert_eq!(completed[0].1[0][0], -4096.);
+    ed.route_pointer(first, view, true).unwrap();
+    ed.route_pointer(first + Vec2::new(2., 4.) / view, view, false).unwrap();
+    ed.finish();
+    assert_eq!(ed.routes()[1].vertices.len(), 1);
+    assert!(ed.map_sidebar.drawing_from.is_none());
+    assert_eq!(preview(&mut ed), completed);
+    ed.route_pointer(last, view, true).unwrap();
+    ed.finish();
+    let controls = ed.routes()[1].vertices.clone();
+    assert_eq!(controls.len(), 2);
+    let partial = preview(&mut ed);
+    assert_eq!(partial[0], completed[0]);
+    assert_eq!(partial[1].1.first().unwrap()[..2], controls[0][..2]);
+    assert_eq!(partial[1].1.last().unwrap()[..2], controls[1][..2]);
+    ed.history(false);
+    assert_eq!(preview(&mut ed), completed);
+    ed.history(true);
+    let (old, job) = ed.begin_transport().unwrap();
+    ed.tool = Tool::Pan;
+    assert!(ed.begin_transport().is_none());
+    ed.finish_transport(old, job.compile());
+    let finished = preview(&mut ed);
+    assert_eq!(finished[0], completed[0]);
+    assert_eq!(finished[1].1.first().unwrap()[0], -4096.);
+    assert_eq!(finished[1].1.last().unwrap()[0], 4096.);
+    assert_eq!(ed.routes()[1].vertices, controls);
+}
+
+#[test]
 fn map_perspective_routes_follow_the_pointer_and_only_snap_misses() {
     use crate::edit::RouteAction;
     let root = project_dir("route-perspective");

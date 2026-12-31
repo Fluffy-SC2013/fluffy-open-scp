@@ -9,6 +9,8 @@ use std::sync::{
 
 #[derive(Default)]
 pub(super) struct Cache {
+    // Editing state only. Never store a provisional endpoint in the map file.
+    pub(super) drawing_highway: Option<String>,
     pending: Option<u64>,
     dirty: bool,
     revision: u64,
@@ -44,13 +46,6 @@ impl Editor {
     }
 
     pub fn begin_transport(&mut self) -> Option<(u64, TransportInput)> {
-        let cache = &mut self.transport_cache;
-        if cache.pending.is_some()
-            || !self.pending.changes.is_empty()
-            || (!cache.dirty && cache.revision != 0)
-        {
-            return None;
-        }
         let Content::Height {
             project: Some(map),
             data,
@@ -59,13 +54,38 @@ impl Editor {
         else {
             return None;
         };
+        let cache = &mut self.transport_cache;
+        // Ending the tool changes the preview even though the saved vertices
+        // did not change. Invalidate pending work before checking its token.
+        if let Some(id) = &cache.drawing_highway
+            && (self.tool != super::Tool::Route
+                || self.map_sidebar.placing_exit
+                || self.map_sidebar.great_work
+                || map
+                    .lanes()
+                    .get(self.route.lane)
+                    .is_none_or(|lane| lane.id != *id)
+                || map.exits().any(|(route, ..)| route == id))
+        {
+            cache.drawing_highway = None;
+            cache.dirty = true;
+        }
+        if cache.pending.is_some()
+            || !self.pending.changes.is_empty()
+            || (!cache.dirty && cache.revision != 0)
+        {
+            return None;
+        }
         // Unique across editors, including switching projects and back while
         // an old result is still in the GPUI completion queue.
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let token = NEXT.fetch_add(1, Ordering::Relaxed);
         cache.pending = Some(token);
         cache.dirty = false;
-        Some((token, map.transport_input(data)))
+        let input = map
+            .transport_input(data)
+            .drawing_highway(cache.drawing_highway.as_deref());
+        Some((token, input))
     }
 
     pub fn finish_transport(
