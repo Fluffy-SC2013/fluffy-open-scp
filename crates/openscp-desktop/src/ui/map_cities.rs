@@ -11,6 +11,7 @@ pub(in crate::ui) mod exits;
 pub(in crate::ui) mod layers;
 #[path = "map_package.rs"]
 mod package;
+pub(in crate::ui) use package::config_select;
 #[path = "map_paint.rs"]
 mod paint;
 #[path = "map_city_plan.rs"]
@@ -114,6 +115,7 @@ pub(super) struct Layout {
     preview: plan::Preview,
     welcome: bool,
     configuring: bool,
+    package_columns: u16,
     advanced_terrain: Option<bool>,
     next_layer_kind: usize,
     advanced_sources: bool,
@@ -330,6 +332,7 @@ impl Layout {
         Self {
             plan: plan::Plan::from_geometry(geometry),
             configuring: false,
+            package_columns: 3,
             advanced_terrain: None,
             next_layer_kind: 0,
             advanced_sources: false,

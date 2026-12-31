@@ -3,7 +3,6 @@
 use super::*;
 use crate::ui::shell::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::{
-    button::Button,
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu, PopupMenuItem},
 };
@@ -139,11 +138,16 @@ pub(super) fn select(
 ) -> impl IntoElement {
     let owner = cx.weak_entity();
     let callback = std::rc::Rc::new(callback);
-    Button::new(id)
-        .small()
-        .label(labels.get(selected).cloned().unwrap_or_default())
-        .dropdown_caret(true)
-        .dropdown_menu(move |mut menu, _, _| {
+    let trigger = crate::ui::shell::map_cities::config_select(
+        id,
+        labels.get(selected).cloned().unwrap_or_default(),
+        *cx.global::<Palette>(),
+    );
+    div()
+        .w(px(166.))
+        .max_w_full()
+        .min_w_0()
+        .child(trigger.dropdown_menu(move |mut menu, _, _| {
             for (i, t) in labels.iter().enumerate() {
                 let owner = owner.clone();
                 let callback = callback.clone();
@@ -156,5 +160,5 @@ pub(super) fn select(
                 )
             }
             menu
-        })
+        }))
 }

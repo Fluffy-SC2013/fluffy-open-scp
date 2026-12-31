@@ -272,6 +272,122 @@ fn studio_package_generators_add_reset_and_render_both_previews() {
 }
 
 #[test]
+fn studio_map_package_responsive_fields() {
+    let mut platform = TestAppContext::single();
+    platform.update(|cx| {
+        gpui_component::init(cx);
+        apply_controls(Palette::new(Locale(false), true), cx);
+    });
+    let mut view = None;
+    let (_, cx) = platform.add_window_view(|w, cx| {
+        let state = cx.new(|cx| {
+            let mut s = Studio::new(w, cx);
+            s.smoke = true;
+            s.shell.compact = true;
+            s.shell.page = Page::Develop;
+            s.shell.project.kind_name = "map".into();
+            s.shell.project.selected = Some(ModProjectView {
+                id: 1, name:"Map".into(), rel_path: "map".into(), group_id:None,
+                description:None, status:"draft".into(), created_at:0, updated_at:0,
+                folder_path:None, folder_exists:false,
+            });
+            let initial = json!({
+                "manifest":{"name":"Map", "version":"1.0", "author":"Studio"},
+                "draft":{"sideMeters":8192, "seaLevel":-870, "biome":"snow",
+                    "cities":[{"uid":"1026","x":0,"y":0,"size":8192,"nameZh":"雪原","nameEn":"Tundra"}],
+                    "generation":{"mode":"empty"}, "resourceLayers":layers::preset(42)},
+                "recipe":{"language":"zh-CN","labels":{"zh-CN":["地图","地区说明","雪原","城市说明"]}}
+            });
+            s.install_cities("map".into(), initial, Tab::Entries("zh-CN"), cx);
+            let a = active(&mut s);
+            a.configuring = true;
+            a.discovery = Some(json!({"ready":true,"directory":"SimCityData"}));
+            s
+        });
+        view = Some(state.clone());
+        gpui_component::Root::new(state, w, cx)
+    });
+    let view = view.unwrap();
+    // Exercise the real form inside the two sidebars, including a resize in place.
+    for (width, expected) in [(1920., 3), (1000., 2), (760., 1)] {
+        cx.simulate_resize(size(px(width), px(960.)));
+        cx.run_until_parked();
+        let form = cx.debug_bounds("package-form").unwrap();
+        let language = cx.debug_bounds("map-select-map-main-language").unwrap();
+        let text = cx
+            .debug_bounds("map-select-text-map-main-language")
+            .unwrap();
+        let name = cx.debug_bounds("map-package-field/regionName").unwrap();
+        let detail = cx
+            .debug_bounds("map-package-field/regionDescription")
+            .unwrap();
+        let cols = cx.update(|_, cx| {
+            view.read(cx)
+                .shell
+                .flow
+                .cities
+                .as_ref()
+                .unwrap()
+                .package_columns
+        });
+        assert_eq!(cols, expected, "{width}: {form:?}");
+        assert_eq!(language.origin.x, name.origin.x);
+        assert_eq!(language.size, name.size);
+        assert!(language.size.width > px(100.) && language.size.height == px(28.));
+        assert!(text.origin.x <= language.origin.x + px(14.));
+        assert!(
+            text.right() > language.right() - px(46.) && text.right() < language.right() - px(12.)
+        );
+        assert!(detail.right() <= form.right() + px(1.));
+        if cols == 1 {
+            assert!(detail.origin.y >= name.bottom());
+        } else {
+            assert!(detail.origin.x >= name.right() + px(10.));
+            assert_eq!(detail.origin.y, name.origin.y);
+        }
+        if width == 1920. {
+            assert!(language.size.width <= px(289.) && detail.size.width > name.size.width);
+        }
+    }
+    cx.simulate_resize(size(px(1920.), px(960.)));
+    cx.run_until_parked();
+    click(cx, "studio-package-cities");
+    let city = cx.debug_bounds("map-select-package-city").unwrap();
+    let name = cx.debug_bounds("map-package-field/nameZh").unwrap();
+    assert_eq!(city.size, name.size);
+    assert_eq!(city.origin.y, name.origin.y);
+    for (tab, selector) in [
+        ("studio-package-size", "map-package-field/seaLevel"),
+        ("studio-package-basic", "map-package-field/version"),
+        ("studio-package-layers", "map-select-blend"),
+        ("studio-package-generation", "map-select-config-biome"),
+    ] {
+        click(cx, tab);
+        assert_eq!(
+            cx.debug_bounds(selector).expect(selector).size,
+            city.size,
+            "{tab}"
+        );
+    }
+    cx.update(|_, cx| view.update(cx, |s, cx| s.change_language(cx)));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.debug_bounds("map-select-config-biome").unwrap().size,
+        city.size
+    );
+    click(cx, "studio-package-images");
+    cx.update(|_, cx| assert!(view.read(cx).shell.flow.show_images));
+    for (id, tab) in [
+        ("studio-package-dependencies", Tab::Sources),
+        ("studio-package-overview", Tab::Overview),
+        ("studio-package-advanced", Tab::Advanced),
+    ] {
+        click(cx, id);
+        cx.update(|_, cx| assert_eq!(view.read(cx).shell.flow.cities.as_ref().unwrap().tab, tab));
+    }
+}
+
+#[test]
 fn studio_blank_map_generation_layers_brush_save_and_reopen() {
     let (app, project) = setup("map");
     let app = std::sync::Arc::new(app);

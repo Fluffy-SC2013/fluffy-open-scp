@@ -76,53 +76,45 @@ fn edit_choice(
     let selected = choices.iter().position(|v| key == v.0).unwrap_or_default();
     let choice = choices[selected];
     let owner = cx.weak_entity();
-    stack()
-        .min_w_0()
-        .flex_1()
-        .gap_1()
-        .child(muted(p, label))
-        .child(
-            config_select(field, l.t(choice.1, choice.2), p).dropdown_menu(
-                move |mut menu, _, _| {
-                    for (k, &(id, zh, en)) in choices.iter().enumerate() {
-                        let owner = owner.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(l.t(zh, en))
-                                .checked(k == selected)
-                                .on_click(move |_, _, cx| {
-                                    let _ = owner.update(cx, |s, cx| {
-                                        if s.shell
-                                            .flow
-                                            .cities
-                                            .as_ref()
-                                            .is_none_or(|a| a.tab != Tab::Resources(index))
-                                        {
-                                            return;
+    field_group(p, label).child(
+        config_select(field, l.t(choice.1, choice.2), p).dropdown_menu(move |mut menu, _, _| {
+            for (k, &(id, zh, en)) in choices.iter().enumerate() {
+                let owner = owner.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(l.t(zh, en))
+                        .checked(k == selected)
+                        .on_click(move |_, _, cx| {
+                            let _ = owner.update(cx, |s, cx| {
+                                if s.shell
+                                    .flow
+                                    .cities
+                                    .as_ref()
+                                    .is_none_or(|a| a.tab != Tab::Resources(index))
+                                {
+                                    return;
+                                }
+                                s.mutate_map(cx, |a| {
+                                    let Some(layer) = a.draft["resourceLayers"].get_mut(index)
+                                    else {
+                                        return;
+                                    };
+                                    if field == "algorithm" {
+                                        layer["noise"]["algorithm"] = json!(id)
+                                    } else if id == "none" {
+                                        if let Some(obj) = layer.as_object_mut() {
+                                            obj.remove(field);
                                         }
-                                        s.mutate_map(cx, |a| {
-                                            let Some(layer) =
-                                                a.draft["resourceLayers"].get_mut(index)
-                                            else {
-                                                return;
-                                            };
-                                            if field == "algorithm" {
-                                                layer["noise"]["algorithm"] = json!(id)
-                                            } else if id == "none" {
-                                                if let Some(obj) = layer.as_object_mut() {
-                                                    obj.remove(field);
-                                                }
-                                            } else {
-                                                layer[field] = json!(id)
-                                            }
-                                        })
-                                    });
-                                }),
-                        );
-                    }
-                    menu
-                },
-            ),
-        )
+                                    } else {
+                                        layer[field] = json!(id)
+                                    }
+                                })
+                            });
+                        }),
+                );
+            }
+            menu
+        }),
+    )
 }
 
 pub(super) fn render(
@@ -154,8 +146,8 @@ pub(super) fn render(
             }
             menu
         });
-    let mut form=scroll("package-layer-fields").gap_3().child(
-        row().flex_none().flex_wrap().child(div().flex_1().min_w(px(105.)).child(types))
+    let mut form=scroll("package-layer-fields").w_full().max_w(px(FORM_WIDTH)).gap(px(GUTTER)).child(
+        row().flex_none().flex_wrap().child(div().flex_1().min_w(px(135.)).max_w(px(TRACK)).child(types))
         .child(ctl("package-add-layer",l.t("添加算法层","Add generator layer"),false,cx,|s,_,cx|{
             if s.shell.flow.cities.as_ref().is_some_and(|a|layers::list(&a.draft).len()<16){
                 s.mutate_map(cx,|a|a.tab=Tab::Resources(layers::add(&mut a.draft,layers::KINDS[a.next_layer_kind].0)))
@@ -218,12 +210,7 @@ pub(super) fn render(
     }
     if let Some(layer) = source.get(i) {
         let values = &a.form.value;
-        let field = |key: &str| {
-            studio
-                .config_field(p, cx, a, key, "", &values[key])
-                .flex_1()
-                .min_w_0()
-        };
+        let field = |key: &str| studio.config_field(p, cx, a, key, "", &values[key]);
         let enable = Switch::new("selected-resource-enabled")
             .checked(values["enabled"] == true)
             .disabled(studio.shell.working)
@@ -242,17 +229,10 @@ pub(super) fn render(
                     .child(enable),
             )
             .child(
-                row()
-                    .flex_none()
-                    .items_start()
+                field_grid(a.package_columns)
                     .child(field("seed"))
                     .child(field("frequency"))
-                    .child(field("coverage")),
-            )
-            .child(
-                row()
-                    .flex_none()
-                    .items_start()
+                    .child(field("coverage"))
                     .child(field("density"))
                     .child(edit_choice(
                         p,
@@ -291,24 +271,9 @@ pub(super) fn render(
             {
                 continue;
             }
-            cells.push(
-                studio
-                    .config_field(p, cx, a, key, "/noise", &values["noise"][key])
-                    .flex_1()
-                    .min_w_0(),
-            );
+            cells.push(studio.config_field(p, cx, a, key, "/noise", &values["noise"][key]));
         }
-        while !cells.is_empty() {
-            let cols = cells.len().min(3);
-            let mut line = row()
-                .flex_none()
-                .items_start()
-                .children(cells.drain(..cols));
-            for _ in cols..3 {
-                line = line.child(div().flex_1());
-            }
-            form = form.child(line);
-        }
+        form = form.child(field_grid(a.package_columns).children(cells));
         form = form.child(a.plan.package_preview(a, p));
         let mut actions = row().flex_none().flex_wrap();
         for (key, delta, label) in [

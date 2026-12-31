@@ -13,6 +13,51 @@ use gpui_component::{
     switch::Switch,
 };
 
+// Measure the available page after both navigation panes, not the window.
+const TRACK: f32 = 288.;
+const GUTTER: f32 = 12.;
+const FORM_WIDTH: f32 = TRACK * 3. + GUTTER * 2.;
+const CONTROL_HEIGHT: f32 = 28.;
+
+fn columns(width: Pixels) -> u16 {
+    if width >= px(672.) {
+        3
+    } else if width >= px(432.) {
+        2
+    } else {
+        1
+    }
+}
+
+fn field_grid(count: u16) -> Div {
+    div()
+        .grid()
+        .grid_cols(count)
+        .items_end()
+        .min_w_0()
+        .w_full()
+        .flex_none()
+        .gap(px(GUTTER))
+}
+
+fn field_group(p: Palette, label: impl Into<SharedString>) -> Div {
+    stack().gap_1().flex_none().child(muted(p, label))
+}
+
+fn read_only(p: Palette) -> Div {
+    row()
+        .h(px(CONTROL_HEIGHT))
+        .flex_none()
+        .min_w_0()
+        .px(px(10.))
+        .bg(rgb(p.hover))
+        .text_color(rgb(p.muted))
+        .text_size(px(12.))
+        .border_1()
+        .border_color(rgb(p.line))
+        .rounded(px(5.))
+}
+
 const TABS: [(&str, &str, &str, &str, Option<Tab>); 10] = [
     (
         "generation",
@@ -328,6 +373,7 @@ impl Studio {
                     )),
             );
         }
+        let cols = a.package_columns;
         let body = if self.shell.flow.show_images {
             self.artwork_view(p, cx)
         } else if let Tab::Resources(i) = a.tab {
@@ -335,33 +381,19 @@ impl Studio {
         } else if matches!(a.tab, Tab::Sources | Tab::Overview | Tab::Advanced) {
             config::details(a, p, cx).border_0().p_0()
         } else {
-            let mut info = stack().gap_3().min_w_0().flex_1().min_h_0();
-            let mut fields = scroll("package-map-fields").gap_3();
-            let one = |key: &str| {
-                self.config_field(p, cx, a, key, "", &a.form.value[key])
-                    .flex_1()
-                    .min_w_0()
-            };
+            let mut fields = scroll("package-map-fields")
+                .debug_selector(|| "package-form".into())
+                .w_full()
+                .max_w(px(if a.tab == Tab::Generation {
+                    2. * TRACK + GUTTER
+                } else {
+                    FORM_WIDTH
+                }))
+                .gap(px(GUTTER));
+            let one = |key: &str| self.config_field(p, cx, a, key, "", &a.form.value[key]);
             let fixed = |name: &'static str, value: String| {
-                stack()
-                    .gap_1()
-                    .min_w_0()
-                    .flex_1()
-                    .child(muted(p, name))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .bg(rgb(p.hover))
-                            .text_color(rgb(p.muted))
-                            .px_2()
-                            .py_1()
-                            .border_1()
-                            .border_color(rgb(p.line))
-                            .rounded_sm()
-                            .child(value),
-                    )
+                field_group(p, name)
+                    .child(read_only(p).child(div().min_w_0().truncate().child(value)))
             };
             match a.tab {
                 Tab::Entries(current) => {
@@ -371,11 +403,8 @@ impl Studio {
                         .find(|v| a.recipe["language"] == *v)
                         .unwrap_or(current);
                     fields = fields.child(
-                        stack()
-                            .gap_1()
-                            .flex_none()
-                            .child(muted(p, l.t("默认语言", "Default language")))
-                            .child(
+                        field_grid(cols).child(
+                            field_group(p, l.t("默认语言", "Default language")).child(
                                 config_select("map-main-language", selected, p)
                                     .disabled(self.shell.working)
                                     .dropdown_menu(move |mut menu, _, _| {
@@ -404,6 +433,7 @@ impl Studio {
                                         menu
                                     }),
                             ),
+                        ),
                     );
                     for lang in LANGS {
                         let required = lang != "zh-TW" || lang == selected;
@@ -425,36 +455,42 @@ impl Studio {
                                     &format!("/labels/{lang}"),
                                     &labels[key],
                                 )
-                                .flex_1()
-                                .min_w_0()
                             }
                         };
-                        let mut block = stack()
-                            .gap_2()
-                            .flex_none()
-                            .child(heading(format!("{lang}  {title}")));
+                        let mut controls = field_grid(cols);
                         for pair in FIELDS.chunks_exact(2) {
-                            block = block.child(
-                                row()
-                                    .flex_none()
-                                    .items_start()
-                                    .child(field(pair[0]))
-                                    .child(field(pair[1])),
-                            );
+                            controls = controls
+                                .child(field(pair[0]))
+                                .child(field(pair[1]).col_span((cols - 1).max(1)));
                         }
-                        fields = fields.child(block);
+                        fields = fields.child(
+                            stack()
+                                .gap_2()
+                                .flex_none()
+                                .child(row().child(heading(lang)).child(muted(p, title)))
+                                .child(controls),
+                        );
                     }
                 }
                 Tab::Package => {
-                    fields=fields.child(row().items_start().flex_none().child(one("name")).child(one("version")).child(div().flex_1()))
-                 .child(row().items_start().flex_none().child(one("author")).child(one("description").flex_grow().flex_basis(relative(0.33))))
-                 .child(biome_select(a,p,cx))
+                    fields = fields.child(
+                        field_grid(cols)
+                            .child(one("name"))
+                            .child(one("version"))
+                            .child(one("author"))
+                            .child(biome_select(a, p, cx))
+                            .child(one("description").col_span(if cols > 1 { 2 } else { 1 })),
+                    )
                  .child(muted(p,l.t("切换原版地区地表材质、光照明暗与自然植被（含棕榈树、沙漠仙人掌等），并调整自动生成的地下水分布。","Switch regional terrain materials, lighting, vegetation and groundwater distribution.")))
                  .child(muted(p,l.t("package.json 中的项目名称、版本和作者为构建必填项。项目描述可留空，游戏内的地区和城市说明请在「词条」中填写。","Name, version and author in package.json are required to build. The description is optional. Use Labels for in-game descriptions.")));
                 }
                 Tab::Region => {
-                    fields=fields.child(row().flex_none().items_start().child(fixed(l.t("边长（米）","Side (m)"),"8192 × 8192 m".into())).child(one("seaLevel")))
-                  .child(row().flex_none().items_start().child(one("terrainOffset")).child(div().flex_1()))
+                    fields = fields.child(
+                        field_grid(cols)
+                            .child(fixed(l.t("边长（米）", "Side (m)"), "8192 × 8192 m".into()))
+                            .child(one("seaLevel"))
+                            .child(one("terrainOffset")),
+                    )
                   .child(muted(p,l.t("当前仅支持单城。区域与唯一的 CityBox 均固定为 8192 × 8192 米。","Only a single city is supported. The region and its CityBox are fixed at 8192 × 8192 m.")))
                   .child(muted(p,l.t("当前为实验性 8192 × 8192 米单城扩城模式，需要支持扩城的游戏运行环境。","This experimental single-city region requires a runtime that supports 8192 × 8192 m cities.")))
                   .child(row().flex_none().justify_between().child(muted(p,l.t("自动拆除废弃的 RCI 建筑","Automatically clear abandoned RCI buildings"))).child(Switch::new("map-clear-abandoned").checked(false).disabled(true)))
@@ -494,14 +530,6 @@ impl Studio {
                             }
                             menu
                         });
-                    fields = fields.child(
-                        stack()
-                            .w(relative(0.326))
-                            .gap_1()
-                            .flex_none()
-                            .child(muted(p, "CityBox"))
-                            .child(select),
-                    );
                     let size = city["size"].as_f64().unwrap_or(8192.);
                     let side = format!(
                         "{} × {} m",
@@ -510,17 +538,11 @@ impl Studio {
                     );
                     fields = fields
                         .child(
-                            row()
-                                .flex_none()
-                                .items_start()
-                                .child(fixed(l.t("CityBox 边长（米）", "CityBox side (m)"), side))
+                            field_grid(cols)
+                                .child(field_group(p, "CityBox").child(select))
                                 .child(one("nameZh"))
-                                .child(one("nameEn")),
-                        )
-                        .child(
-                            row()
-                                .flex_none()
-                                .items_start()
+                                .child(one("nameEn"))
+                                .child(fixed(l.t("CityBox 边长（米）", "CityBox side (m)"), side))
                                 .child(fixed(
                                     l.t("X 位置（米）", "X position (m)"),
                                     city["x"].as_f64().unwrap_or_default().to_string(),
@@ -528,8 +550,7 @@ impl Studio {
                                 .child(fixed(
                                     l.t("Y 位置（米）", "Y position (m)"),
                                     city["y"].as_f64().unwrap_or_default().to_string(),
-                                ))
-                                .child(div().flex_1()),
+                                )),
                         ).child(muted(p,l.t("CityBox 占满整个 8K 区域，尺寸和中心位置固定。","The CityBox fills the entire 8K region. Its size and center are fixed.")));
                 }
                 Tab::City(_) if can_add(&a.draft) => {
@@ -623,30 +644,23 @@ impl Studio {
                         && let Some(asset) =
                             g["asset"].as_str().filter(|x| !x.is_empty() && *x != "—")
                     {
-                        fields = fields
-                            .child(muted(p, l.t("灰度图依赖", "Heightmap source")))
-                            .child(
-                                row()
-                                    .px_2()
-                                    .py_1()
-                                    .bg(rgb(p.hover))
-                                    .min_w_0()
-                                    .w_full()
-                                    .flex_none()
-                                    .child(path_text(p, "map-package-heightmap", asset)),
-                            );
+                        fields = fields.child(
+                            field_group(p, l.t("灰度图依赖", "Heightmap source")).child(
+                                read_only(p).child(path_text(p, "map-package-heightmap", asset)),
+                            ),
+                        );
                     }
-                    let mut source = row()
-                        .flex_none()
-                        .items_start()
-                        .child(biome_select(a, p, cx).flex_1().min_w_0());
-                    if matches!(mode, "noise" | "coastal") {
-                        source = source.child(one("seed"));
+                    fields = fields.child(biome_select(a, p, cx).max_w(px(TRACK)));
+                    if matches!(mode, "noise" | "coastal") || g["realistic"] == true {
+                        let mut params = field_grid(2);
+                        if matches!(mode, "noise" | "coastal") {
+                            params = params.child(one("seed"));
+                        }
+                        if g["realistic"] == true {
+                            params = params.child(one("amplitude"));
+                        }
+                        fields = fields.child(params);
                     }
-                    if g["realistic"] == true {
-                        source = source.child(one("amplitude"));
-                    }
-                    fields = fields.child(source);
                     if g["realistic"] == true {
                         fields = fields.child(landform_controls(a, p, cx));
                     }
@@ -682,26 +696,29 @@ impl Studio {
                             )),
                         );
                     if advanced {
-                        let mut settings = row()
-                            .flex_none()
-                            .items_start()
-                            .child(terrain_select(g, p, cx).flex_1().min_w_0());
-                        if g["realistic"] == true {
-                            settings = settings.child(one("base"));
+                        fields = fields.child(terrain_select(g, p, cx).max_w(px(TRACK)));
+                        let params = [
+                            ("base", g["realistic"] == true),
+                            ("reliefScale", process["coast"].as_f64() == Some(0.)),
+                            ("frequency", legacy && mode == "noise"),
+                        ];
+                        if params.iter().any(|(_, show)| *show) {
+                            fields = fields.child(
+                                field_grid(2).children(
+                                    params
+                                        .into_iter()
+                                        .filter(|(_, show)| *show)
+                                        .map(|(k, _)| one(k)),
+                                ),
+                            );
                         }
-                        if process["coast"].as_f64() == Some(0.) {
-                            settings = settings.child(one("reliefScale"));
-                        }
-                        if legacy && mode == "noise" {
-                            settings = settings.child(one("frequency"));
-                        }
-                        fields = config::height_controls(fields.child(settings), a, p, cx);
+                        fields = config::height_controls(fields, a, p, cx);
                         if g["nativeHeights"] == true
                             && matches!(mode, "empty" | "noise" | "grayscale")
                             && (mode != "grayscale" || g["grayView"]["coast"].is_null())
                             && a.form.value["maxElevation"].is_number()
                         {
-                            fields = fields.child(one("maxElevation"));
+                            fields = fields.child(one("maxElevation").max_w(px(TRACK)));
                         }
                         if mode == "noise" && a.form.value["noise"].is_object() {
                             fields = self.config_fields(
@@ -717,31 +734,48 @@ impl Studio {
                 }
                 _ => fields = self.config_fields(fields, p, cx, a, "", &a.form.value),
             }
-            info = info.child(fields);
-            if a.tab == Tab::Generation {
-                div().flex().flex_1().gap_3().min_h_0().child(info).child(
-                    scroll("package-height-preview")
-                        .flex_1()
-                        .min_w_0()
-                        .child(a.plan.package_preview(a, p)),
-                )
+            if a.tab == Tab::Generation && cols == 3 {
+                div()
+                    .flex()
+                    .flex_1()
+                    .gap(px(GUTTER))
+                    .min_h_0()
+                    .min_w_0()
+                    .child(fields)
+                    .child(scroll("package-height-preview").child(a.plan.package_preview(a, p)))
             } else {
-                info
+                if a.tab == Tab::Generation {
+                    fields = fields.child(a.plan.package_preview(a, p));
+                }
+                stack().flex_1().child(fields)
             }
         };
+        let owner = cx.weak_entity();
+        let page = page
+            .child(body)
+            .on_children_prepainted(move |bounds, _, cx| {
+                let Some(body) = bounds.last() else { return };
+                let next = columns(body.size.width);
+                if next != cols {
+                    let owner = owner.clone();
+                    cx.defer(move |cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            if let Some(a) = &mut s.shell.flow.cities
+                                && a.package_columns != next
+                            {
+                                a.package_columns = next;
+                                cx.notify();
+                            }
+                        });
+                    });
+                }
+            });
         stack()
             .flex_1()
             .min_w_0()
             .bg(rgb(p.surface))
             .child(head)
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(nav)
-                    .child(page.child(body)),
-            )
+            .child(div().flex().flex_1().min_h_0().child(nav).child(page))
     }
 }
 
@@ -756,41 +790,50 @@ impl Studio {
         v: &Value,
     ) -> Stateful<Div> {
         if let Some(obj) = v.as_object() {
+            if base == "/noise" && obj.values().all(Value::is_number) {
+                return list.child(
+                    field_grid(2).children(
+                        obj.iter()
+                            .map(|(key, v)| self.config_field(p, cx, a, key, base, v)),
+                    ),
+                );
+            }
             for (key, value) in obj {
                 if key == "grayView" && value.is_object() {
                     let zoom = value["zoom"].as_f64().unwrap_or(1.);
                     let km = a.draft["sideMeters"].as_f64().unwrap_or(8192.) / 1000.;
-                    list=list.child(row().flex_none().items_start()
-                      .child(self.config_field(p,cx,a,"zoom","/grayView",&value["zoom"]).flex_1())
-                      .child(self.config_field(p,cx,a,"sourceWidth","/grayView",&json!((km*zoom*1e5).round()/1e5)).flex_1()))
+                    list = list.child(field_grid(2)
+                      .child(self.config_field(p,cx,a,"zoom","/grayView",&value["zoom"]))
+                      .child(self.config_field(p,cx,a,"sourceWidth","/grayView",&json!((km*zoom*1e5).round()/1e5))))
                       .child(muted(p,p.language.t("填入原图实际宽度可按比例取景。1 倍显示全图，放大后只截取局部。道路、笔刷和地图边界保持原位。","Enter the image width to scale the terrain. At 1× the full image is used. Zoom crops the image without moving roads, brushes or map boundaries.")));
                     if zoom > 1. {
                         for axis in ["x", "y"] {
                             let v = value[axis].as_f64().unwrap_or(50.) as f32;
-                            list = list.child(
-                                row()
-                                    .flex_none()
-                                    .child(muted(p, forms::label(axis, "/grayView", p.language)))
-                                    .child(div().flex_1().child(ProcessSlider {
-                                        owner: cx.weak_entity(),
-                                        key: axis,
-                                        value: v,
-                                    }))
-                                    .child(muted(p, format!("{v:.1}%"))),
-                            );
+                            list = list.child(slider_row(
+                                axis,
+                                forms::label(axis, "/grayView", p.language),
+                                v,
+                                p,
+                                cx,
+                            ));
                         }
                     }
-                    for k in ["relief", "threshold"] {
-                        if value[k].is_number() {
-                            list =
-                                list.child(self.config_field(p, cx, a, k, "/grayView", &value[k]));
-                        }
+                    let calibration = ["relief", "threshold"]
+                        .into_iter()
+                        .filter(|&key| value[key].is_number())
+                        .map(|key| self.config_field(p, cx, a, key, "/grayView", &value[key]))
+                        .collect::<Vec<_>>();
+                    if !calibration.is_empty() {
+                        list = list.child(field_grid(2).children(calibration));
                     }
                 } else if value.is_object() {
                     list = list.child(heading(forms::label(key, base, p.language)));
                     list = self.config_fields(list, p, cx, a, &format!("{base}/{key}"), value)
                 } else if !value.is_null() {
-                    list = list.child(self.config_field(p, cx, a, key, base, value));
+                    list = list.child(
+                        self.config_field(p, cx, a, key, base, value)
+                            .max_w(px(TRACK)),
+                    );
                 }
             }
         }
@@ -845,7 +888,7 @@ impl Studio {
         } else {
             label
         };
-        let mut row = stack().flex_none().min_w_0().gap_1().child(muted(p, label));
+        let mut row = field_group(p, label);
         if let Some(value) = v.as_bool() {
             return row.child(
                 Switch::new(SharedString::from(path.clone()))
@@ -1023,29 +1066,49 @@ impl RenderOnce for ConfigInput {
         {
             input.update(cx, |v, cx| v.set_value(text, w, cx));
         }
-        div()
-            .debug_selector(move || selector)
-            .min_w_0()
-            .child(Input::new(&input).disabled(disabled))
+        div().debug_selector(move || selector).min_w_0().child(
+            // Input::h applies only to multiline editors.
+            Styled::h(Input::new(&input).disabled(disabled), px(CONTROL_HEIGHT))
+                .rounded(px(5.))
+                .px(px(10.)),
+        )
     }
 }
 
-fn config_select(id: &'static str, text: impl Into<SharedString>, p: Palette) -> Button {
-    Button::new(id)
+pub(in crate::ui) fn config_select(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    p: Palette,
+) -> Button {
+    let text = text.into();
+    let id = id.into();
+    let label_id = id.clone();
+    let mut button = Button::new(id.clone())
+        .debug_selector(move || format!("map-select-{id}"))
         .w_full()
-        .bg(rgb(p.hover))
+        .min_w_0()
+        .h(px(CONTROL_HEIGHT))
+        .px(px(10.))
+        .flex_col()
+        .bg(rgb(if p.dark { p.bg } else { p.surface }))
         .border_1()
         .border_color(rgb(p.line))
-        .rounded_sm()
+        .rounded(px(5.))
+        .tooltip(text.clone())
         .child(
             div()
+                .debug_selector(move || format!("map-select-text-{label_id}"))
                 .min_w_0()
                 .flex_1()
-                .whitespace_nowrap()
-                .overflow_hidden()
-                .child(text.into()),
+                .text_size(px(12.))
+                .text_color(rgb(p.ink))
+                .truncate()
+                .child(text),
         )
-        .dropdown_caret(true)
+        .dropdown_caret(true);
+    // Stretch Button's internal label row so the caret stays at the far edge.
+    button.style().align_items = Some(gpui::AlignItems::Stretch);
+    button
 }
 // MapGenerationPanel.vue uses a single select for the legacy algorithms.
 fn terrain_options(l: Locale) -> impl Iterator<Item = (&'static str, &'static str)> {
@@ -1073,25 +1136,21 @@ fn terrain_select(g: &Value, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
     let label = terrain_label(g, l);
     let owner = cx.weak_entity();
-    stack()
-        .flex_none()
-        .gap_1()
-        .child(muted(p, l.t("噪声算法", "Noise algorithm")))
-        .child(
-            config_select("terrain-algorithm", label, p).dropdown_menu(move |mut menu, _, _| {
-                for (key, name) in terrain_options(l) {
-                    let owner = owner.clone();
-                    menu = menu.item(PopupMenuItem::new(name).checked(name == label).on_click(
-                        move |_, _, cx| {
-                            let _ = owner.update(cx, |s, cx| {
-                                s.mutate_map(cx, |a| config::set_mode(&mut a.draft, key))
-                            });
-                        },
-                    ));
-                }
-                menu
-            }),
-        )
+    field_group(p, l.t("噪声算法", "Noise algorithm")).child(
+        config_select("terrain-algorithm", label, p).dropdown_menu(move |mut menu, _, _| {
+            for (key, name) in terrain_options(l) {
+                let owner = owner.clone();
+                menu = menu.item(PopupMenuItem::new(name).checked(name == label).on_click(
+                    move |_, _, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            s.mutate_map(cx, |a| config::set_mode(&mut a.draft, key))
+                        });
+                    },
+                ));
+            }
+            menu
+        }),
+    )
 }
 fn biome_select(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
@@ -1135,46 +1194,49 @@ fn render_biomes(
     selected: usize,
     owner: WeakEntity<Studio>,
 ) -> Div {
-    stack()
-        .gap_1()
-        .flex_none()
-        .child(muted(p, l.t("生态地貌", "Biome")))
-        .child(
-            config_select("config-biome", choices[selected], p).dropdown_menu(
-                move |mut menu, _, _| {
-                    for (i, label) in choices.iter().enumerate() {
-                        let owner = owner.clone();
-                        menu =
-                            menu.item(PopupMenuItem::new(*label).checked(i == selected).on_click(
-                                move |_, _, cx| {
-                                    let _ = owner.update(cx, |s, cx| {
-                                        s.mutate_map(cx, |a| set_biome(&mut a.draft, BIOMES[i].0))
-                                    });
-                                },
-                            ))
-                    }
-                    menu
-                },
-            ),
-        )
+    field_group(p, l.t("生态地貌", "Biome")).child(
+        config_select("config-biome", choices[selected], p).dropdown_menu(move |mut menu, _, _| {
+            for (i, label) in choices.iter().enumerate() {
+                let owner = owner.clone();
+                menu = menu.item(PopupMenuItem::new(*label).checked(i == selected).on_click(
+                    move |_, _, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            s.mutate_map(cx, |a| set_biome(&mut a.draft, BIOMES[i].0))
+                        });
+                    },
+                ))
+            }
+            menu
+        }),
+    )
 }
 fn slider_row(
     key: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     value: f32,
     p: Palette,
     cx: &Context<Studio>,
 ) -> Div {
+    let percent = if matches!(key, "x" | "y") {
+        format!("{value:.1}%")
+    } else {
+        format!("{value:.0}%")
+    };
     row()
         .flex_none()
         .gap_2()
-        .child(muted(p, label).w(px(105.)).truncate())
+        .min_h(px(24.))
+        .child(
+            muted(p, label)
+                .w(px(if p.language.0 { 158. } else { 105. }))
+                .max_w(relative(0.4)),
+        )
         .child(div().flex_1().min_w_0().child(ProcessSlider {
             owner: cx.weak_entity(),
             key,
             value,
         }))
-        .child(muted(p, format!("{value:.0}%")).w(px(42.)).text_right())
+        .child(muted(p, percent).w(px(48.)).flex_none().text_right())
 }
 
 fn style_name(style: Option<Style>, l: Locale) -> &'static str {
@@ -1249,7 +1311,7 @@ pub(super) fn landform_controls(a: &Layout, p: Palette, cx: &Context<Studio>) ->
     let mut out = stack().flex_none().gap_2().child(
         row()
             .flex_none()
-            .child(div().flex_1().min_w_0().child(select))
+            .child(div().flex_1().min_w_0().max_w(px(TRACK)).child(select))
             .child(
                 ctl(
                     "map-next-landform",
