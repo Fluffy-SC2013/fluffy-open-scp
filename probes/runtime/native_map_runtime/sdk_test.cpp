@@ -675,6 +675,51 @@ static void saveSwitch(const wchar_t* a,const wchar_t* b,bool mixed){
     assert(mesh::sdk_mesh_reload(&io,false) && v[4]==91);
     puts("PASS SDK32 A-B-A save isolation, late store rejection and disk readback");
 }
+static unsigned verifySunMotion(Byte* data,bool enabled){
+    assert(sunMotion::matches(data));
+    for(unsigned at:{0x282769u,0x282783u,0x282798u,0x2827b2u,0x2827ebu,0x2827efu,
+                     0x282811u,0x28281fu,0x282864u,0x9248c8u,0x985198u,0x984cdcu}){
+        data[at]^=1;
+        assert(!sunMotion::matches(data));
+        data[at]^=1;
+    }
+    unsigned count=0;
+    for(const auto& p:patches)if(p.site==data+sunMotion::scaleOperand){
+        ++count;
+        assert(p.before==Bytes(p.site,p.site+4) && p.after.size()==4);
+        auto factor=[&](const Bytes& operand){
+            unsigned address=word(operand.data());
+            assert(address==0xd85198 || address==0xd84cdc);
+            float value;
+            memcpy(&value,data+(address-0x400000),4);
+            return value;
+        };
+        const float oldScale=factor(p.before),scale=factor(p.after);
+        assert(oldScale==20.f && scale==1.f);
+        auto sky=[](float h,float multiplier){
+            const float whole=float(unsigned(h));
+            return whole+(std::min)(1.f,(h-whole)*multiplier);
+        };
+        assert(sky(12.25f,oldScale)==13.f && sky(12.75f,oldScale)==13.f);
+        // Sample each game second. Equal times (pause), larger strides
+        // (fast forward) and midnight must not depend on frame history.
+        for(unsigned step:{1u,8u,60u}){
+            float last=-1.f;
+            for(unsigned t=0;t<86400;t+=step){
+                float hour=(float(t)/86400.f)*24.f;
+                float value=sky(hour,scale);
+                assert(value==hour && value>last);
+                if(t==45000)assert(sky(hour,scale)==value && value==12.5f);
+                last=value;
+            }
+            assert(sky(0.f,scale)==0.f && last<24.f);
+        }
+        puts("PASS EA solar clock: 24h, second/minute strides, midnight and EA operands");
+    }
+    assert(count==(enabled?1u:0u));
+    return count;
+}
+
 // Inspect the detached plan as data. A matching total alone cannot tell
 // whether the intended dispatch targets were selected.
 static void verifyP0Entries(Byte* base,bool enabled){
@@ -1116,6 +1161,7 @@ int wmain(int argc,wchar_t** argv){
             }
         }
 #endif
+        const unsigned solarSites=ea?verifySunMotion(data,!mismatch):0;
         unsigned camera=0;
 #ifdef OPENSCP_SKYLINE_PHOTO
         if(ea){
@@ -1180,7 +1226,7 @@ int wmain(int argc,wchar_t** argv){
         // 22 route and capacity bindings, two pose and eight traffic frame sites.
         const unsigned omitted=ea && !mismatch && trafficMode::bypass?32u:0u;
         const unsigned assistedSites=ea && !mismatch && trafficMode::assisted?5u:0u;
-        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot+growthSites+captureSites+ruleSites+terrainSites+assistedSites-omitted);
+        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot+growthSites+captureSites+ruleSites+terrainSites+assistedSites+solarSites-omitted);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

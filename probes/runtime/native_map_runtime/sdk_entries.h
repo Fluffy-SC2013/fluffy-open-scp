@@ -9,6 +9,7 @@
 #endif
 #include "sdk_device_generation.h"
 #include "sdk_storm.h"
+#include "sdk_sun.h"
 #include "sdk_wind.h"
 #include "sdk_retail.h"
 #include "sdk_files.h"
@@ -68,6 +69,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     if(ea)expect(image+0x238230,{0xa1,0xbc,0x13,0xfe,0,0xc3});
     else expect(image+0x237320,{0xa1,0x0c,0x04,0xfe,0,0xc3});
     retail::eaLoading=ea;
+    if(ea)sunMotion::prepare(image);
 #ifdef OPENSCP_SKYLINE_MEMORY
     cityGc::prepare(ea?image:nullptr);
     heapGc::prepare(ea?image:nullptr);
