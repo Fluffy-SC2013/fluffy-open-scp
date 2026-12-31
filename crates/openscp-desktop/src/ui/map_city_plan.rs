@@ -46,13 +46,19 @@ fn hit(plots: &[Plot], q: Vec2) -> Option<usize> {
 }
 fn relief(root: PathBuf) -> Result<Arc<RenderImage>, String> {
     let (map, data) = MapProject::open(&root)?;
-    let n = map.side();
+    relief_image(
+        &data,
+        map.side(),
+        map.raw_per_meter() as f32,
+        map.water() as f32,
+    )
+}
+
+fn relief_image(data: &[u16], n: usize, scale: f32, sea: f32) -> Result<Arc<RenderImage>, String> {
     if data.len() != n * n || n == 0 {
         return Err("map.terrain.invalidGrid".into());
     }
     let side = n.min(512);
-    let scale = map.raw_per_meter() as f32;
-    let sea = map.water() as f32;
     let sample =
         |x: usize, y: usize| data[(n - 1 - y * n / side) * n + x * n / side] as f32 / scale - 1024.;
     let image = RgbaImage::from_fn(side as u32, side as u32, |x, y| {
@@ -78,6 +84,7 @@ struct LayerPreview {
 }
 pub(super) struct Plan {
     layer: Option<LayerPreview>,
+    coverage: Option<(f64, f64)>,
     bounds: Rc<Cell<(Vec2, f32)>>,
     plots: Arc<[Plot]>,
     routes: Arc<[Vec<Vec2>]>,
@@ -129,6 +136,7 @@ impl Plan {
             routes: geometry.routes,
             image: None,
             layer: None,
+            coverage: None,
             pending: false,
             error: None,
         }
@@ -467,6 +475,11 @@ impl Plan {
                 format!("{} {min:.1} – {max:.1} m", l.t("海拔", "Elevation")),
             ))
         }
+        if !a.preview.pending.get()
+            && let Some((water, flat)) = self.coverage
+        {
+            view = view.child(coverage_label(p, water, flat));
+        }
         if self.pending || a.preview.pending.get() {
             view = view.child(muted(p, l.t("更新地图预览…", "Updating map preview…")))
         } else if let Some(error) = &self.error {
@@ -527,13 +540,15 @@ mod tests {
 #[derive(Default)]
 pub(super) struct Preview {
     ticket: Rc<Cell<u64>>,
-    last: std::cell::RefCell<Option<(Value, Tab)>>,
+    last: std::cell::RefCell<Option<(Value, Tab, bool)>>,
     pending: Cell<bool>,
 }
 impl Preview {
     pub(super) fn cancel(&self) {
         self.ticket.set(self.ticket.get().wrapping_add(1));
-        self.pending.set(false);
+        if self.pending.replace(false) {
+            self.last.borrow_mut().take();
+        }
     }
     pub(super) fn watch(
         &self,
@@ -555,7 +570,14 @@ impl Preview {
                 draft[key] = value.clone();
             }
         }
-        draft["strokes"] = Value::Array(a.paint.terrain.clone());
+        let landform = (a.configuring || a.paint.terrain.is_empty())
+            && a.tab == Tab::Generation
+            && draft["generation"]["landform"].is_object();
+        draft["strokes"] = Value::Array(if landform {
+            Vec::new()
+        } else {
+            a.paint.terrain.clone()
+        });
         let tab = a.tab;
         if a.form.changed(cx) {
             let mut form = a.form.clone();
@@ -579,26 +601,76 @@ impl Preview {
                 .last
                 .borrow()
                 .as_ref()
-                .is_some_and(|(d, t)| *d == draft && *t == target)
+                .is_some_and(|(d, t, quick)| *d == draft && *t == target && *quick == landform)
         {
             return;
         }
         self.cancel();
-        *self.last.borrow_mut() = Some((draft.clone(), target));
+        *self.last.borrow_mut() = Some((draft.clone(), target, landform));
         self.pending.set(true);
         let stamp = self.ticket.get();
         let ticket = self.ticket.clone();
         let project = a.project.clone();
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            if !force {
+            if landform && !force {
+                executor.timer(std::time::Duration::from_millis(32)).await;
+                if ticket.get() != stamp {
+                    return;
+                }
+                let quick = draft.clone();
+                let image = executor
+                    .spawn(async move {
+                        let preview = openscp_project::LandformPreview::thumbnail(quick).ok()?;
+                        landform_image(&preview).ok()
+                    })
+                    .await;
+                if ticket.get() != stamp {
+                    return;
+                }
+                if let Some(image) = image {
+                    let _ = this.update(cx, |s, cx| {
+                        if let Some(a) = s
+                            .shell
+                            .flow
+                            .cities
+                            .as_mut()
+                            .filter(|a| Rc::ptr_eq(&a.preview.ticket, &ticket))
+                        {
+                            a.plan.release(cx);
+                            a.plan.error = None;
+                            a.plan.image = Some(image);
+                            a.plan.coverage = None;
+                            a.stats = None;
+                            cx.notify();
+                        }
+                    });
+                }
+                executor.timer(std::time::Duration::from_millis(350)).await;
+            } else if !force {
                 executor.timer(std::time::Duration::from_millis(180)).await;
             }
             if ticket.get() != stamp {
                 return;
             }
             let result = executor
-                .spawn(async move { draft_image(&app, project, draft, tab, l) })
+                .spawn(async move {
+                    if landform {
+                        let preview = openscp_project::LandformPreview::generate(draft)
+                            .map_err(support::invalid)?;
+                        let image = landform_image(&preview).map_err(support::invalid)?;
+                        Ok(DraftImage {
+                            image,
+                            stats: Some(preview.range),
+                            coverage: Some((preview.water, preview.flat)),
+                            routes: None,
+                            live: None,
+                            layer: None,
+                        })
+                    } else {
+                        draft_image(&app, project, draft, tab, l)
+                    }
+                })
                 .await;
             if ticket.get() != stamp {
                 return;
@@ -617,7 +689,15 @@ impl Preview {
                 a.plan.release(cx);
                 a.plan = Plan::new(&a.draft);
                 match result {
-                    Ok((image, stats, routes, live, layer)) => {
+                    Ok(DraftImage {
+                        image,
+                        stats,
+                        routes,
+                        live,
+                        layer,
+                        coverage,
+                    }) => {
+                        a.plan.coverage = coverage;
                         a.plan.layer = layer;
                         if let Some(mut old) = a.raster.take() {
                             old.release(cx);
@@ -625,7 +705,9 @@ impl Preview {
                         a.raster = live;
                         a.render_layers(s.map_visibility, cx);
                         a.stats = stats;
-                        a.exits.resolve(routes);
+                        if let Some(routes) = routes {
+                            a.exits.resolve(routes);
+                        }
                         a.plan.image = Some(image);
                     }
                     Err(error) => {
@@ -648,22 +730,43 @@ impl Studio {
         }
     }
 }
+fn coverage_label(p: Palette, water: f64, flat: f64) -> Div {
+    let l = p.language;
+    muted(
+        p,
+        format!(
+            "{} {water:.1}% · {} {flat:.1}% {}",
+            l.t("水域", "Water"),
+            l.t("平地", "Flat land"),
+            l.t("（64 米见方内高差 ≤ 2 米）", "(≤ 2 m rise per 64 m square)")
+        ),
+    )
+}
+
+fn landform_image(preview: &openscp_project::LandformPreview) -> Result<Arc<RenderImage>, String> {
+    relief_image(
+        &preview.heights,
+        preview.side,
+        sc_map::native_height::RAW_PER_METER as f32,
+        preview.sea_level as f32,
+    )
+}
+
+struct DraftImage {
+    image: Arc<RenderImage>,
+    stats: Option<(f64, f64)>,
+    coverage: Option<(f64, f64)>,
+    routes: Option<Value>,
+    live: Option<raster::Raster>,
+    layer: Option<LayerPreview>,
+}
 fn draft_image(
     app: &Services,
     project: String,
     draft: Value,
     tab: Tab,
     l: Locale,
-) -> Result<
-    (
-        Arc<RenderImage>,
-        Option<(f64, f64)>,
-        Value,
-        Option<raster::Raster>,
-        Option<LayerPreview>,
-    ),
-    CommandError,
-> {
+) -> Result<DraftImage, CommandError> {
     let data = command(
         app,
         &project,
@@ -699,13 +802,14 @@ fn draft_image(
     } else {
         Some(raster::Raster::from_preview(&data, &image)?)
     };
-    Ok((
-        Arc::new(RenderImage::new(vec![Frame::new(image)])),
+    Ok(DraftImage {
+        image: Arc::new(RenderImage::new(vec![Frame::new(image)])),
         stats,
-        data["resolvedRoutes"].clone(),
+        routes: Some(data["resolvedRoutes"].clone()),
         live,
-        preview,
-    ))
+        layer: preview,
+        coverage: None,
+    })
 }
 
 fn decode_preview(raster: &Value) -> Result<RgbaImage, CommandError> {
@@ -752,7 +856,17 @@ impl Plan {
             return out.child(muted(p, err.clone()).text_color(rgb(p.danger)));
         }
         if a.preview.pending.get() || self.pending {
-            out = out.child(muted(p, l.t("更新地图预览…", "Updating map preview…")));
+            out = out.child(muted(
+                p,
+                if terrain && a.draft["generation"]["landform"].is_object() {
+                    l.t(
+                        "正在计算完整地形与平地面积…",
+                        "Calculating full terrain and flat area…",
+                    )
+                } else {
+                    l.t("更新地图预览…", "Updating map preview…")
+                },
+            ));
         }
         let Some(image) = self.image.as_ref() else {
             return out;
@@ -792,6 +906,11 @@ impl Plan {
                 }
             }
             Tab::Generation if self.layer.is_none() => {
+                if !a.preview.pending.get()
+                    && let Some((water, flat)) = self.coverage
+                {
+                    out = out.child(coverage_label(p, water, flat));
+                }
                 out = out.child(
                     div().relative().w_full().pb(relative(1.)).child(
                         img(image.clone())
@@ -812,4 +931,31 @@ impl Plan {
         }
         out
     }
+}
+
+#[cfg(test)]
+#[::core::prelude::v1::test]
+#[ignore = "Export a contact sheet of the nine editor previews"]
+fn studio_landform_contact_sheet() {
+    use sc_map::procedural::landform::Style;
+    let mut sheet = RgbaImage::from_pixel(3 * 520 - 8, 3 * 520 - 8, Rgba([12, 22, 42, 255]));
+    for (i, style) in Style::PRESETS.into_iter().enumerate() {
+        let mut d = json!({"version":1,"sideMeters":8192.,"seaLevel":-870.,
+            "cities":[{"uid":"1026","x":0.,"y":0.,"size":8192.,"nameZh":"城","nameEn":"City"}],
+            "strokes":[],"routes":[],"generation":{"mode":"empty","seed":523,"frequency":4.,"asset":""}});
+        config::set_mode(&mut d, "landscape");
+        d["generation"]["landform"]["style"] = json!(style);
+        let preview = openscp_project::LandformPreview::generate(d).unwrap();
+        let frame = landform_image(&preview).unwrap();
+        for (k, c) in frame.as_bytes(0).unwrap().chunks_exact(4).enumerate() {
+            sheet.put_pixel(
+                (i % 3 * 520 + k % 512) as u32,
+                (i / 3 * 520 + k / 512) as u32,
+                Rgba([c[2], c[1], c[0], c[3]]),
+            );
+        }
+    }
+    sheet
+        .save(std::env::temp_dir().join("landforms.png"))
+        .unwrap();
 }

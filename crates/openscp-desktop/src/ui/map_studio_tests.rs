@@ -225,6 +225,17 @@ fn studio_package_generators_add_reset_and_render_both_previews() {
     assert!(cx.debug_bounds("studio-map-file-package").is_some());
     assert!(cx.debug_bounds("studio-map-config").is_some());
     click(cx, "studio-landscape");
+    let seed = cx.update(|_, cx| {
+        let a = view.read(cx).shell.flow.cities.as_ref().unwrap();
+        assert_eq!(a.draft["generation"]["landform"]["style"], "random");
+        assert_eq!(a.draft["generation"]["processing"]["leveling"], 0);
+        a.draft["generation"]["seed"].as_u64().unwrap() as u32
+    });
+    click(cx, "studio-next-landform");
+    cx.update(|_, cx| {
+        let a = view.read(cx).shell.flow.cities.as_ref().unwrap();
+        assert_eq!(a.draft["generation"]["seed"], seed.wrapping_add(1));
+    });
     click(cx, "studio-map-layers");
     click(cx, "studio-map-layer-preset");
     click(cx, "studio-map-file-package");

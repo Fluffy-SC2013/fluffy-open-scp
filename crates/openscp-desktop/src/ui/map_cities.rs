@@ -1107,10 +1107,16 @@ impl Studio {
         if !matches!(a.tab, Tab::Brush(_))
             && a.form.value.as_object().is_some_and(|v| !v.is_empty())
         {
-            info = info.child(
-                a.form
-                    .show(p, cx, |s| &mut active(s).form, self.shell.working),
-            );
+            // Landforms already have a typed selector and sliders above.
+            let mut fields;
+            let form = if a.tab == Tab::Generation && a.form.value["landform"].is_object() {
+                fields = a.form.clone();
+                fields.value.as_object_mut().unwrap().remove("landform");
+                &fields
+            } else {
+                &a.form
+            };
+            info = info.child(form.show(p, cx, |s| &mut active(s).form, self.shell.working));
         }
         outer.child(
             body.child(a.plan.show(a, self.map_visibility, p, cx))

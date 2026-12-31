@@ -67,12 +67,28 @@ fn strip(v: &mut Value, keys: &[&str]) {
     }
 }
 pub(super) fn set_mode(d: &mut Value, mode: &str) {
+    let sea = d["seaLevel"].as_f64().unwrap_or(-870.);
     let g = &mut d["generation"];
     if g["processing"].is_null() {
         g["processing"] = processing();
     }
-    if mode == "landscape" && g["realistic"] != true {
-        g["amplitude"] = json!(140.);
+    if mode == "landscape" {
+        if !g["landform"].is_object() {
+            if g["realistic"] != true {
+                g["amplitude"] = json!(140.);
+            }
+            // The generator builds its own floodplains. Avoid running the
+            // imported-image plateau solver over a new map a second time.
+            if g["mode"] == "empty" && g["processing"] == processing() {
+                g["processing"]["leveling"] = json!(0);
+            }
+            // A previous image can have a different datum and fitted peak.
+            g["base"] = json!(sea - g["offset"].as_f64().unwrap_or(0.));
+            strip(g, &["maxElevation"]);
+            g["landform"] = json!(sc_map::procedural::landform::Landform::default());
+        }
+    } else {
+        strip(g, &["landform"]);
     }
     strip(g, &["realistic"]);
     if mode == "coastal" {
@@ -159,6 +175,7 @@ pub(super) fn fields(d: &Value) -> Value {
         "reliefScale",
         "maxElevation",
         "noise",
+        "landform",
         "processing",
     ] {
         if !g[key].is_null() {
@@ -454,6 +471,9 @@ pub(super) fn controls(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
         .child(heading(l.t("地形来源", "Terrain source")))
         .child(import)
         .child(options);
+    if mode == "landscape" {
+        content = content.child(package::landform_controls(a, p, cx));
+    }
     if mode == "grayscale" {
         content = content.child(
             row().flex_none().min_w_0().child(
@@ -734,8 +754,8 @@ pub(super) fn welcome(p: Palette, cx: &Context<Studio>) -> Div {
         .child(muted(
             p,
             l.t(
-                "选择真实地形生成连片平原与山地，或导入灰度图。",
-                "Generate connected plains and uplands or import a heightmap.",
+                "选「真实地形」可随机生成或指定平原、峡谷、群岛等地貌。也可以导入灰度图。",
+                "Generate a random map, choose plains, canyons, islands and more, or import a heightmap.",
             ),
         ).w(px(216.)).max_w_full())
         .child(muted(

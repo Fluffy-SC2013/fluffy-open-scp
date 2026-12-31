@@ -1,6 +1,7 @@
 //! MapPackageProjectForm.vue and mapProject.ts::configTabs.
 //! All tabs share the editor draft. Changing panels never writes the project.
 use super::*;
+use sc_map::procedural::landform::{Landform, Style};
 #[path = "map_package_layers.rs"]
 mod layer_fields;
 use gpui::{Focusable, RenderOnce, Window};
@@ -592,7 +593,7 @@ impl Studio {
                                 ),
                         );
                     if mode == "empty" {
-                        fields = fields.child(muted(p, l.t("选择真实地形生成连片平原与山地，或导入灰度图。", "Generate plains and mountains using natural terrain, or import a heightmap.")));
+                        fields = fields.child(muted(p, l.t("选真实地形可直接生成峡谷、群岛、三角洲等地貌，也可导入灰度图。", "Choose natural terrain for canyons, islands, deltas and more, or import a heightmap.")));
                     }
                     if legacy {
                         fields = fields.child(muted(
@@ -646,6 +647,9 @@ impl Studio {
                         source = source.child(one("amplitude"));
                     }
                     fields = fields.child(source);
+                    if g["realistic"] == true {
+                        fields = fields.child(landform_controls(a, p, cx));
+                    }
                     let process = &a.form.value["processing"];
                     fields = fields.child(heading(l.t("自动地形处理", "Terrain processing")));
                     for (key, zh, en) in [
@@ -654,18 +658,7 @@ impl Studio {
                         ("erosion", "水力侵蚀", "Hydraulic erosion"),
                     ] {
                         let value = process[key].as_f64().unwrap_or_default() as f32;
-                        fields = fields.child(
-                            row()
-                                .flex_none()
-                                .gap_2()
-                                .child(muted(p, l.t(zh, en)).w(px(105.)).truncate())
-                                .child(div().flex_1().child(ProcessSlider {
-                                    owner: cx.weak_entity(),
-                                    key,
-                                    value,
-                                }))
-                                .child(muted(p, format!("{value:.0}%")).w(px(42.)).text_right()),
-                        );
+                        fields = fields.child(slider_row(key, l.t(zh, en), value, p, cx));
                     }
                     fields = fields
                         .child(muted(
@@ -1165,6 +1158,122 @@ fn render_biomes(
             ),
         )
 }
+fn slider_row(
+    key: &'static str,
+    label: &'static str,
+    value: f32,
+    p: Palette,
+    cx: &Context<Studio>,
+) -> Div {
+    row()
+        .flex_none()
+        .gap_2()
+        .child(muted(p, label).w(px(105.)).truncate())
+        .child(div().flex_1().min_w_0().child(ProcessSlider {
+            owner: cx.weak_entity(),
+            key,
+            value,
+        }))
+        .child(muted(p, format!("{value:.0}%")).w(px(42.)).text_right())
+}
+
+fn style_name(style: Option<Style>, l: Locale) -> &'static str {
+    match style {
+        None => l.t("旧版海岸", "Classic coast"),
+        Some(Style::Random) => l.t("随机地貌", "Random terrain"),
+        Some(Style::Plains) => l.t("河畔平原", "River plains"),
+        Some(Style::Canyon) => l.t("峡谷台地", "Canyon mesas"),
+        Some(Style::Hills) => l.t("丘陵湖泊", "Rolling hills"),
+        Some(Style::River) => l.t("河流交汇", "Confluence"),
+        Some(Style::Delta) => l.t("河口三角洲", "River delta"),
+        Some(Style::Islands) => l.t("群岛", "Archipelago"),
+        Some(Style::Lake) => l.t("内陆湖", "Inland lake"),
+        Some(Style::Bay) => l.t("海湾半岛", "Bay and headlands"),
+        Some(Style::Atoll) => l.t("环礁泻湖", "Atoll lagoon"),
+    }
+}
+
+fn select_style(d: &mut Value, style: Option<Style>) {
+    if let Some(style) = style {
+        config::set_mode(d, "landscape");
+        d["generation"]["landform"]["style"] = json!(style);
+    } else if let Some(g) = d["generation"].as_object_mut() {
+        g.remove("landform");
+    }
+}
+
+fn next_landform(d: &mut Value) {
+    config::set_mode(d, "landscape");
+    let g = &mut d["generation"];
+    let seed = g["seed"].as_u64().unwrap_or_default() as u32;
+    g["seed"] = json!(seed.wrapping_add(1));
+}
+
+pub(super) fn landform_controls(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
+    let l = p.language;
+    let form = &a.form.value;
+    let style = serde_json::from_value::<Landform>(form["landform"].clone())
+        .ok()
+        .map(|s| s.style);
+    let name = style_name(style, l);
+    let seed = form["seed"].as_u64().unwrap_or_default() as u32;
+    let title = if style == Some(Style::Random) {
+        format!(
+            "{} · {}",
+            l.t("随机", "Random"),
+            style_name(Some(Style::Random.resolve(seed)), l)
+        )
+    } else {
+        name.to_owned()
+    };
+    let owner = cx.weak_entity();
+    let select = config_select("map-landform", title, p).dropdown_menu(move |mut menu, _, _| {
+        for choice in std::iter::once(Style::Random)
+            .chain(Style::PRESETS)
+            .map(Some)
+            .chain([None])
+        {
+            let owner = owner.clone();
+            menu = menu.item(
+                PopupMenuItem::new(style_name(choice, l))
+                    .checked(style == choice)
+                    .on_click(move |_, _, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            s.mutate_map(cx, |a| select_style(&mut a.draft, choice))
+                        });
+                    }),
+            );
+        }
+        menu
+    });
+    let mut out = stack().flex_none().gap_2().child(
+        row()
+            .flex_none()
+            .child(div().flex_1().min_w_0().child(select))
+            .child(
+                ctl(
+                    "map-next-landform",
+                    l.t("换一张", "Next seed"),
+                    false,
+                    cx,
+                    |s, _, cx| s.mutate_map(cx, |a| next_landform(&mut a.draft)),
+                )
+                .debug_selector(|| "studio-next-landform".into()),
+            ),
+    );
+    if style.is_some() {
+        for (key, zh, en) in [
+            ("water", "水域大小", "Water extent"),
+            ("plains", "平地倾向", "More plains"),
+            ("variation", "曲折程度", "Meanders"),
+        ] {
+            let value = form["landform"][key].as_f64().unwrap_or_default() as f32;
+            out = out.child(slider_row(key, l.t(zh, en), value, p, cx));
+        }
+    }
+    out
+}
+
 #[derive(IntoElement)]
 struct ProcessSlider {
     owner: WeakEntity<Studio>,
@@ -1203,8 +1312,13 @@ impl RenderOnce for ProcessSlider {
                                         json!((v.start() as f64 * 10.).round() / 10.),
                                     );
                                 } else {
+                                    let group = if matches!(key, "water" | "plains" | "variation") {
+                                        "landform"
+                                    } else {
+                                        "processing"
+                                    };
                                     a.form.replace(
-                                        &format!("/processing/{key}"),
+                                        &format!("/{group}/{key}"),
                                         json!(v.start() as u32),
                                     );
                                 }
@@ -1296,6 +1410,14 @@ pub(super) fn overview(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
                         }
                     };
                     rows.push((l.t("生成方式", "Generation method").into(), mode.into()));
+                    if let Ok(settings) = serde_json::from_value::<Landform>(g["landform"].clone())
+                    {
+                        let seed = g["seed"].as_u64().unwrap_or_default() as u32;
+                        rows.push((
+                            l.t("地貌", "Landform").into(),
+                            style_name(Some(settings.style.resolve(seed)), l).into(),
+                        ));
+                    }
                     rows.push((
                         l.t("生态地貌", "Biome").into(),
                         biome_names(l)[BIOMES
@@ -1414,4 +1536,42 @@ pub(super) fn overview(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
         list = list.child(card);
     }
     stack().flex_1().min_w_0().min_h_0().child(list)
+}
+
+#[cfg(test)]
+mod landform_tests {
+    use super::*;
+    #[::core::prelude::v1::test]
+    fn studio_landform_switches_keep_old_drafts_and_controls() {
+        let mut draft = json!({"seaLevel":-850.,"generation":{"mode":"noise","nativeHeights":true,
+            "realistic":true,"base":-870.,"amplitude":170.,"offset":20.,"seed":4294967295u32}});
+        let before = draft.clone();
+        let form = config::fields(&draft);
+        config::update(&mut draft, &form);
+        assert_eq!(before, draft);
+        select_style(&mut draft, Some(Style::River));
+        let mut form = config::fields(&draft);
+        form["landform"]["water"] = json!(71);
+        config::update(&mut draft, &form);
+        next_landform(&mut draft);
+        assert_eq!(draft["generation"]["seed"], 0);
+        assert_eq!(draft["generation"]["landform"]["style"], "river");
+        assert_eq!(draft["generation"]["landform"]["water"], 71);
+        assert_eq!(draft["generation"]["amplitude"], 170.);
+        assert_eq!(draft["generation"]["base"], -870.);
+        for style in Style::PRESETS {
+            assert_ne!(
+                style_name(Some(style), Locale(true)),
+                style_name(Some(style), Locale(false))
+            );
+        }
+        select_style(&mut draft, None);
+        assert!(draft["generation"].get("landform").is_none());
+        assert_eq!(draft["generation"]["realistic"], true);
+        for mode in ["coastal", "legacy", "grayscale", "perlin"] {
+            config::set_mode(&mut draft, "landscape");
+            config::set_mode(&mut draft, mode);
+            assert!(draft["generation"].get("landform").is_none());
+        }
+    }
 }
