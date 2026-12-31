@@ -1,0 +1,52 @@
+{
+  "format": "openscp.native.catalog/1",
+  "kind": "design-fixture",
+  "entries": [
+    {
+      "id": "traffic.pathfinding",
+      "major": 1,
+      "label": { "zh-CN": "寻路加速", "en-US": "Pathfinding acceleration" },
+      "impact": "simulation",
+      "apply": "nextLaunch",
+      "requires": [],
+      "conflicts": [],
+      "optionsSchema": { "type": "object", "additionalProperties": false }
+    },
+    {
+      "id": "render.sun-motion",
+      "major": 1,
+      "label": { "zh-CN": "连续日照与投影", "en-US": "Continuous sunlight and shadows" },
+      "impact": "visual",
+      "apply": "nextLaunch",
+      "requires": [],
+      "conflicts": [],
+      "optionsSchema": { "type": "object", "additionalProperties": false }
+    },
+    {
+      "id": "render.building-occlusion",
+      "major": 1,
+      "label": { "zh-CN": "建筑环境遮蔽调整", "en-US": "Building occlusion adjustment" },
+      "impact": "visual",
+      "apply": "nextLaunch",
+      "requires": [],
+      "conflicts": [],
+      "optionsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "strength": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.4 }
+        }
+      }
+    },
+    {
+      "id": "weather.rain-fog",
+      "major": 1,
+      "label": { "zh-CN": "动态雨雾", "en-US": "Dynamic rain fog" },
+      "impact": "visual",
+      "apply": "nextLaunch",
+      "requires": [],
+      "conflicts": [],
+      "optionsSchema": { "type": "object", "additionalProperties": false }
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenSCP Native Profile v1 (proposal)",
+  "description": "A request for optional enhancements. The host supplies identity, permissions and the trusted catalog.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "capabilities"],
+  "properties": {
+    "format": { "const": "openscp.native/1" },
+    "capabilities": {
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": {
+        "maxLength": 255,
+        "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$",
+        "not": { "pattern": "[^a-z0-9.-]" }
+      },
+      "additionalProperties": { "$ref": "#/$defs/request" }
+    }
+  },
+  "$defs": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["major"],
+      "properties": {
+        "major": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+        "required": { "type": "boolean", "default": false },
+        "options": {
+          "description": "Validate again against the selected capability's closed option schema. Unspecified values use the defaults of that major.",
+          "type": "object",
+          "maxProperties": 32,
+          "default": {}
+        }
+      }
+    }
+  }
+}

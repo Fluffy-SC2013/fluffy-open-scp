@@ -1,0 +1,9 @@
+{
+  "format": "openscp.native/1",
+  "capabilities": {
+    "traffic.pathfinding": { "major": 1, "required": true },
+    "render.sun-motion": { "major": 1 },
+    "render.building-occlusion": { "major": 1, "options": { "strength": 0.4 } },
+    "weather.rain-fog": { "major": 1 }
+  }
+}
