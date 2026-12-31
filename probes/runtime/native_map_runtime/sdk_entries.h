@@ -58,6 +58,7 @@
 #ifdef OPENSCP_SKYLINE_PHOTO
 #include "sdk_photo_camera.h"
 #endif
+#include "sdk_pathfinding.h"
 static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
     loadAccel::texTtl::scanPerFrame=nullptr;
     // Keep the EA and offline layouts paired at each SDK operation.
@@ -90,13 +91,6 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         !memcmp(image+0x374e06,"\x89\x46\x74",3);
 #endif
     retail::ui=reinterpret_cast<decltype(retail::ui)>(image+(ea ? 0x238230 : 0x237320));
-    auto bindEntry=[](unsigned rva,std::initializer_list<Byte> prefix,auto& original,auto replacement){
-        auto site=image+rva;
-        expect(site,prefix);
-        using Fn=std::remove_reference_t<decltype(original)>;
-        original=reinterpret_cast<Fn>(trampoline(site,prefix.size()));
-        patch(site,prefix.size(),reinterpret_cast<Byte*>(replacement));
-    };
     // Retail profile. The matched setter publishes graphics+0x1c and
     // clears it before destruction. Do not assume offsets for other builds.
     expect(image+(ea ? 0x1b68a : 0x1b4fa),{0x8b,0x90,0xd0,0,0,0,0x53,0x8b,0xce,0xff,0xd2});
@@ -210,39 +204,24 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         using namespace city12;
         expect(image+0x1621e0,{0x56,0x8b,0xf1,0x8b,0x46,4});
         expect(image+0x25160,{0x56,0x8b,0x74,0x24,8});
-        if(target(image+0x49f2cd)!=image+0x162150 || target(image+0x49f0d5)!=image+0x20a2a0 ||
-           target(image+0x82c3aa)!=image+0x162110 || target(image+0x39f42e)!=image+0x25160 ||
+        if(target(image+0x39f42e)!=image+0x25160 ||
            target(image+0x3ec349)!=image+0x3ec250 || word(image+0x39f3e6)!=0xfe27f0)
             throw std::runtime_error("EA city operation mismatch");
-        if(target(image+0x162227)!=image+0x1620b0 || target(image+0x3241f0)!=image+0x36fcd0 ||
+        if(target(image+0x3241f0)!=image+0x36fcd0 ||
            target(image+0x324243)!=image+0x43b6b0)
             throw std::runtime_error("EA traffic contract mismatch");
         expect(image+0x36fcf5,{0x8b,0x40,0x14});
         expect(image+0x43b6cb,{0xc2,0x0c,0});
         if(!trafficMode::bypass){
-            bindEntry(0x1621e0,{0x56,0x8b,0xf1,0x8b,0x46,4},insertStock,city14::enqueue);
             bindEntry(0x36fcd0,{0x8b,0x44,0x24,8,0x83,0xec,8},city14::findStock,city14::findAgent);
             bindEntry(0x43b6b0,{0x8b,0x4c,0x24,8,0x83,0xf9,1},city14::shareStock,city14::share);
         }
-        routeCaller=image+0x49f0da;
-        routeAlternate=image+0x49ef02;
-        if(target(image+0x49eefd)!=image+0x20a2a0 ||
-           target(image+0x49ffd9)!=image+0x49fd20 || target(image+0x49ffe5)!=image+0x49fd20 ||
-           target(image+0x32429a)!=image+0x49f410)
-            throw std::runtime_error("road resize/refresh contract mismatch");
         expect(image+0x3241c7,{0x8b,0x44,0xc2,4});
         publish=reinterpret_cast<decltype(publish)>(image+0x25160);
         shadowMatrix=image+0xbe27f0;
-        if(!trafficMode::bypass){
-            bindEntry(0x162110,{0x8b,1,0x3b,0x41,4},popStock,city12::pop);
-            bindEntry(0x162150,{0x56,0x8b,0x74,0x24,8},removeStock,city12::remove);
-            bindEntry(0x162190,{0x8b,0x54,0x24,4,0xf3,0x0f,0x10,0x0a},changeStock,change);
-            bindEntry(0x20a2a0,{0x8b,0x81,0x30,1,0,0},neighborsStock,neighbors);
-        }
         if(shadowLayout(image))bindEntry(0x39eb40,{0x81,0xec,0x94,1,0,0},shadowStock,shadow);
         bindEntry(0x3ec250,{0x56,0x57,0x8d,0x71,0x10},particleStock,batch);
         if(!trafficMode::bypass){
-            bindEntry(0x49ffb0,{0x53,0x55,0x56,0x8b,0x74,0x24,0x10},road_edit::resizeStock,road_edit::resize);
             if(!destinations35::matches(image) || target(image+0x3291cc)!=image+0x3275a0)
                 throw std::runtime_error("EA destination layout mismatch");
             bindEntry(0x3275a0,{0x83,0xec,0x1c,0x56,0x57},destinations35::stock,destinations35::current);
@@ -256,11 +235,6 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         }
         // Retail updater: check the owner, the transaction barrier and every
         // direct call used by the frame adapter before installing its entry.
-        auto method=[](unsigned site,unsigned destination,auto& fn){
-            if(image[site]!=0xe8 || target(image+site)!=image+destination)
-                throw std::runtime_error("EA simulation contract mismatch");
-            fn=reinterpret_cast<std::remove_reference_t<decltype(fn)>>(image+destination);
-        };
         if(target(image+0x1e9c7c)!=image+0x1e54d0 || target(image+0x1e9c83)!=image+0x1e6450)
             throw std::runtime_error("EA tick barrier mismatch");
         expect(image+0x1de987,{0x81,0xc6,0x80,3,0,0});
@@ -277,37 +251,13 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         method(0x1e55d8,0x1dd340,sim16::rules[3]);
         method(0x1e5680,0x1cce20,sim16::logTicks);
         method(0x1e5704,0x1d01d0,sim16::periods);
-        if(target(image+0x49f325)!=image+0x49f020 || target(image+0x49f469)!=image+0x49f020 ||
-           word(image+0x926b58)!=0x89eed0 || word(image+0x92cd58)!=0x7f7fffff ||
-           word(image+0x9024d4)!=0x358637bd)
-            throw std::runtime_error("EA directional route mismatch");
-        expect(image+0x49f1cf,{0xf3,0x0f,0x10,4,0xb9,0xf3,0x0f,0x58,4,0xba,0xf3,0x0f,0x58,0xc1});
-        expect(image+0x49efdb,{0xd9,0x44,0x11,8});
-        method(0x49f0ec,0x238300,routes18::manager);
-        method(0x49f0f3,0x2c79b0,routes18::returnAllowed);
-#ifdef OPENSCP_TRAFFIC64
-        routes18::owner46::retailSet=routes18::owner46::setLayout(image);
-#endif
-        if(target(image+0x49f332)!=image+0x49f020 || target(image+0x49f69c)!=image+0x49f020 ||
-           target(image+0x49f85e)!=image+0x49ee80 || target(image+0x49f877)!=image+0x49eea0 ||
-           word(image+0x926b44)!=0x89f480 || word(image+0x926b48)!=0x89f5e0 ||
-           word(image+0x926b50)!=0x89f300 || word(image+0x926b54)!=0x89ee20)
-            throw std::runtime_error("EA route frontier mismatch");
+        preparePathfinding(!trafficMode::bypass);
         if(!pools32::matches(image) || image[0x43e654]!=0xe8 ||
            target(image+0x43e654)!=image+0x43b630)
             throw std::runtime_error("EA path pool dispatch mismatch");
         if(!trafficMode::bypass){
             bindEntry(0x43b630,{0x51,0x53,0x55,0x56,0x57},pools32::regularStock,pools32::regular);
             bindEntry(0x3203a0,{0x53,0x55,0x56,0x8b,0xf1},pools32::allStock,pools32::all);
-            bindEntry(0x49ee20,{0x8b,0x91,0xec,0,0,0},routes18::choiceStock,routes18::choice);
-            bindEntry(0x49ee80,{0x8b,0x44,0x24,4,0x8b,0x4c,0x24,8},routes18::fillStock,routes18::fill);
-            bindEntry(0x49eea0,{0x8b,0x4c,0x24,8,0x8b,0x44,0x24,4},routes18::constructStock,routes18::construct);
-            bindEntry(0x49f300,{0x53,0x56,0x57,0x8b,0x7c,0x24,0x10},routes18::pairStock,routes18::pairUpdate);
-            bindEntry(0x49f410,{0x8b,0x44,0x24,8,0x8b,0x54,0x24,4},routes18::demandStock,routes18::demandUpdate);
-            bindEntry(0x49f480,{0x83,0xec,0x10,0x83,0x7c,0x24,0x14,0},routes18::budgetStock,routes18::frontier);
-            bindEntry(0x49f5e0,{0x83,0xec,0x14,0x53,0x57},routes18::junctionStock,routes18::junctionUpdate);
-            bindEntry(0x49eed0,{0x83,0xec,0x18,0x8b,0x44,0x24,0x1c},routes18::filterStock,routes18::filter);
-            bindEntry(0x49f020,{0x83,0xec,0x24,0x8b,0x54,0x24,0x30},routes18::relaxStock,routes18::relax);
         }
         if(word(image+0x9208d8)!=0x5e9b90 || target(image+0x1e9c66)!=image+0x1e6450 ||
            target(image+0x1e9c6d)!=image+0x1e76a0)

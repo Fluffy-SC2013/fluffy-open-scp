@@ -3518,6 +3518,7 @@ checksum = "70531f02a7685f14b84f771675313c7cb4100f2fc976c5844aa29120fcbd79ad"
 name = "sc-launch"
 version = "0.1.5"
 dependencies = [
+ "openscp-extension",
  "serde",
  "serde_json",
  "sha2",

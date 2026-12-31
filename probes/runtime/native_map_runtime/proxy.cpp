@@ -182,7 +182,7 @@ extern "C" IDirect3D9* WINAPI Proxy37(UINT version) {
     // Use the managed-pool-compatible factory only when x86 VA headroom allows
     // 9On12 + D3D12 + Vulkan without starving 8K city allocations.
     IDirect3D9* factory = nullptr;
-    if(systemProvider && contourEnabled && forwarders[4]
+    if(systemProvider && contourEnabled && contour::sdkMaterialsEnabled() && forwarders[4]
 #ifdef OPENSCP_SKYLINE_ISOLATE
        && city_vk::stockOptIn()
 #endif

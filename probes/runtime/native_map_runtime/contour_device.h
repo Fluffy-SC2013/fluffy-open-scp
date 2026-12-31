@@ -825,7 +825,7 @@ inline HRESULT WINAPI createDevice(IDirect3D9* factory, UINT adapter, D3DDEVTYPE
         bind(*output, 106, createShader, originalShader);
         bind(*output, 107, setShader, originalSet);
 #ifdef OPENSCP_SDK_PRELOAD
-        draw::install(*output);
+        if(sdkMaterialsEnabled())draw::install(*output);
 #endif
     }
     return hr;
@@ -842,7 +842,7 @@ inline HRESULT WINAPI createDeviceEx(IDirect3D9Ex* factory, UINT adapter, D3DDEV
         bind(device, 106, createShader, originalShader);
         bind(device, 107, setShader, originalSet);
 #ifdef OPENSCP_SDK_PRELOAD
-        draw::install(device);
+        if(sdkMaterialsEnabled())draw::install(device);
 #endif
     }
     return hr;

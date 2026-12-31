@@ -41,7 +41,7 @@ launch = ["dep:sc-launch"]
 ui-fast = ["package", "launch", "dep:sha2", "dep:serde", "dep:serde_json"]
 ui-fast-installed = ["ui-fast", "distribution"]
 save-context = ["save", "launch", "distribution", "dep:serde_json"]
-extensions = ["dep:openscp-extension"]
+extensions = ["dep:openscp-extension", "sc-launch?/native-profile"]
 extension-host = ["extensions", "dep:openscp-extension-host"]
 
 [dependencies]

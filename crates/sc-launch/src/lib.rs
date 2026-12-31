@@ -204,6 +204,10 @@ pub use intent::{Architecture, LaunchIntent, RuntimeEvidence, RuntimeFacts};
 mod profile;
 pub use profile::ProfileMismatch;
 mod session;
+#[cfg(feature = "native-profile")]
+mod native;
+#[cfg(feature = "native-profile")]
+pub use native::*;
 pub use session::{CapabilityOffer, Decision, LaunchedSession, Route, SessionPlan};
 mod adapter;
 mod cooperative;

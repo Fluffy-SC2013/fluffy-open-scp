@@ -119,6 +119,29 @@ fn preload(data: &Path, saves: Option<&Path>, until: Instant) -> u64 {
     CAP - left
 }
 
+// 0 is reserved for unprofiled legacy launches. An unreadable or malformed
+// V2 envelope must never select the old all-on path.
+#[unsafe(no_mangle)]
+pub extern "C" fn openscp_native_selection() -> u32 {
+    use openscp_sdk::launch::{NATIVE_SESSION_KEY, NativeSelection, SESSION_KEY};
+    std::panic::catch_unwind(|| {
+        let Some(raw) = std::env::var_os(NATIVE_SESSION_KEY) else {
+            return 0;
+        };
+        if std::env::var_os(SESSION_KEY).is_some() {
+            return 2;
+        }
+        let Some(plan) = raw.to_str().and_then(NativeSelection::decode) else {
+            return 2;
+        };
+        1 | ((plan.pathfinding as u32) << 2)
+            | ((plan.sun_motion as u32) << 3)
+            | ((plan.require_pathfinding as u32) << 4)
+            | ((plan.require_sun as u32) << 5)
+    })
+    .unwrap_or(2)
+}
+
 // Called once by the host outside DllMain. Failures leave the ordinary loader intact.
 #[unsafe(no_mangle)]
 pub extern "C" fn openscp_sdk_preload() {

@@ -310,7 +310,7 @@ static unsigned adjacent(const Road* roads,unsigned n,unsigned first,unsigned* o
         memcpy(fixed.edge,out,count*4);
         entry={version,n,fixed};
     }
-    if(async && !ready)schedule(roads,n,version);
+    if(async && !ready && nativeProfile::legacy())schedule(roads,n,version);
     return count;
 }
 static unsigned (__thiscall *neighborsStock)(Byte*,unsigned,int,unsigned*);

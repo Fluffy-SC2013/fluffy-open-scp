@@ -233,6 +233,7 @@ static void releaseGrid() {
 // Separate from the authored-map flag. Both stock and authored cities have
 // terrain. Startup, menus and teardown must keep the stock loading contract.
 #include "sdk_traffic_mode.h"
+#include "sdk_native_profile.h"
 #include "sdk_load_ledger.h"
 #ifdef OPENSCP_TRAFFIC64
 #include "sdk_traffic64.h"
@@ -265,28 +266,35 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
     InterlockedExchange(&active,0);
     terrain=object;
 #ifdef OPENSCP_SDK_PRELOAD
-    sim17::stop();
-    releaseCityCaches();
-    InterlockedIncrement(&meshEpoch);
-    releaseMeshes();
+    if(nativeProfile::legacy()){
+        sim17::stop();
+        releaseCityCaches();
+        InterlockedIncrement(&meshEpoch);
+        releaseMeshes();
 #ifdef OPENSCP_SKYLINE_MEMORY
-    cityGc::entering();
+        cityGc::entering();
 #endif
-    InterlockedExchange(&meshMap,LONG(env));
-    InterlockedExchange(&meshScale,LONG(ecoSize));
-    InterlockedExchange(&load42::frameReady,0);
-    InterlockedExchangePointer(&sdkTerrain,object);
+        InterlockedExchange(&meshMap,LONG(env));
+        InterlockedExchange(&meshScale,LONG(ecoSize));
+        InterlockedExchange(&load42::frameReady,0);
+        InterlockedExchangePointer(&sdkTerrain,object);
 #ifdef OPENSCP_TRAFFIC64
-    load42::world();
+        load42::world();
+        city12::clearGraphs();
+        if(!trafficMode::bypass && hostPeTimestamp==0x69ebfe4d && hostImageSize==0xc6e000)traffic37::begin(selfModule);
+#endif
+    }else if(nativeProfile::routing()){
+        InterlockedIncrement(&meshEpoch);
+        InterlockedExchangePointer(&sdkTerrain,object);
+    }
+#ifdef OPENSCP_TRAFFIC64
     load42::Scope terrainTiming(load42::Terrain);
-    city12::clearGraphs();
-    if(!trafficMode::bypass && hostPeTimestamp==0x69ebfe4d && hostImageSize==0xc6e000)traffic37::begin(selfModule);
 #endif
 #endif
     environment=knownMap(env)?env:0;
     if(environment)InterlockedExchange(&active,1);
 #if defined(OPENSCP_SDK_PRELOAD) && defined(OPENSCP_SKYLINE_MEMORY)
-    if(environment)files::releaseIdle(false);
+    if(nativeProfile::legacy() && environment)files::releaseIdle(false);
 #endif
     log(environment?"terrain: selected authored map":"terrain: stock map");
     reinterpret_cast<void(__thiscall*)(void*,void*,void*,void*,unsigned,unsigned,unsigned)>(terrainOriginal)
@@ -296,25 +304,30 @@ static void __fastcall terrainEnd(void* object,void*) {
     const bool owned=terrain && reinterpret_cast<void**>(object)[6]==terrain;
     if(owned) {
 #ifdef OPENSCP_SDK_PRELOAD
-        sim17::stop();
-        sdk_mesh_source(nullptr,0,nullptr);
+        if(nativeProfile::legacy()){
+            sim17::stop();
+            sdk_mesh_source(nullptr,0,nullptr);
 #ifdef OPENSCP_SKYLINE_MEMORY
-        files::releaseIdle(true);
+            files::releaseIdle(true);
 #endif
-        InterlockedCompareExchangePointer(&sdkTerrain,nullptr,terrain);
+            InterlockedCompareExchangePointer(&sdkTerrain,nullptr,terrain);
 #ifdef OPENSCP_TRAFFIC64
-        load42::retire();
-        traffic37::retire();
-        city12::clearGraphs();
+            load42::retire();
+            traffic37::retire();
+            city12::clearGraphs();
 #endif
-        releaseCityCaches();
-        releaseMeshes();
+            releaseCityCaches();
+            releaseMeshes();
+        }else if(nativeProfile::routing()){
+            InterlockedCompareExchangePointer(&sdkTerrain,nullptr,terrain);
+            InterlockedIncrement(&meshEpoch);
+        }
 #endif
         InterlockedExchange(&active,0);terrain=nullptr;log("terrain: deactivated");
     }
     reinterpret_cast<void(__thiscall*)(void*)>(endOriginal)(object);
 #if defined(OPENSCP_SDK_PRELOAD) && defined(OPENSCP_SKYLINE_MEMORY)
-    if(owned && !inSdkCity())cityGc::retired();
+    if(nativeProfile::legacy() && owned && !inSdkCity())cityGc::retired();
 #endif
 }
 static void __fastcall zoningInit(void* object,void*,float x0,float y0,float x1,float y1,float parcel) {
@@ -469,6 +482,14 @@ static void prepare(Byte* capturedImage=nullptr) {
         if(!inImage(image+sections[i].VirtualAddress,sections[i].Misc.VirtualSize))throw std::runtime_error("invalid code section");
         executable.push_back({image+sections[i].VirtualAddress,sections[i].Misc.VirtualSize});
     }
+#ifdef OPENSCP_SDK_PRELOAD
+    sdkReady=false;
+    if(!nativeProfile::legacy() && mapEnvironments.empty() &&
+       (!(nativeProfile::flags&nativeProfile::path) || trafficMode::bypass)){
+        prepareSelected(nt);
+        return;
+    }
+#endif
     Byte* terrainEntry=unique("89 86 20 7A 02 00 8B AE 24 7A 02 00 3B FD","terrain.init")-0x84;
     expect(terrainEntry,{0x6a,0xff,0x64,0xa1,0,0,0,0});
     Byte* endEntry=unique("53 56 8B F1 33 DB 38 5E 15 74 0F 8B 4E 18 3B CB 74 05","terrain.end");
@@ -481,11 +502,20 @@ static void prepare(Byte* capturedImage=nullptr) {
         if(!codeMemory)throw std::runtime_error("runtime allocation failed");
         terrainOriginal=trampoline(terrainEntry,8);patch(terrainEntry,8,reinterpret_cast<Byte*>(terrainInit));
         endOriginal=trampoline(endEntry,6);patch(endEntry,6,reinterpret_cast<Byte*>(terrainEnd));
-        prepareRetail(nt);
+        if(nativeProfile::legacy()){
+            prepareRetail(nt);
+            sdkReady=true;
+        }else{
+            prepareSelected(nt);
+            if(!nativeProfile::routing()){
+                // No lifecycle bindings on a stock map if routing was rejected.
+                patches.erase(patches.begin(),patches.begin()+2);
+                codeUsed=0;
+            }
+        }
         DWORD prior;
         if(!VirtualProtect(codeMemory,65536,PAGE_EXECUTE_READ,&prior))throw std::runtime_error("cannot protect private code");
         FlushInstructionCache(GetCurrentProcess(),codeMemory,codeUsed);
-        sdkReady=true;
         return;
     }
 #endif
@@ -541,8 +571,10 @@ static void prepare(Byte* capturedImage=nullptr) {
     const auto mapCount=patches.size(), mapBytes=codeUsed;
     sdkReady=false;
     try {
-        prepareRetail(nt);
-        sdkReady=true;
+        if(nativeProfile::legacy()){
+            prepareRetail(nt);
+            sdkReady=true;
+        }else prepareSelected(nt);
     } catch(const std::runtime_error& error) {
         patches.resize(mapCount);
         codeUsed=mapBytes;
@@ -617,16 +649,24 @@ static void reportInstalled(bool deferred) {
 #ifdef OPENSCP_SDK_PRELOAD
     if(mapEnvironments.empty())detail="installed stock city SDK; disk EXE unchanged";
     if(!sdkReady)detail="installed map only; SDK profile mismatch; disk EXE unchanged";
+    if(!nativeProfile::legacy())detail=nativeProfile::detail();
 #endif
     log(detail);
     writeStatus("active",detail);
 }
 
+static bool needsContour(){
+#ifdef OPENSCP_SDK_PRELOAD
+    return nativeProfile::legacy() || !mapEnvironments.empty();
+#else
+    return true;
+#endif
+}
 static void prepareAndInstall() {
     try {
         prepare();
-        contourEnabled = tryInstallWithRetry();
-        if (contourEnabled) {
+        if (patches.empty() || tryInstallWithRetry()) {
+            contourEnabled=needsContour();
             InterlockedExchange(&bootState, 2);
             reportInstalled(false);
         } else {
@@ -656,8 +696,8 @@ extern "C" void bootstrap() {
     AcquireSRWLockExclusive(&bootLock);
     state = InterlockedCompareExchange(&bootState, 0, 0);
     if (state == 1) {
-        contourEnabled = tryInstallWithRetry();
-        if (contourEnabled) {
+        if (patches.empty() || tryInstallWithRetry()) {
+            contourEnabled=needsContour();
             InterlockedExchange(&bootState, 2);
             reportInstalled(true);
         }
@@ -701,8 +741,8 @@ extern "C" void bootstrap() {
     configuredEnvironment=environment;
 #ifdef OPENSCP_SDK_PRELOAD
     // Once on the existing factory path, outside DllMain, before map discovery.
-    openscp_sdk_preload();
-    trafficMode::configure(configuration);
+    nativeProfile::configure(configuration);
+    if(nativeProfile::legacy())openscp_sdk_preload();
 #endif
 #ifndef OPENSCP_SDK_PRELOAD
     if(!environment || GetPrivateProfileIntW(L"map",L"width",0,configuration)!=8192) {

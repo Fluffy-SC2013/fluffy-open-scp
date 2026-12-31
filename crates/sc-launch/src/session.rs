@@ -46,10 +46,10 @@ pub enum Decision {
 use crate::{ProfileMismatch, SESSION_KEY as KEY};
 /// Consumed by spawn. Selection is not evidence of an optimization taking effect.
 pub struct SessionPlan {
-    intent: LaunchIntent,
+    pub(crate) intent: LaunchIntent,
     pub(crate) evidence: Option<RuntimeEvidence>,
-    stamp: Option<(u64, std::time::SystemTime)>,
-    decisions: BTreeMap<String, Decision>,
+    pub(crate) stamp: Option<(u64, std::time::SystemTime)>,
+    pub(crate) decisions: BTreeMap<String, Decision>,
     mismatches: BTreeMap<String, ProfileMismatch>,
 }
 
@@ -177,6 +177,19 @@ pub(crate) fn resolve_offers(
     (decisions, mismatches)
 }
 
+pub(crate) fn next_session_id() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!(
+        "{}-{time}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
 impl SessionPlan {
     /// Detailed reasons for offers rejected as unverified during negotiation.
     pub fn profile_mismatches(&self) -> &BTreeMap<String, ProfileMismatch> {
@@ -217,7 +230,6 @@ impl SessionPlan {
 
     /// No retry on launch error. The command inherits the caller's normal environment.
     pub fn spawn(mut self) -> Result<LaunchedSession, Error> {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         let _guard = crate::ea::prepare(&self.intent.executable)?;
         let mut cmd = self.intent.command();
         let mut session = None;
@@ -241,15 +253,7 @@ impl SessionPlan {
             .filter_map(|(id, d)| (*d == Decision::Selected).then_some(id))
             .collect();
         if !enabled.is_empty() {
-            let time = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let id = format!(
-                "{}-{time}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            );
+            let id = next_session_id();
             let value = serde_json::json!({"session":id,"capabilities":enabled}).to_string();
             if value.len() > 16384 {
                 self.disable();
@@ -268,8 +272,8 @@ impl SessionPlan {
 }
 
 pub struct LaunchedSession {
-    child: Child,
-    session: Option<String>,
+    pub(crate) child: Child,
+    pub(crate) session: Option<String>,
     pub(crate) plan: SessionPlan,
 }
 impl LaunchedSession {

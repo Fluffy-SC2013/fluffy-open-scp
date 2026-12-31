@@ -21,7 +21,7 @@ crate-type = ["staticlib"]
 [dependencies]
 ash = { version = "0.38", optional = true, default-features = false, features = ["std"] }
 sha2 = "0.10"
-openscp-sdk = { path = "../../crates/openscp-sdk", default-features = false, features = ["save","package","launch"] }
+openscp-sdk = { path = "../../crates/openscp-sdk", default-features = false, features = ["save","package","launch","extensions"] }
 [profile.release]
 opt-level = 2
 

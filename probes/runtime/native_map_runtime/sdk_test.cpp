@@ -720,6 +720,24 @@ static unsigned verifySunMotion(Byte* data,bool enabled){
     return count;
 }
 
+template<class Check>
+static void verifyRouteEntries(Check entry){
+    entry(0x1621e0,0x49f2ec,city14::enqueue);
+    entry(0x162110,0x49f4b7,city12::pop);
+    entry(0x162150,0x49f2cd,city12::remove);
+    entry(0x162190,0x49f2ba,city12::change);
+    entry(0x20a2a0,0x49f0d5,city12::neighbors);
+    entry(0x49ffb0,0x926b5c,city12::road_edit::resize);
+    entry(0x49ee20,0x926b54,routes18::choice);
+    entry(0x49ee80,0x49f85e,routes18::fill);
+    entry(0x49eea0,0x49f877,routes18::construct);
+    entry(0x49f300,0x926b50,routes18::pairUpdate);
+    entry(0x49f410,0x32429a,routes18::demandUpdate);
+    entry(0x49f480,0x926b44,routes18::frontier);
+    entry(0x49f5e0,0x926b48,routes18::junctionUpdate);
+    entry(0x49eed0,0x926b58,routes18::filter);
+    entry(0x49f020,0x49f325,routes18::relax);
+}
 // Inspect the detached plan as data. A matching total alone cannot tell
 // whether the intended dispatch targets were selected.
 static void verifyP0Entries(Byte* base,bool enabled){
@@ -744,23 +762,9 @@ static void verifyP0Entries(Byte* base,bool enabled){
     entry(0x1e54d0,0x1e9c7c,sim16::update);
     const bool originalEnabled=enabled;
     enabled=enabled && !trafficMode::bypass;
-    entry(0x1621e0,0x49f2ec,city14::enqueue);
-    entry(0x162110,0x49f4b7,city12::pop);
-    entry(0x162150,0x49f2cd,city12::remove);
-    entry(0x162190,0x49f2ba,city12::change);
-    entry(0x20a2a0,0x49f0d5,city12::neighbors);
-    entry(0x49ffb0,0x926b5c,city12::road_edit::resize);
+    verifyRouteEntries(entry);
     entry(0x43b630,0x43e654,pools32::regular);
     entry(0x3203a0,0x926b98,pools32::all);
-    entry(0x49ee20,0x926b54,routes18::choice);
-    entry(0x49ee80,0x49f85e,routes18::fill);
-    entry(0x49eea0,0x49f877,routes18::construct);
-    entry(0x49f300,0x926b50,routes18::pairUpdate);
-    entry(0x49f410,0x32429a,routes18::demandUpdate);
-    entry(0x49f480,0x926b44,routes18::frontier);
-    entry(0x49f5e0,0x926b48,routes18::junctionUpdate);
-    entry(0x49eed0,0x926b58,routes18::filter);
-    entry(0x49f020,0x49f325,routes18::relax);
     entry(0x3240a0,0x926c2c,city12::road_edit::refresh);
     entry(0x31ec00,0x926c28,pools32::capacityDelta);
     entry(0x3275a0,0x3291cc,destinations35::current);
@@ -843,8 +847,60 @@ static void replayIntervals(const wchar_t* path){
     }
     load42::enabled=false;
 }
+// Like the legacy replay, use a non-executable PE copy only. The two
+// terrain entries on stock maps are the lifetime guard for the route heap.
+static int verifyNativeProfile(Byte* data,const wchar_t* mode){
+    bool stock=mode[0]==L's';
+    if(!stock && mode[0]!=L'm')return 13;
+    if(stock)mapEnvironments.clear();
+    if(mode[1]<L'0'||mode[1]>L'3')return 14;
+    const unsigned mask=mode[1]-L'0';
+    const bool routes=(mask&1)!=0,solar=(mask&2)!=0;
+    bool damagedSun=false;
+    if(mode[2]==L'r')data[0x49f020]^=1; // final route entry
+    else if(mode[2]==L'd'){damagedSun=true;data[0x2827ef]^=1;}
+    else if(mode[2])return 15;
+    nativeProfile::configure(L"OpenSCP-map-runtime.ini");
+    assert(!nativeProfile::legacy() && !trafficMode::assisted);
+    prepare(data);
+    assert(!sdkMaterialsEnabled() && !sdkCityActive() && needsContour()==!stock);
+    assert(nativeProfile::accepted==mask*4);
+    assert(!load42::enabled && !city12::road_edit::transport);
+#ifdef OPENSCP_TRAFFIC64
+    assert(!traffic37::activeSession && !ReadAcquire(&traffic37::enabled));
+#endif
+    unsigned matched=0;
+    verifyRouteEntries([&](unsigned rva,unsigned,auto handler){
+        unsigned found=0;
+        for(auto& p:patches)if(p.site==data+rva){
+            assert(p.after.size()>=5 && p.after[0]==0xe9);
+            assert(unsigned(p.site)+5+word(p.after.data()+1)==unsigned(handler));
+            ++found;
+        }
+        assert(found==unsigned(routes));
+        matched+=found;
+    });
+    assert(matched==(routes?15u:0u));
+    if(damagedSun){assert(!solar && !sunMotion::matches(data));}
+    else verifySunMotion(data,solar);
+    const unsigned base=stock?(routes?2u:0u):21u;
+    assert(patches.size()==base+matched+unsigned(solar));
+    if(stock && !routes)assert(!codeUsed);
+    for(size_t i=0;i<patches.size();++i){
+        const auto& p=patches[i];
+        for(size_t j=0;j<i;++j)assert(retail::separate(p.site,p.before.size(),patches[j].site,patches[j].before.size()));
+        if(i<base)printf("baseline %x %u\n",unsigned(p.site-data),unsigned(p.before.size()));
+    }
+    if(routes)verify18::check();
+    printf("PASS native profile maps=%u routing=%u solar=%u prepared=%u\n",
+        unsigned(mapEnvironments.size()),matched,unsigned(solar),unsigned(patches.size()));
+    return 0;
+}
+
+static int replayImage(int argc,wchar_t** argv);
 int wmain(int argc,wchar_t** argv){
     _set_error_mode(_OUT_TO_STDERR);
+    if(argc==4 && !wcsncmp(argv[3],L"native-",7))return replayImage(argc,argv);
     if(argc==3 && !wcscmp(argv[1],L"--ea44-gaps")){replayIntervals(argv[2]);return 0;}
 #ifdef OPENSCP_TRAFFIC64
     if(argc==3 && !wcscmp(argv[1],L"--ea41-study"))return test37::run(argv[2],true);
@@ -987,6 +1043,9 @@ int wmain(int argc,wchar_t** argv){
 #endif
     puts("PASS x86 stream, dispatch, locked texture rounds, phase exit, road and clipping");
     if(argc==1)return 0;
+    return replayImage(argc,argv);
+}
+static int replayImage(int argc,wchar_t** argv){
     if(argc>4)return 9;
     try {
         std::wstring dir=std::wstring(argv[1])+L"\\";
@@ -1034,6 +1093,7 @@ int wmain(int argc,wchar_t** argv){
             Byte* address=data+rva;
             memcpy(data+at,&address,4);
         }
+        if(argc==4 && !wcsncmp(argv[3],L"native-",7))return verifyNativeProfile(data,argv[3]+7);
         const bool stock=argc==4 && !wcscmp(argv[3],L"stock");
         if(stock)mapEnvironments.clear();
         const bool mismatch=argc==4 && !stock;
@@ -1233,4 +1293,5 @@ int wmain(int argc,wchar_t** argv){
                                         patches[j].site,patches[j].before.size()));
         printf("Offline maps=%u prepared=%u\n",unsigned(mapEnvironments.size()),unsigned(patches.size()));
     }catch(const std::exception& e){puts(e.what());return 1;}
+    return 0;
 }

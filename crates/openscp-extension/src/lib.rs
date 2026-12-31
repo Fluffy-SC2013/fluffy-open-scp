@@ -7,6 +7,8 @@
 mod capability;
 mod dispatch;
 mod manifest;
+mod native;
+pub use native::*;
 mod plan;
 mod project;
 mod result;
