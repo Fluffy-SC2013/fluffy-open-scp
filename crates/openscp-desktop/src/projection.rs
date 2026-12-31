@@ -1,5 +1,5 @@
-//! ThreeViewer's 45° perspective for building previews. Keep the original
-//! orthographic projection for brush and route documents. Zoom is a lens
+//! Perspective for building previews and project maps, orthographic for
+//! standalone raster documents. Zoom is a lens
 //! change about the cursor so a close inspection never moves the near plane.
 use super::{Camera, Content, Editor, Mat4, Vec2, Vec3};
 use glam::Vec4;
@@ -101,6 +101,55 @@ impl Camera {
             * Mat4::from_translation(-Vec3::Z * self.orbit_distance)
             * to_camera
     }
+    // Invert the lens analytically. Inverting a near/far matrix in f32
+    // loses precision at high zoom, especially with an off-axis lens.
+    pub(super) fn map_ray(&self, ndc: Vec2, view: Vec2) -> (Vec3, Vec3) {
+        if !self.perspective {
+            let inv = self.matrix(view).inverse();
+            return (
+                inv.project_point3(ndc.extend(0.)),
+                inv.project_point3(ndc.extend(1.)),
+            );
+        }
+        let local = (ndc - self.pan) * view / (2. * distance() * self.zoom * view.min_element());
+        let ray = self
+            .rotation()
+            .transpose()
+            .transform_vector3(local.extend(-1.));
+        let eye = self.eye().truncate();
+        (eye + ray * 0.01, eye + ray * 64.)
+    }
+
+    pub(crate) fn drag_map(&mut self, pixels: Vec2, view: Vec2, pan: bool) {
+        let motion = pixels / view.y.max(1.);
+        if pan {
+            if !self.perspective {
+                self.pan += pixels * Vec2::new(2., -2.) / view;
+                return;
+            }
+            let vertical_span =
+                self.orbit_distance * view.y / (distance() * self.zoom * view.min_element());
+            let basis = self.rotation().transpose();
+            self.pivot += Self::map_pan_offset(
+                motion,
+                vertical_span,
+                basis.x_axis.truncate(),
+                basis.y_axis.truncate(),
+            );
+        } else {
+            self.yaw =
+                (self.yaw + motion.x * std::f32::consts::TAU).rem_euclid(std::f32::consts::TAU);
+            self.pitch = (self.pitch - motion.y * std::f32::consts::TAU)
+                .clamp(0.001, std::f32::consts::PI * 0.49);
+        }
+    }
+
+    // OrbitControls uses viewport height, and moves both eye and target
+    // along the screen axes. It does not change the lens or orbit angles.
+    pub(crate) fn map_pan_offset(motion: Vec2, vertical_span: f32, right: Vec3, up: Vec3) -> Vec3 {
+        (-motion.x * right + motion.y * up) * vertical_span
+    }
+
     fn drag_horizontal(&self, point: Vec3, delta: Vec2, view: Vec2) -> Option<Vec3> {
         if !self.perspective {
             return Some(self.translate_on_plane(delta, view, 1.));

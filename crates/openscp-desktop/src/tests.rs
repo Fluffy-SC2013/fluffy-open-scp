@@ -1084,6 +1084,60 @@ fn native_variant_scene_keeps_building_resident() {
 mod project_support;
 
 #[test]
+fn map_perspective_routes_follow_the_pointer_and_only_snap_misses() {
+    use crate::edit::RouteAction;
+    let root = project_dir("route-perspective");
+    project_support::fixture(&root);
+    let mut ed = Editor::new(crate::document::open_project(&root, true).unwrap());
+    ed.tool = Tool::Route;
+    let Content::Height { data, .. } = &mut ed.doc.content else {
+        unreachable!()
+    };
+    let raw = ((ed.doc.sea + 1024. + 32.) * ed.doc.scale) as u16;
+    data.fill(raw);
+    let span = ed.doc.extent;
+    let view = Vec2::new(1072., 850.);
+    ed.camera.frame_map(&ed.doc);
+    for (i, kind) in ["highway", "shipping", "rail", "shore"]
+        .into_iter()
+        .enumerate()
+    {
+        ed.route_action(RouteAction::New(kind)).unwrap();
+        ed.camera.drag_map(Vec2::new(32., 4.), view, false);
+        ed.camera.zoom_at(Vec2::new(0.15, -0.11), 30.);
+        let anchor = ed.camera.pivot;
+        let before = ed.camera.matrix(view).project_point3(anchor).truncate();
+        let delta = Vec2::new(21., 12.);
+        ed.camera.drag_map(delta, view, true);
+        let matrix = ed.camera.matrix(view);
+        let after = matrix.project_point3(anchor).truncate();
+        assert!(((after - before) * view * Vec2::new(0.5, -0.5)).abs_diff_eq(delta, 0.001));
+        for (j, x) in [-0.19, 0.18].into_iter().enumerate() {
+            let pt = Vec2::new(x, (i as f32 - 1.5) * 0.12);
+            let ndc = matrix.project_point3(pt.extend(32. / span)).truncate();
+            ed.route_pointer(ndc, view, true).unwrap();
+            ed.finish();
+            let actual = ed.routes()[i].vertices[j];
+            assert!(
+                Vec2::new(actual[0], actual[1]).distance(pt * span) < 0.1,
+                "{kind} {actual:?}"
+            );
+        }
+        // Use distinct edge positions. A second click on the same control
+        // point deliberately selects the existing route for editing.
+        let x = 0.11 - 0.09 * i as f32;
+        let off = matrix.project_point3(Vec3::new(x, 0.58, 0.)).truncate();
+        ed.route_pointer(off, view, true).unwrap();
+        ed.finish();
+        let edge = ed.routes()[i].vertices[2];
+        assert!(
+            (edge[0] - x * span).abs() < 0.1 && edge[1] == span * 0.5,
+            "{edge:?}"
+        );
+    }
+}
+
+#[test]
 fn route_undo_and_save_roundtrip() {
     use crate::document::{Loaded, open};
     use crate::edit::RouteAction::*;

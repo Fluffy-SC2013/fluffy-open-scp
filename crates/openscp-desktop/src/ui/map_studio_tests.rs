@@ -706,7 +706,9 @@ fn studio_saved_map_opens_3d_and_returns_to_project_settings() {
         json!({"revision":initial["revision"],"draft":initial["draft"],"recipe":initial["recipe"]});
     config::set_mode(&mut payload["draft"], "landscape");
     persist(&app, &name, &initial, payload, Locale(false)).unwrap();
-    let layout = openscp_app::workflow::map_layout(&app, &name).unwrap().unwrap();
+    let layout = openscp_app::workflow::map_layout(&app, &name)
+        .unwrap()
+        .unwrap();
     let full = command(&app, &name, "map-editor-open", json!({}), Locale(false)).unwrap();
     for key in ["manifest", "revision", "draft", "recipe"] {
         assert_eq!(layout[key], full[key], "{key}");
@@ -758,6 +760,50 @@ fn studio_saved_map_opens_3d_and_returns_to_project_settings() {
         let s = view.read(cx);
         assert_eq!(s.shell.page, Page::Editor, "{:?}", s.failed);
         assert!(s.editor.is_some(), "{:?}", s.failed);
+    });
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            use gpui::{Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point};
+            let start = point(px(420.), px(350.));
+            let end = start + point(px(54.), px(-24.));
+            s.bounds = Bounds::new(point(px(120.), px(40.)), size(px(900.), px(740.)));
+            let ed = s.editor.as_mut().unwrap();
+            ed.tool = crate::edit::Tool::Route;
+            let camera = ed.camera;
+            let routes = ed.routes().to_vec();
+            s.camera_down(
+                &MouseDownEvent {
+                    button: MouseButton::Right,
+                    position: start,
+                    ..Default::default()
+                },
+                w,
+                cx,
+            );
+            assert!(s.camera_move(
+                &MouseMoveEvent {
+                    pressed_button: Some(MouseButton::Right),
+                    position: end,
+                    ..Default::default()
+                },
+                cx
+            ));
+            s.camera_up(
+                &MouseUpEvent {
+                    button: MouseButton::Right,
+                    position: end,
+                    ..Default::default()
+                },
+                w,
+                cx,
+            );
+            let ed = s.editor.as_ref().unwrap();
+            assert!(ed.routes() == routes);
+            assert_eq!(camera.yaw, ed.camera.yaw);
+            assert_eq!(camera.pitch, ed.camera.pitch);
+            assert_ne!(camera.pivot, ed.camera.pivot);
+            assert!(s.navigation_drag.is_none());
+        })
     });
     click(cx, "studio-map-settings");
     cx.update(|_, cx| {

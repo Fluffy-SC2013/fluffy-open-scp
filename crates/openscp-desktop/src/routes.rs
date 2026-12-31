@@ -124,11 +124,9 @@ impl Editor {
         else {
             return Ok(());
         };
-        let pos =
-            (self.pick(ndc, view) / self.doc.size[0] as f32 - Vec2::splat(0.5)) * self.doc.extent;
-        if !pos.is_finite() {
+        let Some(pos) = self.route_hit(ndc, view) else {
             return Ok(());
-        }
+        };
         if self.map_sidebar.placing_exit {
             if down {
                 self.add_exit_at(pos)?;
@@ -159,8 +157,7 @@ impl Editor {
             if !z.is_finite() {
                 z = 0.;
             }
-            let bound = Vec2::splat(self.doc.extent * 0.5);
-            let pt = pos.clamp(-bound, bound);
+            let pt = pos;
             if points
                 .last()
                 .is_none_or(|v| pt.distance(Vec2::new(v[0], v[1])) >= 1.)
@@ -200,10 +197,6 @@ impl Editor {
                 return Ok(());
             }
         }
-        let pos = pos.clamp(
-            Vec2::splat(-self.doc.extent * 0.5),
-            Vec2::splat(self.doc.extent * 0.5),
-        );
         let mut lanes = project.lanes().to_vec();
         let Some(lane) = lanes.get_mut(sel.lane) else {
             return Ok(());

@@ -12,7 +12,7 @@ impl Camera {
 
 impl Editor {
     pub fn terrain_cells(&self) -> u32 {
-        if self.camera.pitch > 0. {
+        if self.camera.pitch > 0. || self.camera.perspective {
             if self.map().is_some() {
                 self.doc.size[0]
             } else {
@@ -28,12 +28,32 @@ impl Editor {
         if n <= 1 || !matches!(self.doc.content, Content::Height { .. }) {
             return Some(self.pick(ndc, view));
         }
-        let inv = self.camera.matrix(view).inverse();
-        // Perspective picks require a homogeneous divide. This also preserves
-        // the orthographic path (w == 1) used for imported rasters.
-        let near = inv.project_point3(ndc.extend(0.));
-        let far = inv.project_point3(ndc.extend(1.));
+        let (near, far) = self.camera.map_ray(ndc, view);
         self.intersect_grid(near, far, n)
+    }
+
+    // MapViewer3D.vue::terrainHit / map-route-boundary.ts. Only a miss
+    // may snap to the perimeter. The editor's sea plane is local Z = 0.
+    pub(super) fn route_hit(&self, ndc: Vec2, view: Vec2) -> Option<Vec2> {
+        let (near, far) = self.camera.map_ray(ndc, view);
+        let span = self.doc.extent;
+        let n = self.doc.size[0];
+        if let Some(hit) = self.intersect_grid(near, far, n) {
+            return Some((hit / n as f32 - 0.5) * span);
+        }
+        let ray = far - near;
+        let t = -near.z / ray.z;
+        if !t.is_finite() || t < 0. || ray.z.abs() < 1e-7 {
+            return None;
+        }
+        let p = (near + ray * t).truncate() * span;
+        let half = span * 0.5;
+        let mut point = p.clamp(Vec2::splat(-half), Vec2::splat(half));
+        if p == point {
+            let axis = usize::from(p.y.abs() > p.x.abs());
+            point[axis] = if p[axis] > 0. { half } else { -half };
+        }
+        point.is_finite().then_some(point)
     }
 
     fn intersect_grid(&self, near: Vec3, far: Vec3, n: u32) -> Option<Vec2> {

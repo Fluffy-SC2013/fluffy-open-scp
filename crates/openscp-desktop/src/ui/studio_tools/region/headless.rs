@@ -178,10 +178,21 @@ fn map_panel_inline_pick_layers_camera_and_fullscreen() {
     let home = cx.update(|_, cx| view.read(cx).shell.tools.map.camera);
     let center = initial.center();
     for button in [MouseButton::Middle, MouseButton::Right] {
+        let start = cx.update(|_, cx| view.read(cx).shell.tools.map.camera);
         let end = center + point(px(37.), px(14.));
         cx.simulate_mouse_down(center, button, Default::default());
         cx.simulate_mouse_move(end, button, Default::default());
         cx.simulate_mouse_up(end, button, Default::default());
+        let now = cx.update(|_, cx| view.read(cx).shell.tools.map.camera);
+        if button == MouseButton::Right {
+            let size = Vec2::new(initial.size.width.into(), initial.size.height.into());
+            let moved = now.project(start.target, size.x / size.y).unwrap();
+            assert!(((moved - 0.5) * size).abs_diff_eq(Vec2::new(37., 14.), 0.01));
+            assert_eq!(start.radius, now.radius);
+        } else {
+            assert_eq!(start.target, now.target);
+            assert_ne!(start.eye(), now.eye());
+        }
     }
     cx.simulate_event(ScrollWheelEvent {
         position: center,

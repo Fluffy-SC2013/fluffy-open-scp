@@ -720,6 +720,10 @@ impl Studio {
         let delta = ndc - prev;
         match ed.tool {
             Tool::Pan => ed.camera.pan += delta,
+            Tool::Orbit if ed.map().is_some() => {
+                ed.camera
+                    .drag_map(delta * view * Vec2::new(0.5, -0.5), view, false);
+            }
             Tool::Orbit => {
                 ed.camera.yaw += delta.x * 2.;
                 ed.camera.pitch = (ed.camera.pitch + delta.y * 2.).clamp(0., 1.48)
@@ -762,7 +766,7 @@ impl Studio {
             && (!matches!(
                 ed.doc.content,
                 Content::Mesh(_) | Content::Scene { .. } | Content::Height { .. }
-            ) || (ed.tool == Tool::Route && !self.project_terrain))
+            ) || (ed.tool == Tool::Route && ed.map().is_none()))
         {
             return;
         }
@@ -793,7 +797,10 @@ impl Studio {
         let now = xy(e.position);
         self.navigation_drag = Some((button, now));
         let delta = (now - prev) * Vec2::new(2., -2.) / view;
-        if button == MouseButton::Middle {
+        if ed.map().is_some() {
+            ed.camera
+                .drag_map(now - prev, view, button == MouseButton::Right);
+        } else if button == MouseButton::Middle {
             ed.camera.pan += delta
         } else {
             ed.camera.yaw += delta.x * 2.;
@@ -1333,6 +1340,11 @@ impl Studio {
                     l.t(
                         "滚轮缩放 · 中键平移 · 右键旋转",
                         "Wheel to zoom · Middle to pan · Right to orbit",
+                    )
+                } else if ed.map().is_some() {
+                    l.t(
+                        "滚轮缩放 · 右键平移 · 中键旋转 · 左键编辑",
+                        "Wheel to zoom · Right to pan · Middle to orbit · Left to edit",
                     )
                 } else {
                     l.t(

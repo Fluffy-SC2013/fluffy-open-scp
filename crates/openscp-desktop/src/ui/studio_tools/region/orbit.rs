@@ -49,8 +49,12 @@ impl Orbit {
         if pan {
             let right = Vec3::Z.cross(self.ray()).normalize();
             let north = self.ray().cross(right);
-            self.target +=
-                (-motion.x * right + motion.y * north) * self.radius * 2. * (FRAC_PI_4 / 2.).tan();
+            self.target += crate::edit::Camera::map_pan_offset(
+                motion,
+                self.radius * 2. * (FRAC_PI_4 / 2.).tan(),
+                right,
+                north,
+            );
         } else {
             self.yaw = (self.yaw - motion.x * TAU).rem_euclid(TAU);
             self.pitch = (self.pitch + motion.y * TAU).clamp(PI * 0.01, PI * 0.499);
