@@ -28,9 +28,9 @@ pub(super) fn label(k: &str, l: Locale) -> (String, &'static str) {
 "scripts"=>(l.t("城市模拟脚本","City simulation scripts"),""),
 "render"=>(l.t("着色器库与渲染脚本","Shader library and RenderScript"),""),
 "language"=>(l.t("地图语言","Map language"),""),
-"thumb"=>(l.t("地区封面","Region cover"),""),
-"loadingBackdrop"=>(l.t("加载背景","Loading background"),""),
-"browseSellSheet"=>(l.t("存档卡片封面","Saved game cover"),""),
+"thumb"=>(l.t("地图选择封面","Map selection cover"),""),
+"loadingBackdrop"=>(l.t("加载界面封面","Loading screen cover"),""),
+"browseSellSheet"=>(l.t("存档封面","Saved game cover"),""),
 _=>return (k.to_owned(),"")
  };
     (title.to_owned(), hint)

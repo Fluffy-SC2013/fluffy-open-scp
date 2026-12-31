@@ -354,7 +354,7 @@ impl Studio {
                             71=>{
                                 let file=root.join("cover.png");
                                 ::image::RgbaImage::from_pixel(800,600,::image::Rgba([54,132,79,255])).save(&file).unwrap();
-                                s.start_crop(0,file,cx)
+                                s.start_crop(sc_map::authored_artwork::COVERS.iter().position(|v| v.kind == "thumb").unwrap(),file,cx)
                             }
                             72=>s.finish_crop(cx),
                             73=>s.save_flow(cx),
