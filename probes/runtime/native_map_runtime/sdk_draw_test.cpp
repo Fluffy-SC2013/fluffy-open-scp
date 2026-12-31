@@ -1035,6 +1035,9 @@ int main(){
     g::cubeLodBiasOverride=1;
     g::cubeLodBiasOverrideBits=0xc0000000u;
     g::install(dev);
+#ifdef OPENSCP_OCEAN_PHASE
+    checkOcean(dev);
+#endif
 #if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
     checkRainSky(dev);
 #ifdef OPENSCP_OCEAN_PHASE
@@ -1044,9 +1047,6 @@ int main(){
         dev->Release();factory->Release();
         return 0;
     }
-#endif
-#ifdef OPENSCP_OCEAN_PHASE
-    checkOcean(dev);
 #endif
 #ifdef OPENSCP_SCENE74
     checkLotTiles(dev);

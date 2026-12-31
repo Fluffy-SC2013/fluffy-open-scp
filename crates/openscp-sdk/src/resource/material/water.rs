@@ -39,20 +39,41 @@ const SWELL: [(f32, f32, f32); 3] = [
     (0.039, 0.104, 0.065),
 ];
 
+// Oblique, independently scaled wave fronts in world metres. Mixing two
+// scales per band breaks the shared lattice without frame or camera noise.
+#[cfg(feature = "skyline-photo")]
+const BEND_X: [f32; 4] = [-0.00617, 0.00973, -0.03559, 0.];
+#[cfg(feature = "skyline-photo")]
+const BEND_Y: [f32; 4] = [0.01033, 0.01913, 0.01287, 0.];
+#[cfg(feature = "skyline-photo")]
+const BEND_GAIN: [f32; 4] = [0.80, 0.84, 0.89, 0.];
+#[cfg(feature = "skyline-photo")]
+const CROSS_GAIN: [f32; 4] = [0.36, -0.45, 0.60, 0.];
+
 #[cfg(feature = "skyline-photo")]
 fn waves(p: &mut Patch) -> Option<()> {
     // v1 is the same world position used by the clip-depth calculation.
-    // Reduce unresolved slopes before wrapping phase, including at grazing
-    // angles. Never move the coast mask or perturb land at zero depth.
+    // t = 2*frac(dot(world, bend))-1. t*(1-t*t) joins with equal value
+    // and derivative at +/-1. Offset the shared height/normal phase, then
+    // filter its unwrapped change across both pixel axes before sincos.
+    // Keep the carrier slope bounds, wind clock and shoreline mask intact.
     p.at(227)?;
     p.asm(
         "mul r9.xyz v1.x c211
          mad r9.xyz v1.y c212 r9
+         mul r14.xyz v1.x c208
+         mad r14.xyz v1.y c209 r14
+         frc r14.xyz r14
+         mad r14.xyz r14 c9.x c9.y
+         mad r15.xyz -r14 r14 c7.z
+         mul r14.xyz r14 r15
+         mad r9.xyz r14 c210 r9
+         mad r9.xyz r14.yzx c214 r9
          dsx r10.xyz r9
          dsy r11.xyz r9
          abs r10.xyz r10
          abs r11.xyz r11
-         max r10.xyz r10 r11
+         add r10.xyz r10 r11
          mul r10.xyz r10 c29.x
          add_sat r10.xyz r10 c7.z
          mul r10.xyz r10 r26.w
@@ -87,6 +108,10 @@ fn profile(p: &mut Patch, compact: bool, animated: bool) -> Option<()> {
     #[cfg(feature = "skyline-photo")]
     {
         if animated {
+            p.def(208, BEND_X)?;
+            p.def(209, BEND_Y)?;
+            p.def(210, BEND_GAIN)?;
+            p.def(214, CROSS_GAIN)?;
             p.def(211, [SWELL[0].0, SWELL[1].0, SWELL[2].0, 0.])?;
             p.def(212, [SWELL[0].1, SWELL[1].1, SWELL[2].1, 0.])?;
             p.def(213, [SWELL[0].2, SWELL[1].2, SWELL[2].2, 0.])?;
@@ -345,6 +370,42 @@ fn profile(p: &mut Patch, compact: bool, animated: bool) -> Option<()> {
         min r1.y r1.y c218.w",
     )?;
     Some(())
+}
+
+#[cfg(all(test, feature = "skyline-photo"))]
+#[test]
+fn wave_fronts_lose_the_carrier_grid_without_wrap_seams() {
+    let bend = |u: f32| {
+        let t = 2. * (u - u.floor()) - 1.;
+        t * (1. - t * t)
+    };
+    // The two sides of a tile meet with derivative -4 in phase space.
+    for u in [-0.0001, 0.0001] {
+        assert!((bend(u) / u + 4.).abs() < 0.01);
+    }
+    let offset = |x: f32, y: f32| {
+        let n = [0, 1, 2].map(|i| bend(x * BEND_X[i] + y * BEND_Y[i]));
+        [0, 1, 2].map(|i| n[i] * BEND_GAIN[i] + n[(i + 1) % 3] * CROSS_GAIN[i])
+    };
+    // All three old trains repeated exactly at these world translations.
+    // Compare phase differences so the test is independent of wind and time.
+    for (dx, dy) in [(1000., 0.), (0., 500.)] {
+        let mut correlation = [0.; 3];
+        for j in -32..32 {
+            for k in -32..32 {
+                let (x, y) = (j as f32 * 7., k as f32 * 7.);
+                let a = offset(x, y);
+                let b = offset(x + dx, y + dy);
+                for i in 0..3 {
+                    let shift = SWELL[i].0 * dx + SWELL[i].1 * dy + b[i] - a[i];
+                    correlation[i] += (std::f32::consts::TAU * shift).cos();
+                }
+            }
+        }
+        for value in correlation {
+            assert!((value / 4096.).abs() < 0.35);
+        }
+    }
 }
 
 #[cfg(all(test, feature = "skyline-photo"))]
