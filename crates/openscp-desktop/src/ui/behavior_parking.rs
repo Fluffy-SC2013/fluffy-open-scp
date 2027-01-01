@@ -18,7 +18,10 @@ impl Layout {
         // carry stale grid coordinates. Recover these from the selectors.
         let rows = settings["parkingRows"]
             .as_array()
-            .filter(|rows| rows.len() <= 20 && settings["parkingGrid"] == serde_json::json!(grid))
+            .filter(|rows| {
+                rows.len() <= 20.max(2 * (grid[0].max(grid[1]) / 12 + 1))
+                    && settings["parkingGrid"] == serde_json::json!(grid)
+            })
             .and_then(|_| {
                 serde_json::from_value::<Vec<ParkingRow>>(settings["parkingRows"].clone()).ok()
             })

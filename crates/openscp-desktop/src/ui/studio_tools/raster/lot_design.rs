@@ -112,11 +112,10 @@ impl Rect {
 enum Area {
     Recess,
     Open,
-    Forecourt,
     Strip,
 }
 
-// Largest clear panel, with ties biased towards the entrance for paving.
+// Largest clear panel for planting or water.
 // The histogram includes only complete cells, even at a diagonal facade.
 fn panel(site: &Site, area: Area, frame: Option<Frame>) -> Option<Rect> {
     let [w, h] = frame.map_or([site.width, site.height], |f| f.size);
@@ -124,9 +123,6 @@ fn panel(site: &Site, area: Area, frame: Option<Frame>) -> Option<Rect> {
         let (x, y) = (i % site.width, i / site.width);
         if site.land[i] != 0 {
             return false;
-        }
-        if matches!(area, Area::Forecourt) {
-            return !site.reserved[i] || site.walk[i] == 3;
         }
         x > 0
             && y > 0
@@ -168,19 +164,11 @@ fn panel(site: &Site, area: Area, frame: Option<Frame>) -> Option<Rect> {
                         continue;
                     }
                     (short.min(6) * long) as f64
-                } else if !matches!(area, Area::Forecourt) {
+                } else {
                     if short < 5 {
                         continue;
                     }
                     (short.min(30) * long.min(2 * short).min(48)) as f64
-                } else {
-                    if short < 3 || long < 7 {
-                        continue;
-                    }
-                    let entry = site.axis >= left as f64 && site.axis <= x as f64;
-                    (short.min(14) * long.min(36)) as f64
-                        * if entry { 1.7 } else { 1. }
-                        * (0.5 + (y + 1) as f64 / h as f64)
                 };
                 let rank = (rank, width * height);
                 if rank > score {
@@ -207,7 +195,6 @@ const TRIM: u8 = 6;
 enum Motif {
     Court { pool: bool },
     Bed,
-    Paving,
 }
 struct Patch {
     rect: Rect,
@@ -280,10 +267,6 @@ impl Design {
             site.paint(rect.x, rect.y, rect.w, rect.h, code);
         }
         let patch = Patch { rect, motif, frame };
-        if matches!(patch.motif, Motif::Paving) {
-            self.patches.push(patch);
-            return 0;
-        }
         let mut green = 0;
         for y in 0..rect.h {
             for x in 0..rect.w {
@@ -370,24 +353,24 @@ impl Design {
         self.place(site, Rect { x, y, w, h }, Motif::Bed, None)
     }
 
-    pub(super) fn pave(&mut self, site: &mut Site) {
-        let Some(space) = panel(site, Area::Forecourt, None) else {
-            return;
+    // One continuous pattern in street-space metres, clipped per texel
+    // to all stone, including narrow paths and gaps between flower beds.
+    pub(super) fn paving(&self, x: usize, y: usize) -> u8 {
+        let u = (x as f64 + 0.5) * self.scale[0];
+        let v = (y as f64 + 0.5) * self.scale[1];
+        let step = (4.5 * self.spacing).max(self.line * 3.);
+        let dist = |t: f64| (t - (t / step).round() * step).abs();
+        let half = self.line * 0.5;
+        let inlay = match self.paving {
+            0 => dist(u + v).min(dist(u - v)) < half * std::f64::consts::SQRT_2,
+            1 => dist(u).min(dist(v)) < half,
+            2 => {
+                let border = dist(u).min(dist(v));
+                border < half || (border - step * 0.18).abs() < half * 0.65
+            }
+            _ => dist(v - dist(u)) < half * std::f64::consts::SQRT_2,
         };
-        // Narrow threshold strips read better as a centred runner than
-        // as a lattice touching the kerb from one side of the lot to the other.
-        let mut rect = space.centered(
-            space.w.min(36).min(space.h * 4),
-            space.h.min(22).min(space.w * 4),
-        );
-        if space.x as f64 <= site.axis && site.axis < (space.x + space.w) as f64 {
-            rect.x = ((site.axis - rect.w as f64 / 2.).round() as usize)
-                .clamp(space.x, space.x + space.w - rect.w);
-        }
-        if space.y + space.h == site.height {
-            rect.y = site.height - rect.h;
-        }
-        self.place(site, rect, Motif::Paving, None);
+        if inlay { TRIM } else { STONE }
     }
     pub(super) fn sample(&self, code: u8, x: usize, y: usize) -> u8 {
         let patch = &self.patches[(code - 6) as usize];
@@ -411,30 +394,8 @@ impl Design {
         } else {
             (v, u, h / 2., w / 2.)
         };
-        let edge = (s - a).min(t - b);
         let line = self.line;
         match patch.motif {
-            Motif::Paving => {
-                let margin = (t * 0.18).clamp(0.35, 1.2);
-                if edge < margin {
-                    return STONE;
-                }
-                if edge < margin + line {
-                    return TRIM;
-                }
-                let step = ((t * 0.75).clamp(2.2, 4.5) * self.spacing).max(2.5 * line);
-                let seam = |x: f64| ((x / step).round() * step - x).abs() < line * 0.5;
-                let inlay = match self.paving {
-                    0 => seam(a + b) || seam(a - b),
-                    1 => seam(a) || seam(b),
-                    2 => {
-                        (a + b - step * 0.7).abs() < line
-                            || (edge - margin - 2. * line).abs() < line / 2.
-                    }
-                    _ => seam(a) && seam(b) || (a + b) % step < line,
-                };
-                if inlay { TRIM } else { STONE }
-            }
             Motif::Bed => {
                 // Long planting strips are broken up by paths. Alternate
                 // clipped corners with rounded kerbs on larger islands.

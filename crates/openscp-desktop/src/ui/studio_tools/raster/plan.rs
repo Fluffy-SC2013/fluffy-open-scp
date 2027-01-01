@@ -2,6 +2,8 @@
 //! use the same one-metre solve grid. Only the planning coordinates rotate.
 #[path = "lot_design.rs"]
 mod design;
+#[path = "lot_parking.rs"]
+mod parking;
 pub use design::{Driveway, Tuning};
 #[path = "lot_frame.rs"]
 mod frame;
@@ -349,7 +351,7 @@ impl Site {
         let (w, h) = (self.width, self.height);
         let mut banks: Vec<Bank> = vec![];
         for pass in 0..10 {
-            if target < 72 || h < 6 || w < 6 {
+            if target < 72 || h < 6 || w < 6 || (drive.is_some() && pass > 0) {
                 break;
             }
             let solid = Prefix::new(w, h, |k| {
@@ -861,12 +863,23 @@ fn solve(
         (site.free as f64 / (n * (input.green + input.parking) as f64 / 100.).max(1.)).min(1.);
     let target = |v: u32| (n * v as f64 * ratio / 100.).round() as usize;
     let mut goal = target(input.green);
-    let driveway = settings.map(|o| o.driveway.resolve(input.seed));
+    let driveway = settings.map(|o| {
+        // With the street along -Y the editor displays the mirrored X axis
+        // of the solving frame. Explicit left/right refer to the visible lot.
+        match (facing, o.driveway) {
+            (2, Driveway::Left) => Driveway::Right,
+            (2, Driveway::Right) => Driveway::Left,
+            _ => o.driveway.resolve(input.seed),
+        }
+    });
     let mut design = settings.map(|o| design::Design::new(input, grid, [w, h], frame, o));
     if let Some(plan) = &mut design {
         goal = goal.saturating_sub(plan.court(&mut site, goal, true));
     }
-    let banks = site.banks(target(input.parking), driveway);
+    let banks = match driveway {
+        Some(side) => site.parking_court(target(input.parking), side),
+        None => site.banks(target(input.parking), None),
+    };
     if let Some(plan) = &mut design {
         // Keep a kerb between planting and the painted edges of stalls.
         for (i, cell) in site.land.iter().enumerate() {
@@ -884,9 +897,12 @@ fn solve(
         design.as_ref().map_or(input.seed, |p| p.bed_side),
         design.as_mut(),
     );
-    if let Some(plan) = &mut design {
-        plan.pave(&mut site);
-    } else if input.seed % 3 == 2 && input.green >= 8 && goal >= 600 && cols * rows >= 6400 {
+    if design.is_none()
+        && input.seed % 3 == 2
+        && input.green >= 8
+        && goal >= 600
+        && cols * rows >= 6400
+    {
         site.water()
     }
     let mut roles = vec![0; w * h];
@@ -896,6 +912,13 @@ fn solve(
             let cell = site.land[row * cols + col];
             let cell = if cell >= 6 {
                 design.as_ref().unwrap().sample(cell, x, y)
+            } else {
+                cell
+            };
+            let cell = if cell == 0
+                && let Some(plan) = &design
+            {
+                plan.paving(x, y)
             } else {
                 cell
             };

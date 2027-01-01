@@ -407,3 +407,59 @@ fn clearance_and_invalid_inputs_are_bounded() {
         Err(Error::Size)
     ));
 }
+
+#[test]
+fn fan_shaped_frontage_has_one_gate_and_wall_to_wall_paving() {
+    let input = Input {
+        size: [976, 488],
+        meters: [244., 122.],
+        green: 16,
+        parking: 73,
+        ..lot(1018176765)
+    };
+    let data = mask(input, |x, y| {
+        let (u, v) = (x as f64 / 4. - 122., (487 - y) as f64 / 4.);
+        (v > 16. && (u / 19.).powi(2) + ((v - 27.) / 11.).powi(2) < 1.)
+            || (v > 22. + 0.00184 * u * u && v < 90. + 0.00195 * u * u && v < 277. - 1.96 * u.abs())
+    });
+    let mut previous = None;
+    for (n, driveway) in [Driveway::Left, Driveway::Center, Driveway::Right]
+        .into_iter()
+        .enumerate()
+    {
+        let plan = layout(
+            input,
+            2,
+            Some(&data),
+            Tuning {
+                driveway,
+                paving: Some(n % 2),
+                spacing_percent: 95,
+                court_percent: 80,
+                clearance: 2,
+                ..Tuning::default()
+            },
+        )
+        .unwrap();
+        check_mask(input, &data, &plan);
+        let asphalt = |y: usize| {
+            (0..244usize)
+                .filter(|x| tile(&plan, (y * 4 + 2) * 976 + x * 4 + 2) == 7)
+                .collect::<Vec<_>>()
+        };
+        let row = asphalt(5);
+        assert!(row.len() >= 18 && row.windows(2).all(|w| w[1] == w[0] + 1));
+        let start = row[0] + n * (row.len() - 6) / 2;
+        assert_eq!(asphalt(0), (start..start + 6).collect::<Vec<_>>());
+        assert_eq!(asphalt(3), asphalt(0));
+        if let Some(prior) = previous.replace(row.clone()) {
+            assert_eq!(prior, row);
+        }
+        for x0 in [0, 876] {
+            assert!(
+                (200..310).any(|y| (x0..x0 + 100).any(|x| tile(&plan, y * 976 + x) == 9)),
+                "no paving near {x0}"
+            );
+        }
+    }
+}
