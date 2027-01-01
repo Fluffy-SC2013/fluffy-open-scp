@@ -35,11 +35,26 @@ pub(super) struct Library {
     selected: Option<Value>,
     pub(super) dragging: Option<Value>,
     z: i32,
+    light_height: Option<i32>,
     mode: layout::Placement,
     auto: prop_layout::Layout,
     missed: bool,
 }
 impl Library {
+    fn elevation(&self, is_light: bool) -> i32 {
+        if is_light {
+            self.light_height.unwrap_or(4)
+        } else {
+            self.z
+        }
+    }
+    fn adjust_height(&mut self, delta: i32) {
+        if self.kind == 0 {
+            self.light_height = Some(self.elevation(true) + delta);
+        } else {
+            self.z += delta;
+        }
+    }
     pub(super) fn project_art(&mut self, base: &BehaviorSource) {
         self.shelf = lot::shelves::Shelf::read(base);
         self.designs = designs::thumbs(&base.authored);
@@ -92,7 +107,13 @@ pub(super) fn activate(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>,
     let query = if n == 1 {
         translated_input(w, cx, "搜索模型…", "Search models…", 1)
     } else if n == 4 {
-        translated_input(w, cx, "搜索标签 / 效果 TGI / 批注…", "Search tags / effect TGI / notes…", 1)
+        translated_input(
+            w,
+            cx,
+            "搜索标签 / 效果 TGI / 批注…",
+            "Search tags / effect TGI / notes…",
+            1,
+        )
     } else {
         field(w, cx, "")
     };
@@ -250,9 +271,15 @@ fn decal(
     })
 }
 pub(super) fn light(kind: &str) -> Value {
-    json!({"kind":"light","lightType":kind,"color":[1,1,1],"outerRadius":if kind=="Point"{8}else{6},
+    // The local Y vector is the light direction. A new spotlight above the
+    // ground points down, not horizontally past the clicked position.
+    let mut lamp = json!({"kind":"light","lightType":kind,"color":[1,1,1],"outerRadius":if kind=="Point"{8}else{6},
            "innerRadius":null,"diffuse":null,"length":if kind=="Point"{None}else{Some(12)},
-           "cullDistance":"Far","isVolumetric":kind=="Spot","volumetricStrength":if kind=="Spot"{1}else{0},"debugName":null,"fields":[]})
+           "cullDistance":"Far","isVolumetric":kind=="Spot","volumetricStrength":if kind=="Spot"{1}else{0},"debugName":null,"fields":[]});
+    if kind == "Spot" {
+        lamp["transform"] = json!({"matrix":[1,0,0,0,0,-1,0,1,0]});
+    }
+    lamp
 }
 fn prop(row: &Value) -> Value {
     let bin = match row["resourceId"].as_u64() {
@@ -429,7 +456,7 @@ fn draw(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> impl IntoElement {
                 if !b.assets.locked
                     && let Some(template) = b.assets.parts.selected.clone()
                 {
-                    let z = b.assets.parts.z as f32;
+                    let z = b.assets.parts.elevation(template["kind"] == "light") as f32;
                     let points = layout::batch(&b.assets.parts, pt, size);
                     b.mutate(|d| {
                         for pos in points {
@@ -513,7 +540,21 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 .debug_selector(move || format!("parts-light-{i}")),
             );
         }
-        card = card.child(lights);
+        card = card
+            .child(
+                tool_header("Lightbulb", l.t("手动放置", "Manual placement"))
+                    .child(div().flex_1())
+                    .when(lib.selected.is_some(), |d| {
+                        d.child(ctl(
+                            "end-light-placement",
+                            l.t("结束放置", "Done"),
+                            false,
+                            cx,
+                            |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.parts.selected = None),
+                        ))
+                    }),
+            )
+            .child(lights);
     } else if lib.kind == 3 {
         card = card.child(performance::view(b, p, cx));
     } else if lib.kind == 4 {
@@ -542,7 +583,15 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     }
     if lib.selected.is_none() {
         if lib.kind == 0 {
-            card = card.child(layout::auto_lights(b, p, cx));
+            return card
+                .child(muted(
+                    p,
+                    l.t(
+                        "拖到主视口放置，或选择灯型后在地块图上布灯。",
+                        "Drag into the viewport or select a type to place lights on the Lot plan.",
+                    ),
+                ))
+                .child(layout::auto_lights(b, p, cx));
         }
         return card.child(muted(
             p,
@@ -559,12 +608,23 @@ fn placement_controls(card: Div, b: &Behaviors, p: Palette, cx: &Context<Studio>
     let l = p.language;
     card.child(
         row()
-            .child(muted(p, format!("{}  {} m", l.t("高度", "Height"), lib.z)))
+            .child(muted(
+                p,
+                format!(
+                    "{}  {} m",
+                    if lib.mode.surface {
+                        l.t("表面偏移", "Surface offset")
+                    } else {
+                        l.t("高度", "Height")
+                    },
+                    lib.elevation(lib.kind == 0)
+                ),
+            ))
             .child(ctl("parts-down", "−", false, cx, |s, _, cx| {
-                s.edit_behavior(cx, |b, _| b.assets.parts.z -= 1)
+                s.edit_behavior(cx, |b, _| b.assets.parts.adjust_height(-1))
             }))
             .child(ctl("parts-up", "+", false, cx, |s, _, cx| {
-                s.edit_behavior(cx, |b, _| b.assets.parts.z += 1)
+                s.edit_behavior(cx, |b, _| b.assets.parts.adjust_height(1))
             })),
     )
     .child(layout::tools(b, p, cx))

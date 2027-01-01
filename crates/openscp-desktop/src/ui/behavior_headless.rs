@@ -201,7 +201,7 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
         assert_eq!(path["type"], "vehicle");
         assert_eq!(path["pointIds"].as_array().unwrap().len(), 3);
     });
-    assert!(cx.debug_bounds("asset-add-path").is_some());
+    assert!(cx.debug_bounds("path-create").is_some());
     // Click a middle point, enter a precise height, then exercise the same
     // path history bindings as the viewport without touching other units.
     click(cx, "asset-path-select-1");
@@ -276,7 +276,10 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
                 .drawing_path
         )
     });
-    assert!(cx.debug_bounds("asset-add-path").is_some());
+    assert!(cx.debug_bounds("path-create").is_some());
+    click(cx, "path-settings");
+    assert!(cx.debug_bounds("path-label").is_some());
+    click(cx, "path-create");
     click(cx, "asset-new-path-type-0");
     click(cx, "asset-add-path");
     let canvas = cx.debug_bounds("asset-path-board").unwrap();

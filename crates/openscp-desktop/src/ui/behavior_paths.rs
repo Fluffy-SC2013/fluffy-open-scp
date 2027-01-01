@@ -240,6 +240,8 @@ pub(super) fn drawing(b: &Behaviors) -> bool {
 fn begin(b: &mut Behaviors, index: usize) {
     b.assets.path = index;
     b.assets.drawing_path = true;
+    b.assets.path_create = false;
+    b.assets.path_settings = false;
     b.assets.path_focus = true;
     b.assets.model_selected = false;
     b.assets.inspector.selected = None;
@@ -436,8 +438,19 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             ),
         ));
     }
-    let mut actions = row().flex_wrap();
-    if !active {
+    let creating = paths.is_empty() || (b.assets.path_create && !active);
+    if creating {
+        let mut title = tool_header("Spline", l.t("新建路线", "New path"));
+        if !paths.is_empty() {
+            title = title.child(div().flex_1()).child(ctl(
+                "path-create-cancel",
+                l.t("返回", "Back"),
+                false,
+                cx,
+                |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.path_create = false),
+            ));
+        }
+        card = card.child(title);
         let mut types = row().flex_wrap();
         for (i, (_, name)) in options.iter().take(3).enumerate() {
             types = types.child(
@@ -453,7 +466,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         }
         card = card.child(types);
         let kind = options[b.assets.path_kind].0;
-        actions = actions.child(
+        return card.child(
             ctl(
                 "asset-add-path",
                 l.t("开始绘制", "Start drawing"),
@@ -474,31 +487,105 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             .debug_selector(|| "asset-add-path".into()),
         );
     }
-    if !paths.is_empty() {
-        actions = actions.child(
-            ctl(
-                "asset-path-finish",
-                if active {
-                    l.t("完成绘制", "Finish drawing")
-                } else {
-                    l.t("继续绘制", "Continue drawing")
-                },
-                active,
-                cx,
-                move |s, w, cx| {
-                    s.focus.focus(w);
-                    s.edit_behavior(cx, |b, _| {
-                        if active {
-                            b.assets.drawing_path = false;
-                            b.assets.inspector.tab = 1;
-                        } else {
-                            begin(b, index);
-                        }
-                    });
-                },
-            )
-            .debug_selector(|| "asset-path-finish".into()),
+    let Some(path) = paths.get(index).filter(|p| p.is_object()) else {
+        return card;
+    };
+    let count = array(&path["pointIds"]).len();
+    let path_name = |route: &Value| {
+        let label = route["label"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| id(route));
+        let kind = options
+            .iter()
+            .find(|(kind, _)| route["type"] == *kind)
+            .unwrap_or(&options[3])
+            .1;
+        format!("{} · {kind}", label.chars().take(22).collect::<String>())
+    };
+    if active {
+        card = card.child(
+            tool_header("Spline", l.t("正在绘制", "Drawing")).child(muted(p, path_name(path))),
         );
+    } else {
+        let names = paths.iter().map(path_name).collect::<Vec<_>>();
+        let chooser = studio_tools::scope::menu(
+            "path-chooser",
+            names,
+            Some(index),
+            l.t("选择路线", "Select path"),
+            cx,
+            |s, i, _, cx| {
+                s.edit_behavior(cx, |b, _| {
+                    b.assets.path = i;
+                    b.assets.inspector.selected = None;
+                    b.assets.inspector.show_paths();
+                    b.assets.path_focus = true;
+                });
+            },
+        );
+        card = card.child(
+            tool_header(
+                "Spline",
+                format!("{} · {}", l.t("路线", "Paths"), paths.len()),
+            )
+            .child(div().flex_1())
+            .child(
+                ctl(
+                    "path-create",
+                    l.t("新建路线", "New path"),
+                    false,
+                    cx,
+                    |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.path_create = true),
+                )
+                .debug_selector(|| "path-create".into()),
+            ),
+        );
+        let focus_label = if focus(b).is_some() {
+            l.t("显示全部", "Show all")
+        } else {
+            l.t("仅看当前", "Isolate")
+        };
+        card = card.child(
+            tool_field(p, l.t("当前路线", "Current"), chooser).child(ctl(
+                "asset-path-focus",
+                focus_label,
+                false,
+                cx,
+                |s, _, cx| {
+                    s.edit_behavior(cx, |b, _| {
+                        b.assets.path_focus = !b.assets.path_focus;
+                        b.assets.inspector.show_paths();
+                    })
+                },
+            )),
+        );
+    }
+    let mut actions = row().flex_wrap().gap_1().child(
+        ctl(
+            "asset-path-finish",
+            if active {
+                l.t("完成绘制", "Finish drawing")
+            } else {
+                l.t("继续绘制", "Continue drawing")
+            },
+            true,
+            cx,
+            move |s, w, cx| {
+                s.focus.focus(w);
+                s.edit_behavior(cx, |b, _| {
+                    if active {
+                        b.assets.drawing_path = false;
+                        b.assets.inspector.tab = 1;
+                    } else {
+                        begin(b, index);
+                    }
+                });
+            },
+        )
+        .debug_selector(|| "asset-path-finish".into()),
+    );
+    if count > 0 {
         actions = actions.child(
             ctl(
                 "asset-path-pop",
@@ -516,47 +603,22 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             .debug_selector(|| "asset-path-pop".into()),
         );
     }
-    card = card.child(actions);
-    let mut strip = row().flex_wrap();
-    for (i, path) in paths.iter().enumerate() {
-        strip = strip.child(ctl(
-            ("asset-path-id", i),
-            format!(
-                "{} · {} · {}",
-                path["label"]
-                    .as_str()
-                    .filter(|v| !v.is_empty())
-                    .unwrap_or_else(|| id(path)),
-                options
-                    .iter()
-                    .find(|(kind, _)| path["type"] == *kind)
-                    .unwrap_or(&options[3])
-                    .1,
-                array(&path["pointIds"]).len()
-            ),
-            i == index,
-            cx,
-            move |s, _, cx| {
-                s.edit_behavior(cx, |b, _| {
-                    b.assets.path_focus = true;
-                    b.assets.path = i;
-                    b.assets.drawing_path = false;
-                    b.assets.inspector.selected = None;
-                    b.assets.inspector.show_paths();
-                })
-            },
-        ));
-    }
-    let Some(path) = paths.get(index).filter(|p| p.is_object()) else {
-        return card.child(muted(
+    let mut points_panel = tool_section(p).child(
+        tool_header("MapPin", format!("{} · {count}", l.t("路径点", "Points")))
+            .flex_wrap()
+            .child(div().flex_1())
+            .child(actions),
+    );
+    if active {
+        return card.child(points_panel.child(muted(
             p,
             l.t(
-                "先选择类型，再开始绘制，在主视口单击加点。",
-                "Choose a type, start drawing and click in the main viewport.",
+                "在主视口单击加点，拖动旋转，右键平移。回车或 Esc 完成。",
+                "Click to add points. Drag to orbit, right-drag to pan. Enter or Esc finishes.",
             ),
-        ));
-    };
-    if !active {
+        )));
+    }
+    if count > 0 {
         let mut point_list = row()
             .id("path-point-strip")
             .h(px(30.))
@@ -597,37 +659,52 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 move |s, _, cx| s.edit_behavior(cx, |b, _| delete_selected(b, i)),
             ));
         }
-        if !array(&path["pointIds"]).is_empty() {
-            card = card.child(point_list).child(muted(p, l.t(
-                "选点后按 G，拖中心平移，拖蓝色 Z 轴调高度。",
-                "Select a point and press G. Drag the center to move or the blue Z axis to change height.",
-            )));
-        }
-    }
-    card = card.child(strip);
-    if !active {
-        card = card.child(ctl(
-            "asset-path-focus",
-            if focus(b).is_some() {
-                l.t("显示全部路线", "Show all paths")
-            } else {
-                l.t("只显示这条路线", "Isolate this path")
-            },
-            false,
-            cx,
-            |s, _, cx| {
-                s.edit_behavior(cx, |b, _| {
-                    b.assets.path_focus = !b.assets.path_focus;
-                    b.assets.inspector.show_paths();
-                })
-            },
-        ));
-    }
-    if active {
-        return card.child(muted(p, l.t(
-            "在主视口单击加点，拖动旋转，右键平移。回车或 Esc 完成。",
-            "Click to place points in the viewport. Drag to orbit, right-drag to pan. Enter or Esc finishes.",
+        points_panel=points_panel.child(point_list).child(muted(p,l.t(
+            "选点后按 G，拖中心平移，拖蓝色 Z 轴调高度。",
+            "Select a point and press G. Drag the center to move or the blue Z axis to change height.",
         )));
+    }
+    card = card.child(points_panel);
+    let expanded = b.assets.path_settings;
+    let mut settings = tool_section(p).child(
+        tool_header("Settings", l.t("路线属性", "Path properties"))
+            .child(div().flex_1())
+            .child(
+                ctl(
+                    "path-settings",
+                    if expanded {
+                        l.t("收起", "Collapse")
+                    } else {
+                        l.t("编辑", "Edit")
+                    },
+                    false,
+                    cx,
+                    move |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.path_settings = !expanded),
+                )
+                .debug_selector(|| "path-settings".into()),
+            ),
+    );
+    let valid = path_catalog::resolve(
+        path["type"].as_str(),
+        path["entry"].as_str(),
+        path["scope"] != "global",
+        path["roadConnect"] == true,
+    );
+    let coords = points(data, path);
+    if valid.is_err() || coords.len() < 2 || coords.len() != count {
+        settings = settings.child(
+            muted(
+                p,
+                l.t(
+                    "路径需要有效入口和至少两个有效点。",
+                    "A path requires a valid entry and at least two valid points.",
+                ),
+            )
+            .text_color(rgb(p.danger)),
+        );
+    }
+    if !expanded {
+        return card.child(settings);
     }
     let mut kinds = row()
         .flex_wrap()
@@ -645,7 +722,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             },
         ));
     }
-    card = card.child(kinds).child(text_field(
+    settings = settings.child(kinds).child(text_field(
         b,
         Key::Path(index, "label"),
         "path-label",
@@ -655,7 +732,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         cx,
     ));
     if path["type"] == "custom" {
-        card = card
+        settings = settings
             .child(text_field(
                 b,
                 Key::Path(index, "entry"),
@@ -693,12 +770,6 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                     ),
             );
     }
-    let valid = path_catalog::resolve(
-        path["type"].as_str(),
-        path["entry"].as_str(),
-        path["scope"] != "global",
-        path["roadConnect"] == true,
-    );
     if let Ok(recipe) = &valid {
         let scope = if recipe.scope_local {
             l.t("局部", "Local")
@@ -710,7 +781,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         } else {
             l.t("不连接道路", "No road connection")
         };
-        card = card.child(muted(
+        settings = settings.child(muted(
             p,
             format!(
                 "{} {:08X} · {} · {}",
@@ -721,43 +792,36 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             ),
         ));
     }
-    let coords = points(data, path);
-    if valid.is_err() || coords.len() < 2 || coords.len() != array(&path["pointIds"]).len() {
-        card = card.child(
-            muted(
-                p,
-                l.t(
-                    "路径需要有效入口和至少两个有效点。",
-                    "A path requires a valid entry and at least two valid points.",
-                ),
-            )
-            .text_color(rgb(p.danger)),
-        );
-    }
     card.child(
-        row()
-            .flex_wrap()
-            .child(ctl(
-                "asset-path-tangent",
-                l.t("重算切线", "Recalculate tangents"),
-                false,
-                cx,
-                move |s, _, cx| {
-                    s.edit_behavior(cx, |b, _| b.mutate(|d| tangents(&mut d.data, index)))
-                },
-            ))
-            .child(ctl(
-                "asset-path-remove",
-                l.t("删除路径", "Remove path"),
-                false,
-                cx,
-                move |s, _, cx| {
-                    s.edit_behavior(cx, |b, _| {
-                        b.mutate(|d| remove(&mut d.data, index, true));
-                        b.assets.inspector.selected = None;
-                    })
-                },
-            )),
+        settings.child(
+            row()
+                .flex_wrap()
+                .child(ctl(
+                    "asset-path-tangent",
+                    l.t("重算切线", "Recalculate tangents"),
+                    false,
+                    cx,
+                    move |s, _, cx| {
+                        s.edit_behavior(cx, |b, _| b.mutate(|d| tangents(&mut d.data, index)))
+                    },
+                ))
+                .child(
+                    ctl(
+                        "asset-path-remove",
+                        l.t("删除路径", "Remove path"),
+                        false,
+                        cx,
+                        move |s, _, cx| {
+                            s.edit_behavior(cx, |b, _| {
+                                b.mutate(|d| remove(&mut d.data, index, true));
+                                b.assets.path_settings = false;
+                                b.assets.inspector.selected = None;
+                            })
+                        },
+                    )
+                    .text_color(rgb(p.danger)),
+                ),
+        ),
     )
 }
 

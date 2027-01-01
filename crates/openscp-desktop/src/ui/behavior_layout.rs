@@ -10,13 +10,25 @@ pub(super) struct Placement {
     lamp: usize,
     lighting: lights::Look,
     lighting_geometry: Option<Arc<lights::Prepared>>,
-    surface: bool,
+    pub(super) surface: bool,
     axis: usize,
     spacing: u32,
     extra: u32,
 }
 pub(super) fn snap(unit: &mut Value, [point, inward]: [Vec3; 2], z: f32) -> [f32; 3] {
     if unit["kind"] != "decal" {
+        if unit["kind"] == "light" && unit["lightType"] == "Spot" {
+            let up = if inward.z.abs() > 0.9999 {
+                Vec3::Y
+            } else {
+                Vec3::Z
+            };
+            let x = inward.cross(up).normalize();
+            let local_z = x.cross(inward).normalize();
+            unit["transform"]["matrix"] = json!([
+                x.x, x.y, x.z, inward.x, inward.y, inward.z, local_z.x, local_z.y, local_z.z
+            ]);
+        }
         return (point - inward * z).to_array();
     }
     // decalSurface.ts surfaceOrigin and useWorkbenchAsset.placeDecal.
@@ -57,7 +69,7 @@ pub(super) fn place_at(b: &mut Behaviors, mut source: Value, pointer: Vec2, shif
     }
     let decal = source["kind"] == "decal";
     let lib = &b.assets.parts;
-    let z = lib.z as f32;
+    let z = lib.elevation(source["kind"] == "light") as f32;
     let at = if !shift && (decal || lib.mode.surface) {
         let Some(hit) = b.assets.stage.building_hit(pointer) else {
             b.assets.parts.missed = true;
@@ -218,6 +230,19 @@ pub(super) fn auto_lights(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> im
 #[cfg(test)]
 mod tests {
     use super::{Placement, Vec2, Vec3, json, place, snap};
+    #[test]
+    fn studio_layout_spot_defaults_and_surface_direction() {
+        let mut library = super::Library::default();
+        assert_eq!(library.elevation(true), 4);
+        library.adjust_height(-1);
+        assert_eq!(library.elevation(true), 3);
+        assert_eq!(library.elevation(false), 0);
+        let mut light = super::light("Spot");
+        assert_eq!(light["transform"]["matrix"][5], -1);
+        let position = snap(&mut light, [Vec3::ZERO, Vec3::X], 3.);
+        assert_eq!(position, [-3., 0., 0.]);
+        assert_eq!(light["transform"]["matrix"][3], 1.);
+    }
     #[test]
     fn studio_layout_snap_decal_neon_and_clip_grid() {
         let mode = Placement {

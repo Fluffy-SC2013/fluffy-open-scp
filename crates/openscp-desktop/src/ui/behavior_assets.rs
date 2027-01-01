@@ -56,6 +56,37 @@ fn asset_icon(name: &str, size: f32) -> gpui_component::Icon {
         .size(px(size))
 }
 
+// A shared hierarchy for tools in the narrow component library. Keep
+// labels and controls in the same group even when the panel wraps.
+fn tool_section(p: Palette) -> Div {
+    stack()
+        .flex_none()
+        .gap_2()
+        .border_t_1()
+        .border_color(rgb(p.line))
+        .pt_2()
+}
+fn tool_header(icon: &str, title: impl Into<SharedString>) -> Div {
+    row()
+        .flex_none()
+        .gap_1()
+        .child(asset_icon(icon, 14.))
+        .child(heading(title))
+}
+fn tool_field(p: Palette, label: &'static str, control: impl IntoElement) -> Div {
+    row()
+        .flex_wrap()
+        .gap_1()
+        .child(muted(p, label).min_w(px(68.)))
+        .child(
+            div()
+                .min_w_0()
+                .rounded(crate::ui::control_radius())
+                .bg(rgb(p.bg))
+                .child(control),
+        )
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum Section {
     #[default]
@@ -107,6 +138,8 @@ pub(super) struct Panel {
     drawing_path: bool,
     path_kind: usize,
     path_focus: bool,
+    path_create: bool,
+    path_settings: bool,
     last_point_index: Option<u64>,
     path_drag: Option<paths::edit::Drag>,
     render: packages::studio_scene::BuildingDisplay,

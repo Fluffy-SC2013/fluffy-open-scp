@@ -666,6 +666,8 @@ impl Studio {
         if step == 2 {
             b.assets.editing_primary = true;
             b.assets.render.refined = true;
+            b.assets.render.hour = 0.5;
+            b.assets.render.powered = true;
             super::super::activate(self, w, cx, 0);
             return true;
         }
@@ -715,37 +717,76 @@ impl Studio {
 
 pub(super) fn controls(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
-    let lamps: Vec<_> = scene_lamps(&b.draft.data).enumerate().collect();
+    let data = &b.draft.data;
+    let lamps: Vec<_> = array(&data["lightUnits"])
+        .iter()
+        .enumerate()
+        .map(|(i, u)| (inspector::Unit::Light(i), u))
+        .chain(
+            array(&data["pendingScene"]["units"])
+                .iter()
+                .enumerate()
+                .map(|(i, u)| (inspector::Unit::Pending(i), u)),
+        )
+        .filter(|(_, u)| u["kind"] == "light")
+        .collect();
     let style = b.assets.parts.mode.lighting;
-    let mut box_ = stack()
-        .gap_1()
-        .flex_none()
-        .child(studio_tools::scope::menu(
-            "light-look",
-            Look::ALL
-                .map(|look| {
-                    match look {
-                        Look::Adaptive => l.t("自适应布光", "Adaptive lighting"),
-                        Look::Amber => l.t("暖色街景", "Warm streets"),
-                        Look::Glass => l.t("冷白玻璃幕墙", "Cool glass"),
-                        Look::Accent => l.t("撞色夜景", "Contrasting accents"),
-                        Look::Classic => l.t("经典雨棚与凹槽", "Classic canopies and recesses"),
-                    }
-                    .to_owned()
-                })
-                .to_vec(),
-            Look::ALL.iter().position(|v| *v == style),
-            l.t("布光风格", "Lighting style"),
+    let style_menu = studio_tools::scope::menu(
+        "light-look",
+        Look::ALL
+            .map(|look| {
+                match look {
+                    Look::Adaptive => l.t("自适应布光", "Adaptive lighting"),
+                    Look::Amber => l.t("暖色街景", "Warm streets"),
+                    Look::Glass => l.t("冷白玻璃幕墙", "Cool glass"),
+                    Look::Accent => l.t("撞色夜景", "Contrasting accents"),
+                    Look::Classic => l.t("经典雨棚与凹槽", "Classic canopies and recesses"),
+                }
+                .to_owned()
+            })
+            .to_vec(),
+        Look::ALL.iter().position(|v| *v == style),
+        l.t("布光风格", "Lighting style"),
+        cx,
+        |s, i, _, cx| {
+            s.edit_behavior(cx, |b, _| {
+                if let Some(&look) = Look::ALL.get(i) {
+                    b.assets.parts.mode.lighting = look;
+                    b.assets.parts.mode.status = None;
+                }
+            })
+        },
+    );
+    let mut actions = row().gap_1().flex_wrap().child(
+        ctl(
+            "auto-place",
+            l.t("自动布光", "Place lights"),
+            true,
             cx,
-            |s, i, _, cx| {
-                s.edit_behavior(cx, |b, _| {
-                    if let Some(&look) = Look::ALL.get(i) {
-                        b.assets.parts.mode.lighting = look;
-                        b.assets.parts.mode.status = None;
-                    }
-                })
-            },
-        ))
+            |s, _, cx| run(s, Action::Add, cx),
+        )
+        .debug_selector(|| "auto-place".into()),
+    );
+    if !lamps.is_empty() {
+        actions = actions.child(ctl(
+            "auto-tune",
+            l.t("调整全部灯光", "Tune all lights"),
+            false,
+            cx,
+            |s, _, cx| run(s, Action::Tune, cx),
+        ));
+    }
+    let mut box_ = tool_section(p)
+        .child(
+            tool_header("Lightbulb", l.t("自动布光与调光", "Automatic lighting"))
+                .child(div().flex_1())
+                .child(muted(
+                    p,
+                    format!("{} {}", lamps.len(), l.t("盏灯", "lights")),
+                )),
+        )
+        .child(tool_field(p, l.t("布光风格", "Style"), style_menu))
+        .child(actions)
         .child(muted(
             p,
             if matches!(style, Look::Adaptive | Look::Classic) {
@@ -753,62 +794,69 @@ pub(super) fn controls(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             } else {
                 l.t(
                     "调光会同步应用所选配色。",
-                    "Tuning also applies the selected palette.",
+                    "Tuning applies the selected palette.",
                 )
             },
         ));
-    let mut bar = row().flex_wrap().child(
-        ctl(
-            "auto-place",
-            l.t("自动布光", "Auto place lights"),
-            false,
-            cx,
-            |s, _, cx| run(s, Action::Add, cx),
-        )
-        .debug_selector(|| "auto-place".into()),
-    );
     if !lamps.is_empty() {
-        bar = bar.child(ctl(
-            "auto-tune",
-            l.t("自动调光", "Tune all lights"),
-            false,
-            cx,
-            |s, _, cx| run(s, Action::Tune, cx),
-        ));
-        let selected = b.assets.parts.mode.lamp.min(lamps.len() - 1);
-        let target = lamps[selected].0;
+        let selected = lamps
+            .iter()
+            .position(|(key, _)| Some(*key) == b.assets.inspector.selected)
+            .unwrap_or_else(|| b.assets.parts.mode.lamp.min(lamps.len() - 1));
         let values = lamps
             .iter()
             .enumerate()
             .map(|(i, (_, x))| {
-                format!(
-                    "{} · {}",
-                    i + 1,
-                    match x["lightType"].as_str() {
-                        Some("Line") => l.t("线光源", "Line"),
-                        Some("Spot") => l.t("聚光灯", "Spot"),
-                        _ => l.t("点光源", "Point"),
-                    }
-                )
+                let kind = match x["lightType"].as_str() {
+                    Some("Line") => l.t("线光源", "Line"),
+                    Some("Spot") => l.t("聚光灯", "Spot"),
+                    _ => l.t("点光源", "Point"),
+                };
+                format!("#{} · {kind}", i + 1)
             })
             .collect();
-        box_ = box_.child(studio_tools::scope::menu(
+        let target = studio_tools::scope::menu(
             "current-light",
             values,
             Some(selected),
             l.t("选择灯光", "Select a light"),
             cx,
-            |s, i, _, cx| s.edit_behavior(cx, |b, _| b.assets.parts.mode.lamp = i),
-        ));
-        bar = bar.child(ctl(
-            "auto-selected",
-            l.t("调整选中灯光", "Tune selected"),
-            false,
-            cx,
-            move |s, _, cx| run(s, Action::Selected(target), cx),
-        ));
+            |s, i, _, cx| {
+                s.edit_behavior(cx, |b, _| {
+                    let data = &b.draft.data;
+                    let saved = array(&data["lightUnits"]).len();
+                    let key = if i < saved {
+                        inspector::Unit::Light(i)
+                    } else {
+                        let Some((index, _)) = array(&data["pendingScene"]["units"])
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, u)| u["kind"] == "light")
+                            .nth(i - saved)
+                        else {
+                            return;
+                        };
+                        inspector::Unit::Pending(index)
+                    };
+                    b.assets.parts.mode.lamp = i;
+                    b.assets.inspector.selected = Some(key);
+                    b.assets.model_selected = false;
+                    b.assets.inspector.tab = 2;
+                })
+            },
+        );
+        box_ = box_.child(
+            tool_section(p)
+                .child(heading(l.t("单灯调整", "Individual light")))
+                .child(tool_field(p, l.t("目标灯光", "Target"), target).child(ctl(
+                    "auto-selected",
+                    l.t("只调整此灯", "Tune this light"),
+                    false,
+                    cx,
+                    move |s, _, cx| run(s, Action::Selected(selected), cx),
+                ))),
+        );
     }
-    box_ = box_.child(bar);
     if let Some(status) = b.assets.parts.mode.status {
         let message = match status {
             Status::Added([0, 0, 0]) => l
