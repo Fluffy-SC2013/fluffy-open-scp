@@ -240,8 +240,12 @@ pub fn invoke(
             warnings,
             artifacts,
         }) => {
-            let mut value =
-                json!({"content":[{"type":"text","text":data.to_string()}],"isError":false});
+            let content = if let Some(png) = data["pngBase64"].as_str() {
+                json!([{"type":"image","data":png,"mimeType":"image/png"}])
+            } else {
+                json!([{"type":"text","text":data.to_string()}])
+            };
+            let mut value = json!({"content":content,"isError":false});
             if !matches!(mode, Mode::Text) {
                 value["structuredContent"] = data;
             }

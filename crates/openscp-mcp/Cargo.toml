@@ -7,5 +7,5 @@ publish = false
 description = "Local stdio MCP server for OpenSCP SDK tools"
 
 [dependencies]
-openscp-sdk = { path = "../openscp-sdk", default-features = false, features = ["llm", "map", "package", "properties"] }
+openscp-sdk = { path = "../openscp-sdk", default-features = false, features = ["llm-offline"] }
 serde_json = "1"

@@ -96,7 +96,8 @@ fn modern_discovery_tools_and_typed_failures_use_the_sdk() {
         "openscp-mcp"
     );
     let tools = reply(&responses, 2)["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 3);
+    assert_eq!(tools.len(), sdk_tools().unwrap().inventory().count());
+    assert!(tools.len() > 3);
     for (tool, spec) in tools.iter().zip(sdk_tools().unwrap().inventory()) {
         let expected = spec.descriptor("zh-CN");
         for field in ["name", "description", "inputSchema", "outputSchema"] {
@@ -203,6 +204,10 @@ fn invalid_startup_never_serves_or_prints_diagnostics_on_stdout() {
         vec!["--map-package", "missing.package"],
         vec!["--timeout-ms", "0"],
         vec!["--allow", "openscp.launch.game@1"],
+        vec!["--allow", "openscp.save.inspect@1"],
+        vec!["--allow", "openscp.properties.inspect@1"],
+        vec!["--allow", "openscp.distribution.verify@1"],
+        vec!["--allow", "openscp.hdpack.inspect@1"],
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_openscp-mcp"))
             .args(args)
@@ -270,4 +275,145 @@ fn bound_map_has_no_model_selected_paths() {
     );
     assert_eq!(reply(&responses, 3)["result"]["isError"], true);
     assert!(!json!(responses).to_string().contains("other.package"));
+}
+
+#[test]
+fn offline_bindings_discover_only_grants_and_return_a_real_thumbnail() {
+    use openscp_sdk::{ResourceId, package, properties::region_state};
+    let dir = std::env::var_os("TMP")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tmp/sdk-llm-tools-20270101")
+        });
+    std::fs::create_dir_all(&dir).unwrap();
+    let base = dir.join(format!("mcp-city-{}", std::process::id()));
+    let save = base.with_extension("egb");
+    let map = base.with_extension("package");
+    let asset = base.with_extension("json");
+    let raw = region_state::write_state(&region_state::RegionState {
+        version: 20,
+        environment: 42,
+        curves: vec![],
+        units: vec![],
+        maps: vec![region_state::StateMap {
+            id: 1,
+            size: 128,
+            values: vec![0; 128 * 128],
+        }],
+    })
+    .unwrap();
+    std::fs::write(&save, &raw).unwrap();
+    std::fs::write(&asset, "\u{feff}{\"0x00000001\":\"海岸\"}").unwrap();
+    let mut heights = [0u32, 256, 256, 7, 256 * 256 * 2]
+        .into_iter()
+        .flat_map(u32::to_be_bytes)
+        .collect::<Vec<_>>();
+    heights.resize(20 + 256 * 256 * 2, 128);
+    let tile = package::OverlayEntry::new(
+        ResourceId {
+            type_id: 0x03e421f0,
+            group: 42,
+            instance: 0x8238c400,
+        },
+        heights,
+    );
+    let descriptor = package::OverlayEntry::new(
+        ResourceId {
+            type_id: 0x00b1b104,
+            group: 42,
+            instance: 0x51e7a18d,
+        },
+        [1u32, 0x5e3d16df, 0x00098000, 2048]
+            .into_iter()
+            .flat_map(u32::to_be_bytes)
+            .collect::<Vec<_>>(),
+    );
+    std::fs::write(
+        &map,
+        package::write_uncompressed_overlay(&[tile, descriptor]).unwrap(),
+    )
+    .unwrap();
+    let responses = run(
+        &[
+            "--package",
+            map.to_str().unwrap(),
+            "--source-package",
+            map.to_str().unwrap(),
+            "--save",
+            save.to_str().unwrap(),
+            "--asset",
+            asset.to_str().unwrap(),
+            "--allow",
+            "openscp.properties.locale@1",
+            "--allow",
+            "openscp.save-visualization.thumbnail@1",
+            "--allow",
+            "openscp.restoration.overview@1",
+            "--allow",
+            "openscp.map.region@1",
+        ],
+        &[
+            request(1, "tools/list", json!({})),
+            request(
+                2,
+                "tools/call",
+                json!({"name":"openscp_properties_locale_v1","arguments":{"resource":"asset"}}),
+            ),
+            request(
+                3,
+                "tools/call",
+                json!({"name":"openscp_save-visualization_thumbnail_v1","arguments":{"pixels":64}}),
+            ),
+            request(
+                4,
+                "tools/call",
+                json!({"name":"openscp_restoration_overview_v1"}),
+            ),
+            request(
+                6,
+                "tools/call",
+                json!({"name":"openscp_map_region_v1","arguments":{"group":42}}),
+            ),
+        ],
+    );
+    assert_eq!(std::fs::read(&save).unwrap(), raw);
+    for path in [map, save, asset] {
+        std::fs::remove_file(path).unwrap();
+    }
+    assert_eq!(
+        reply(&responses, 1)["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert_eq!(
+        reply(&responses, 2)["result"]["structuredContent"]["rows"][0]["text"],
+        "海岸"
+    );
+    let image = &reply(&responses, 3)["result"];
+    assert_eq!(image["content"][0]["mimeType"], "image/png", "{image}");
+    assert_eq!(
+        image["content"][0]["data"],
+        image["structuredContent"]["pngBase64"]
+    );
+    assert!(
+        image["content"][0]["data"]
+            .as_str()
+            .unwrap()
+            .starts_with("iVBORw0KGgo")
+    );
+    assert_eq!(
+        reply(&responses, 4)["result"]["structuredContent"]["unresolved"],
+        0,
+        "{}",
+        reply(&responses, 4)
+    );
+    assert_eq!(
+        reply(&responses, 6)["result"]["structuredContent"]["visibleMeters"],
+        2048,
+        "{}",
+        reply(&responses, 6)
+    );
 }
