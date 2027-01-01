@@ -1,6 +1,6 @@
 # OpenSCP SDK 接口索引
 
-第三方 Rust 代码直接依赖 `openscp-sdk`，使用下表的模块与原生类型。模型通过宿主授权的工具调用同一实现。v1 的 `llm` 和 `llm-offline` feature 只在当前开发源码中提供，构建时请指向这一版源码。已有默认 feature 和原生路径保持不变。
+第三方 Rust 代码直接依赖 `openscp-sdk`，使用下表的模块与原生类型。模型通过宿主授权的工具调用同一实现。SDK 0.4.0 提供 `llm` 和 `llm-offline`，工具主版本均为 1。已有默认 feature 和原生路径保持不变。
 
 ## 选择调用入口
 
@@ -32,6 +32,13 @@
 | `extensions` | extensions | 扩展清单、能力匹配 | `openscp.extensions.inspect-manifest`、`openscp.extensions.inspect-result`、`openscp.extensions.validate-tool` |
 | `extension_host` | extension-host，内置工具另加 llm | 原生 CLI、授权执行 | 宿主注册、发现及执行工具，`openscp.artifact.write` (write) |
 
+### 按需启用游戏优化
+
+- 同时打开 `extensions` 和 `launch` 后，使用 `extensions::NativeProfile::parse` 解析请求，由 `launch::NativePlanner` 对已验证的 EA Windows x86 目标授权、预览和准备启动。可单选寻路加速、连续日照、水面、玻璃和云层。未授权的能力不会启用。该入口只支持隔离的新进程。详见[原生配置](native-profile/README.md)。
+- `ui-fast` 提供 `resource::UiFastProfile`，默认 `Off`。`ui-fast-installed` 另提供 `distribution::UiFastInstallation`，按宿主传入的完整加载顺序生成 UI 包。更换地图或面板后请使用新输入，遇到未知脚本必须保留冲突。详见[UI Fast](README.md#ui-fast-33-启动器接入)。
+- 上述开关由 Rust 宿主管理。MCP 的 `openscp.launch.check-traces` 只检查记录。模型授权不提供游戏启动、运行库挂载或部署权限。
+- 直接调用独立地图编译器还需显式依赖 `sc-map = "=0.12.0"`。使用 `llm-offline` 工具时 SDK 已接入该依赖。
+
 ### 第三方代码直接调用
 
 ```rust
@@ -43,7 +50,7 @@ assert_eq!(probe(b"DBPF").unwrap(), Format::Dbpf);
 
 ```toml
 [dependencies]
-openscp-sdk = { path = "../openscp-sdk", default-features = false, features = ["llm"] }
+openscp-sdk = { version = "=0.4.0", default-features = false, features = ["llm"] }
 ```
 
 ```rust
@@ -70,6 +77,8 @@ assert_eq!(result.outcome.unwrap().data["format"], "Dbpf");
 `llm` 保留轻量入口，提供文件头识别，并按原有 feature 开放 TGI 和交通校验。启用 `llm-offline` 后，`sdk_tools()` 提供 29 项无文件依赖的只读工具。宿主通过 `sdk_tools_for` 为指定范围绑定输入后，最多再注册 36 项只读工具。另有 6 项构建工具和 1 项写入工具需要使用下文的构建入口。所有入口都默认零授权。更换输入或范围时重建注册表和上下文。
 
 ```rust
+# #[cfg(feature = "llm-offline")]
+# {
 use openscp_sdk::{extension_host::{OfflineInputs, sdk_tools_for}, extensions::ToolEffect};
 use std::time::{Duration, Instant};
 
@@ -79,6 +88,7 @@ let mut session = tools.context("demo", None, Instant::now() + Duration::from_se
 session.grant("openscp.resource.inspect", 1, ToolEffect::Read).unwrap();
 let call = session.bind("openscp_resource_inspect_v1", "c1", br#"{"resource":"asset"}"#).unwrap();
 assert_eq!(session.execute(&call).outcome.unwrap().data["bytes"], 4);
+# }
 ```
 
 - `package` 绑定单个 DBPF，供包搜索、建筑、模型、PROP 和地区工具使用。`asset` 绑定单个资源的字节，也可用于独立交通路径解码。资源选择器 `resource` 接受 `asset` 或完整的十六进制 TGI，例如 `00B1B104:00000001:00000002`。参数中的数字 ID 使用十进制。模型无法提供本机路径。
@@ -90,7 +100,9 @@ assert_eq!(session.execute(&call).outcome.unwrap().data["bytes"], 4);
 
 启用 `llm-offline`。原有 `sdk_tools()` 和 `sdk_tools_for()` 仍然只注册读工具。`sdk_tools_with_builds` 在相同读工具之外按绑定和目标类型注册构建器。构建只在内存生成候选产物，写入需要单独授权。宿主可以只提供构建能力。
 
-```rust
+```rust,no_run
+# #[cfg(feature = "llm-offline")]
+# {
 use openscp_sdk::{
     extension_host::{BuildBindings, CoastalSources, OfflineInputs, sdk_tools_with_builds},
     extensions::ToolEffect,
@@ -120,14 +132,15 @@ assert_eq!(receipt.data["verified"], true);
 
 // 宿主更新修订号时，在同一个写锁中置换版本。新版本需要重新绑定。
 *live_revision.write().unwrap() = "draft-8".into();
+# }
 ```
 
 - 一个注册表对应一个输入快照和一个内存产物槽，最多 128 MiB。输入映射在使用期间必须保持不变。每次获准开始构建时丢弃旧候选，构建失败不回退。并发构建或写入返回 `artifact.busy`。成功写入后清空候选。ID 是内容摘要，只有本注册表当前持有的字节可以被写入。
 - 宿主选择不重复的修订号并维护 `BuildBindings::revision`。构建开始、登记候选和发布前均检查范围与修订号，最终发布期间持有版本读锁。授权写入指允许导出当前候选。要对单件产物确认，请由宿主核对摘要，在独立上下文中只授权写入，并停止该注册表上的其他构建。
 - `output` 指向可信且已存在的导出目录中的新文件。写入器在同目录创建临时文件，同步、回读并核对 SHA-256。固定半海湾包通过 `verify_coastal_region` 回读。独立地区包核对模板、地块、启动数据、缩放图和从落盘数据重建的卡片。发布时不替换已有目标。模组安装、部署、覆盖存档和游戏运行不在授权范围。取消或超时若与最终发布同时发生，先核对目标和摘要。
 - 使用 `openscp.map.build-region` 时同样设置 `bindings.coastal`，按返回的 `mapKey` 管理每张地图的资源身份。可把其他地图的 `Package` 放入 `bindings.regions` 预查冲突。第三方代码通过 `sc_map::multi_city::build_with_artwork` 和 `sc_map::identity::isolate` 直接编译、分配独立身份。
-- 生成共享注册包时另建一个 `BuildBindings`，绑定相同的原版来源，将所有需要共同显示的独立包逐个放入 `bindings.regions`（1 至 32 个）。授权 `openscp.map.build-registry`，传入 `{}`，再单独授权导出。宿主维护完整包集合，工具不会扫描安装目录。见[多图示例](../openscp-mcp/README.md#自定义地区和多图共存)。
-- [MCP 配置和工具参数](../openscp-mcp/README.md#构建并保存一张新地图) 说明各类输入、扩展名和半海湾模板的限制。
+- 生成共享注册包时另建一个 `BuildBindings`，绑定相同的原版来源，将所有需要共同显示的独立包逐个放入 `bindings.regions`（1 至 32 个）。授权 `openscp.map.build-registry`，传入 `{}`，再单独授权导出。宿主维护完整包集合，工具不会扫描安装目录。见[多图示例](https://github.com/Fluffy-SC2013/fluffy-open-scp/blob/dev/native-sdk/crates/openscp-mcp/README.md#自定义地区和多图共存)。
+- [MCP 配置和工具参数](https://github.com/Fluffy-SC2013/fluffy-open-scp/blob/dev/native-sdk/crates/openscp-mcp/README.md#构建并保存一张新地图) 说明各类输入、扩展名和半海湾模板的限制。
 
 ## 注册自己的工具
 
@@ -152,7 +165,7 @@ tools.register(spec, |ctx: &ToolContext<'_>, call: &ToolCall| {
 }).unwrap();
 ```
 
-示例中的 `json!` 来自 `serde_json = "1"`。直接使用 JSON 描述的客户端可从 `extensions::LLM_SCHEMA` 获取 [v1 结构契约](../openscp-extension/schema/llm-v1.schema.json)。每个描述符提供独立的输入和输出 Schema。输出 Schema 对应成功回执中的 `outcome.Ok.data`，失败返回 `outcome.Err.code`。适配器可直接使用 `descriptor(locale)` 的工具名、翻译和 Schema。授权范围、修订号和错误诊断由宿主控制。
+示例中的 `json!` 来自 `serde_json = "1"`。直接使用 JSON 描述的客户端可从 `extensions::LLM_SCHEMA` 获取 [v1 结构契约](https://github.com/Fluffy-SC2013/fluffy-open-scp/blob/dev/native-sdk/crates/openscp-extension/schema/llm-v1.schema.json)。每个描述符提供独立的输入和输出 Schema。输出 Schema 对应成功回执中的 `outcome.Ok.data`，失败返回 `outcome.Err.code`。适配器可直接使用 `descriptor(locale)` 的工具名、翻译和 Schema。授权范围、修订号和错误诊断由宿主控制。
 
 ## 单轮请求和执行边界
 

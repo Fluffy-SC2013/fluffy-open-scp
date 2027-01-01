@@ -1,0 +1,10 @@
+{
+  "format": "openscp.native/1",
+  "capabilities": {
+    "traffic.pathfinding": { "major": 1 },
+    "render.sun-motion": { "major": 1 },
+    "render.water": { "major": 1, "options": { "swellPercent": 100 } },
+    "render.glass": { "major": 1 },
+    "weather.clouds": { "major": 1 }
+  }
+}

@@ -42,4 +42,4 @@ pub mod simulation;
 #[cfg(feature = "ui-fast")]
 pub(crate) mod ui_fast;
 #[cfg(feature = "ui-fast")]
-pub use ui_fast::{UiFastError, UiFastProfile, UI_FAST_BASE_SHA256};
+pub use ui_fast::{UI_FAST_BASE_SHA256, UiFastError, UiFastProfile};

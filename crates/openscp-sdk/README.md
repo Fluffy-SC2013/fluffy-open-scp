@@ -1,11 +1,13 @@
 # OpenSCP Native Rust SDK
 
 **[第三方 Rust 调用与 LLM 工具对照表](INTERFACES.md)** 覆盖所有顶层模块，附原生调用、模型调用和自定义工具注册示例。
-当前开发源码可选轻量的 `llm`，或启用 `llm-offline` 并用 `sdk_tools_for` 绑定离线输入。模型调用只开放宿主明确授权的工具，默认不联网、不连接模型、不启动 MCP 服务。
+SDK 0.4.0 可选轻量的 `llm`，或启用 `llm-offline` 并用 `sdk_tools_for` 绑定离线输入。模型调用只开放宿主明确授权的工具，默认不联网、不连接模型、不启动 MCP 服务。
 使用 `sdk_tools_with_builds` 可按修订号分别授权内存构建和新文件导出。
-外部客户端可独立启动 [openscp-mcp 本地 stdio 服务端](../openscp-mcp/README.md)，复用相同的注册表和执行器。
+外部客户端可独立启动 [openscp-mcp 本地 stdio 服务端](https://github.com/Fluffy-SC2013/fluffy-open-scp/blob/dev/native-sdk/crates/openscp-mcp/README.md)，复用相同的注册表和执行器。
 
-[社区基础设施架构与模块边界](ARCHITECTURE.md)
+[原生能力配置](native-profile/README.md) 说明如何按次开启寻路加速、连续日照、水面、玻璃和连片云层。UI Fast 使用单独的启动配置，默认关闭。
+
+[社区基础设施架构与模块边界](https://github.com/Fluffy-SC2013/fluffy-open-scp/blob/dev/native-sdk/crates/openscp-sdk/ARCHITECTURE.md)
 
 可选 `extensions` feature 导出 `openscp_sdk::extensions`，提供社区扩展清单、
 能力兼容判断和无副作用 CLI 执行计划。另启用 `extension-host` 可通过
@@ -17,7 +19,22 @@
 基于真实下游的 API 与职责划分见 [Simoder 负载合同](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-simoder-workload.md)。
 
 `openscp-sdk` 为社区 Rust 工具提供统一格式入口，复用现有解析器。
-当前 SDK 版本为 0.3.15。请以包清单核对版本，并提交消费端的 Cargo.lock。
+当前 SDK 版本为 0.4.0。请以包清单核对版本，并提交消费端的 Cargo.lock。
+
+### 0.4.0 发布核验
+
+维护者使用当前稳定版 Rust 和 Python 3.11 或更高版本。在 SDK 分支根目录运行
+`python scripts/check_sdk_release.py`，通过临时注册表从实际 `.crate` 安装并测试轻量 LLM、
+按需启动和完整离线组合。脚本核对版本和 SHA-256，清单位于
+`tmp/sdk-release-日期/check-*/package/SHA256SUMS`。此步骤不会上传包。
+
+正式发布时按以下顺序逐个发布，等注册表可解析上一项后再继续。
+先发布 `dbpf`、`rw4`、`sc-properties` 和 `sc-map`，再发布 `openscp-extension`、
+`openscp-extension-host`、`sc-launch`、`sc-save`、`scmod-install`，最后发布 `openscp-sdk`。
+地图库的公开归档不含桌面端 8 km 运行库。独立 MCP 使用 Windows x64 上的
+`python scripts/package_sdk_mcp.py` 生成 ZIP、最小授权示例和校验文件，单独交付。
+
+### 地图数据
 
 地图工具可单独启用 `properties`，使用 `properties::region_state::read_state`
 读取解压后的 EcoGame 数据，以 `edit::patch_maps` 按环境编号局部修改格网。
@@ -31,7 +48,7 @@ Do not use `write_state` to round-trip existing saves.
 
 ```toml
 [dependencies]
-scmap = { package = "openscp-sdk", version = "=0.3.15", default-features = false, features = ["properties", "map"] }
+scmap = { package = "openscp-sdk", version = "=0.4.0", default-features = false, features = ["properties", "map"] }
 ```
 ### Offline map API
 
@@ -141,6 +158,9 @@ the API never flattens or rewrites source properties. This is not an automatic g
 | `save` | `save` 重导出 sc-save，raw/gzip 状态头与地图的有界只读解析 | 否 |
 | `save-editor` | `save_editor`，单 EGB 资源格补丁及现有笔刷、风向接口（启用 save/properties） | 否 |
 | `launch` | `launch`，显式启动计划、按 Box ID 载入请求与 Windows 进程拉起 | 否 |
+| `extensions` + `launch` | `extensions::NativeProfile` 和 `launch::NativePlanner`，按次选择已授权的能力 | 否 |
+| `llm` | `extension_host::sdk_tools`、v1 消息和宿主授权 | 否 |
+| `llm-offline` | `sdk_tools_for` 与 `sdk_tools_with_builds`，绑定文件和可选的只创建导出 | 否 |
 | `ui-fast` | `resource::UiFastProfile`，按启动配置生成 UI 优化包或返回撤包指令，启用 package 与 launch | 否 |
 | `ui-fast-installed` | `distribution::UiFastInstallation`，从当前安装的有序资源集合合成 UI 包，启用 ui-fast 与 distribution | 否 |
 

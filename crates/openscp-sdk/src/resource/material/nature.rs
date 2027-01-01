@@ -91,7 +91,11 @@ pub(super) fn apply(p: &mut Patch, surface: Surface) -> Option<()> {
     p.def(220, [0.42, 0.26, 0.66, 3.73])?;
     // Keep the authored soil and grass close to their original chroma.
     // Negative mixing pushed already saturated shadows below zero.
-    let mix = if cfg!(feature = "skyline-photo") { 0.04 } else { 0.12 };
+    let mix = if cfg!(feature = "skyline-photo") {
+        0.04
+    } else {
+        0.12
+    };
     p.def(221, [0.84, 0.16, mix, 0.0])?;
     let (patch, sample, uv, albedo, rgb, shadow) = match surface {
         Region(light, noise, base, shadow) => {

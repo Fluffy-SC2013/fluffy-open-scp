@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.0
+
+- Separate [native Rust entry points and LLM v1 tools](INTERFACES.md). Use
+  `llm` for contracts and a local registry or `llm-offline` for scoped inputs.
+  Tools start with no grants. Builds and create-only exports require separate grants.
+- Add [per-launch native profiles](native-profile/README.md) with
+  `extensions,launch`. Choose pathfinding, sun motion, water, glass and layered
+  clouds independently for verified EA x86 adapters. UI Fast 3.3 is a separate,
+  default-off overlay. Legacy launch paths and default SDK features are preserved.
+- Ship the standalone openscp-mcp 0.4.0 stdio server separately. It exposes up to
+  65 reads, six builds and one writer. Custom regions own independent identities
+  and share one generated registry per installation set.
+- Update exact dependency versions together. Pin `openscp-sdk = "=0.4.0"` and
+  refresh the consumer lockfile. Use SDK re-exports for shared resource types.
+  Code constructing `BuildBindings` should start with `BuildBindings::new`.
+  The map library archive omits the desktop-only bundled 8 km runtime.
+
 ## 0.3.15 — 2026-12-20
 
 - Use scmod-install 0.2.12 to restore regional budget and population for single-city map templates without inbound trade connections.

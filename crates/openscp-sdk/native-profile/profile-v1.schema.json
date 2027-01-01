@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "OpenSCP Native Profile v1 (proposal)",
+  "title": "OpenSCP Native Profile v1",
   "description": "A request for optional enhancements. The host supplies identity, permissions and the trusted catalog.",
   "type": "object",
   "additionalProperties": false,

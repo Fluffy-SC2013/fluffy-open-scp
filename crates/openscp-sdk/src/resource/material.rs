@@ -25,11 +25,11 @@ pub use cache::ShaderCache;
 mod profiles;
 #[cfg(feature = "skyline-shadows")]
 mod shadow;
+#[cfg(feature = "skyline-photo")]
+mod swell;
 mod water;
 #[cfg(feature = "skyline-photo")]
 mod water_normals;
-#[cfg(feature = "skyline-photo")]
-mod swell;
 #[cfg(feature = "skyline-photo")]
 pub use water::{ocean_variant, swell_variant};
 

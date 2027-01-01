@@ -45,6 +45,11 @@ fn fixture(exe: PathBuf, args: Vec<OsString>) -> (LaunchIntent, RuntimeEvidence,
 fn native_profiles() {
     let (intent, facts, mut planner) = fixture(std::env::current_exe().unwrap(), vec![]);
     assert_eq!(planner.catalog().count(), 5);
+    let available =
+        NativeProfile::parse(include_bytes!("../native-profile/available.json")).unwrap();
+    let example = planner.preview(&[("player", &available)]);
+    assert!(example.ready() && example.issues().is_empty());
+    assert_eq!(example.selected().count(), planner.catalog().count());
     let catalog = planner.catalog_json();
     let entry = &catalog["entries"][0];
     assert_eq!(entry["label"]["zh-CN"], "连续日照与投影");
