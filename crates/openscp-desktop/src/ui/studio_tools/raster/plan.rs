@@ -28,6 +28,16 @@ pub struct Plan {
     pub parking: f64,
     pub drive: f64,
     pub stalls: usize,
+    pub parking_rows: Vec<ParkingRow>,
+}
+/// In the same unrotated metre grid as the saved selectors. The origin is
+/// the minimum corner of the row (without its aisle). Direction points from
+/// the painted back edge into the aisle, in quarter turns +Y, +X, -Y, -X.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ParkingRow {
+    pub origin: [usize; 2],
+    pub direction: usize,
+    pub count: usize,
 }
 #[derive(Clone, Copy)]
 struct Bank {
@@ -664,7 +674,14 @@ impl Site {
         }
     }
 }
-fn stripes(roles: &mut [u8], size: [u32; 2], grid: [usize; 2], bank: &Bank) -> usize {
+fn stripes(
+    roles: &mut [u8],
+    size: [u32; 2],
+    grid: [usize; 2],
+    bank: &Bank,
+    facing: usize,
+    rows: &mut Vec<ParkingRow>,
+) {
     let [w, h] = size.map(|v| v as usize);
     let (mut sx, mut sy) = (w as f64 / grid[0] as f64, h as f64 / grid[1] as f64);
     let (a, b) = if bank.vertical {
@@ -689,11 +706,31 @@ fn stripes(roles: &mut [u8], size: [u32; 2], grid: [usize; 2], bank: &Bank) -> u
         if !bank.double && side != bank.far {
             continue;
         }
-        let edge = if side {
-            ((b + if bank.double { 18 } else { 12 }) as f64 * sy).round() as i32 - 1
+        let curb = if !side {
+            b
+        } else if bank.double {
+            b + 18
         } else {
-            (b as f64 * sy).round() as i32
+            b + 12
         };
+        let edge = (curb as f64 * sy).round() as i32 - i32::from(side);
+        let low = if side { curb - 6 } else { curb };
+        let [x, y, dx, dy] = if bank.vertical {
+            [low, a, 6, bank.len]
+        } else {
+            [a, low, bank.len, 6]
+        };
+        let origin = match facing {
+            1 => [grid[1] - y - dy, x],
+            2 => [grid[0] - x - dx, grid[1] - y - dy],
+            3 => [y, grid[0] - x - dx],
+            _ => [x, y],
+        };
+        rows.push(ParkingRow {
+            origin,
+            direction: (usize::from(bank.vertical) + 2 * usize::from(side) + 4 - facing) % 4,
+            count: bank.len / 3,
+        });
         let dir = if side { -1 } else { 1 };
         let line = (0.15 * sx).round().max(1.) as i32;
         let back = (0.15 * sy).round().max(1.) as i32;
@@ -712,7 +749,6 @@ fn stripes(roles: &mut [u8], size: [u32; 2], grid: [usize; 2], bank: &Bank) -> u
             }
         }
     }
-    bank.len / 3 * if bank.double { 2 } else { 1 }
 }
 
 pub fn quick(input: Input, facing: usize, projection: Option<&[u8]>) -> Result<Plan, Error> {
@@ -871,10 +907,18 @@ fn solve(
             }
         }
     }
-    let stalls = banks
-        .iter()
-        .map(|bank| stripes(&mut roles, [w as u32, h as u32], grid, bank))
-        .sum();
+    let mut parking_rows = Vec::new();
+    for bank in &banks {
+        stripes(
+            &mut roles,
+            [w as u32, h as u32],
+            grid,
+            bank,
+            facing,
+            &mut parking_rows,
+        );
+    }
+    let stalls = parking_rows.iter().map(|row| row.count).sum();
     let mut slots = input.locked.unwrap_or([None; 4]);
     let mut channels = [None; 7];
     for (role, patterns, color) in [
@@ -942,6 +986,7 @@ fn solve(
         parking: pct(3),
         drive: pct(4),
         stalls,
+        parking_rows,
     })
 }
 

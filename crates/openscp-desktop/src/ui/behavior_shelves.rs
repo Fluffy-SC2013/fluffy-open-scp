@@ -299,6 +299,13 @@ impl Studio {
         };
         b.assets.ground = serde_json::from_slice::<Value>(&next.revision)
             .is_ok_and(|scene| scene["editor"]["workbench"]["lotStyle"]["authored"] == true);
+        // Saving an applied drawing can also resize the Lot. Follow that
+        // change without overwriting an independent, unsaved dimension edit.
+        if next.authored["lotSize"].is_array()
+            && b.draft.data["lotSize"] == b.base.authored["lotSize"]
+        {
+            b.draft.data["lotSize"] = next.authored["lotSize"].clone();
+        }
         b.base = next;
         b.invalidate();
         cx.notify();
@@ -631,12 +638,16 @@ mod tests {
             let s = view.read(cx);
             assert!(s.project_drawing_open(), "{:?}", s.failed)
         });
+        click(cx, "raster-auto");
+        click(cx, "raster-apply-plan");
         click(cx, "project-raster-finish");
         cx.update(|_, cx| {
             let s = view.read(cx);
             assert!(!s.project_drawing_open(), "{:?}", s.failed)
         });
-        assert!(folder.join("assets/lot/authored/ground.json").exists());
+        let meta: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&ground).unwrap()).unwrap();
+        assert!(meta["autoLayout"]["parkingRows"].is_array());
         click(cx, "store-lot-drawing");
         assert_eq!(drawings::list(&folder).unwrap().len(), 1);
         click(cx, "lot-copy-0");

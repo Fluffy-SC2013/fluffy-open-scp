@@ -265,7 +265,10 @@ fn apply(art: &mut Art, data: &Plan, settings: Settings) {
     if !art.style.meta["lot"]["target"].is_object() {
         art.remember_style();
         configure(&mut art.style, data);
-        art.style.meta["lot"]["autoLayout"] = settings.json();
+        let mut layout = settings.json();
+        layout["parkingGrid"] = json!(meters(art).map(|v| v.round() as usize));
+        layout["parkingRows"] = json!(data.parking_rows);
+        art.style.meta["lot"]["autoLayout"] = layout;
     }
     art.replace_pixels(&data.pixels);
     art.finish();
@@ -765,6 +768,12 @@ mod tests {
         let reopened = files::unpack(saved.clone(), Locale(false)).unwrap();
         assert!(reopened.export() == art.export());
         assert_eq!(Settings::read(&reopened.style.meta["lot"]), draft.settings);
+        let layout = &reopened.style.meta["lot"]["autoLayout"];
+        assert_eq!(layout["parkingGrid"], serde_json::json!([64, 80]));
+        assert_eq!(
+            layout["parkingRows"],
+            serde_json::json!(draft.plan.parking_rows)
+        );
         for field in [
             "colors",
             "slots",

@@ -1,6 +1,9 @@
 //! propLayout.ts, placementMap.ts and autoGround.ts::setback. Work on the
 //! uncomposited authored RGBA selectors, in Lot metres.
 use super::*;
+use crate::ui::shell::studio_tools::raster::plan::ParkingRow;
+#[path = "behavior_parking.rs"]
+mod planned;
 use glam::{DVec2, Vec3};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
@@ -39,6 +42,15 @@ struct Ground {
     mask: Vec<bool>,
     patterns: [u64; 4],
     base: u64,
+    layout: Option<planned::Layout>,
+}
+impl Ground {
+    fn tile(&self, i: usize) -> u64 {
+        (0..4)
+            .rev()
+            .find(|&c| self.pixels[4 * i + c] >= 128)
+            .map_or(self.base, |c| self.patterns[c])
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Placement {
@@ -48,6 +60,9 @@ struct Placement {
     resource: u32,
 }
 fn parking(m: &Ground) -> Vec<Placement> {
+    if let Some(layout) = &m.layout {
+        return layout.parking(m);
+    }
     let mut out: Vec<Placement> = vec![];
     for transpose in [false, true] {
         let (w, h, sx, sy) = if transpose {
@@ -231,13 +246,7 @@ fn generate(
     if opt.trees > 0 && !trees.is_empty() {
         let mut blocked = m.mask.clone();
         for (i, occupied) in blocked.iter_mut().enumerate() {
-            let mut pattern = m.base;
-            for c in 0..4 {
-                if m.pixels[4 * i + c] >= 128 {
-                    pattern = m.patterns[c];
-                }
-            }
-            if !matches!(pattern, 5 | 6 | 8 | 12..=15) {
+            if !matches!(m.tile(i), 5 | 6 | 8 | 12..=15) {
                 *occupied = true;
             }
         }
@@ -346,6 +355,7 @@ fn read(
         pixels,
         patterns: std::array::from_fn(|i| meta["colors"][i][3].as_f64().unwrap_or(0.) as u64),
         base: meta["baseTile"].as_u64().unwrap_or(0),
+        layout: planned::Layout::read(&meta["autoLayout"], size),
     };
     footprint(&mut map, triangles);
     Ok(map)
@@ -643,8 +653,105 @@ mod tests {
             mask: vec![false; 128 * 128],
             patterns: [1, 2, 3, 4],
             base: 8,
+            layout: None,
         }
     }
+    #[test]
+    fn studio_prop_layout_follows_rotated_auto_lots_and_live_edits() {
+        use crate::ui::{Locale, shell::studio_tools::raster::plan};
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use std::path::Path;
+
+        let (w, h) = (320usize, 512usize);
+        let meters = [80., 128.];
+        let mut projection = vec![0; w * h * 4];
+        // An angled L. The preview is north-up, authored selectors are +Y up.
+        for y in 0..h {
+            for x in 0..w {
+                let (a, b) = (x as f64 / 4. - 40., y as f64 / 4. - 64.);
+                let (u, v) = (a * 0.8 - b * 0.6, a * 0.6 + b * 0.8);
+                if u.abs() < 23. && v.abs() < 28. && (v < -8. || u > 4.) {
+                    projection[4 * ((h - 1 - y) * w + x) + 3] = 255;
+                }
+            }
+        }
+        let mut water = false;
+        for facing in 0..4 {
+            let input = plan::Input {
+                size: [w as u32, h as u32],
+                meters,
+                green: 26,
+                parking: 18,
+                seed: 13 + facing,
+                base: 8,
+                locked: None,
+            };
+            let tuning = plan::Tuning {
+                court: Some(facing),
+                paving: Some(facing),
+                driveway: [
+                    plan::Driveway::Auto,
+                    plan::Driveway::Left,
+                    plan::Driveway::Center,
+                    plan::Driveway::Right,
+                ][facing],
+                ..Default::default()
+            };
+            let p = plan::layout(input, facing, Some(&projection), tuning).unwrap();
+            assert!(p.stalls > 2);
+            let colors = p.slots.map(Option::unwrap_or_default);
+            let data = json!({"lotSize":meters,"pendingScene":{"lot":{
+                "mask":STANDARD.encode(p.pixels.as_slice()),"offset":[4.5,-7.25],
+                "meta":{"width":w,"height":h,"baseTile":8,"colors":colors,
+                "autoLayout":{"parkingGrid":[80,128],"parkingRows":p.parking_rows}}
+            }}});
+            let mut m = super::read(Path::new("."), &data, &json!({}), &[], Locale(false)).unwrap();
+            water |= m.patterns.contains(&10);
+            let pixel = |p: DVec2| {
+                let v = (p - DVec2::new(4.5, -7.25) + DVec2::new(40., 64.)) * 4.;
+                v.y as usize * w + v.x as usize
+            };
+            let opt = Options {
+                density: 100,
+                ..Options::default()
+            };
+            let ids = [0x0ab4dfe1, 0x14984c6b];
+            let (items, counts) = generate(&m, opt, &ids, &[]);
+            assert_eq!(counts, [p.stalls, 12, p.stalls]);
+            assert_eq!(items, generate(&m, opt, &ids, &[]).0);
+            for item in &items {
+                if item.resource == ids[0] {
+                    let axis = DVec2::new(item.angle.sin(), item.angle.cos());
+                    for d in [-2.6, 0., 2.6] {
+                        assert_eq!(m.tile(pixel(item.p + axis * d)), 7);
+                    }
+                    assert_eq!(m.tile(pixel(item.p - axis * 2.9)), 9);
+                } else {
+                    assert_eq!(m.tile(pixel(item.p)), 8);
+                }
+            }
+            let bays = parking(&m);
+            let first = pixel(bays[0].p);
+            let second = pixel(bays[1].p);
+            m.mask[first] = true;
+            m.pixels[second * 4..second * 4 + 4].fill(0);
+            assert_eq!(parking(&m).len(), p.stalls - 2);
+            // Existing seeded drawings without the optional rows.
+            m.layout = super::planned::Layout::read(&json!({"seed":13}), meters);
+            let recovered = parking(&m);
+            assert_eq!(recovered.len(), p.stalls - 2);
+            assert!(recovered.iter().all(|bay| bays.contains(bay)));
+            // Reusing the same white inlay over paving cannot create a bay.
+            for tile in &mut m.patterns {
+                if *tile == 7 {
+                    *tile = 3;
+                }
+            }
+            assert!(parking(&m).is_empty());
+        }
+        assert!(water);
+    }
+
     #[test]
     fn studio_prop_layout_parking_axes_setback_and_seed() {
         let car = 0x0ab4dfe1;

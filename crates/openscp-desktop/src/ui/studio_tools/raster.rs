@@ -400,7 +400,7 @@ mod paint;
 #[path="raster/project.rs"]
 pub(in crate::ui::shell) mod project;
 #[path = "raster/plan.rs"]
-mod plan;
+pub(in crate::ui::shell) mod plan;
 #[path = "raster/planner.rs"]
 mod planner;
 #[path = "raster/sign.rs"]
