@@ -182,7 +182,7 @@ pub(super) fn png(encoded: &str) -> Result<Preview, CommandError> {
     preview_image(&bytes, None)
 }
 pub(super) fn release_image(image: Arc<RenderImage>, cx: &mut Context<Studio>) {
-    cx.defer(move |cx| cx.drop_image(image, None));
+    crate::ui::frame_retirement::retire(cx, image);
 }
 fn binary(c: char) -> bool {
     (c.is_control() && !matches!(c, '\t' | '\r' | '\n')) || c == '\u{fffd}'
@@ -535,7 +535,7 @@ impl Studio {
             cx.notify();
             return;
         }
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 let pkg = a.package(id)?;

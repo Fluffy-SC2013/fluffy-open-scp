@@ -192,7 +192,7 @@ fn read_log(path: PathBuf) -> Result<(PathBuf, Vec<String>), CommandError> {
 }
 impl Studio {
     pub(super) fn open_log(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.service(
+        self.read_service(
             cx,
             move |_| read_log(path),
             |s, (path, lines), cx| {

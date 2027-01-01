@@ -148,10 +148,10 @@ impl Plan {
     }
     pub(super) fn release(&mut self, cx: &mut Context<Studio>) {
         if let Some(layer) = self.layer.take() {
-            cx.defer(move |cx| cx.drop_image(layer.noise, None))
+            crate::ui::frame_retirement::retire(cx, layer.noise)
         }
         if let Some(old) = self.image.take() {
-            cx.defer(move |cx| cx.drop_image(old, None))
+            crate::ui::frame_retirement::retire(cx, old)
         }
     }
     pub(super) fn load(&mut self, root: PathBuf, cx: &mut Context<Studio>) {

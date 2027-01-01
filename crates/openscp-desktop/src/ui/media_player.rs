@@ -186,7 +186,7 @@ impl Player {
     }
     pub(super) fn release(self, cx: &mut Context<Studio>) {
         if let Kind::Video(v) = self.kind {
-            cx.defer(move |cx| cx.drop_image(v.image, None));
+            crate::ui::frame_retirement::retire(cx, v.image);
         }
     }
     fn seek(&mut self, pos: usize, cx: &mut Context<Studio>) -> Result<(), CommandError> {

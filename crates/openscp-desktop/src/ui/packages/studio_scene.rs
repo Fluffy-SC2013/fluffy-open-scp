@@ -304,7 +304,12 @@ impl Stage {
                             state.picks = None;
                             state.model_counts = None;
                             state.frame_stats = Default::default();
-                            if let Some(frame) = state.frame.take() {
+                            // Preserve the presented image while recomputing an
+                            // edited building. It is retired only when the new
+                            // frame is ready, so a slow layout cannot blink.
+                            let same_building = matches!((&state.last, &request.0),
+                                (Some(Request(Source::Building(old, ..), ..)), Source::Building(new, ..)) if old == new);
+                            if !same_building && let Some(frame) = state.frame.take() {
                                 resource_preview::release_image(frame, cx);
                             }
                         }
@@ -436,6 +441,9 @@ impl Stage {
                                         }
                                     }
                                     Err(e) => {
+                                        if let Some(old) = state.frame.take() {
+                                            resource_preview::release_image(old, cx);
+                                        }
                                         state.playback = building::Playback::Unavailable;
                                         state.error = Some(e.to_string());
                                     }

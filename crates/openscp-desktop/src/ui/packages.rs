@@ -116,7 +116,7 @@ impl Browser {
             media.release(cx)
         }
         if let Some(resource_preview::Preview::Image { image, .. }) = self.preview.take() {
-            cx.defer(move |cx| cx.drop_image(image, None));
+            crate::ui::frame_retirement::retire(cx, image);
         }
         self.deck.release(cx);
         self.hex = None;
@@ -198,7 +198,7 @@ impl Studio {
             self.activate_browser(id, raster, cx);
             return;
         }
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 a.block_on(async {
@@ -255,7 +255,7 @@ impl Studio {
             filter: Some(val(&b.query, cx)),
             type_id: filter,
         };
-        self.service(
+        self.read_service(
             cx,
             move |a| a.block_on(package::list_resources(&a.state, request)),
             move |s, v, cx| {
@@ -292,7 +292,7 @@ impl Studio {
         b.workspace.hex_scroll = UniformListScrollHandle::new();
         if props {
             let lang = self.language.t("zh-CN", "en-US").to_owned();
-            self.service(
+            self.read_service(
                 cx,
                 move |a| {
                     a.block_on(package::read_property_preview(
@@ -307,7 +307,7 @@ impl Studio {
                 |s, v, cx| s.present_property(v, cx),
             )
         } else {
-            self.service(
+            self.read_service(
                 cx,
                 move |a| read_hex_page(&a, id, t, offset),
                 |s, v, cx| {
@@ -327,7 +327,7 @@ impl Studio {
             return;
         };
         let paths = vec![v.package.path.clone()];
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 a.block_on(service::stats::package_statistics(

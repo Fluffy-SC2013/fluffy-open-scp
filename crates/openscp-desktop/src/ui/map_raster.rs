@@ -198,7 +198,7 @@ fn release(images: Vec<Arc<RenderImage>>, cx: &mut Context<Studio>) {
     if !images.is_empty() {
         cx.defer(move |cx| {
             for img in images {
-                cx.drop_image(img, None);
+                crate::ui::frame_retirement::retire(cx, img);
             }
         })
     }

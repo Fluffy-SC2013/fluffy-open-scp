@@ -884,3 +884,46 @@ impl Studio {
         .detach()
     }
 }
+
+#[cfg(all(test,feature="overview-tests"))]
+#[core::prelude::v1::test]
+fn studio_close_skips_reads_and_waits_for_writes() {
+    use gpui::{AppContext,TestAppContext};
+    for write in [false,true] {
+        let mut app=TestAppContext::single();
+        app.update(|cx| {
+            gpui_component::init(cx);
+            apply_controls(Palette::new(Locale(false),true),cx);
+        });
+        let mut handle=None;
+        let (_,cx)=app.add_window_view(|w,cx| {
+            let view=cx.new(|cx| {
+                let mut s=Studio::new(w,cx);
+                s.smoke=true;
+                s.shell.startup.dismiss();
+                s.shell.services=Some(isolated().0);
+                s.shell.page=Page::Packages;
+                s
+            });
+            handle=Some(view.clone());
+            gpui_component::Root::new(view,w,cx)
+        });
+        let view=handle.unwrap();
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("window-close").is_some());
+        cx.update(|w,cx| view.update(cx,|s,cx|{
+            if write {
+                s.service(cx,|_|Ok(()),|s,_,_|s.saved=true);
+            } else {
+                s.read_service(cx,|_|Ok(()),|_,_,_|panic!("stale read"));
+            }
+            assert_eq!(s.close(w,cx),!write);
+            assert_eq!(s.closing,write);
+            assert_eq!(s.shell.services.is_some(),write);
+        }));
+        cx.run_until_parked();
+        if write {
+            cx.update(|_,cx|assert!(view.read(cx).saved));
+        }
+    }
+}

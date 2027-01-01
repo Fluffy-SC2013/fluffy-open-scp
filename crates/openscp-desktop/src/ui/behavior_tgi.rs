@@ -55,7 +55,7 @@ pub(super) fn begin(
 }
 fn read(s: &mut Studio, cx: &mut Context<Studio>, path: PathBuf) {
     let l = s.language;
-    s.service(
+    s.read_service(
         cx,
         move |_| {
             let file = dbpf::Package::open(&path).map_err(support::invalid)?;

@@ -113,7 +113,7 @@ impl Studio {
         if self.shell.flow.project() != Some(project.as_str()) {
             self.shell.flow.clear(cx)
         }
-        self.service(
+        self.read_service(
             cx,
             move |a| workflow::load(a, &project).map_err(support::invalid),
             |s, doc, cx| {

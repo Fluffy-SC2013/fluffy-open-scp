@@ -475,6 +475,7 @@ impl Studio {
             return self.start(cx);
         };
         self.shell.working = true;
+        self.shell.read_only_job = false;
         self.failed = None;
         self.saved = false;
         let work = cx.background_executor().spawn(async move { run(&app) });

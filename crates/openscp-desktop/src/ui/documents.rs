@@ -281,7 +281,7 @@ impl Studio {
                     tab.loading = true;
                 }
                 let relative_path = path.clone();
-                s.service(
+                s.read_service(
                     cx,
                     move |a| {
                         Ok(a.block_on(workspace_read_markdown(

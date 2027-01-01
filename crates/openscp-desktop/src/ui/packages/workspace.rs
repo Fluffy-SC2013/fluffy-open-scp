@@ -235,7 +235,7 @@ impl Studio {
         }
     }
     pub(super) fn load_package_tree(&mut self, source: Option<String>, cx: &mut Context<Self>) {
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 a.block_on(async {
@@ -320,7 +320,7 @@ impl Studio {
         }
     }
     pub(super) fn close_package_tab(&mut self, handle: u64, cx: &mut Context<Self>) {
-        self.service(
+        self.read_service(
             cx,
             move |app| match app.block_on(package::close_package(&app.state, handle)) {
                 Err(e) if e.code == "not_found" => Ok(()),

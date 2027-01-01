@@ -246,7 +246,7 @@ impl Studio {
             parent.clone()
         };
         let l = self.language;
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 let (base, report) = workflow::asset_draft(a, &project)

@@ -125,7 +125,7 @@ fn replace_image(
     cx: &mut Context<Studio>,
 ) {
     if let Some(old) = std::mem::replace(slot, image) {
-        cx.defer(move |cx| cx.drop_image(old, None))
+        crate::ui::frame_retirement::retire(cx, old)
     }
 }
 impl Filters {
@@ -199,7 +199,7 @@ impl Filters {
 impl Studio {
     pub(super) fn load_filters(&mut self, project: String, index: usize, cx: &mut Context<Self>) {
         let l = self.language;
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 let discovery = command(a, &project, "filter-project-discover", json!({}), l)?;
@@ -496,7 +496,7 @@ impl Studio {
         }
         let l = self.language;
         let project = active(self).project.clone();
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 command(

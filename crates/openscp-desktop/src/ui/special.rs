@@ -171,7 +171,7 @@ impl Desk {
 impl Studio {
     pub(super) fn load_special(&mut self, project: String, kind: Kind, cx: &mut Context<Self>) {
         let l = self.language;
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 let data = call(a, &project, kind.read(), json!({}), l)?;

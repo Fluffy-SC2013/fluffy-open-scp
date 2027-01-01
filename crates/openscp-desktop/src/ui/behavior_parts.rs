@@ -114,7 +114,7 @@ pub(super) fn activate(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>,
         lib.query = Some(query);
     });
     if n == 4 {
-        s.service(
+        s.read_service(
             cx,
             |a| {
                 a.block_on(service::effect_annotations::effect_annotations_list(
@@ -142,7 +142,7 @@ fn load(s: &mut Studio, cx: &mut Context<Studio>, selected: Option<String>) {
         b.assets.parts.loaded_directory = selected.clone();
     }
     let dir = selected.clone();
-    s.service(
+    s.read_service(
         cx,
         move |a| {
             let dir = dir
@@ -354,7 +354,7 @@ pub(super) fn drop_component(
     if let Some(row) = template.get("_decal").cloned() {
         let dir = s.editor_directory();
         let l = s.language;
-        s.service(
+        s.read_service(
             cx,
             move |a| decal(a, row, l, dir),
             move |s, unit, cx| {

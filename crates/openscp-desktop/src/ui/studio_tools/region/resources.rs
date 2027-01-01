@@ -59,7 +59,7 @@ impl Studio {
             })
             .collect();
         let gpu = self.gpu.clone();
-        self.service(
+        self.read_service(
             cx,
             move |_| {
                 let group_title = group.clone();
@@ -152,7 +152,7 @@ impl ResourcePreview {
     }
     pub(in crate::ui::shell) fn release(&mut self, cx: &mut Context<Studio>) {
         if let Some((_, image)) = self.frame.take() {
-            cx.defer(move |cx| cx.drop_image(image, None));
+            crate::ui::frame_retirement::retire(cx, image);
         }
     }
     fn draw(&mut self, size: [u32; 2], doc: &Document, cx: &mut Context<Studio>) {

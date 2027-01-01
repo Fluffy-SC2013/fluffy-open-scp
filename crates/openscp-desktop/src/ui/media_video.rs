@@ -241,7 +241,7 @@ pub(super) struct Video {
 impl Video {
     pub(super) fn show(&mut self, image: RgbaImage, cx: &mut Context<Studio>) {
         let old = std::mem::replace(&mut self.image, frame(image));
-        cx.defer(move |cx| cx.drop_image(old, None));
+        crate::ui::frame_retirement::retire(cx, old);
     }
     pub(super) fn start_clock(&mut self) -> Result<(), CommandError> {
         if !self.muted

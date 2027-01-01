@@ -146,7 +146,7 @@ impl Studio {
             }
             self.shell.tools.map.scope_error = None;
             let requested = path.clone();
-            self.service(
+            self.read_service(
                 cx,
                 move |a| Ok(load(a, path, true)),
                 move |s, result, cx| {
@@ -172,7 +172,7 @@ impl Studio {
             );
             return;
         }
-        self.service(
+        self.read_service(
             cx,
             move |a| load(a, path, false),
             move |s, files, cx| {

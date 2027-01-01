@@ -259,7 +259,7 @@ fn custom(s: &mut Studio, cx: &mut Context<Studio>) {
     {
         return update(s, cx, |c| c.mutate(|v| *v = schema));
     }
-    s.service(
+    s.read_service(
         cx,
         move |a| {
             let source = a.block_on(commands::panel_library(&a.state, project))?;

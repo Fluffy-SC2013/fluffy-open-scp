@@ -306,7 +306,7 @@ impl Panel {
         self.preview = None;
         self.wave_pending = false;
         if let Some((_, old)) = self.frame.take() {
-            cx.defer(move |cx| cx.drop_image(old, None));
+            crate::ui::frame_retirement::retire(cx, old);
         }
     }
 }

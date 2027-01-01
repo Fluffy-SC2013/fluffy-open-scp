@@ -286,7 +286,7 @@ impl Studio {
         }
         self.shell.flow.show_images = true;
         self.shell.flow.images = Artwork::default();
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 let mut thumbs = Vec::new();
@@ -324,7 +324,7 @@ impl Studio {
         path: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        self.service(
+        self.read_service(
             cx,
             move |_| {
                 if std::fs::metadata(&path).map_err(support::invalid)?.len() > 32 * 1024 * 1024 {
@@ -345,7 +345,7 @@ impl Studio {
             return;
         };
         let (project, path) = (layout.project.clone(), path.to_owned());
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 // The thumbnail has already been center-cropped for the launcher.

@@ -80,7 +80,7 @@ pub(super) fn badge(text: String, color: u32) -> Div {
 }
 impl Studio {
     pub(in crate::ui::shell) fn refresh_projects(&mut self, cx: &mut Context<Self>) {
-        self.service(
+        self.read_service(
             cx,
             |a| {
                 let installed = Self::inventory_data(a);

@@ -99,7 +99,7 @@ impl Fields {
         if !images.is_empty() {
             cx.defer(move |cx| {
                 for image in images {
-                    cx.drop_image(image, None)
+                    crate::ui::frame_retirement::retire(cx, image)
                 }
             })
         }
@@ -207,7 +207,7 @@ impl Fields {
 impl Studio {
     pub(super) fn load_fields(&mut self, project: String, cx: &mut Context<Self>) {
         let l = self.language;
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 resources::open(a, &project)
@@ -236,7 +236,7 @@ impl Studio {
         }
         let l = self.language;
         let revision = f.doc.as_ref().and_then(|d| d.revision.clone());
-        self.service(
+        self.read_service(
             cx,
             move |_| Document::new(source, revision).map_err(|e| error(e, l)),
             |s, d, cx| {

@@ -66,7 +66,7 @@ impl RenderOnce for Preview {
                     if let Some(Ok((images, _))) = state.ready.take() {
                         cx.defer(move |cx| {
                             for image in images {
-                                cx.drop_image(image, None);
+                                crate::ui::frame_retirement::retire(cx, image);
                             }
                         });
                     }

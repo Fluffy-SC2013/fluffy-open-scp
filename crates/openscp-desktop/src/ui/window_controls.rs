@@ -12,6 +12,41 @@ pub(super) fn hwnd(w: &Window) -> windows::Win32::Foundation::HWND {
     windows::Win32::Foundation::HWND(handle.hwnd.get() as _)
 }
 
+impl Studio {
+    pub(in crate::ui) fn release_for_close(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // GPUI's remove_window only marks the window for removal. WindowsWindow
+        // schedules DestroyWindow after dropping the root view. Hide the HWND
+        // before destroying the swap chain or releasing large package caches.
+        #[cfg(all(windows, not(test)))]
+        {
+            use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+            // SAFETY: we own the live top-level window on its UI thread.
+            unsafe { let _ = ShowWindow(hwnd(window), SW_HIDE); }
+        }
+        #[cfg(any(not(windows),test))]
+        let _ = window;
+
+        self.shell.read_generation = self.shell.read_generation.wrapping_add(1);
+        self.shell.pending_refresh = false;
+        self.shell.working = false;
+        self.shell.reading = false;
+        self.shell.read_only_job = false;
+        self.cancel_map_load();
+        // Native child windows must be destroyed on this thread. The package
+        // index, runtime, and independent GPU resources can drop off-thread.
+        self.viewport = None;
+        self.graphics_task = None;
+        let resources = (
+            self.shell.services.take(),
+            self.package.take(),
+            self.prepared.take(),
+            self.editor.take(),
+            self.gpu.take(),
+        );
+        cx.background_executor().spawn(async move { drop(resources) }).detach();
+    }
+}
+
 #[cfg(windows)]
 fn toggle_zoom(w: &Window) {
     use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, ShowWindowAsync};
@@ -63,6 +98,7 @@ pub(super) fn controls(p: Palette, w: &Window, cx: &Context<Studio>) -> Div {
         buttons = buttons.child(
             row()
                 .id(id)
+                .debug_selector(move || format!("window-{id}").into())
                 .w(px(46.))
                 .h_full()
                 .flex_none()

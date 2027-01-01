@@ -52,7 +52,7 @@ fn read(app: &Services, name: String, t: Tgi) -> Result<Sheet, CommandError> {
 impl Studio {
     pub(super) fn package_notes(&mut self, t: Tgi, cx: &mut Context<Self>) {
         let name = self.shell.browser.workspace.name(&t);
-        self.service(
+        self.read_service(
             cx,
             move |app| read(app, name, t),
             |s, sheet, _| s.shell.browser.notes = Some(sheet),

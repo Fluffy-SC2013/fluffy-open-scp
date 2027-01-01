@@ -566,7 +566,7 @@ fn run(s: &mut Studio, action: Action, cx: &mut Context<Studio>) {
     }
     let look = b.assets.parts.mode.lighting;
     b.assets.parts.mode.status = None;
-    s.service(
+    s.read_service(
         cx,
         move |_| {
             let scene: Value = serde_json::from_slice(&revision).unwrap_or_default();

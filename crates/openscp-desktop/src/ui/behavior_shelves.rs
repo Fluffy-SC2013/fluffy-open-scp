@@ -138,7 +138,7 @@ pub(in super::super) fn start(s: &mut Studio, item: Option<String>, cx: &mut Con
         return;
     };
     let dims = size(&b.draft.data);
-    s.service(
+    s.read_service(
         cx,
         move |_| open_drawing(&root, dims, item).map_err(support::invalid),
         move |s, prepared, cx| {

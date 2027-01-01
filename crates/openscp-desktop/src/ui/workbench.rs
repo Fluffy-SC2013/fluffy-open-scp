@@ -145,7 +145,7 @@ impl Studio {
         let details = page == Page::Files && self.shell.project.section != repo::Tab::Code;
         let code = page == Page::Files && self.shell.project.section == repo::Tab::Code;
         let capture = self.shell.project.section == repo::Tab::Capture;
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 a.block_on(async {
@@ -447,7 +447,7 @@ impl Studio {
         let project = selected.rel_path.clone();
         let id = selected.id;
         let check = self.shell.project.kind_name == "assets";
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 a.block_on(async {

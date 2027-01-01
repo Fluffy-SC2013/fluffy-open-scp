@@ -15,6 +15,8 @@ mod scene_controls;
 mod shell;
 #[path = "ui/feedback.rs"]
 mod feedback;
+#[path = "ui/frame_retirement.rs"]
+mod frame_retirement;
 pub(crate) use shell::motion::pressable;
 pub(crate) fn control_radius() -> gpui::Pixels { gpui::px(4.) }
 pub(crate) use shell::MapScene;
@@ -183,7 +185,10 @@ impl Studio {
     }
     fn writing(&self) -> bool {
         self.busy && !self.loading && self.map_load.is_none()
-            || self.shell.working && !self.shell.reading && self.shell.services.is_some()
+            || self.shell.working
+                && !self.shell.reading
+                && !self.shell.read_only_job
+                && self.shell.services.is_some()
     }
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.writing() {
@@ -216,17 +221,16 @@ impl Studio {
             }
             return false;
         }
-        if (!self.finish_coordinate(cx)
-            || self.changed()
-            || self.shell.text_changed(cx)
-            || self.shell.other_changed(cx))
-            && !self.discard
+        if !self.discard
+            && (!self.finish_coordinate(cx)
+                || self.changed()
+                || self.shell.text_changed(cx)
+                || self.shell.other_changed(cx))
         {
             self.confirm(Action::Close, window, cx);
             return false;
         }
-        self.cancel_map_load();
-        self.viewport = None;
+        self.release_for_close(window, cx);
         true
     }
     fn confirm(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
@@ -455,8 +459,9 @@ impl Studio {
         let l = self.language;
         match a {
             Action::Close => {
-                self.viewport = None;
-                window.remove_window()
+                if self.close(window, cx) {
+                    window.remove_window()
+                }
             }
             Action::Language => self.change_language(cx),
             Action::Open(mode) => {

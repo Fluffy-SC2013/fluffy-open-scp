@@ -350,7 +350,7 @@ impl Studio {
     }
 
     pub(super) fn feedback_status(&mut self, cx: &mut Context<Self>) {
-        self.service(
+        self.read_service(
             cx,
             |a| {
                 Ok(feedback::feedback_github_status(&a.feedback)

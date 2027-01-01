@@ -411,7 +411,7 @@ impl Studio {
             return;
         }
         let stamp = active.generation.clone();
-        self.service(
+        self.read_service(
             cx,
             move |a| catalog(a, dir.clone()).map(|list| ProjectGallery::new(list, dir)),
             move |s, mut gallery, cx| {
@@ -490,7 +490,7 @@ impl Studio {
             })
             .unwrap_or_default();
         let stamp = state.generation.clone();
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 studio_tools::scope::acquire(a, dir, false, |scope| {

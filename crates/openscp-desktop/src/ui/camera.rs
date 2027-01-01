@@ -393,7 +393,7 @@ impl Studio {
                 .as_ref()
                 .map(|c| c.package.path.clone())
                 .filter(|path| path.to_ascii_lowercase().ends_with("simcity_app.package"));
-            s.service(
+            s.read_service(
                 cx,
                 move |a| {
                     let mut result = a.block_on(code_flow(&a.state, req))?;
@@ -433,7 +433,7 @@ impl Studio {
     }
     pub(super) fn read_camera(&mut self, path: String, cx: &mut Context<Self>) {
         let revision = self.shell.camera.document_revision.clone();
-        self.service(cx,move|a|{
+        self.read_service(cx,move|a|{
  let source=a.block_on(city_camera::read_city_camera(&a.state,Some(path.clone()),None))?;
  Ok(json!({"sourcePath":path,"source":source,"documentRevision":revision,"edits":[]}))
  },|s,v,_|s.shell.camera.pending=Some(v))

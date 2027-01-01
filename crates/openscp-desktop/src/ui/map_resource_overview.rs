@@ -41,7 +41,7 @@ fn group_name(doc: &Document, l: Locale) -> String {
 impl Studio {
     pub(super) fn list_terrain(&mut self, file: PathBuf, cx: &mut Context<Self>) {
         let l = self.language;
-        self.service(
+        self.read_service(
             cx,
             move |_| {
                 let data = dbpf::Package::open(&file).map_err(support::invalid)?;

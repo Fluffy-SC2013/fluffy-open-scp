@@ -148,7 +148,7 @@ impl Studio {
     pub(super) fn read_desk(&mut self, cx: &mut Context<Self>) {
         let page = self.shell.page;
         let restore = !self.shell.desk.tabs.loaded;
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 a.block_on(async {

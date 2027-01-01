@@ -396,7 +396,7 @@ impl Panel {
                     Ok(img) => {
                         plan.engine = Some(engine);
                         if let Some((_, old)) = m.frame.replace((shot, img)) {
-                            cx.defer(move |cx| cx.drop_image(old, None));
+                            crate::ui::frame_retirement::retire(cx, old);
                         }
                     }
                     Err(e) => {

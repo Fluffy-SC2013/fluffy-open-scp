@@ -387,7 +387,7 @@ impl Studio {
             .selected
             .as_ref()
             .is_some_and(pending_file);
-        self.service(
+        self.read_service(
             cx,
             move |a| load(a, project, pending),
             |s, saved, _| {
@@ -431,7 +431,7 @@ impl Studio {
         };
         let input = v.inputs.as_ref().unwrap();
         let payload = json!({"gameData":val(&input.directory,cx).trim(),"scripts":val(&input.scripts,cx).trim(),"tgi":tgi});
-        self.service(
+        self.read_service(
             cx,
             move |a| {
                 let req = serde_json::from_value(payload).map_err(support::invalid)?;

@@ -180,7 +180,7 @@ pub(super) fn toggle(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> impl In
                 .to_string();
             let rows = array(&data["nearbyDraft"]).to_vec();
             let project = b.project.clone();
-            s.service(
+            s.read_service(
                 cx,
                 move |_| Ok(inspect(root, asset, rows)),
                 move |s, dims, cx| {

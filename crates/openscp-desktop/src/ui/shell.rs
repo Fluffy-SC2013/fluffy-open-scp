@@ -343,6 +343,9 @@ pub(super) struct Shell {
     // cannot clear a newer operation's busy state or install stale forms.
     read_generation: u64,
     pub(super) reading: bool,
+    // Some reads (e.g. opening a package in a tab) must survive navigation,
+    // but never need to hold the application open on exit.
+    pub(super) read_only_job: bool,
     pending_refresh: bool,
     support: support::Support,
     camera: camera::CameraDesk,
@@ -386,6 +389,7 @@ impl Shell {
             working: false,
             read_generation: 0,
             reading: false,
+            read_only_job: false,
             pending_refresh: false,
             support: support::Support::new(w, cx),
             camera: camera::CameraDesk::default(),
@@ -620,6 +624,23 @@ impl Studio {
         op: impl FnOnce(&Services) -> Result<T, CommandError> + Send + 'static,
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
+        self.run_service(cx, false, op, apply)
+    }
+    fn read_service<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        op: impl FnOnce(&Services) -> Result<T, CommandError> + Send + 'static,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        self.run_service(cx, true, op, apply)
+    }
+    fn run_service<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        read_only: bool,
+        op: impl FnOnce(&Services) -> Result<T, CommandError> + Send + 'static,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
         if self.shell.working {
             return;
         }
@@ -627,6 +648,7 @@ impl Studio {
             return self.start(cx);
         };
         self.shell.working = true;
+        self.shell.read_only_job = read_only;
         self.failed = None;
         self.saved = false;
         let generation = self.shell.read_generation;
@@ -639,6 +661,7 @@ impl Studio {
                 }
                 s.shell.working = false;
                 s.shell.reading = false;
+                s.shell.read_only_job = false;
                 match result {
                     Ok(value) => apply(s, value, cx),
                     Err(e) => s.failed = Some(error_text(e)),
@@ -756,6 +779,9 @@ impl Studio {
         self.refresh(cx)
     }
     fn resume_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.closing && self.failed.is_none() {
+            return;
+        }
         if self.shell.pending_refresh && !self.shell.working {
             let failure = self.failed.take();
             self.refresh(cx);
@@ -900,6 +926,7 @@ impl Studio {
 }
 impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::frame_retirement::begin_frame(w, cx);
         // The splash never gates routing, focus, workers or the first click.
         let mark = self
             .shell
