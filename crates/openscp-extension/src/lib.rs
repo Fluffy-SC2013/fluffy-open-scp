@@ -6,6 +6,8 @@
 
 mod capability;
 mod dispatch;
+mod llm;
+pub use llm::*;
 mod manifest;
 mod native;
 pub use native::*;

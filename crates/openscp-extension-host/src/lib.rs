@@ -8,6 +8,8 @@ mod files;
 mod logs;
 mod report;
 mod supervise;
+mod tools;
+pub use tools::{ToolContext, ToolExecutor, ToolRegistry};
 
 use openscp_extension::{Context, ExecPlan, Manifest, plan_exec};
 pub use report::{Failure, Log, Outcome, Phase, Report, VerifiedArtifact};

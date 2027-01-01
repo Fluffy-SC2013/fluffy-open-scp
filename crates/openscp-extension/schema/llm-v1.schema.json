@@ -1,0 +1,241 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenSCP LLM interface v1",
+  "description": "Structural wire format. The host also checks byte and depth limits, schema consistency, tool identity, grants and live revisions.",
+  "oneOf": [
+    {"$ref":"#/$defs/ToolSpec"},
+    {"$ref":"#/$defs/ToolCall"},
+    {"$ref":"#/$defs/ToolResult"},
+    {"$ref":"#/$defs/ModelRequest"},
+    {"$ref":"#/$defs/ModelResponse"}
+  ],
+  "$defs": {
+    "token": {"type":"string","pattern":"^[a-zA-Z0-9_.:-]{1,128}$"},
+    "objectSchema": {
+      "type": "object",
+      "properties": {
+        "type": {"const":"object"},
+        "properties": {
+          "type": "object",
+          "maxProperties": 128,
+          "propertyNames": {"type":"string","pattern":"^[a-zA-Z0-9_-]{1,128}$"},
+          "additionalProperties": {"$ref":"#/$defs/schema"}
+        },
+        "required": {"type":"array","items":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,128}$"},"uniqueItems":true},
+        "additionalProperties": {"const":false}
+      },
+      "required": ["type","properties","additionalProperties"],
+      "additionalProperties": false
+    },
+    "schema": {
+      "oneOf": [
+        {"$ref":"#/$defs/objectSchema"},
+        {
+          "type": "object",
+          "properties": {"type":{"const":"boolean"}},
+          "required": ["type"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"type":{"const":"integer"},"minimum":{"type":"integer"},"maximum":{"type":"integer"}},
+          "required": ["type","minimum","maximum"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"type":{"const":"number"},"minimum":{"type":"number"},"maximum":{"type":"number"}},
+          "required": ["type","minimum","maximum"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {"const":"string"},
+            "minLength": {"type":"integer","minimum":0,"maximum":65536},
+            "maxLength": {"type":"integer","minimum":0,"maximum":65536},
+            "enum": {"type":"array","items":{"type":"string"},"minItems":1,"uniqueItems":true}
+          },
+          "required": ["type","maxLength"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {"const":"array"},
+            "minItems": {"type":"integer","minimum":0,"maximum":65536},
+            "maxItems": {"type":"integer","minimum":0,"maximum":65536},
+            "items": {"$ref":"#/$defs/schema"}
+          },
+          "required": ["type","maxItems","items"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ToolSpec": {
+      "type": "object",
+      "properties": {
+        "id": {"type":"string","pattern":"^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$","maxLength":255},
+        "major": {"type":"integer","minimum":1,"maximum":4294967295},
+        "description": {
+          "oneOf": [
+            {"type":"string","minLength":1},
+            {"type":"object","minProperties":1,"additionalProperties":{"type":"string"}}
+          ]
+        },
+        "effect": {"enum":["read","draft","write","build","deploy"]},
+        "inputSchema": {"$ref":"#/$defs/objectSchema"},
+        "outputSchema": {"$ref":"#/$defs/objectSchema"}
+      },
+      "required": ["id","major","description","effect","inputSchema","outputSchema"],
+      "additionalProperties": false
+    },
+    "ToolCall": {
+      "type": "object",
+      "properties": {
+        "version": {"const":1},
+        "callId": {"$ref":"#/$defs/token"},
+        "id": {"type":"string","pattern":"^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$","maxLength":255},
+        "major": {"type":"integer","minimum":1,"maximum":4294967295},
+        "scope": {"$ref":"#/$defs/token"},
+        "revision": {"anyOf":[{"$ref":"#/$defs/token"},{"type":"null"}]},
+        "arguments": {"type":"object"}
+      },
+      "required": ["version","callId","id","major","scope","arguments"],
+      "additionalProperties": false
+    },
+    "ToolOutput": {
+      "type": "object",
+      "properties": {
+        "data": {"type":"object"},
+        "warnings": {"type":"array","items":{"$ref":"#/$defs/token"}},
+        "artifacts": {"type":"array","items":{"$ref":"#/$defs/token"}}
+      },
+      "required": ["data"],
+      "additionalProperties": false
+    },
+    "ToolError": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "enum": [
+                "invalid_message",
+                "limit_exceeded",
+                "unsupported_version",
+                "invalid_spec",
+                "duplicate_tool",
+                "unknown_tool",
+                "unauthorized",
+                "stale_revision",
+                "cancelled",
+                "timed_out",
+                "handler_panicked",
+                "unsupported_capability"
+              ]
+            }
+          },
+          "required": ["code"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"code":{"enum":["invalid_input","invalid_output"]},"path":{"type":"string"}},
+          "required": ["code","path"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"code":{"const":"failed"},"reason":{"$ref":"#/$defs/token"}},
+          "required": ["code","reason"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ToolResult": {
+      "type": "object",
+      "properties": {
+        "version": {"const":1},
+        "callId": {"$ref":"#/$defs/token"},
+        "outcome": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {"Ok":{"$ref":"#/$defs/ToolOutput"}},
+              "required": ["Ok"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {"Err":{"$ref":"#/$defs/ToolError"}},
+              "required": ["Err"],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": ["version","callId","outcome"],
+      "additionalProperties": false
+    },
+    "ModelResponse": {
+      "type": "object",
+      "properties": {
+        "text": {"type":"string"},
+        "calls": {"type":"array","items":{"$ref":"#/$defs/ToolCall"}},
+        "structured": {"anyOf":[{"type":"object"},{"type":"null"}]},
+        "usage": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {"inputTokens":{"type":"integer","minimum":0},"outputTokens":{"type":"integer","minimum":0}},
+              "required": ["inputTokens","outputTokens"],
+              "additionalProperties": false
+            },
+            {"type":"null"}
+          ]
+        }
+      },
+      "required": ["text"],
+      "additionalProperties": false
+    },
+    "ModelRequest": {
+      "type": "object",
+      "properties": {
+        "version": {"const":1},
+        "model": {"type":"string","minLength":1},
+        "messages": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {"role":{"enum":["system","user"]},"text":{"type":"string"}},
+                "required": ["role","text"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {"role":{"const":"assistant"},"response":{"$ref":"#/$defs/ModelResponse"}},
+                "required": ["role","response"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {"role":{"const":"tool"},"result":{"$ref":"#/$defs/ToolResult"}},
+                "required": ["role","result"],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "minItems": 1
+        },
+        "tools": {"type":"array","items":{"$ref":"#/$defs/ToolSpec"}},
+        "responseSchema": {"anyOf":[{"$ref":"#/$defs/objectSchema"},{"type":"null"}]},
+        "stream": {"type":"boolean"}
+      },
+      "required": ["version","model","messages"],
+      "additionalProperties": false
+    }
+  }
+}
