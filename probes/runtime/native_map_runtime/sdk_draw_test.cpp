@@ -680,10 +680,18 @@ static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
     assert(SUCCEEDED(d->SetTexture(15,tex.Get())));
     assert(SUCCEEDED(d->SetTexture(11,tex.Get())));
     float worldX=0,worldY=0,altitude=20,energy=1,horizontal=0;
+    bool replaySky=false;
     auto draw=[&](float east,float elevation,float farPlane,float rain,float flash){
         rainSky::latest.store({unsigned(testRenderEpoch),sceneDevice::current(),{rain,rain,rain,0,flash}});
         assert(SUCCEEDED(d->BeginScene()));
-        assert(SUCCEEDED(d->SetPixelShader(ps)));
+        if(replaySky){
+            // Apply does not call the adapter's SetPixelShader again.
+            ComPtr<IDirect3DStateBlock9> block;
+            assert(SUCCEEDED(d->BeginStateBlock()));
+            assert(SUCCEEDED(d->SetPixelShader(ps)));
+            assert(SUCCEEDED(d->EndStateBlock(&block)));
+            assert(SUCCEEDED(block->Apply()));
+        }else assert(SUCCEEDED(d->SetPixelShader(ps)));
         const float info[]={4,4,.25f,.25f, worldX,worldY,altitude,0};
         const float sun[]={east,0,elevation,0};
         const float light[]={energy,energy,energy,0};
@@ -764,6 +772,27 @@ static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
     // clip distances. Only the far-depth sentinel should see past that limit.
     altitude=24;
     assert(SUCCEEDED(d->ColorFill(depth.Get(),nullptr,0xffff0000)));
+    unsigned direct=0,replayed=0,withoutLedger=0,menu=0;
+    const float clearPhase[4]={};
+    assert(SUCCEEDED(d->SetPixelShaderConstantF(215,clearPhase,1)));
+    horizontal=600;
+    for(unsigned i=0;i<32;++i){
+        worldX=float(i)*150;
+        const auto sample=draw(0,1,-48,0,0);
+        if((sample>>24)<165)++direct;
+        replaySky=true;
+        if(draw(0,1,-48,0,0)==sample)++replayed;
+        replaySky=false;
+        frameReady=false;
+        if((draw(0,1,-48,1,1)>>24)<165)++withoutLedger;
+        city=false;
+        if((draw(0,1,-48,1,1)>>24)<255)++menu;
+        city=frameReady=true;
+    }
+    printf("Sky: %u cloudy, %u/32 identical after replay, %u cloudy without load ledger, %u menu\n",
+           direct,replayed,withoutLedger,menu);
+    fflush(stdout);
+    assert(direct>=6 && replayed==32 && withoutLedger>=6 && !menu);
     unsigned covered=0,holes=0;
     for(unsigned i=0;i<32;++i){
         worldX=float(i)*150;
@@ -839,6 +868,30 @@ static void checkWeatherPrograms(IDirect3DDevice9* dev){
                 assert(got[3]>1.9f && got[3]<=2);
                 assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
                 assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,got,1)) && !memcmp(got,sentinel,16));
+                // DBPF stores PS3 bytecode with and without DWORD alignment.
+                // Include a comment token, as in the packaged CTAB + DBUG header.
+                alignas(4) BYTE packed[4+3*4+323*4]{};
+                const DWORD header[]={0xffff0300,0x0001fffe,0x42415443};
+                unsigned matched=0;
+                for(unsigned shift=0;shift<4;++shift){
+                    auto bytesAt=packed+shift;
+                    memcpy(bytesAt,header,sizeof(header));
+                    memcpy(bytesAt+sizeof(header),code+1,323*4);
+                    auto ptr=reinterpret_cast<const DWORD*>(bytesAt);
+                    contour::Alternatives alt{};
+                    DWORD target[2048];
+                    if(contour::tryMaterial(ptr,target,false,512,&alt)==324 && alt.fog &&
+                       !memcmp(target,code,324*4))++matched;
+                    selectedMaterials=1;
+                    assert(!contour::tryMaterial(ptr,target,false,512,&alt));
+                    selectedMaterials=4;
+                    assert(contour::tryMaterial(ptr,target,false,512,&alt)==324 && alt.fog);
+                    selectedMaterials=0;
+                    bytesAt[sizeof(header)+40]^=1;
+                    assert(!contour::tryMaterial(ptr,target,false,512,&alt));
+                }
+                printf("Sky: %u/4 packed offsets accepted\n",matched);
+                assert(matched==4);
                 atmosphere=ps;
                 code[n-1]^=1;
                 assert(!wm::fog(code+1,n,out));

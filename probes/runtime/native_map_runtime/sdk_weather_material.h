@@ -44,6 +44,37 @@ static bool fog(const DWORD* body,unsigned n,DWORD (&target)[N]){
     return true;
 }
 
+// The retail atmosphere bytecode can start at offsets 1 or 2 mod 4
+// in a shader collection. Read the header and instruction boundaries
+// bytewise under tryMaterial's guard. Do not relax any other material.
+static unsigned packedFog(const BYTE* code,DWORD (&out)[2048],DWORD (&layer)[2048]){
+    auto read=[code](unsigned index){
+        DWORD word;
+        memcpy(&word,code+index*sizeof(word),sizeof(word));
+        return word;
+    };
+    if(read(0)!=0xffff0300)return 0;
+    unsigned first=1;
+    for(;;){
+        const DWORD word=read(first);
+        if((word&0xffff)!=D3DSIO_COMMENT)break;
+        first+=1+((word>>16)&0x7fff);
+        if(first>65536)return 0;
+    }
+    constexpr unsigned words=323;
+    for(unsigned i=0;i<words;){
+        const DWORD word=read(first+i);
+        if(word==D3DSIO_END){
+            if(i!=words-1)return 0;
+            out[0]=0xffff0300;
+            memcpy(out+1,code+first*sizeof(DWORD),words*sizeof(DWORD));
+            return fog(out+1,words,layer)?words+1:0;
+        }
+        i+=1+((word>>24)&15);
+    }
+    return 0;
+}
+
 // networkRoadBasic, transition, emissive and futuristic surface passes.
 // Never apply gloss to data views, previews, decals or deferred normals.
 static unsigned road(const DWORD* body,unsigned n,DWORD* out){

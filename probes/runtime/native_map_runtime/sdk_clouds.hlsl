@@ -3,7 +3,7 @@
 float3 eye : register(c1);
 float3 sun : register(c13);
 float3 sunlight : register(c15);
-float4 weather : register(c215); // integrated wind XY (m), flash, 1 + rain (0 outside city, -1 clouds only)
+float4 weather : register(c215); // integrated wind XY (m), flash, 1 + rain (0 off, -1 clouds, -2 far sky only)
 
 // Four shared lattice corners. Hash integer coordinates before interpolation
 // so a cloud stays continuous at cell boundaries, also in negative map space.
@@ -46,6 +46,9 @@ float4 main(float3 ray:TEXCOORD0, float depth:TEXCOORD1):COLOR0 {
     float2 gate=lerp(across,1,farSky)*horizon;
     // A thin aerial layer only where the eye and the scene hit straddle it.
     gate+=across*.145*smoothstep(.04,.45,-elevation);
+    // Without a completion signal, draw only on the native sky sentinel.
+    // Never project a layer through loading geometry or onto a rooftop.
+    if (weather.w < -1.5) gate=farSky*horizon;
     [branch] if (weather.w!=0 && gate.x+gate.y>0) {
         // Cap horizon stretch with a curved sky shell. The residual height
         // above high cameras avoids a singularity on crossing either deck.

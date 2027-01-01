@@ -413,6 +413,15 @@ struct Alternatives {
 };
 static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,unsigned available,
                              Alternatives* alt){
+#ifdef OPENSCP_OCEAN_PHASE
+    if(alt && (uintptr_t(code)&3)){
+        const unsigned mask=sdkSelectedMaterials();
+        if(mask && !(mask&4))return 0;
+        const unsigned count=weatherMaterial::packedFog(reinterpret_cast<const BYTE*>(code),out,alt->ocean);
+        alt->fog=count!=0;
+        return count;
+    }
+#endif
     if(!code || (uintptr_t(code)&3) || *code!=0xffff0300)return false;
     const DWORD* body=code+1;
     while((*body&65535)==65534){
@@ -838,8 +847,13 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
     const auto selected=selectShader(device,shader,showReference,cityFocus());
 #ifdef OPENSCP_OCEAN_PHASE
     // Foreign writes invalidate the draw cache, not the current scene.
-    if(selected==D3D_OK && draw::weatherPass(device))
-        ocean::update(device,shader);
+    if(selected==D3D_OK && draw::weatherPass(device)){
+        // The load ledger is optional (e.g. traffic bypass). It cannot
+        // authorize rain/flash until ready, but a city can already draw sky.
+        if(!ocean::enabledSky && !showReference && ocean::kind(shader)==3 && sdkCloudCity())
+            ocean::cloudOnly(device,true,true);
+        else ocean::update(device,shader);
+    }
 #endif
 #ifdef OPENSCP_SCENE74
     composite::shaderBound(device,shader,selected);
