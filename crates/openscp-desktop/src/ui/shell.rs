@@ -512,6 +512,40 @@ fn ctl_with_hover(
         .child(label.into())
         .on_click(cx.listener(move |s, _, w, cx| act(s, w, cx)))
 }
+fn tab(
+    id: &'static str,
+    label: &'static str,
+    selected: bool,
+    enabled: bool,
+    p: Palette,
+    cx: &Context<Studio>,
+    act: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
+) -> Stateful<Div> {
+    row()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex_none()
+        .justify_center()
+        .h(px(36.))
+        .px(px(16.))
+        .border_b_2()
+        .border_color(if selected {
+            rgb(p.primary).into()
+        } else {
+            gpui::transparent_black()
+        })
+        .text_color(rgb(if selected { p.brand } else { p.muted }))
+        .child(label)
+        .when(!enabled, |b| b.opacity(0.4))
+        .when(enabled, |b| {
+            b.cursor_pointer().map(crate::ui::pressable)
+                .hover(move |h| h.text_color(rgb(p.ink)))
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    act(s, w, cx);
+                    cx.notify()
+                }))
+        })
+}
 pub(super) fn item(
     id: impl Into<ElementId>,
     active: bool,
@@ -608,13 +642,19 @@ impl Studio {
         }
         self.shell.working = true;
         self.failed = None;
-        let task = cx.background_executor().spawn(async move { connect() });
+        let task = cx.background_executor().spawn(async move {
+            connect().map(|app| {
+                let inbox = notices::Notices::load(&app.handle().path().local);
+                (app, inbox)
+            })
+        });
         cx.spawn(async move |this, cx| {
             let r = task.await;
             let _ = this.update(cx, |s, cx| {
                 s.shell.working = false;
                 match r {
-                    Ok(app) => {
+                    Ok((app, inbox)) => {
+                        s.shell.notices.attach(inbox);
                         s.shell.services = Some(app);
                         if let Some(path) = scene.filter(|_| !s.shell.pending_refresh) {
                             s.load(path, Open::Auto, cx);
@@ -941,6 +981,7 @@ impl Studio {
 }
 impl Render for Studio {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let banners = feedback::Banners::begin();
         crate::ui::frame_retirement::begin_frame(w, cx);
         // The splash never gates routing, focus, workers or the first click.
         let mark = self
@@ -1163,7 +1204,7 @@ impl Render for Studio {
                     ),
             )
         };
-        frame
+        let frame = frame
             .when(self.project_drawing_open(),|d|d.child(self.project_drawing(p,w,cx)))
             .when(self.source_sheet_open(),|d|d.child(self.source_sheet(p,cx)))
             .when(self.project_dialog_open(), |d| {
@@ -1173,7 +1214,7 @@ impl Render for Studio {
                 d.child(self.document_dialog(p, cx))
             })
             .when(self.shell.notices.open, |d| {
-                d.child(self.notices_panel(p, cx))
+                d.child(self.notices_panel(p, w, cx))
             })
             .when(self.shell.navigation.searching, |d| {
                 d.child(self.command_overlay(p, w, cx))
@@ -1191,6 +1232,10 @@ impl Render for Studio {
                     }
                 }))
                 .child(mark.view(w.viewport_size().width).absolute().inset_0())
-            })
+            });
+        if self.shell.notices.banners(banners.finish(), self.failed.as_deref()) {
+            cx.notify();
+        }
+        frame
     }
 }

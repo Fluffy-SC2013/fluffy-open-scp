@@ -2,7 +2,29 @@
 //! error, phase, asset identifiers or raw build and capture logs.
 use super::*;
 
+// Some dialogs only report errors inline. Scope collection to the current
+// Studio render, restoring the outer scope on re-entry or early return.
+use std::collections::HashSet;
+type Reports = Option<HashSet<String>>;
+thread_local! {
+    static REPORTS: std::cell::RefCell<Reports> = const { std::cell::RefCell::new(None) };
+}
+pub(super) struct Banners(Reports);
+impl Banners {
+    pub(super) fn begin() -> Self {
+        Self(REPORTS.replace(Some(HashSet::new())))
+    }
+    pub(super) fn finish(self) -> HashSet<String> {
+        REPORTS.take().unwrap_or_default()
+    }
+}
+impl Drop for Banners {
+    fn drop(&mut self) { REPORTS.set(self.0.take()); }
+}
 pub(super) fn banner(p: Palette, raw: &str) -> Div {
+    REPORTS.with_borrow_mut(|set| {
+        if let Some(set) = set { set.insert(raw.to_owned()); }
+    });
     div()
         .flex_none()
         .w_full()

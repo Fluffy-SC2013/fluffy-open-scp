@@ -75,40 +75,6 @@ fn command(
     })
     .when(!enabled, |b| b.opacity(0.45).cursor_default())
 }
-fn tab(
-    id: &'static str,
-    label: &'static str,
-    selected: bool,
-    enabled: bool,
-    p: Palette,
-    cx: &Context<Studio>,
-    act: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
-) -> Stateful<Div> {
-    row()
-        .id(id)
-        .debug_selector(move || id.into())
-        .flex_none()
-        .justify_center()
-        .h(px(36.))
-        .px(px(16.))
-        .border_b_2()
-        .border_color(if selected {
-            rgb(p.primary).into()
-        } else {
-            gpui::transparent_black()
-        })
-        .text_color(rgb(if selected { p.brand } else { p.muted }))
-        .child(label)
-        .when(!enabled, |b| b.opacity(0.4))
-        .when(enabled, |b| {
-            b.cursor_pointer().map(crate::ui::pressable)
-                .hover(move |h| h.text_color(rgb(p.ink)))
-                .on_click(cx.listener(move |s, _, w, cx| {
-                    act(s, w, cx);
-                    cx.notify()
-                }))
-        })
-}
 fn pictogram(name: &str, sz: f32) -> Icon {
     Icon::default()
         .path(format!("lucide/{name}.svg"))

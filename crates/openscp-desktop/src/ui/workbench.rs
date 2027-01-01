@@ -535,14 +535,14 @@ impl Studio {
             return;
         };
         if self.changed() || self.shell.text_changed(cx) || self.shell.camera.changed(cx) {
-            self.failed = Some(
+            self.build_failure(Some(
                 self.language
                     .t(
                         "请先保存文件和视图，再构建已保存的项目。",
                         "Save file and viewport edits before building the saved project.",
                     )
                     .into(),
-            );
+            ));
             cx.notify();
             return;
         }
@@ -568,9 +568,9 @@ impl Studio {
                 s.focus_catalog_build(pid, jobs, cx);
                 s.shell.project.catalog.actions = panel;
                 if e.is_none() {
-                    s.toast(toast::Notice::Info("已加入构建队列", "Build queued"), cx);
+                    s.push_toast(toast::Notice::Info("已加入构建队列", "Build queued"), true, cx);
                 }
-                s.failed = e.map(error_text)
+                s.build_failure(e.map(error_text))
             },
         )
     }

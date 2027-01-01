@@ -97,7 +97,7 @@ fn symbol(
                 l.t("切换深色主题", "Use dark theme")
             }
         }
-        "events" => l.t("通知", "Notifications"),
+        "events" => l.t("站内信", "Inbox"),
         "full-screen" => l.t("切换全屏", "Toggle full screen"),
         "settings" => Page::Settings.title(l),
         "close-others" => l.t("关闭其他页签", "Close other tabs"),

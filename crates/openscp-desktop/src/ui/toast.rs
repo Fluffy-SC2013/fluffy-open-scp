@@ -180,6 +180,7 @@ pub(in crate::ui) struct Host {
     serial: usize,
     items: Vec<(usize, Notice)>,
     last_error: Option<String>,
+    build_error: Option<String>,
     last_saved: bool,
 }
 impl Host {
@@ -211,6 +212,14 @@ impl Notice {
 }
 impl Studio {
     pub(super) fn toast(&mut self, item: Notice, cx: &mut Context<Self>) {
+        self.push_toast(item, false, cx);
+    }
+    pub(super) fn build_failure(&mut self, error: Option<String>) {
+        self.toasts.build_error.clone_from(&error);
+        self.failed = error;
+    }
+    pub(super) fn push_toast(&mut self, item: Notice, build: bool, cx: &mut Context<Self>) {
+        self.shell.notices.toast(&item, build);
         self.toasts.serial += 1;
         let id = self.toasts.serial;
         self.toasts.items.push((id, item));
@@ -227,9 +236,11 @@ impl Studio {
     }
     pub(super) fn toast_layer(&mut self, w: &Window, cx: &mut Context<Self>) -> Option<Div> {
         if let Some(item) = self.toasts.changed(&self.failed, self.saved) {
-            self.toast(item, cx);
+            let build = self.toasts.build_error.is_some() && self.toasts.build_error == self.failed;
+            self.push_toast(item, build, cx);
         }
-        if self.toasts.items.is_empty() {
+        self.toasts.build_error = None;
+        if self.toasts.items.is_empty() || self.shell.notices.open {
             if let Some(view) = &mut self.viewport {
                 view.overlay(None, w.scale_factor());
             }
