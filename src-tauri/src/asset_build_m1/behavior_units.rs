@@ -44,6 +44,8 @@ pub(super) fn compile_workbench(
             || (primary == "commercial" && node["type"] == "office")
     });
     let native_tourism_host = author_tourism && super::author_tourism::selected(&host_nodes);
+    // A secondary hotel would otherwise silently add its own 20/10/4 defaults.
+    let labor = super::workbench_payroll::reserve_hotel(labor, &host_nodes, &mut components)?;
     let mut host = super::behavior_mega_tower::compile_host(labor, host_nodes, native_tourism_host)?;
     if !components.is_empty() {
         components.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));

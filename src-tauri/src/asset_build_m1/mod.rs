@@ -95,6 +95,7 @@ pub mod template_material;
 mod value;
 pub mod workbench_logic;
 mod workbench_staffing;
+mod workbench_payroll;
 mod written_contract;
 
 pub use package::{M1BuildResult, build_from_schema};

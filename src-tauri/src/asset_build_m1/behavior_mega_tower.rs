@@ -70,6 +70,15 @@ pub(super) fn compile_building(
     nodes: &[serde_json::Value],
     author_tourism: bool,
 ) -> Result<ResolvedBehavior, String> {
+    if super::behavior_controlnet::requested(nodes) && let Some(staff) = labor {
+        let mut staffed = nodes.to_vec();
+        super::workbench_payroll::controlnet(staff, &mut staffed)?;
+        let mut program = behavior_nodes::compile_with_profile(labor, &staffed, author_tourism)?;
+        if let Some(network) = program.controlnet.as_mut() {
+            network.opening_minimum = staff.min_workers;
+        }
+        return Ok(program);
+    }
     if super::behavior_casino::requested(nodes) || super::behavior_controlnet::requested(nodes) || super::behavior_fusion::requested(nodes) {
         return behavior_nodes::compile_with_profile(labor, nodes, author_tourism);
     }

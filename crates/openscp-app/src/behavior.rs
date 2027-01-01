@@ -318,7 +318,7 @@ pub fn merge_behavior(scene: &mut Value, before: &Value, after: &Value) -> Resul
     Ok(())
 }
 fn inspect(root: &Path, scene: &Value) -> BehaviorReport {
-    match workbench_logic::compile(scene, &|relative| {
+    match workbench_logic::compile_project(root, scene, &|relative| {
         safe_path(root, relative).is_ok_and(|p| p.is_file())
     }) {
         Ok(c) => BehaviorReport {

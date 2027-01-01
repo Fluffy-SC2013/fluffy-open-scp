@@ -62,6 +62,7 @@ pub(super) fn compile_building(labor: Option<LaborSpec>, nodes: &[serde_json::Va
         if node["type"]=="commercial" { commercial_plop_params(&mut node["params"])?; }
         if node["type"]=="residence" { super::behavior_copan_residence::normalize(&mut node["params"]); }
     }
+    let labor = super::workbench_payroll::reserve_retail(labor, &mut nodes)?;
     let budget = super::office_budget::allocate(labor, &mut nodes)?;
     let mut components=super::behavior_units::compile_copan(None,&nodes)?;
     let labor = if let Some(split) = budget {

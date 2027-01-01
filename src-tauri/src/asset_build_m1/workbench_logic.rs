@@ -31,6 +31,27 @@ pub fn compile(
     document: &Value,
     path_exists: &dyn Fn(&str) -> bool,
 ) -> Result<CompiledLogic, Vec<String>> {
+    compile_target(document, path_exists, false)
+}
+
+/// Annexes are imported copies of primary projects. Never reactivate the
+/// source building's manual opening threshold on a subordinate unit.
+pub fn compile_project(
+    root: &Path,
+    document: &Value,
+    path_exists: &dyn Fn(&str) -> bool,
+) -> Result<CompiledLogic, Vec<String>> {
+    let annex = root.parent().is_some_and(|p| p.ends_with("annexes"))
+        && root.file_name().and_then(|n| n.to_str()).is_some_and(|s|
+            s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()));
+    compile_target(document, path_exists, annex)
+}
+
+fn compile_target(
+    document: &Value,
+    path_exists: &dyn Fn(&str) -> bool,
+    annex: bool,
+) -> Result<CompiledLogic, Vec<String>> {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let workbench = document.pointer("/editor/workbench");
@@ -39,12 +60,7 @@ pub fn compile(
     let mut mega_tower = workbench.and_then(|workbench| workbench.get("megaTower")).filter(|value| !value.is_null()).cloned();
     let (labor, behaviors, logic_present) = if let Some(value) = &mut mega_tower {
         let logic = workbench.and_then(|workbench| workbench.get("logic"));
-        let info = logic.and_then(|logic| logic["nodes"].as_array())
-            .and_then(|nodes| nodes.iter().find(|node| node["kind"] == "building-info"))
-            .and_then(|node| node["id"].as_str());
-        let labor = compile_building_labor(
-            logic.and_then(|logic| logic["params"].as_object()), info, &mut errors,
-        );
+        let labor = logic.and_then(|logic| info_labor(logic, annex, &mut errors));
         if let Some(floors) = value.get_mut("floors").and_then(Value::as_array_mut) {
             for floor in floors {
                 let commercial = floor["kind"] == "commercial";
@@ -66,7 +82,7 @@ pub fn compile(
         }
         (None, Vec::new(), false)
     } else {
-        compile_logic(workbench, menu.is_some(), &mut errors, &mut warnings)
+        compile_logic(workbench, menu.is_some(), annex, &mut errors, &mut warnings)
     };
 
     if !errors.is_empty() {
@@ -255,9 +271,18 @@ fn param_of(
     }
 }
 
+pub(super) fn info_labor(logic: &Value, annex: bool, errors: &mut Vec<String>) -> Option<Value> {
+    let info = logic["nodes"]
+        .as_array()
+        .and_then(|nodes| nodes.iter().find(|node| node["kind"] == "building-info"))
+        .and_then(|node| node["id"].as_str());
+    compile_building_labor(logic["params"].as_object(), info, annex, errors)
+}
+
 fn compile_building_labor(
     params: Option<&Map<String, Value>>,
     info: Option<&str>,
+    annex: bool,
     errors: &mut Vec<String>,
 ) -> Option<Value> {
     let mut labor = None;
@@ -274,11 +299,11 @@ fn compile_building_labor(
             let workers = field("workers");
             let tiers = (field("w1"), field("w2"), field("w3"));
             let base = match (workers, tiers) {
-                (Some(total), (Some(a), Some(b), Some(c))) => {
+                (_, (Some(a), Some(b), Some(c))) => {
+                    let total = a.saturating_add(b).saturating_add(c);
                     json!({ "workers": total, "w1": a, "w2": b, "w3": c })
                 }
                 (Some(total), _) => json!({ "workers": total }),
-                (None, (Some(a), Some(b), Some(c))) => json!({ "w1": a, "w2": b, "w3": c }),
                 _ => {
                     errors.push(format!(
                         "logic node {id}: workers (需要的劳工总数) must be a non-negative integer"
@@ -291,6 +316,17 @@ fn compile_building_labor(
                 if let Err(error) = super::workbench_staffing::building(&mut labor_value) {
                     errors.push(format!("logic node {id}: {error}"));
                     return None;
+                }
+                // Only opt in via the editor's explicit override. Legacy graphs can
+                // contain stale minWorkers values from before automatic staffing.
+                if let Some(raw) = node_params.get("openingMinimum").filter(|v| !annex && !v.is_null()) {
+                    let total = labor_value["workers"].as_i64().unwrap_or_default();
+                    let lower = i64::from(total > 0);
+                    let Some(min) = raw.as_i64().filter(|v| (lower..=total).contains(v)) else {
+                        errors.push(format!("logic node {id}: openingMinimum {lower}..{total}"));
+                        return None;
+                    };
+                    labor_value["minWorkers"] = json!(min);
                 }
                 // 可选排班表（8 个非负整数=8 班位规模，0=关班；缺省由后端自动补齐）
                 if let Some(schedule) = node_params
@@ -327,6 +363,7 @@ fn compile_building_labor(
 fn compile_logic(
     workbench: Option<&Value>,
     has_menu: bool,
+    annex: bool,
     errors: &mut Vec<String>,
     warnings: &mut Vec<String>,
 ) -> (Option<Value>, Vec<Value>, bool) {
@@ -438,7 +475,7 @@ fn compile_logic(
         }
     }
 
-    let labor = compile_building_labor(params, infos.first().copied(), errors);
+    let labor = compile_building_labor(params, infos.first().copied(), annex, errors);
 
     let mut behaviors = Vec::new();
     for core in &cores {
@@ -541,7 +578,7 @@ pub fn overlay_document_on_schema(
     // Schema files often keep a stale scene.model hash; force the document's
     // current path so packaging matches what the editor is showing.
     sync_workbench_model(schema, &document, root)?;
-    let compiled = compile(&document, &|path| root.join(path).is_file())?;
+    let compiled = compile_project(root, &document, &|path| root.join(path).is_file())?;
     apply_to_schema(schema, &compiled)?;
     Ok(Some(compiled))
 }
@@ -908,6 +945,37 @@ mod tests {
             .unwrap();
         assert_eq!((spec.w1, spec.w2, spec.w3), (30, 0, 0));
         assert_eq!(spec.min_workers, 1);
+    }
+
+    #[test]
+    fn workbench_tiers_and_opening_threshold_follow_actual_payroll() {
+        let build = |p: Value| compile(&json!({"editor":{"workbench":{"logic":{
+            "nodes":[{"id":"info","kind":"building-info","position":[0,0]}],
+            "edges":[{"id":"e","source":"info","target":"asset","targetHandle":"info"}],
+            "params":{"info":p}
+        }}}}), &|_| true).map(|c| c.labor.unwrap());
+        let labor = build(json!({"workers":110,"w1":200,"w2":50,"w3":0,"openingMinimum":32})).unwrap();
+        assert_eq!(labor["workers"], 250);
+        assert_eq!(labor["minWorkers"], 32);
+        assert_eq!(build(json!({"workers":12,"minWorkers":999})).unwrap()["minWorkers"], 1);
+        assert_eq!(build(json!({"workers":0,"openingMinimum":0})).unwrap()["minWorkers"], 0);
+        for min in [json!(0), json!(11), json!(2.5)] {
+            let err = build(json!({"workers":10,"openingMinimum":min})).unwrap_err();
+            assert!(err.iter().any(|e| e.contains("openingMinimum 1..10")));
+        }
+    }
+
+    #[test]
+    fn imported_annex_does_not_inherit_a_manual_opening_minimum() {
+        let doc = json!({"editor":{"workbench":{"logic":{
+            "nodes":[{"id":"info","kind":"building-info","position":[0,0]}],
+            "edges":[{"id":"e","source":"info","target":"asset","targetHandle":"info"}],
+            "params":{"info":{"workers":40,"openingMinimum":8}}
+        }}}});
+        let read = |path: &str| super::compile_project(std::path::Path::new(path), &doc, &|_| true)
+            .unwrap().labor.unwrap()["minWorkers"].clone();
+        assert_eq!(read("building/annexes/123456789abcdef0123456789abcdef0"), 1);
+        assert_eq!(read("building"), 8);
     }
 
     #[test]

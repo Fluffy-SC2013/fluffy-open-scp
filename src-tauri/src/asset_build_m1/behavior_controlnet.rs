@@ -64,6 +64,7 @@ const AEB_SHA256: &str = "227badfbb567af3213fdb6b035f26f32d8632eabbec2b4fff46b18
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(super) struct ControlNet {
+    pub(super) opening_minimum: i32,
     jobs: [u16; 3],
     weights: [u16; 3],
 }
@@ -113,7 +114,7 @@ pub(super) fn select(nodes: &[Json]) -> Result<Option<ControlNet>, String> {
     {
         return Err("CONTROLNET_PARAMETER: production".into());
     }
-    Ok(Some(ControlNet { jobs, weights }))
+    Ok(Some(ControlNet { jobs, weights, opening_minimum: 1 }))
 }
 
 fn bundle(id: u32) -> ResourceId {
@@ -225,7 +226,7 @@ impl ControlNet {
         [
             (0x0A79_17C3, total),
             (0x0A79_17CB, total),
-            (0x0A79_17C8, 1.0),
+            (0x0A79_17C8, self.opening_minimum as f32),
             (0x0A79_17CD, 1.0),
             (0x0FD1_6BE4, 6.0),
             (0x0CFD_EA11, 4.0),

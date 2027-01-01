@@ -156,10 +156,19 @@ pub(super) fn check(nodes: &[Value], added_id: &str) -> Result<Report, String> {
 /// Match the actual new-building compiler before comparing local bins.
 /// Identical bin hashes in distinct component Units cannot collide.
 pub(super) fn check_building(nodes:&[Value],added_id:&str)->Result<Report,String>{
+    check_with_labor(nodes, added_id, None)
+}
+
+pub(super) fn check_with_labor(
+    nodes: &[Value],
+    added_id: &str,
+    labor: Option<&Value>,
+) -> Result<Report, String> {
     let nodes=parse_nodes(nodes)?;
     if !nodes.iter().any(|n|n["id"]==added_id){return Err("BEHAVIOR_BIN_CHECK: missing added leaf".into());}
     if super::behavior_copan_base::supports(&nodes){
-        super::behavior_copan_base::compile_building(None,&nodes)?;
+        let spec = super::behavior_nodes::parse_labor(labor)?;
+        super::behavior_copan_base::compile_building(spec, &nodes)?;
         Ok(Report::default())
     }else{check(&nodes,added_id)}
 }
