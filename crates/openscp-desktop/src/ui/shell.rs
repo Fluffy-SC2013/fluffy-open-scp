@@ -23,6 +23,9 @@ use openscp_app::{
 use std::{sync::Arc, time::Duration};
 #[path = "analysis.rs"]
 mod analysis;
+#[path = "image_drop.rs"]
+mod image_drop;
+use image_drop::{ImageDrop, ImageSlot};
 #[path = "camera.rs"]
 mod camera;
 #[path = "devtool.rs"]

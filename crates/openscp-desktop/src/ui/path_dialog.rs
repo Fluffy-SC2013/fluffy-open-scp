@@ -67,6 +67,22 @@ pub(super) fn pick(
 ) -> Receiver<Answer<Vec<PathBuf>>> {
     pick_with_extensions(cx, opts, &[])
 }
+/// Native drops and the picker must use exactly the same import continuation.
+/// A drop already has its files and must never open the dialog.
+pub(super) fn pick_or_drop(
+    cx: &mut Context<Studio>,
+    dropped: Option<Vec<PathBuf>>,
+    opts: PathPromptOptions,
+    extensions: &'static [&'static str],
+) -> Receiver<Answer<Vec<PathBuf>>> {
+    if let Some(paths) = dropped {
+        let (tx, rx) = oneshot::channel();
+        let _ = tx.send(Ok(Some(paths)));
+        rx
+    } else {
+        pick_with_extensions(cx, opts, extensions)
+    }
+}
 /// Match file-input accept hints. Folders are always visible for navigation.
 /// A manually entered filename is still checked by the importing service.
 pub(super) fn pick_with_extensions(

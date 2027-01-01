@@ -190,7 +190,14 @@ pub(super) fn line(
             ));
         }
     }
-    line
+    let slot = match binding {
+        Binding::Art("marqueePng") => ImageSlot::PngJpeg,
+        Binding::Slot("params") | Binding::Model(_) | Binding::Annex => return line,
+        Binding::Slot(_) | Binding::Art(_) => ImageSlot::Png,
+    };
+    line.when(enabled, |d| d.image_drop(slot, cx, move |s, files, _, cx| {
+        s.asset_files(binding, Some(files), cx)
+    }))
 }
 
 pub(super) fn imported(
@@ -307,6 +314,9 @@ fn annex_batch(
 }
 impl Studio {
     pub(super) fn asset_pick(&mut self, binding: Binding, cx: &mut Context<Self>) {
+        self.asset_files(binding, None, cx)
+    }
+    fn asset_files(&mut self, binding: Binding, dropped: Option<Vec<PathBuf>>, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
         }
@@ -324,14 +334,16 @@ impl Studio {
             }
             _ => l.t("选择 PNG 文件", "Choose a PNG"),
         };
-        let dialog = crate::ui::path_dialog::pick(
+        let dialog = crate::ui::path_dialog::pick_or_drop(
             cx,
+            dropped,
             PathPromptOptions {
                 files: true,
                 directories: false,
                 multiple: matches!(binding, Binding::Annex),
                 prompt: Some(title.into()),
             },
+            &[],
         );
         cx.spawn(async move|this,cx|{
             if let Ok(Ok(Some(mut paths)))=dialog.await && let Some(path)=paths.pop(){

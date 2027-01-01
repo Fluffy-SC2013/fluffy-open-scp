@@ -154,8 +154,23 @@ impl Studio {
         upload: Div,
         add: Stateful<Div>,
         slides: Vec<Div>,
+        cx: &Context<Studio>,
+        receive: impl Fn(&mut Studio, bool, Vec<PathBuf>, &mut Window, &mut Context<Studio>)
+        + Copy
+        + 'static,
     ) -> Div {
-        Self::artwork_layout(project, p, busy, avatar, upload, add, slides.len(), slides)
+        Self::artwork_layout(
+            project,
+            p,
+            busy,
+            avatar,
+            upload,
+            add,
+            slides.len(),
+            slides,
+            cx,
+            receive,
+        )
     }
     fn artwork_layout(
         project: bool,
@@ -166,6 +181,10 @@ impl Studio {
         add: Stateful<Div>,
         count: usize,
         slides: Vec<Div>,
+        cx: &Context<Studio>,
+        receive: impl Fn(&mut Studio, bool, Vec<PathBuf>, &mut Window, &mut Context<Studio>)
+        + Copy
+        + 'static,
     ) -> Div {
         let l = p.language;
         let mut lead = stack().flex_none().gap_1();
@@ -201,7 +220,9 @@ impl Studio {
                 ),
             );
         }
-        icon = icon.child(upload);
+        icon = icon
+            .child(upload)
+            .child(muted(p, l.t("可拖入一张图片", "Or drop an image here")));
         let full = count >= 32;
         let mut panel = stack().gap_2().flex_1().child(
             row()
@@ -235,7 +256,10 @@ impl Studio {
                     )
                     .child(muted(
                         p,
-                        l.t("尚未添加图库图片。", "No gallery images yet."),
+                        l.t(
+                            "拖入图片，或点击“添加图库图片”。",
+                            "Drop images here or choose Add gallery images.",
+                        ),
                     )),
             );
         }
@@ -246,8 +270,25 @@ impl Studio {
                 .gap_4()
                 .flex_wrap()
                 .mt_3()
-                .child(icon)
-                .child(panel.min_w(px(250.)).max_w_full()),
+                .child(
+                    icon.debug_selector(|| "image-drop-icon".into())
+                        .when(!busy, |d| {
+                            d.image_drop(ImageSlot::Artwork, cx, move |s, files, w, cx| {
+                                receive(s, true, files, w, cx)
+                            })
+                        }),
+                )
+                .child(
+                    panel
+                        .min_w(px(250.))
+                        .max_w_full()
+                        .debug_selector(|| "image-drop-gallery".into())
+                        .when(!busy, |d| {
+                            d.image_drop(ImageSlot::Gallery(count), cx, move |s, files, w, cx| {
+                                receive(s, false, files, w, cx)
+                            })
+                        }),
+                ),
         )
     }
 }
@@ -280,7 +321,7 @@ impl Artwork {
                 cx,
                 move |s, w, cx| {
                     if !busy {
-                        s.artwork_files(project, true, w, cx)
+                        s.artwork_files(project, true, None, w, cx)
                     }
                 },
             )
@@ -315,7 +356,7 @@ impl Artwork {
             cx,
             move |s, w, cx| {
                 if !full && !busy {
-                    s.artwork_files(project, false, w, cx)
+                    s.artwork_files(project, false, None, w, cx)
                 }
             },
         )
@@ -331,6 +372,8 @@ impl Artwork {
             add,
             self.gallery.len(),
             slides,
+            cx,
+            move |s, avatar, files, w, cx| s.artwork_files(project, avatar, Some(files), w, cx),
         )
     }
     fn select(&mut self, index: usize) {
@@ -379,10 +422,15 @@ impl Artwork {
                         .path(format!("lucide/{icon}.svg"))
                         .size(px(16.)),
                 )
-                .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(hint).rounded(crate::ui::control_radius()).build(w, cx))
+                .tooltip(move |w, cx| {
+                    gpui_component::tooltip::Tooltip::new(hint)
+                        .rounded(crate::ui::control_radius())
+                        .build(w, cx)
+                })
                 .when(n < 2, |v| v.opacity(0.45))
                 .when(n > 1, |v| {
-                    v.cursor_pointer().map(crate::ui::pressable)
+                    v.cursor_pointer()
+                        .map(crate::ui::pressable)
                         .hover(move |v| v.bg(rgb(p.hover)))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             active(s, project).step(delta);
@@ -470,7 +518,8 @@ impl Artwork {
                         .bg(rgb(p.bg))
                         .border_1()
                         .border_color(rgb(if j == i { p.primary } else { p.line }))
-                        .cursor_pointer().map(crate::ui::pressable)
+                        .cursor_pointer()
+                        .map(crate::ui::pressable)
                         .map(|v| {
                             if let Some(pic) = entry.image.preview.clone() {
                                 v.child(img(pic).size_full().object_fit(ObjectFit::Cover))
@@ -560,10 +609,11 @@ impl Slide {
     }
 }
 impl Studio {
-    fn artwork_files(
+    pub(super) fn artwork_files(
         &mut self,
         project: bool,
         avatar: bool,
+        dropped: Option<Vec<PathBuf>>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -572,8 +622,9 @@ impl Studio {
         }
         let l = self.language;
         let owner = project.then(|| library(self).project.as_ref().unwrap().project.clone());
-        let q = crate::ui::path_dialog::pick_with_extensions(
+        let q = crate::ui::path_dialog::pick_or_drop(
             cx,
+            dropped,
             PathPromptOptions {
                 files: true,
                 directories: false,

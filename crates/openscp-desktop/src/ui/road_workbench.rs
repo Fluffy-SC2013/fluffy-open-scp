@@ -1063,7 +1063,10 @@ impl Desk {
                         ))
                     }),
             );
-            images = images.child(card);
+            images = images.child(card.image_drop(
+                if kind == "icon" { ImageSlot::Png } else { ImageSlot::PngJpeg },
+                cx, move |s, files, _, cx| s.road_files(kind, Some(files), cx),
+            ));
         }
         images
     }
@@ -1197,7 +1200,8 @@ impl Desk {
                     .child(row().child(tile(path)).child(captions)),
             );
         }
-        Studio::presentation_layout(true, p, busy, avatar, upload, add, slides)
+        Studio::presentation_layout(true, p, busy, avatar, upload, add, slides, cx,
+            |s, avatar, files, _, cx| s.road_files(if avatar { "avatar" } else { "gallery" }, Some(files), cx))
     }
 }
 fn image(data: &Value) -> Option<Arc<gpui::Image>> {
@@ -1227,6 +1231,14 @@ impl Studio {
         cx.notify();
     }
     fn road_pick(&mut self, kind: &'static str, cx: &mut Context<Self>) {
+        self.road_files(kind, None, cx)
+    }
+    fn road_files(
+        &mut self,
+        kind: &'static str,
+        dropped: Option<Vec<std::path::PathBuf>>,
+        cx: &mut Context<Self>,
+    ) {
         if self.shell.working {
             return;
         }
@@ -1234,18 +1246,20 @@ impl Studio {
         let d = current(self);
         let project = d.project.clone();
         let row = d.row;
-        let picker = crate::ui::path_dialog::pick(
+        let picker = crate::ui::path_dialog::pick_or_drop(
             cx,
+            dropped,
             PathPromptOptions {
                 files: true,
                 directories: false,
-                multiple: false,
+                multiple: kind == "gallery",
                 prompt: Some(l.t("选择文件", "Choose file").into()),
             },
+            &[],
         );
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(mut files))) = picker.await
-                && let Some(path) = files.pop()
+            if let Ok(Ok(Some(files))) = picker.await
+                && !files.is_empty()
             {
                 let _ = this.update(cx, |s, cx| {
                     if s.shell.working
@@ -1259,6 +1273,7 @@ impl Studio {
                         return;
                     }
                     if matches!(kind, "gamePackage" | "scriptsPackage") {
+                        let path = &files[0];
                         s.edit_special(cx, |d, _| {
                             let doc = &mut d.data["schema"];
                             doc["template"][kind] = json!(path);
@@ -1270,70 +1285,82 @@ impl Studio {
                         });
                         return;
                     }
+                    if kind == "gallery"
+                        && files.len() + array(&current(s).data["manifest"]["gallery"]).len() > 32
+                    {
+                        s.failed = Some(
+                            l.t(
+                                "图库最多可添加 32 张图片。",
+                                "The gallery holds up to 32 images.",
+                            )
+                            .into(),
+                        );
+                        cx.notify();
+                        return;
+                    }
                     let menu = matches!(kind, "icon" | "marquee");
                     s.service(
                         cx,
                         move |a| {
-                            let result = call(
-                                a,
-                                &project,
-                                if menu {
-                                    "import-menu-image"
-                                } else {
-                                    "import-mod-image"
-                                },
-                                if menu {
-                                    json!({"kind":kind,"path":path,"contentAddressed":true})
-                                } else {
-                                    json!({"path":path})
-                                },
-                                l,
-                            )?;
-                            let asset = result["asset"]
-                                .as_str()
-                                .ok_or_else(|| support::invalid("image.path"))?
-                                .to_string();
-                            let pic = if menu {
-                                call(
-                                    a,
-                                    &project,
-                                    "read-menu-image",
-                                    json!({"kind":kind,"asset":asset}),
-                                    l,
-                                )?
-                            } else {
-                                result
-                            };
-                            Ok((asset, image(&pic)))
-                        },
-                        move |s, (asset, thumb), cx| {
-                            s.edit_special(cx, move |d, _| {
-                                if let Some(thumb) = thumb {
-                                    d.road.images.insert(asset.clone(), thumb);
-                                }
-                                if menu {
-                                    d.data["schema"]["assets"][row]["schema"]["menu"]
-                                        [format!("{kind}Png")] = json!(asset);
-                                } else {
-                                    d.road.art_dirty = true;
-                                    let m = &mut d.data["manifest"];
-                                    if kind == "avatar" {
-                                        m["avatar"] = json!(asset);
+                            files
+                                .into_iter()
+                                .map(|path| {
+                                    let result = call(
+                                        a,
+                                        &project,
+                                        if menu {
+                                            "import-menu-image"
+                                        } else {
+                                            "import-mod-image"
+                                        },
+                                        if menu {
+                                            json!({"kind":kind,"path":path,"contentAddressed":true})
+                                        } else {
+                                            json!({"path":path})
+                                        },
+                                        l,
+                                    )?;
+                                    let asset = result["asset"]
+                                        .as_str()
+                                        .ok_or_else(|| support::invalid("image.path"))?
+                                        .to_string();
+                                    let pic = if menu {
+                                        call(
+                                            a,
+                                            &project,
+                                            "read-menu-image",
+                                            json!({"kind":kind,"asset":asset}),
+                                            l,
+                                        )?
                                     } else {
-                                        if !m["gallery"].is_array() {
-                                            m["gallery"] = json!([]);
-                                        }
-                                        let gallery = m["gallery"].as_array_mut().unwrap();
-                                        if !gallery.iter().any(|g| g["path"] == asset) {
-                                            if gallery.len() >= 32 {
-                                                return Err(l
-                                                    .t(
-                                                        "画廊最多可添加 32 张图片。",
-                                                        "The gallery is limited to 32 images.",
-                                                    )
-                                                    .into());
+                                        result
+                                    };
+                                    Ok((asset, image(&pic)))
+                                })
+                                .collect::<Result<Vec<_>, CommandError>>()
+                        },
+                        move |s, images, cx| {
+                            s.edit_special(cx, move |d, _| {
+                                for (asset, thumb) in images {
+                                    if let Some(thumb) = thumb {
+                                        d.road.images.insert(asset.clone(), thumb);
+                                    }
+                                    if menu {
+                                        d.data["schema"]["assets"][row]["schema"]["menu"]
+                                            [format!("{kind}Png")] = json!(asset);
+                                    } else {
+                                        d.road.art_dirty = true;
+                                        let m = &mut d.data["manifest"];
+                                        if kind == "avatar" {
+                                            m["avatar"] = json!(asset);
+                                        } else {
+                                            if !m["gallery"].is_array() {
+                                                m["gallery"] = json!([]);
                                             }
-                                            gallery.push(json!({"path":asset,"caption":{}}));
+                                            let gallery = m["gallery"].as_array_mut().unwrap();
+                                            if !gallery.iter().any(|g| g["path"] == asset) {
+                                                gallery.push(json!({"path":asset,"caption":{}}));
+                                            }
                                         }
                                     }
                                 }

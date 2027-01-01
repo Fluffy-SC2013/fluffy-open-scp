@@ -929,6 +929,7 @@ impl Studio {
                     cx,
                     |s, _, cx| s.import_graymap(cx),
                 )
+                .image_drop(ImageSlot::PngJpeg, cx, Studio::drop_graymap)
                 .h(px(28.))
                 .px_2()
                 .text_size(px(12.))

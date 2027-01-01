@@ -1159,6 +1159,57 @@ fn studio_distribution_settings_collapse_autosave_and_project_guard() {
     cx.simulate_resize(gpui::size(px(1620.), px(2100.)));
     cx.run_until_parked();
     cx.update(|_, cx| assert!(!view.read(cx).shell.other_changed(cx)));
+    let icon = cx.debug_bounds("image-drop-icon").unwrap();
+    let gallery = cx.debug_bounds("image-drop-gallery").unwrap();
+    assert!(icon.right() <= gallery.left() && gallery.size.height > px(70.));
+    // GPUI only exposes an empty ExternalPaths constructor to clients. Exercise
+    // native hit-testing separately from the real image import and readback below.
+    let check_drop = |cx: &mut VisualTestContext, target: &'static str| {
+        let position = cx.debug_bounds(target).unwrap().center();
+        cx.simulate_event(gpui::FileDropEvent::Entered {
+            position,
+            paths: Default::default(),
+        });
+        cx.simulate_event(gpui::FileDropEvent::Pending { position });
+        cx.simulate_event(gpui::FileDropEvent::Submit { position });
+        cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                assert_eq!(s.failed.take().as_deref(), Some("请从本机拖入图片文件。"), "{target}");
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+    };
+    check_drop(cx, "image-drop-icon");
+    check_drop(cx, "image-drop-gallery");
+    let import = |cx: &mut VisualTestContext, avatar: bool, colors: &[u8]| {
+        let paths = colors.iter().map(|&red| {
+            let path = root.join(format!("drag-{red}.png"));
+            image::RgbaImage::from_pixel(32, 32, image::Rgba([red, 35, 40, 255]))
+                .save(&path).unwrap();
+            path
+        }).collect();
+        cx.update(|w, cx| {
+            view.update(cx, |s, cx| s.artwork_files(true, avatar, Some(paths), w, cx))
+        });
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        cx.update(|_, cx| assert_eq!(view.read(cx).failed, None));
+        timer.advance_clock(std::time::Duration::from_millis(301));
+        cx.run_until_parked();
+        read().presentation
+    };
+    let first = import(cx, true, &[100]).avatar.unwrap();
+    let replacement = import(cx, true, &[200]).avatar.unwrap();
+    assert_ne!(first, replacement);
+    let batch = import(cx, false, &[10, 20]);
+    assert_eq!(batch.gallery.len(), 2);
+    let appended = import(cx, false, &[20, 30]);
+    assert_eq!(appended.gallery.len(), 3);
+    assert_eq!(appended.avatar, Some(replacement));
+    assert_eq!(appended.gallery[0].path, batch.gallery[0].path);
+    assert_eq!(appended.gallery[1].path, batch.gallery[1].path);
+    check_drop(cx, "gallery-stage");
     click(cx, "studio-meta-desc");
     cx.simulate_input("Editor test");
     cx.run_until_parked();

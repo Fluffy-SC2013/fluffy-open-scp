@@ -947,7 +947,7 @@ impl Studio {
                 false,
                 cx,
                 |s, _, cx| s.pick_filter(None, cx),
-            ))
+            ).image_drop(ImageSlot::Image, cx, |s, files, _, cx| s.filter_image(files[0].clone(), cx)))
             .child(
                 ctl(
                     "save-filters",
@@ -1206,6 +1206,9 @@ impl Studio {
                 cx.stop_propagation();
                 cx.notify()
             }));
+        let frame = frame.image_drop(ImageSlot::Image, cx, |s, files, _, cx| {
+            s.filter_image(files[0].clone(), cx)
+        });
         center=center.child(frame).child(row().flex_none()
             .child(muted(p,if doc["preview"].is_null(){l.t("当前显示色卡。载入一张关闭滤镜的游戏截图，可直接比较调色效果。","Showing a test chart. Load an unfiltered screenshot to compare colors.")}else{l.t("拖动分隔线，对比原图与滤镜效果。","Drag the divider to compare the original and filtered image.")}).flex_1())
             .when(!doc["preview"].is_null(),|v|v.child(ctl("calibration",l.t("色卡","Test chart"),false,cx,|s,_,cx|s.filter_command(Calibration,cx)))));

@@ -944,11 +944,17 @@ impl Studio {
         })
     }
     fn raster_import(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.raster_files(None, w, cx)
+    }
+    fn raster_drop(&mut self, files: Vec<std::path::PathBuf>, w: &mut Window, cx: &mut Context<Self>) {
+        self.raster_files(Some(files), w, cx)
+    }
+    fn raster_files(&mut self, dropped: Option<Vec<std::path::PathBuf>>, w: &mut Window, cx: &mut Context<Self>) {
         let Some(profile) = self.shell.tools.raster.profile else {
             return;
         };
         let l = self.language;
-        let q = crate::ui::path_dialog::pick(cx, PathPromptOptions {
+        let q = crate::ui::path_dialog::pick_or_drop(cx, dropped, PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
@@ -956,7 +962,7 @@ impl Studio {
                 l.t("导入图片或 Raster JSON", "Import image or raster JSON")
                     .into(),
             ),
-        });
+        }, &[]);
         cx.spawn_in(w, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = q.await
                 && let Some(path) = paths.into_iter().next()

@@ -410,6 +410,7 @@ impl Studio {
                         }
                     },
                 )
+                .when(enabled, |v| v.image_drop(ImageSlot::PngJpeg, cx, Studio::drop_graymap))
                 .debug_selector(|| "studio-map-import".into())
                 .when(!enabled, |d| d.opacity(0.48).cursor_default())
                 .h(px(28.))

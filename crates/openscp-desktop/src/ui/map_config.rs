@@ -349,6 +349,9 @@ impl Studio {
         self.shell.reading = self.shell.working;
     }
     fn choose_map_input(&mut self, choice: Choice, cx: &mut Context<Self>) {
+        self.map_input_files(choice, None, cx)
+    }
+    fn map_input_files(&mut self, choice: Choice, dropped: Option<Vec<std::path::PathBuf>>, cx: &mut Context<Self>) {
         let l = self.language;
         let directory = matches!(choice, Choice::Directory);
         let prompt = match choice {
@@ -357,14 +360,16 @@ impl Studio {
             Choice::File(..) => l.t("选择资源包", "Select a package"),
         };
         let project = active(self).project.clone();
-        let dialog = crate::ui::path_dialog::pick(
+        let dialog = crate::ui::path_dialog::pick_or_drop(
             cx,
+            dropped,
             PathPromptOptions {
                 files: !directory,
                 directories: directory,
                 multiple: false,
                 prompt: Some(prompt.into()),
             },
+            &[],
         );
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut paths))) = dialog.await
@@ -456,6 +461,7 @@ pub(super) fn controls(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
         cx,
         |s, _, cx| s.choose_map_input(Choice::Height, cx),
     ));
+    import = import.image_drop(ImageSlot::PngJpeg, cx, Studio::drop_graymap);
     if !matches!(mode, "grayscale" | "baked") && g["asset"].as_str().is_some_and(|v| !v.is_empty())
     {
         import = import.child(ctl(
@@ -781,10 +787,19 @@ pub(super) fn welcome(p: Palette, cx: &Context<Studio>) -> Div {
             cx,
             |s, _, cx| s.choose_map_input(Choice::Height, cx),
         ));
-    stack().flex_1().items_center().justify_center().child(card)
+    stack().flex_1().items_center().justify_center().child(card).image_drop(ImageSlot::PngJpeg, cx, Studio::drop_graymap)
 }
 
 impl Studio {
+    pub(super) fn drop_graymap(&mut self, files: Vec<std::path::PathBuf>, _: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.shell.flow.cities.is_none() { return; }
+        if self.shell.page == Page::Editor && self.changed() {
+            self.failed = Some(self.language.t("请先保存地形和路网修改。","Save terrain and route changes first.").into());
+            cx.notify();
+            return;
+        }
+        self.map_input_files(Choice::Height, Some(files), cx)
+    }
     pub(super) fn import_graymap(&mut self, cx: &mut Context<Self>) {
         self.choose_map_input(Choice::Height, cx)
     }

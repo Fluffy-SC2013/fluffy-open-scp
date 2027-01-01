@@ -745,7 +745,7 @@ impl Studio {
                             false,
                             cx,
                             Studio::raster_import,
-                        ))
+                        ).image_drop(ImageSlot::Raster, cx, Studio::raster_drop))
                         .child(self.raster_catalogue(p, cx))
                 }
             }
@@ -1094,7 +1094,7 @@ impl Studio {
                     false,
                     cx,
                     Studio::raster_import,
-                ))
+                ).image_drop(ImageSlot::Raster, cx, Studio::raster_drop))
                 .when(!self.project_drawing_open(), |left| {
                     left.child(self.raster_catalogue(p, cx))
                 });
@@ -1109,7 +1109,7 @@ impl Studio {
         } else if d.fold[0] {
             content = content.child(self.raster_browse(p, stacked, cx))
         }
-        let stage = self.raster_stage(p, cx);
+        let stage = self.raster_stage(p, cx).image_drop(ImageSlot::Raster, cx, Studio::raster_drop);
         if stacked {
             content = content.child(
                 div()

@@ -39,6 +39,9 @@ impl Studio {
         cx.notify()
     }
     fn pick_variant_path(&mut self, kind: Browse, w: &mut Window, cx: &mut Context<Self>) {
+        self.variant_files(kind, None, w, cx)
+    }
+    fn variant_files(&mut self, kind: Browse, dropped: Option<Vec<std::path::PathBuf>>, w: &mut Window, cx: &mut Context<Self>) {
         if self.shell.working {
             return;
         }
@@ -51,12 +54,12 @@ impl Studio {
             _ => l.t("选择 PNG 或 JPEG 背景图", "Choose a PNG or JPEG marquee"),
         };
         let dir = matches!(kind, Browse::Data);
-        let query = crate::ui::path_dialog::pick(cx, PathPromptOptions {
+        let query = crate::ui::path_dialog::pick_or_drop(cx, dropped, PathPromptOptions {
             files: !dir,
             directories: dir,
             multiple: false,
             prompt: Some(action.into()),
-        });
+        }, &[]);
         cx.spawn_in(w,async move|this,cx|{
         if let Ok(Ok(Some(mut paths)))=query.await&&let Some(path)=paths.pop(){
             let _=this.update_in(cx,|s,w,cx|{
@@ -663,6 +666,10 @@ impl Variant {
             }
             main = main.child(
                 row()
+                    .when(!busy, |d| d.image_drop(
+                        if index == 0 { ImageSlot::Png } else { ImageSlot::PngJpeg },
+                        cx, move |s, files, w, cx| s.variant_files(Browse::Art(index), Some(files), w, cx),
+                    ))
                     .child(preview(
                         if path.is_empty() {
                             original_pic

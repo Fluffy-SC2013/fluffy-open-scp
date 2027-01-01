@@ -608,12 +608,13 @@ impl Studio {
                         .items_center()
                         .text_color(rgb(p.muted))
                         .child(Icon::default().path("lucide/Image.svg").size(px(22.)))
-                        .child(muted(p, l.t("上传图片", "Upload image"))),
+                        .child(muted(p, l.t("点击或拖入图片", "Click or drop an image"))),
                 )
             }
             let disabled = self.shell.working || path.is_none();
             cards = cards.child(
                 panel(p)
+                    .image_drop(ImageSlot::Image, cx, move |s, files, _, cx| s.start_crop(i, files[0].clone(), cx))
                     .w(relative(0.319))
                     .min_w(px(242.))
                     .max_w_full()

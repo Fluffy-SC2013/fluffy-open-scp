@@ -610,6 +610,7 @@ impl Studio {
                                             }
                                         },
                                     )
+                                    .image_drop(ImageSlot::PngJpeg, cx, Studio::drop_graymap)
                                     .flex_1(),
                                 ),
                         );
