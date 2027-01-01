@@ -3,6 +3,9 @@
 use super::*;
 #[path = "behavior_path_edit.rs"]
 pub(super) mod edit;
+#[path = "behavior_path_panel.rs"]
+mod panel_view;
+pub(super) use panel_view::view;
 use service::asset_build_m1::path_catalog;
 use std::{cell::Cell, rc::Rc};
 
@@ -150,20 +153,17 @@ fn px_point(v: Vec2) -> Point<Pixels> {
     point(px(v.x), px(v.y))
 }
 pub(super) fn board(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
-    let index = b.assets.path;
+    let index = highlight(b);
     let active = drawing(b);
     let doc = &b.draft.data;
     let dims = Vec2::from(
         serde_json::from_value::<[f32; 2]>(doc["lotSize"].clone()).unwrap_or([32., 32.]),
     )
     .max(Vec2::ONE);
-    let lines = array(&doc["paths"])
-        .iter()
-        .map(|path| points(doc, path))
-        .collect::<Vec<_>>();
+    let lines = edit::screen_paths(b, |pt| Some(Vec2::new(pt.x, -pt.y)));
     let layout = Rc::new(Cell::new((Vec2::ZERO, 0f32)));
     let paint_layout = layout.clone();
-    let drawing = canvas(
+    let board_canvas = canvas(
         |_, _, _| (),
         move |area, _, w, _| {
             let span = Vec2::new(area.size.width.into(), area.size.height.into());
@@ -179,11 +179,17 @@ pub(super) fn board(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 rgb(p.active),
             ));
             for (n, vertices) in lines.iter().enumerate() {
-                let color = if n == index { p.brand } else { p.muted };
-                let mut path = PathBuilder::stroke(px(if n == index { 2.5 } else { 1.5 }));
-                for (i, &[x, y, _]) in vertices.iter().enumerate() {
-                    let pos = center + Vec2::new(x, -y) * scale;
-                    if i == 0 {
+                let color = if Some(n) == index { p.brand } else { p.muted };
+                let mut path = PathBuilder::stroke(px(if Some(n) == index { 2.5 } else { 1.5 }));
+                let mut connected = false;
+                for vertex in vertices {
+                    let Some((_, point)) = vertex else {
+                        connected = false;
+                        continue;
+                    };
+                    let pos = center + *point * scale;
+                    if !connected {
+                        connected = true;
                         path.move_to(px_point(pos))
                     } else {
                         path.line_to(px_point(pos))
@@ -209,7 +215,7 @@ pub(super) fn board(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         .overflow_hidden()
         .bg(rgb(p.bg))
         .when(active, |v| v.cursor_crosshair())
-        .child(drawing)
+        .child(board_canvas)
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |s, e: &MouseDownEvent, w, cx| {
@@ -219,7 +225,16 @@ pub(super) fn board(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 }
                 s.focus.focus(w);
                 let pos = (Vec2::new(e.position.x.into(), e.position.y.into()) - center) / scale;
-                s.edit_behavior(cx, |b, _| place(b, [pos.x, -pos.y, 0.]))
+                s.edit_behavior(cx, |b, _| {
+                    if drawing(b) {
+                        place(b, [pos.x, -pos.y, 0.]);
+                    } else if !edit::pick_screen(b, pos * scale, |pt| {
+                        Some(Vec2::new(pt.x, -pt.y) * scale)
+                    }) {
+                        b.assets.highlighted_path = None;
+                        b.assets.inspector.selected = None;
+                    }
+                })
             }),
         );
     div()
@@ -229,20 +244,38 @@ pub(super) fn board(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         .when(active, |d| d.child(hint(p)))
 }
 
+// Selection is a decoration. It must never filter the scene, the hit
+// test or the list. A stable ID keeps deletion of a sibling from moving it.
+pub(super) fn highlight(b: &Behaviors) -> Option<usize> {
+    let selected = b.assets.highlighted_path.as_deref()?;
+    array(&b.draft.data["paths"])
+        .iter()
+        .position(|p| id(p) == selected)
+}
+
 pub(super) fn drawing(b: &Behaviors) -> bool {
     b.assets.drawing_path
         && b.assets.section == Section::Paths
         && !b.assets.locked
         && b.assets.native.is_none()
-        && b.assets.path < array(&b.draft.data["paths"]).len()
+        && highlight(b).is_some()
 }
 
-fn begin(b: &mut Behaviors, index: usize) {
-    b.assets.path = index;
+fn select_group(b: &mut Behaviors, index: usize) {
+    if drawing(b) {
+        return;
+    }
+    let selected = highlight(b) == Some(index);
+    b.assets.highlighted_path = (!selected).then(|| id(&b.draft.data["paths"][index]).to_owned());
+    b.assets.path_drag = None;
+    b.assets.inspector.selected = None;
+    b.assets.model_selected = false;
+    b.assets.tools.mode = 0;
+}
+
+pub(super) fn begin(b: &mut Behaviors, index: usize) {
+    b.assets.highlighted_path = Some(id(&b.draft.data["paths"][index]).to_owned());
     b.assets.drawing_path = true;
-    b.assets.path_create = false;
-    b.assets.path_settings = false;
-    b.assets.path_focus = true;
     b.assets.model_selected = false;
     b.assets.inspector.selected = None;
     b.assets.inspector.show_paths();
@@ -253,7 +286,7 @@ pub(super) fn place(b: &mut Behaviors, at: [f32; 3]) {
     if !drawing(b) || !at.iter().all(|n| n.is_finite()) {
         return;
     }
-    let i = b.assets.path;
+    let Some(i) = highlight(b) else { return };
     let before = array(&b.draft.data["pathPointUnits"]).len();
     let last = b.assets.last_point_index;
     b.mutate(|d| append_after(&mut d.data, i, at, last));
@@ -263,15 +296,6 @@ pub(super) fn place(b: &mut Behaviors, at: [f32; 3]) {
     }
 }
 
-pub(super) fn focus(b: &Behaviors) -> Option<usize> {
-    (b.assets.section == Section::Paths
-        && b.assets.path_focus
-        && b.assets.path < array(&b.draft.data["paths"]).len())
-    .then_some(b.assets.path)
-}
-pub(super) fn in_focus(b: &Behaviors, row: &Value) -> bool {
-    focus(b).is_none_or(|i| array(&b.draft.data["paths"][i]["pointIds"]).contains(&row["id"]))
-}
 fn delete_point(data: &mut Value, i: usize) {
     let Some(row) = array(&data["pathPointUnits"]).get(i) else {
         return;
@@ -359,6 +383,7 @@ impl Studio {
                 b.assets.tools.mode = 0;
             } else {
                 b.assets.inspector.selected = None;
+                b.assets.highlighted_path = None;
             }
         } else {
             return false;
@@ -368,16 +393,29 @@ impl Studio {
     }
 }
 impl Panel {
+    pub(in super::super) fn enter_paths(&mut self) {
+        self.highlighted_path = None;
+        self.path_drag = None;
+        self.drawing_path = false;
+        if matches!(self.inspector.selected, Some(inspector::Unit::Path(_))) {
+            self.inspector.selected = None;
+        }
+        self.inspector.show_paths();
+    }
+
     pub(in super::super) fn sync_drawing(&mut self, data: &Value) {
-        let n = array(&data["paths"]).len();
-        if self.path >= n || self.section != Section::Paths || self.locked || self.native.is_some()
+        if self.section != Section::Paths
+            || self
+                .highlighted_path
+                .as_deref()
+                .is_some_and(|key| !array(&data["paths"]).iter().any(|p| id(p) == key))
         {
+            self.highlighted_path = None;
+            self.path_drag = None;
+        }
+        if self.highlighted_path.is_none() || self.locked || self.native.is_some() {
             self.drawing_path = false;
         }
-        if n == 0 {
-            self.path_focus = false;
-        }
-        self.path = self.path.min(n.saturating_sub(1));
         if matches!(self.inspector.selected,Some(inspector::Unit::Path(i)) if i>=array(&data["pathPointUnits"]).len())
         {
             self.inspector.selected = None;
@@ -416,413 +454,11 @@ pub(super) fn overlay(b: &Behaviors, p: Palette) -> Div {
     layer
 }
 
-pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
-    let l = p.language;
-    let data = &b.draft.data;
-    let paths = array(&data["paths"]);
-    let index = b.assets.path.min(paths.len().saturating_sub(1));
-    let options = [
-        ("pedestrian", l.t("人行道", "Pedestrian")),
-        ("vehicle", l.t("普通车辆", "Vehicle")),
-        ("driveway", l.t("校车引道", "School driveway")),
-        ("custom", l.t("自定义", "Custom")),
-    ];
-    let active = drawing(b);
-    let mut card = stack().flex_none().gap_2();
-    if b.assets.locked || b.assets.native.is_some() {
-        return card.child(muted(
-            p,
-            l.t(
-                "解锁建筑后即可编辑路线。",
-                "Unlock the building to edit paths.",
-            ),
-        ));
-    }
-    let creating = paths.is_empty() || (b.assets.path_create && !active);
-    if creating {
-        let mut title = tool_header("Spline", l.t("新建路线", "New path"));
-        if !paths.is_empty() {
-            title = title.child(div().flex_1()).child(ctl(
-                "path-create-cancel",
-                l.t("返回", "Back"),
-                false,
-                cx,
-                |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.path_create = false),
-            ));
-        }
-        card = card.child(title);
-        let mut types = row().flex_wrap();
-        for (i, (_, name)) in options.iter().take(3).enumerate() {
-            types = types.child(
-                ctl(
-                    ("asset-new-path-type", i),
-                    *name,
-                    b.assets.path_kind == i,
-                    cx,
-                    move |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.path_kind = i),
-                )
-                .debug_selector(move || format!("asset-new-path-type-{i}").into()),
-            );
-        }
-        card = card.child(types);
-        let kind = options[b.assets.path_kind].0;
-        return card.child(
-            ctl(
-                "asset-add-path",
-                l.t("开始绘制", "Start drawing"),
-                true,
-                cx,
-                move |s, w, cx| {
-                    s.focus.focus(w);
-                    s.edit_behavior(cx, |b, _| {
-                        if b.assets.locked || b.assets.native.is_some() {
-                            return;
-                        }
-                        let mut n = 0;
-                        b.mutate(|d| n = create(&mut d.data, kind));
-                        begin(b, n);
-                    })
-                },
-            )
-            .debug_selector(|| "asset-add-path".into()),
-        );
-    }
-    let Some(path) = paths.get(index).filter(|p| p.is_object()) else {
-        return card;
-    };
-    let count = array(&path["pointIds"]).len();
-    let path_name = |route: &Value| {
-        let label = route["label"]
-            .as_str()
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| id(route));
-        let kind = options
-            .iter()
-            .find(|(kind, _)| route["type"] == *kind)
-            .unwrap_or(&options[3])
-            .1;
-        format!("{} · {kind}", label.chars().take(22).collect::<String>())
-    };
-    if active {
-        card = card.child(
-            tool_header("Spline", l.t("正在绘制", "Drawing")).child(muted(p, path_name(path))),
-        );
-    } else {
-        let names = paths.iter().map(path_name).collect::<Vec<_>>();
-        let chooser = studio_tools::scope::menu(
-            "path-chooser",
-            names,
-            Some(index),
-            l.t("选择路线", "Select path"),
-            cx,
-            |s, i, _, cx| {
-                s.edit_behavior(cx, |b, _| {
-                    b.assets.path = i;
-                    b.assets.inspector.selected = None;
-                    b.assets.inspector.show_paths();
-                    b.assets.path_focus = true;
-                });
-            },
-        );
-        card = card.child(
-            tool_header(
-                "Spline",
-                format!("{} · {}", l.t("路线", "Paths"), paths.len()),
-            )
-            .child(div().flex_1())
-            .child(
-                ctl(
-                    "path-create",
-                    l.t("新建路线", "New path"),
-                    false,
-                    cx,
-                    |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.path_create = true),
-                )
-                .debug_selector(|| "path-create".into()),
-            ),
-        );
-        let focus_label = if focus(b).is_some() {
-            l.t("显示全部", "Show all")
-        } else {
-            l.t("仅看当前", "Isolate")
-        };
-        card = card.child(
-            tool_field(p, l.t("当前路线", "Current"), chooser).child(ctl(
-                "asset-path-focus",
-                focus_label,
-                false,
-                cx,
-                |s, _, cx| {
-                    s.edit_behavior(cx, |b, _| {
-                        b.assets.path_focus = !b.assets.path_focus;
-                        b.assets.inspector.show_paths();
-                    })
-                },
-            )),
-        );
-    }
-    let mut actions = row().flex_wrap().gap_1().child(
-        ctl(
-            "asset-path-finish",
-            if active {
-                l.t("完成绘制", "Finish drawing")
-            } else {
-                l.t("继续绘制", "Continue drawing")
-            },
-            true,
-            cx,
-            move |s, w, cx| {
-                s.focus.focus(w);
-                s.edit_behavior(cx, |b, _| {
-                    if active {
-                        b.assets.drawing_path = false;
-                        b.assets.inspector.tab = 1;
-                    } else {
-                        begin(b, index);
-                    }
-                });
-            },
-        )
-        .debug_selector(|| "asset-path-finish".into()),
-    );
-    if count > 0 {
-        actions = actions.child(
-            ctl(
-                "asset-path-pop",
-                l.t("撤销末点", "Undo last point"),
-                false,
-                cx,
-                move |s, w, cx| {
-                    s.focus.focus(w);
-                    s.edit_behavior(cx, |b, _| {
-                        b.mutate(|d| remove(&mut d.data, index, false));
-                        b.assets.inspector.selected = None;
-                    })
-                },
-            )
-            .debug_selector(|| "asset-path-pop".into()),
-        );
-    }
-    let mut points_panel = tool_section(p).child(
-        tool_header("MapPin", format!("{} · {count}", l.t("路径点", "Points")))
-            .flex_wrap()
-            .child(div().flex_1())
-            .child(actions),
-    );
-    if active {
-        return card.child(points_panel.child(muted(
-            p,
-            l.t(
-                "在主视口单击加点，拖动旋转，右键平移。回车或 Esc 完成。",
-                "Click to add points. Drag to orbit, right-drag to pan. Enter or Esc finishes.",
-            ),
-        )));
-    }
-    if count > 0 {
-        let mut point_list = row()
-            .id("path-point-strip")
-            .h(px(30.))
-            .overflow_x_scroll()
-            .gap_1()
-            .flex_none();
-        let by_id = array(&data["pathPointUnits"])
-            .iter()
-            .enumerate()
-            .map(|(i, u)| (id(u), i))
-            .collect::<HashMap<_, _>>();
-        for (n, key) in array(&path["pointIds"]).iter().enumerate() {
-            if let Some(&i) = key.as_str().and_then(|k| by_id.get(k)) {
-                point_list = point_list.child(
-                    ctl(
-                        ("asset-path-select", i),
-                        format!("#{}", n + 1),
-                        b.assets.inspector.selected == Some(inspector::Unit::Path(i)),
-                        cx,
-                        move |s, w, cx| {
-                            s.focus.focus(w);
-                            s.edit_behavior(cx, |b, _| {
-                                b.assets.inspector.show_paths();
-                                edit::select(b, i);
-                            })
-                        },
-                    )
-                    .debug_selector(move || format!("asset-path-select-{i}").into()),
-                );
-            }
-        }
-        if let Some(inspector::Unit::Path(i)) = b.assets.inspector.selected {
-            point_list = point_list.child(ctl(
-                "asset-delete-path-point",
-                l.t("删除选中点", "Delete selected point"),
-                false,
-                cx,
-                move |s, _, cx| s.edit_behavior(cx, |b, _| delete_selected(b, i)),
-            ));
-        }
-        points_panel=points_panel.child(point_list).child(muted(p,l.t(
-            "选点后按 G，拖中心平移，拖蓝色 Z 轴调高度。",
-            "Select a point and press G. Drag the center to move or the blue Z axis to change height.",
-        )));
-    }
-    card = card.child(points_panel);
-    let expanded = b.assets.path_settings;
-    let mut settings = tool_section(p).child(
-        tool_header("Settings", l.t("路线属性", "Path properties"))
-            .child(div().flex_1())
-            .child(
-                ctl(
-                    "path-settings",
-                    if expanded {
-                        l.t("收起", "Collapse")
-                    } else {
-                        l.t("编辑", "Edit")
-                    },
-                    false,
-                    cx,
-                    move |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.path_settings = !expanded),
-                )
-                .debug_selector(|| "path-settings".into()),
-            ),
-    );
-    let valid = path_catalog::resolve(
-        path["type"].as_str(),
-        path["entry"].as_str(),
-        path["scope"] != "global",
-        path["roadConnect"] == true,
-    );
-    let coords = points(data, path);
-    if valid.is_err() || coords.len() < 2 || coords.len() != count {
-        settings = settings.child(
-            muted(
-                p,
-                l.t(
-                    "路径需要有效入口和至少两个有效点。",
-                    "A path requires a valid entry and at least two valid points.",
-                ),
-            )
-            .text_color(rgb(p.danger)),
-        );
-    }
-    if !expanded {
-        return card.child(settings);
-    }
-    let mut kinds = row()
-        .flex_wrap()
-        .child(muted(p, l.t("路径类型", "Path type")));
-    for (i, (kind, name)) in options.into_iter().enumerate() {
-        kinds = kinds.child(ctl(
-            ("asset-path-type", i),
-            name,
-            path["type"] == kind,
-            cx,
-            move |s, _, cx| {
-                s.edit_behavior(cx, |b, _| {
-                    b.mutate(|d| set_type(&mut d.data["paths"][index], kind))
-                })
-            },
-        ));
-    }
-    settings = settings.child(kinds).child(text_field(
-        b,
-        Key::Path(index, "label"),
-        "path-label",
-        l.t("名称", "Name"),
-        "—",
-        p,
-        cx,
-    ));
-    if path["type"] == "custom" {
-        settings = settings
-            .child(text_field(
-                b,
-                Key::Path(index, "entry"),
-                "path-entry",
-                l.t("入口实例", "Entry instance"),
-                "418A18B1",
-                p,
-                cx,
-            ))
-            .child(
-                row()
-                    .flex_wrap()
-                    .child(
-                        Switch::new("path-global")
-                            .checked(path["scope"] == "global")
-                            .label(l.t("全局", "Global"))
-                            .on_click(cx.listener(move |s, on: &bool, _, cx| {
-                                s.edit_behavior(cx, |b, _| {
-                                    b.mutate(|d| {
-                                        d.data["paths"][index]["scope"] =
-                                            json!(if *on { "global" } else { "local" })
-                                    })
-                                })
-                            })),
-                    )
-                    .child(
-                        Switch::new("path-connect")
-                            .checked(path["roadConnect"] == true)
-                            .label(l.t("连接道路", "Connect to road"))
-                            .on_click(cx.listener(move |s, on: &bool, _, cx| {
-                                s.edit_behavior(cx, |b, _| {
-                                    b.mutate(|d| d.data["paths"][index]["roadConnect"] = json!(*on))
-                                })
-                            })),
-                    ),
-            );
-    }
-    if let Ok(recipe) = &valid {
-        let scope = if recipe.scope_local {
-            l.t("局部", "Local")
-        } else {
-            l.t("全局", "Global")
-        };
-        let connection = if recipe.road_connect {
-            l.t("连接道路", "Road connection")
-        } else {
-            l.t("不连接道路", "No road connection")
-        };
-        settings = settings.child(muted(
-            p,
-            format!(
-                "{} {:08X} · {} · {}",
-                l.t("入口", "Entry"),
-                recipe.entry_instance,
-                scope,
-                connection
-            ),
-        ));
-    }
-    card.child(
-        settings.child(
-            row()
-                .flex_wrap()
-                .child(ctl(
-                    "asset-path-tangent",
-                    l.t("重算切线", "Recalculate tangents"),
-                    false,
-                    cx,
-                    move |s, _, cx| {
-                        s.edit_behavior(cx, |b, _| b.mutate(|d| tangents(&mut d.data, index)))
-                    },
-                ))
-                .child(
-                    ctl(
-                        "asset-path-remove",
-                        l.t("删除路径", "Remove path"),
-                        false,
-                        cx,
-                        move |s, _, cx| {
-                            s.edit_behavior(cx, |b, _| {
-                                b.mutate(|d| remove(&mut d.data, index, true));
-                                b.assets.path_settings = false;
-                                b.assets.inspector.selected = None;
-                            })
-                        },
-                    )
-                    .text_color(rgb(p.danger)),
-                ),
-        ),
-    )
+pub(super) fn name(path: &Value) -> &str {
+    path["label"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| id(path))
 }
 
 #[cfg(test)]
@@ -891,7 +527,24 @@ impl Studio {
         if b.assets.stage.camera_busy() || !b.assets.stage.frame_metrics().1 {
             return false;
         }
-        let path = b.assets.path;
+        let routes = array(&b.draft.data["paths"]);
+        let path = routes.len().saturating_sub(1);
+        if matches!(step, 3 | 9 | 10) {
+            let counts = routes
+                .iter()
+                .map(|route| array(&route["pointIds"]).len())
+                .collect::<Vec<_>>();
+            let projected = edit::screen_paths(b, |v| Some(v.truncate()));
+            assert_eq!(
+                counts,
+                projected
+                    .iter()
+                    .map(|r| r.iter().flatten().count())
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(highlight(b), (step != 3).then_some(path));
+            eprintln!("Visible path groups at step {step}: {counts:?}");
+        }
         match step {
             3 => {
                 let mut n = 0;

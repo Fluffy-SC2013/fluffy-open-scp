@@ -691,10 +691,9 @@ impl Studio {
             7 => b.history(true),
             8 => {
                 b.assets.section = Section::Paths;
-                b.assets.drawing_path = true;
                 let mut path = 0;
                 b.mutate(|d| path = paths::create(&mut d.data, "pedestrian"));
-                b.assets.path = path;
+                paths::begin(b, path);
                 for x in [-0.1, 0.1] {
                     viewport::click(b, Vec2::new(x, -0.4), Vec2::new(900., 650.), false);
                 }

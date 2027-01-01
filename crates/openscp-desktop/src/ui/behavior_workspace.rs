@@ -248,7 +248,13 @@ fn library(_s: &Studio, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div 
                 })),
         );
     }
-    let mut outline = scroll("asset-outliner").p_2().gap_1();
+    let list = match b.assets.section {
+        Section::Paths if paths::drawing(b) => "asset-path-drawing",
+        Section::Paths => "asset-path-list",
+        _ => "asset-outliner",
+    };
+    let mut outline = scroll(list).p_2().gap_1()
+        .when(b.assets.section == Section::Paths, |v| v.py_1());
     #[cfg(any(test, all(feature = "shell-smoke", debug_assertions)))]
     if _s.smoke && b.assets.section == Section::Parts && b.assets.parts.kind == 2 {
         outline = outline
@@ -319,6 +325,14 @@ fn library(_s: &Studio, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div 
                 outline = outline.child(button(id, text, sec, b, p, cx));
             }
         }
+    }
+    if inspector::compact_paths(b) {
+        return stack()
+            .size_full()
+            .overflow_hidden()
+            .child(tabs)
+            .child(outline)
+            .child(inspector::view(b, p, cx));
     }
     if loaded {
         inspector = inspector::view(b, p, cx);

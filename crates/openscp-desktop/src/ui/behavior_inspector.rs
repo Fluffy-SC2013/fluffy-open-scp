@@ -20,7 +20,6 @@ pub(super) enum Unit {
     Saved(usize),
 }
 struct Projection {
-    path_focus: Option<usize>,
     revision: Arc<Vec<u8>>,
     groups: [bool; 7],
     hidden: HashSet<Unit>,
@@ -125,15 +124,13 @@ pub(super) fn projection(b: &Behaviors, fields: &mut Value) -> Arc<Vec<u8>> {
     // animation and resize. Serialize an edited scene only once per draft.
     if let Some(cache) = state.projection.borrow().as_ref()
         && Arc::ptr_eq(&cache.revision, &b.base.revision)
-        && cache.path_focus == paths::focus(b)
         && cache.groups == state.groups
         && cache.hidden == state.hidden
     {
         fields["pathPointUnits"] = cache.points.clone();
         return cache.bytes.clone();
     }
-    if paths::focus(b).is_none()
-        && state.groups[1..].iter().all(|off| !*off)
+    if state.groups[1..].iter().all(|off| !*off)
         && state.hidden.is_empty()
         && array(&b.draft.data["pendingScene"]["units"]).is_empty()
         && b.draft.data["lightUnits"] == b.base.authored["lightUnits"]
@@ -149,8 +146,7 @@ pub(super) fn projection(b: &Behaviors, fields: &mut Value) -> Arc<Vec<u8>> {
     let mut rows = vec![];
     let mut points = vec![];
     for (key, u) in units(b) {
-        if (matches!(key, Unit::Path(_)) && !paths::in_focus(b, u))
-            || state.hidden.contains(&key)
+        if state.hidden.contains(&key)
             || group(u).is_some_and(|i| state.groups[i])
         {
             continue;
@@ -171,7 +167,6 @@ pub(super) fn projection(b: &Behaviors, fields: &mut Value) -> Arc<Vec<u8>> {
     scene["units"] = Value::Array(rows);
     let bytes = Arc::new(serde_json::to_vec(&scene).unwrap_or_default());
     state.projection.replace(Some(Projection {
-        path_focus: paths::focus(b),
         revision: b.base.revision.clone(),
         groups: state.groups,
         hidden: state.hidden.clone(),
@@ -520,6 +515,60 @@ fn picker(
         .child(muted(p, label).w(px(86.)))
         .child(div().flex_1().child(choice))
 }
+// Keep the full path list in view instead of reserving half the library
+// for an empty inspector or three coordinates.
+pub(super) fn compact_paths(b: &Behaviors) -> bool {
+    let state = &b.assets.inspector;
+    b.assets.section == Section::Paths
+        && (paths::drawing(b)
+            || match state.selected {
+                None => !b.assets.model_selected && state.tab != 3,
+                Some(Unit::Path(_)) => state.tab == 1,
+                _ => false,
+            })
+}
+
+fn point_coordinates(b: &Behaviors, unit: Unit, p: Palette, cx: &Context<Studio>) -> Div {
+    let l = p.language;
+    let mut fields = row().flex_none().p_1().gap_1().text_size(px(11.));
+    for (i, (id, label)) in [
+        ("asset-coordinate-x", "X"),
+        ("asset-coordinate-y", "Y"),
+        ("asset-coordinate-z", l.t("Z 高度", "Z height")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let field = Property::Position(i);
+        let key = Key::Unit(unit, field);
+        if b.assets.editing.as_ref().is_some_and(|e| e.key == key) {
+            return text_field(b, key, id, label, "—", p, cx);
+        }
+        let Some(n) = unit.display(&b.draft.data, field).as_f64() else {
+            continue;
+        };
+        let value = div()
+            .min_w_0()
+            .truncate()
+            .child(format!("{label}  {n:.3} m"));
+        if b.assets.locked || b.assets.native.is_some() {
+            fields = fields.child(value.flex_1());
+        } else {
+            fields = fields.child(
+                item(id, false, cx, move |s, w, cx| start_edit(s, key, w, cx))
+                    .debug_selector(move || id.into())
+                    .flex_1()
+                    .min_w_0()
+                    .px_1()
+                    .h(px(26.))
+                    .bg(rgb(p.bg))
+                    .child(value),
+            );
+        }
+    }
+    fields
+}
+
 pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let state = &b.assets.inspector;
     let l = p.language;
@@ -566,6 +615,19 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                     }
                 })),
         );
+    }
+    if compact_paths(b) {
+        let mut strip = stack()
+            .flex_none()
+            .border_t_1()
+            .border_color(rgb(p.line))
+            .child(nav);
+        if let Some(unit @ Unit::Path(_)) = state.selected
+            && !paths::drawing(b)
+        {
+            strip = strip.child(point_coordinates(b, unit, p, cx));
+        }
+        return strip;
     }
     let mut body = scroll("asset-inspector-body").p_2().gap_1();
     let rows = units(b);
@@ -978,6 +1040,24 @@ pub(super) fn status(b: &Behaviors, p: Palette) -> Div {
             selected = title(u, l, ordinal)
         }
     }
+    if let Some(index) = paths::highlight(b) {
+        let route = &b.draft.data["paths"][index];
+        let label = paths::name(route);
+        selected = if let Some(Unit::Path(i)) = b.assets.inspector.selected
+            && let Some(n) = array(&route["pointIds"])
+                .iter()
+                .position(|p| p == &b.draft.data["pathPointUnits"][i]["id"])
+        {
+            format!(
+                "{} {label} · {} {}",
+                l.t("路线", "Path"),
+                l.t("路径点", "Point"),
+                n + 1
+            )
+        } else {
+            format!("{} {label}", l.t("路线", "Path"))
+        };
+    }
     let mut bar = row()
         .flex_none()
         .h(px(25.))
@@ -1002,9 +1082,22 @@ pub(super) fn status(b: &Behaviors, p: Palette) -> Div {
     }
     for (i, name) in names(l).into_iter().enumerate().skip(1) {
         bar = bar.child(
-            muted(p, format!("{name} {}", counts[i]))
-                .whitespace_nowrap()
-                .text_size(px(11.)),
+            muted(
+                p,
+                if i == 6 {
+                    format!(
+                        "{} {} · {} {}",
+                        l.t("路线", "Paths"),
+                        array(&b.draft.data["paths"]).len(),
+                        l.t("路径点", "Points"),
+                        counts[i]
+                    )
+                } else {
+                    format!("{name} {}", counts[i])
+                },
+            )
+            .whitespace_nowrap()
+            .text_size(px(11.)),
         );
     }
     bar
@@ -1029,7 +1122,6 @@ pub(super) fn pick(b: &Behaviors, ndc: Vec2, wh: Vec2) -> (Option<Unit>, bool) {
             .iter()
             .filter(|(key, u)| {
                 u["kind"] == kind
-                    && (kind != "pathPoint" || paths::in_focus(b, u))
                     && !state.hidden.contains(key)
                     && !group(u).is_some_and(|i| state.groups[i])
             })
@@ -1041,10 +1133,7 @@ pub(super) fn pick(b: &Behaviors, ndc: Vec2, wh: Vec2) -> (Option<Unit>, bool) {
     let nearby = rows
         .into_iter()
         .filter_map(|(key, u)| {
-            if (matches!(key, Unit::Path(_)) && !paths::in_focus(b, u))
-                || state.hidden.contains(&key)
-                || state.groups[group(u)?]
-            {
+            if state.hidden.contains(&key) || state.groups[group(u)?] {
                 return None;
             }
             let pos = |i| {

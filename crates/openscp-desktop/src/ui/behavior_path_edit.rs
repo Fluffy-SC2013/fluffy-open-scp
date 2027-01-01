@@ -7,7 +7,7 @@ use inspector::Unit;
 fn xy(p: Point<Pixels>) -> Vec2 {
     Vec2::new(p.x.into(), p.y.into())
 }
-fn position(row: &Value) -> Option<Vec3> {
+pub(super) fn position(row: &Value) -> Option<Vec3> {
     let v = Vec3::from(serde_json::from_value::<[f32; 3]>(row["point"].clone()).ok()?);
     v.is_finite().then_some(v)
 }
@@ -98,26 +98,24 @@ fn selected(b: &Behaviors) -> Option<(usize, Vec3)> {
         return None;
     };
     let row = &b.draft.data["pathPointUnits"][i];
-    visible(b, i, row).then_some((i, position(row)?))
+    visible(b, i).then_some((i, position(row)?))
 }
-fn visible(b: &Behaviors, i: usize, row: &Value) -> bool {
-    !b.assets.inspector.point_hidden(i) && super::in_focus(b, row)
+fn visible(b: &Behaviors, i: usize) -> bool {
+    !b.assets.inspector.point_hidden(i)
 }
 fn can_move(b: &Behaviors) -> bool {
     !drawing(b) && b.assets.tools.mode == 1 && !b.assets.locked && b.assets.native.is_none()
 }
 
-pub(super) fn select(b: &mut Behaviors, i: usize) {
+pub(in super::super) fn select(b: &mut Behaviors, i: usize) {
     b.assets.model_selected = false;
     b.assets.inspector.selected = Some(Unit::Path(i));
     b.assets.inspector.tab = 1;
     let row = &b.draft.data["pathPointUnits"][i];
-    if let Some(index) = array(&b.draft.data["paths"])
+    b.assets.highlighted_path = array(&b.draft.data["paths"])
         .iter()
-        .position(|p| array(&p["pointIds"]).contains(&row["id"]))
-    {
-        b.assets.path = index;
-    }
+        .find(|p| array(&p["pointIds"]).contains(&row["id"]))
+        .map(|p| id(p).to_owned());
 }
 
 /// A visible path marker remains selectable on top of a facade or ground.
@@ -129,23 +127,73 @@ pub(in super::super) fn pick(b: &mut Behaviors, ndc: Vec2, wh: Vec2) -> bool {
         return false;
     };
     let cursor = frame.origin + wh * Vec2::new(1. + ndc.x, 1. - ndc.y) * 0.5;
-    let hit = array(&b.draft.data["pathPointUnits"])
+    pick_screen(b, cursor, |pt| frame.screen(pt))
+}
+
+type ScreenPath = Vec<Option<(usize, Vec2)>>;
+
+// Keep a gap for a missing point instead of joining its two neighbours.
+// Drawing and hit testing must see the exact same projected geometry.
+pub(super) fn screen_paths(
+    b: &Behaviors,
+    project: impl Fn(Vec3) -> Option<Vec2>,
+) -> Vec<ScreenPath> {
+    let screen = array(&b.draft.data["pathPointUnits"])
         .iter()
         .enumerate()
-        .filter_map(|(i, u)| {
-            if !visible(b, i, u) {
-                return None;
-            }
-            let distance = frame.screen(position(u)?)?.distance(cursor);
-            (distance < 12.).then_some((i, distance))
+        .filter(|(i, _)| visible(b, *i))
+        .filter_map(|(i, u)| Some((id(u), (i, project(position(u)?)?))))
+        .collect::<HashMap<_, _>>();
+    array(&b.draft.data["paths"])
+        .iter()
+        .map(|path| {
+            array(&path["pointIds"])
+                .iter()
+                .map(|key| screen.get(key.as_str()?).copied())
+                .collect()
         })
-        .min_by(|a, b| a.1.total_cmp(&b.1));
-    if let Some((i, _)) = hit {
+        .collect()
+}
+
+pub(super) fn pick_screen(
+    b: &mut Behaviors,
+    cursor: Vec2,
+    project: impl Fn(Vec3) -> Option<Vec2>,
+) -> bool {
+    let paths = screen_paths(b, project);
+    if let Some(&(i, _)) = paths
+        .iter()
+        .flatten()
+        .flatten()
+        .filter(|(_, p)| p.distance(cursor) < 12.)
+        .min_by(|a, b| {
+            a.1.distance_squared(cursor)
+                .total_cmp(&b.1.distance_squared(cursor))
+        })
+    {
         select(b, i);
-        true
-    } else {
-        false
+        return true;
     }
+    let mut closest = None;
+    let mut radius = 5.;
+    for (index, path) in paths.iter().enumerate() {
+        for segment in path.windows(2) {
+            if let [Some((_, a)), Some((_, b))] = segment {
+                let ab = *b - *a;
+                let t = ((cursor - *a).dot(ab) / ab.length_squared().max(0.001)).clamp(0., 1.);
+                let distance = cursor.distance(*a + ab * t);
+                if distance < radius {
+                    closest = Some(index);
+                    radius = distance;
+                }
+            }
+        }
+    }
+    if let Some(index) = closest {
+        select_group(b, index);
+        return true;
+    }
+    false
 }
 
 #[derive(Clone, Copy)]
@@ -233,22 +281,8 @@ pub(super) fn overlay(b: &Behaviors, p: Palette) -> Option<impl IntoElement> {
     let frame = Frame::from_stage(&b.assets.stage)?;
     let active = drawing(b);
     let picked = selected(b);
-    let path = &b.draft.data["paths"][b.assets.path];
-    let rows = array(&b.draft.data["pathPointUnits"]);
-    let by_id = rows
-        .iter()
-        .enumerate()
-        .map(|(i, u)| (id(u), i))
-        .collect::<HashMap<_, _>>();
-    let pts = array(&path["pointIds"])
-        .iter()
-        .map(|key| {
-            let i = *by_id.get(key.as_str()?)?;
-            let row = &rows[i];
-            visible(b, i, row).then_some(())?;
-            Some((i, frame.screen(position(row)?)?))
-        })
-        .collect::<Vec<_>>();
+    let selected_path = highlight(b);
+    let paths = screen_paths(b, |pt| frame.screen(pt));
     let moving = can_move(b);
     Some(
         canvas(
@@ -272,28 +306,51 @@ pub(super) fn overlay(b: &Behaviors, p: Palette) -> Option<impl IntoElement> {
                     ));
                 };
                 let cursor = w.mouse_position();
-                for (width, color) in [(5., p.bg), (2.5, p.brand)] {
-                    for segment in pts.windows(2) {
-                        if let [Some((_, a)), Some((_, b))] = segment {
-                            line(w, *a, *b, width, color);
+                // Draw every route over the Lot. The selected one is drawn
+                // last so its handles stay readable where two routes meet.
+                for index in (0..paths.len())
+                    .filter(|i| Some(*i) != selected_path)
+                    .chain(selected_path)
+                {
+                    let pts = &paths[index];
+                    let highlighted = Some(index) == selected_path;
+                    let stroke = if highlighted { p.brand } else { 0x48d8d6 };
+                    let width = if highlighted { 3. } else { 1.5 };
+                    for (width, color) in [(width + 2., p.bg), (width, stroke)] {
+                        for segment in pts.windows(2) {
+                            if let [Some((_, a)), Some((_, b))] = segment {
+                                line(w, *a, *b, width, color);
+                            }
+                        }
+                        if highlighted
+                            && active
+                            && area.contains(&cursor)
+                            && let Some(Some((_, a))) = pts.last()
+                        {
+                            line(w, *a, xy(cursor), width, color);
                         }
                     }
-                    if active
-                        && area.contains(&cursor)
-                        && let Some(Some((_, a))) = pts.last()
-                    {
-                        line(w, *a, xy(cursor), width, color);
+                    for &(i, pos) in pts.iter().flatten() {
+                        let selected = picked.is_some_and(|(n, _)| n == i);
+                        let r = if selected {
+                            7.
+                        } else if highlighted {
+                            5.
+                        } else {
+                            3.5
+                        };
+                        square(w, pos, r, p.bg);
+                        square(
+                            w,
+                            pos,
+                            r - 1.3,
+                            if highlighted && !selected {
+                                0xffffff
+                            } else {
+                                stroke
+                            },
+                        );
                     }
-                }
-                for &(i, pos) in pts.iter().flatten() {
-                    let selected = picked.is_some_and(|(n, _)| n == i);
-                    square(w, pos, if selected { 7. } else { 5. }, p.bg);
-                    square(
-                        w,
-                        pos,
-                        if selected { 5. } else { 3.5 },
-                        if selected { p.brand } else { 0xffffff },
-                    );
                 }
                 if moving
                     && let Some((_, position)) = picked

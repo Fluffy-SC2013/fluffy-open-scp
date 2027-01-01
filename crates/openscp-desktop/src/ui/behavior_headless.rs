@@ -201,7 +201,7 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
         assert_eq!(path["type"], "vehicle");
         assert_eq!(path["pointIds"].as_array().unwrap().len(), 3);
     });
-    assert!(cx.debug_bounds("path-create").is_some());
+    assert!(cx.debug_bounds("asset-add-path").is_some());
     // Click a middle point, enter a precise height, then exercise the same
     // path history bindings as the viewport without touching other units.
     click(cx, "asset-path-select-1");
@@ -248,7 +248,7 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     }
     cx.simulate_keystrokes("ctrl-z");
     cx.run_until_parked();
-    click(cx, "asset-path-finish");
+    click(cx, "path-continue-0");
     cx.update(|_, cx| {
         assert!(
             view.read(cx)
@@ -276,10 +276,8 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
                 .drawing_path
         )
     });
-    assert!(cx.debug_bounds("path-create").is_some());
-    click(cx, "path-settings");
-    assert!(cx.debug_bounds("path-label").is_some());
-    click(cx, "path-create");
+    assert!(cx.debug_bounds("asset-add-path").is_some());
+    assert!(cx.debug_bounds("path-rename-0").is_some());
     click(cx, "asset-new-path-type-0");
     click(cx, "asset-add-path");
     let canvas = cx.debug_bounds("asset-path-board").unwrap();
@@ -292,6 +290,56 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     }
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
+    // New drawing and existing groups live on one page. The third path
+    // deliberately shares the second one's entry; grouping is per route.
+    click(cx, "asset-add-path");
+    for y in [-40., 40.] {
+        cx.simulate_click(
+            canvas.center() + gpui::point(px(90.), px(y)),
+            Default::default(),
+        );
+        cx.run_until_parked();
+    }
+    click(cx, "asset-path-finish");
+    let check_routes = |cx: &mut VisualTestContext, expected, drawing| {
+        cx.update(|_, cx| {
+            let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+            let data = &b.draft.data;
+            assert_eq!(super::paths::highlight(b), expected);
+            assert_eq!(super::paths::drawing(b), drawing);
+            assert_eq!(super::array(&data["paths"]).len(), 3);
+            assert_eq!(super::array(&data["pathPointUnits"]).len(), 7);
+            let mut snapshot = json!({"pathPointUnits":data["pathPointUnits"]});
+            super::inspector::projection(b, &mut snapshot);
+            assert_eq!(snapshot["pathPointUnits"], data["pathPointUnits"]);
+        });
+        for name in ["path-group-0", "path-group-1", "path-group-2"] {
+            assert!(cx.debug_bounds(name).is_some(), "{name}");
+        }
+    };
+    click(cx, "parts-tab-0");
+    click(cx, "asset-paths");
+    check_routes(cx, None, false);
+    // Pick a segment of the last path while all three are visible.
+    cx.simulate_click(
+        canvas.center() + gpui::point(px(90.), px(0.)),
+        Default::default(),
+    );
+    cx.run_until_parked();
+    check_routes(cx, Some(2), false);
+    click(cx, "path-name-0");
+    check_routes(cx, Some(0), false);
+    click(cx, "path-name-0");
+    check_routes(cx, None, false);
+    click(cx, "asset-path-select-1");
+    check_routes(cx, Some(0), false);
+    click(cx, "parts-tab-0");
+    click(cx, "asset-paths");
+    check_routes(cx, None, false);
+    click(cx, "path-continue-0");
+    check_routes(cx, Some(0), true);
+    click(cx, "asset-path-finish");
+    check_routes(cx, Some(0), false);
     click(cx, "asset-parts");
     click(cx, "parts-tab-0");
     assert!(cx.debug_bounds("auto-place").is_some());
@@ -665,6 +713,10 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
             .as_array()
             .unwrap()
             .len(),
+        3
+    );
+    assert_eq!(
+        super::array(&scene["editor"]["workbench"]["paths"]).len(),
         3
     );
     let mut entries = manifest["dependencies"]["resources"]["pathEntries"]

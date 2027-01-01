@@ -296,7 +296,11 @@ impl Studio {
         if let Err(e) = b.flush(cx, self.language) {
             self.failed = Some(e)
         } else {
+            let previous = b.assets.section;
             op(b, self.language);
+            if previous != assets::Section::Paths && b.assets.section == assets::Section::Paths {
+                b.assets.enter_paths();
+            }
             b.assets.sync_drawing(&b.draft.data);
         }
         cx.notify()

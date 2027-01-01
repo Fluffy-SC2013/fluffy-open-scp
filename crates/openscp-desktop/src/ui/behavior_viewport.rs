@@ -442,7 +442,11 @@ pub(super) fn click(b: &mut Behaviors, ndc: Vec2, wh: Vec2, shift: bool) {
         return;
     }
     let (unit, model) = inspector::pick(b, ndc, wh);
+    b.assets.highlighted_path = None;
     b.assets.inspector.selected = unit;
+    if let Some(inspector::Unit::Path(i)) = unit && b.assets.section == Section::Paths {
+        paths::edit::select(b, i);
+    }
     b.assets.model_selected = model;
     b.assets.tools.panel = None;
 }

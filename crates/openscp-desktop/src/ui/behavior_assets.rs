@@ -124,7 +124,7 @@ pub(super) struct Panel {
     images: HashMap<String, Arc<gpui::Image>>,
 
     pub(super) ground: bool,
-    path: usize,
+    highlighted_path: Option<String>,
     stage: Stage,
     native_preview: Stage,
     ground_revision: u64,
@@ -137,9 +137,6 @@ pub(super) struct Panel {
     panning: Option<Point<Pixels>>,
     drawing_path: bool,
     path_kind: usize,
-    path_focus: bool,
-    path_create: bool,
-    path_settings: bool,
     last_point_index: Option<u64>,
     path_drag: Option<paths::edit::Drag>,
     render: packages::studio_scene::BuildingDisplay,
@@ -350,7 +347,7 @@ fn text_field(
     let line = row().flex_none().min_h(px(36.)).child(
         div()
             .w(px(
-                if matches!(key, Key::Unit(..) | Key::Size(..) | Key::Offset(..)) {
+                if matches!(key, Key::Unit(..) | Key::Size(..) | Key::Offset(..) | Key::Path(..)) {
                     86.
                 } else {
                     148.
