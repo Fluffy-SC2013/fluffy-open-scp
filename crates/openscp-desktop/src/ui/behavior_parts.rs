@@ -29,7 +29,7 @@ pub(super) struct Library {
     effect_collapsed: std::collections::HashSet<String>,
     query: Option<Entity<InputState>>,
     props: Vec<Value>,
-    prop_collapsed: [bool; 4],
+    prop_collapsed: [bool; prop_groups::COUNT],
     loaded_directory: Option<String>,
     loaded: bool,
     selected: Option<Value>,
@@ -281,6 +281,14 @@ pub(super) fn light(kind: &str) -> Value {
     }
     lamp
 }
+// DLC0 48F0C000:163B7AD8. Each of the three adjacent roof panels is a
+// separate transform (rows 7, 11 and 12), all referencing prototype zero.
+pub(super) const SOLAR_PANEL: u32 = 0xFDBC_38F2;
+
+fn solar(unit: &Value) -> bool {
+    unit["resourceId"].as_u64() == Some(u64::from(SOLAR_PANEL))
+}
+
 fn prop(row: &Value) -> Value {
     let bin = match row["resourceId"].as_u64() {
         Some(0x14984c6b | 0x41c2d443) => 9,
@@ -288,9 +296,15 @@ fn prop(row: &Value) -> Value {
         Some(0x14984c69 | 0xc8b4254b) => 11,
         Some(0x14984c68 | 0xc8b4254a) => 12,
         Some(0x0ab4dfe1..=0x0ab4dfe3) => 0,
+        _ if solar(row) => 2,
         _ => 1,
     };
-    json!({"kind":"prop","resourceId":row["resourceId"],"modelTgi":row["model"],"modelPackageId":row["modelPackageId"],"modelPackagePath":row["modelPackagePath"],"bin":bin,"slot":null,"scale":null,"fields":[]})
+    let mut unit = json!({"kind":"prop","resourceId":row["resourceId"],"modelTgi":row["model"],"modelPackageId":row["modelPackageId"],"modelPackagePath":row["modelPackagePath"],"bin":bin,"slot":null,"scale":null,"fields":[]});
+    if solar(row) {
+        unit["scale"] = json!(0.91);
+        unit["slot"] = json!(0);
+    }
+    unit
 }
 pub(super) fn place(data: &mut Value, mut template: Value, at: [f32; 3]) {
     if template["kind"] == "performance" {
@@ -578,8 +592,12 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                         .child(Input::new(q)),
                 )
             })
-            .child(prop_layout::view(lib, p, cx))
             .child(prop_groups::view(b, p, cx));
+    }
+    // Roof placement happens entirely in the viewport. Do not show the
+    // horizontal Lot plan or inherit a prior ground brush's height.
+    if lib.selected.as_ref().is_some_and(solar) {
+        return card;
     }
     if lib.selected.is_none() {
         if lib.kind == 0 {
@@ -747,6 +765,22 @@ mod tests {
                 )
             });
         }
+        click(cx, "parts-prop-search");
+        cx.simulate_keystrokes("s o l a r");
+        cx.run_until_parked();
+        let panel = cx.update(|_, cx| {
+            let lib = &view.read(cx).shell.flow.behavior.as_ref().unwrap().assets.parts;
+            assert_eq!(lib.query(cx), "solar");
+            lib.props.iter().position(super::solar).expect("roof panel")
+        });
+        click(cx, format!("parts-prop-{panel}").leak());
+        cx.update(|_, cx| {
+            let lib = &view.read(cx).shell.flow.behavior.as_ref().unwrap().assets.parts;
+            let unit = lib.selected.as_ref().expect("active brush");
+            assert_eq!(unit["resourceId"], 0xFDBC_38F2u32);
+            assert_eq!(unit["modelTgi"]["instance"], 0xFC84_C357u32);
+            assert_eq!(unit["scale"], 0.91);
+        });
         click(cx, "parts-tab-2");
         assert!(cx.debug_bounds("draw-project-decal-1").is_some());
         assert!(cx.debug_bounds("draw-project-decal-2").is_some());
@@ -784,10 +818,22 @@ mod tests {
         let mut data = base.authored.clone();
         place(&mut data, p, [0., 0., 0.]);
         place(&mut data, decal.clone(), [1., 2., 0.]);
+        let panel = prop(props.iter().find(|row| super::solar(row)).unwrap());
+        for x in [34., 37.5, 41.] {
+            place(&mut data, panel.clone(), [x, -27., 24.]);
+        }
         let (saved, _) = workflow::check_behavior(&a, &project, &base, data, true).unwrap();
         let result: serde_json::Value = serde_json::from_slice(&saved.revision).unwrap();
         assert_eq!(result["units"][0]["kind"], "prop");
         assert_eq!(result["units"][1]["decalId"], decal["decalId"]);
         assert_eq!(result["units"][1]["decalSource"], decal["decalSource"]);
+        for (i, x) in [34., 37.5, 41.].into_iter().enumerate() {
+            let unit = &result["units"][i + 2];
+            assert!(super::solar(unit));
+            assert_eq!(unit["bin"], 2);
+            assert_eq!(unit["slot"], 0);
+            assert_eq!(unit["scale"], 0.91);
+            assert_eq!(unit["transform"]["matrix"][9], x);
+        }
     }
 }

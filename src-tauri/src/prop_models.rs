@@ -644,6 +644,7 @@ pub enum PropBinCategory {
     Vehicles,
     Waste,
     Signs,
+    Roof,
     Misc,
 }
 
@@ -663,6 +664,10 @@ pub struct PropBinCatalogEntry {
     pub source: String,
 }
 
+// DLC0 48F0C000:163B7AD8, bin 2. EcoGame resource → Graphics wrapper
+// 4F198662 → RW4 FC84C357. The power category alone also matches unrelated props.
+const SOLAR_PANEL: u32 = 0xFDBC_38F2;
+
 /// Small, explicit component library. Never scan/resolve the miscellaneous universe.
 pub fn supported_prop_catalog(manager: &PackageManager) -> Result<Vec<PropBinCatalogEntry>, PackageError> {
     let mut specs = Vec::new();
@@ -670,6 +675,7 @@ pub fn supported_prop_catalog(manager: &PackageManager) -> Result<Vec<PropBinCat
     specs.extend(NORMAL_VEHICLES.iter().map(|(id, _)| (*id, PropBinCategory::Vehicles)));
     specs.extend(crate::supported_prop_ids::WASTE_IDS.iter().map(|id| (*id, PropBinCategory::Waste)));
     specs.extend([0xCAF1511E, 0x40731424, 0x4E15EC0E].map(|id| (id, PropBinCategory::Signs)));
+    specs.push((SOLAR_PANEL, PropBinCategory::Roof));
     let ids: Vec<_> = specs.iter().map(|(id, _)| *id).collect();
     let resolved = resolve_all(manager, &ids)?;
     let mut entries = Vec::new();
@@ -735,6 +741,7 @@ fn seed_category(instance: u32) -> Option<PropBinCategory> {
         // Graphics RW4 64KB，贴图即牌面文字。资源/模型均无注册表名；
         // 同族三变体 40731424/4E15EC0E 经模型实例自动跟随）
         0xCAF1_511E | 0x0D4D_BEA7 => PropBinCategory::Signs,
+        SOLAR_PANEL => PropBinCategory::Roof,
         _ => return None,
     })
 }
@@ -786,7 +793,7 @@ fn classify_bin(
     None
 }
 
-/// 全量 prop bin 语义目录（四个目标类别；模型解析失败者不计入）。
+/// 全量 prop bin 语义目录（模型解析失败者不计入）。
 pub fn prop_bin_catalog(
     manager: &PackageManager,
     bundled_registry: Option<&Path>,
@@ -1414,9 +1421,10 @@ mod tests {
             manager.insert(Package::open(dir.join("SimCity_Game.package")).unwrap()).unwrap();
         }
         assert_eq!(manager.all_packages_with_ids().unwrap().len(), before);
-        let full = prop_bin_catalog(&manager, Some(Path::new("src-tauri/resources/database_main.s3db"))).unwrap();
+        // The lib runner executes from tmp/lib-tests, not the repository root.
+        let registry = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/database_main.s3db");
+        let full = prop_bin_catalog(&manager, Some(&registry)).unwrap();
         let full: Vec<_> = full.into_iter().filter(|e| e.category != PropBinCategory::Misc).collect();
-        std::fs::write("tmp/full-supported-prop-library.json", serde_json::to_vec_pretty(&full).unwrap()).unwrap();
         println!("existing supported IDs: {}", full.iter().map(|e| format!("{:08X}:{:?}",e.resource_id,e.category)).collect::<Vec<_>>().join(","));
         let entries = supported_prop_catalog(&manager).unwrap();
         let expected: std::collections::BTreeSet<_> = full.iter().map(|e| e.resource_id).collect();
@@ -1427,6 +1435,11 @@ mod tests {
         assert_eq!(entries.iter().filter(|e| e.category == PropBinCategory::Signs).count(), 3);
         assert!(entries.iter().any(|e| e.category == PropBinCategory::Waste));
         assert!(entries.iter().all(|e| e.category != PropBinCategory::Misc));
+        let solar = entries.iter().find(|entry| entry.resource_id == SOLAR_PANEL).unwrap();
+        assert_eq!(solar.category, PropBinCategory::Roof);
+        assert_eq!(solar.source, "lod1_wrapper");
+        assert_eq!((solar.model.type_id, solar.model.group, solar.model.instance),
+                   (0x2F4E_681B, 0, 0xFC84_C357));
         for e in &entries {
             let owner = manager.get(e.model_package_id).unwrap();
             let resource = owner.entries().iter().find(|r| r.id.instance == e.model.instance
@@ -1437,7 +1450,6 @@ mod tests {
             assert!(e.model_package_path.as_ref().is_some_and(|p| !p.is_empty()));
         }
         println!("supported entries={} waste={}", entries.len(), entries.iter().filter(|e| e.category == PropBinCategory::Waste).count());
-        std::fs::write("tmp/supported-prop-library.json", serde_json::to_vec_pretty(&entries).unwrap()).unwrap();
     }
 
     #[test]

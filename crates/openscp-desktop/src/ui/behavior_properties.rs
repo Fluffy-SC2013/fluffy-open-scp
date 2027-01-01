@@ -50,6 +50,7 @@ fn prop_category(u: &Value, l: Locale) -> &'static str {
     let name = u["displayName"].as_str().unwrap_or("").to_lowercase();
     let matches = |keys: &[&str]| keys.iter().any(|k| name.contains(k));
     let index = match number(&u["resourceId"]) {
+        Some(parts::SOLAR_PANEL) => return l.t("太阳能板", "Solar panel"),
         Some(0x0ab4dfe1..=0x0ab4dfe3 | 0x92bee95f | 0x54ca89f0) => 1,
         Some(0x85271637 | 0x903a704c) => 2,
         Some(0x9375c65e | 0xad64cb3d) => 3,

@@ -17,7 +17,15 @@ pub(super) struct Placement {
 }
 pub(super) fn snap(unit: &mut Value, [point, inward]: [Vec3; 2], z: f32) -> [f32; 3] {
     if unit["kind"] != "decal" {
-        if unit["kind"] == "light" && unit["lightType"] == "Spot" {
+        if solar(unit) {
+            // Preserve the model's local X axis on a flat roof. On a slope
+            // rotate the entire panel, including its frame, onto the hit plane.
+            let normal = -inward;
+            let x = Vec3::Y.cross(normal).try_normalize().unwrap_or(Vec3::X);
+            let y = normal.cross(x);
+            unit["transform"]["matrix"] =
+                json!([x.x, x.y, x.z, y.x, y.y, y.z, normal.x, normal.y, normal.z]);
+        } else if unit["kind"] == "light" && unit["lightType"] == "Spot" {
             let up = if inward.z.abs() > 0.9999 {
                 Vec3::Y
             } else {
@@ -54,12 +62,15 @@ pub(super) fn snap(unit: &mut Value, [point, inward]: [Vec3; 2], z: f32) -> [f32
     (point - inward * offset).to_array()
 }
 pub(in super::super) fn surface_click(b: &mut Behaviors, pointer: Vec2, shift: bool) -> bool {
-    if b.assets.section != Section::Parts || !b.assets.parts.mode.surface || b.assets.locked {
+    if b.assets.section != Section::Parts || b.assets.locked {
         return false;
     }
     let Some(unit) = b.assets.parts.selected.clone() else {
         return false;
     };
+    if !b.assets.parts.mode.surface && !solar(&unit) {
+        return false;
+    }
     place_at(b, unit, pointer, shift);
     true
 }
@@ -69,12 +80,21 @@ pub(super) fn place_at(b: &mut Behaviors, mut source: Value, pointer: Vec2, shif
     }
     let decal = source["kind"] == "decal";
     let lib = &b.assets.parts;
-    let z = lib.elevation(source["kind"] == "light") as f32;
-    let at = if !shift && (decal || lib.mode.surface) {
+    let roof = solar(&source);
+    let z = if roof {
+        0.
+    } else {
+        lib.elevation(source["kind"] == "light") as f32
+    };
+    let at = if roof || !shift && (decal || lib.mode.surface) {
         let Some(hit) = b.assets.stage.building_hit(pointer) else {
             b.assets.parts.missed = true;
             return;
         };
+        if roof && hit[1].z >= 0. {
+            b.assets.parts.missed = true;
+            return;
+        }
         snap(&mut source, hit, z)
     } else {
         let Some(point) = viewport::ground(&b.assets.stage, pointer) else {
@@ -87,7 +107,7 @@ pub(super) fn place_at(b: &mut Behaviors, mut source: Value, pointer: Vec2, shif
         }
     };
     b.assets.parts.missed = false;
-    if decal {
+    if decal || roof {
         b.assets.render.refined = true;
     }
     let first = array(&b.draft.data["pendingScene"]["units"]).len();
@@ -230,6 +250,20 @@ pub(super) fn auto_lights(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> im
 #[cfg(test)]
 mod tests {
     use super::{Placement, Vec2, Vec3, json, place, snap};
+    #[test]
+    fn studio_layout_solar_panel_on_flat_and_sloped_roofs() {
+        let point = Vec3::new(2., 4., 10.);
+        for normal in [Vec3::Z, Vec3::new(0.6, 0., 0.8), Vec3::new(0., -0.6, 0.8)] {
+            let mut panel = super::prop(&json!({"resourceId":super::SOLAR_PANEL}));
+            let at = snap(&mut panel, [point, -normal], 0.);
+            assert_eq!(at, point.to_array());
+            let m: [f32; 9] = serde_json::from_value(panel["transform"]["matrix"].clone()).unwrap();
+            let axes = glam::Mat3::from_cols_array(&m);
+            assert!(axes.z_axis.abs_diff_eq(normal, 1e-6));
+            assert!((axes.determinant() - 1.).abs() < 1e-6);
+            assert_eq!(panel["scale"], 0.91);
+        }
+    }
     #[test]
     fn studio_layout_spot_defaults_and_surface_direction() {
         let mut library = super::Library::default();
