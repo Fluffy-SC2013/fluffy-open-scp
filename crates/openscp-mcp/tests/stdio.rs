@@ -55,6 +55,194 @@ fn init(version: &str) -> String {
     .to_string()
 }
 
+// Round trips are sequential here. The writer needs the opaque artifact returned
+// by the build, and transport request IDs carry no permission.
+fn build_then_publish(args: &[&str], name: &str, params: Value, out: &std::path::Path) -> Value {
+    use std::io::{BufRead, BufReader};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_openscp-mcp"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut replies = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut send = |id, method, p| {
+        writeln!(input, "{}", request(id, method, p)).unwrap();
+        input.flush().unwrap();
+        let line = replies.next().unwrap().unwrap();
+        let response: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(response["id"], id);
+        assert!(!line.contains(out.file_name().unwrap().to_str().unwrap()));
+        response["result"].clone()
+    };
+    let writer = "openscp_artifact_write_v1";
+    let list = send(1, "tools/list", json!({}));
+    let tools = list["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 2);
+    for (wire, effect) in [(name, "build"), (writer, "write")] {
+        let spec = tools.iter().find(|s| s["name"] == wire).unwrap();
+        assert_eq!(spec["annotations"]["readOnlyHint"], false);
+        assert_eq!(spec["_meta"]["openscp.dev/effect"], effect);
+    }
+    let result = send(2, "tools/call", json!({"name":name,"arguments":params}));
+    assert_eq!(result["isError"], false, "{result}");
+    let artifact = &result["structuredContent"]["artifactId"];
+    assert_eq!(
+        result["_meta"]["openscp.dev/diagnostics"]["artifacts"][0],
+        *artifact
+    );
+    for (id, arguments) in [
+        (3, json!({"artifactId":"unknown"})),
+        (4, json!({"artifactId":artifact,"path":"other"})),
+        (5, json!({"artifactId":artifact,"revision":"other"})),
+    ] {
+        assert_eq!(
+            send(
+                id,
+                "tools/call",
+                json!({"name":writer,"arguments":arguments})
+            )["isError"],
+            true
+        );
+    }
+    assert!(!out.exists());
+    let response = send(
+        6,
+        "tools/call",
+        json!({"name":writer,"arguments":{"artifactId":artifact}}),
+    );
+    assert_eq!(response["isError"], false, "{response}");
+    let saved = &response["structuredContent"];
+    assert_eq!(saved["artifactId"], *artifact);
+    assert_eq!(saved["verified"], true);
+    let digest = openscp_sdk::distribution::Sha256Digest::of(&std::fs::read(out).unwrap());
+    assert_eq!(saved["sha256"], digest.as_str());
+    assert_eq!(saved["sha256"], result["structuredContent"]["sha256"]);
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    saved.clone()
+}
+
+fn output(name: &str) -> std::path::PathBuf {
+    let dir = std::env::var_os("TMP")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tmp/sdk-mcp-map-20270101")
+        });
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(format!("mcp-{}-{name}", std::process::id()))
+}
+
+#[test]
+fn grants_for_build_and_write_are_independent() {
+    let route = "openscp_map_build-routes_v1";
+    let writer = "openscp_artifact_write_v1";
+    let args = json!({"smooth":false,"routes":[{"entryId":7,"vertices":[[0,0,0],[64,0,0]]}]});
+    let calls = [
+        request(1, "tools/list", json!({})),
+        request(2, "tools/call", json!({"name":route,"arguments":args})),
+        request(
+            3,
+            "tools/call",
+            json!({"name":writer,"arguments":{"artifactId":"unknown"}}),
+        ),
+    ];
+    let read = run(&["--allow-read"], &calls);
+    assert_eq!(reply(&read, 2)["error"]["code"], -32602);
+    assert_eq!(reply(&read, 3)["error"]["code"], -32602);
+    let flags = [
+        "--revision",
+        "r1",
+        "--allow-build",
+        "openscp.map.build-routes@1",
+    ];
+    let build = run(&flags, &calls);
+    assert_eq!(
+        reply(&build, 1)["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        reply(&build, 2)["result"]["structuredContent"]["routeCount"],
+        1
+    );
+    assert_eq!(reply(&build, 3)["error"]["code"], -32602);
+    let out = output("routes.bin");
+    let mut both = flags.to_vec();
+    both.extend([
+        "--allow-write",
+        "openscp.artifact.write@1",
+        "--output",
+        out.to_str().unwrap(),
+    ]);
+    build_then_publish(&both, route, args, &out);
+    let bytes = std::fs::read(&out).unwrap();
+    std::fs::remove_file(out).unwrap();
+    assert_eq!(
+        openscp_sdk::map::transport::decode_paths(&bytes).unwrap()[0].entry_id,
+        7
+    );
+}
+
+#[test]
+#[ignore = "requires OPENSCP_HALF_COAST_SOURCE_DIR with the retail en-US locale"]
+fn coastal_package_created_and_reopened_through_stdio() {
+    use openscp_sdk::{map, package::Package, properties::region_authoring};
+    let root = std::env::var("OPENSCP_HALF_COAST_SOURCE_DIR").unwrap();
+    let out = output("coastal.package");
+    let receipt = build_then_publish(
+        &[
+            "--map-source-dir",
+            &root,
+            "--revision",
+            "map-1",
+            "--timeout-ms",
+            "120000",
+            "--allow-build",
+            "openscp.map.build-coastal@1",
+            "--allow-write",
+            "openscp.artifact.write@1",
+            "--output",
+            out.to_str().unwrap(),
+        ],
+        "openscp_map_build-coastal_v1",
+        json!({"seed":523}),
+        &out,
+    );
+    let package = Package::open(&out).unwrap();
+    let report = region_authoring::verify_coastal_region(
+        &package,
+        region_authoring::CoastalRegionSpec { seed: 523 },
+    )
+    .unwrap();
+    assert_eq!(report.region_side_meters, 8192);
+    assert_eq!(receipt["map"]["regionGroup"], report.region_environment);
+    let zoom = map::city_zoom::resource(report.template, &report.city_uid.to_string());
+    assert_eq!(package.entries().iter().filter(|e| e.id == zoom).count(), 1);
+    drop(package);
+    let replies = run(
+        &[
+            "--package",
+            out.to_str().unwrap(),
+            "--allow",
+            "openscp.map.list-regions@1",
+        ],
+        &[request(
+            1,
+            "tools/call",
+            json!({"name":"openscp_map_list-regions_v1"}),
+        )],
+    );
+    std::fs::remove_file(out).unwrap();
+    let region = &reply(&replies, 1)["result"]["structuredContent"]["regions"][0];
+    assert_eq!(region["plotCount"], 1);
+    assert_eq!(region["group"], report.region_environment);
+}
+
 #[test]
 fn modern_discovery_tools_and_typed_failures_use_the_sdk() {
     let responses = run(
@@ -208,6 +396,55 @@ fn invalid_startup_never_serves_or_prints_diagnostics_on_stdout() {
         vec!["--allow", "openscp.properties.inspect@1"],
         vec!["--allow", "openscp.distribution.verify@1"],
         vec!["--allow", "openscp.hdpack.inspect@1"],
+        vec!["--allow", "openscp.map.build-routes@1"],
+        vec!["--allow-build", "openscp.map.build-routes@1"],
+        vec![
+            "--allow-build",
+            "openscp.map.build-coastal@1",
+            "--revision",
+            "r1",
+        ],
+        vec![
+            "--allow-build",
+            "openscp.format.probe@1",
+            "--revision",
+            "r1",
+            "--allow-read",
+        ],
+        vec![
+            "--allow-build",
+            "openscp.map.build-routes@1",
+            "--revision",
+            "r1",
+            "--output",
+            "orphan.bin",
+        ],
+        vec![
+            "--allow-write",
+            "openscp.artifact.write@1",
+            "--revision",
+            "r1",
+            "--output",
+            "orphan.bin",
+        ],
+        vec![
+            "--allow-build",
+            "openscp.map.build-routes@1",
+            "--revision",
+            "r1",
+            "--allow-write",
+            "openscp.artifact.write@1",
+        ],
+        vec![
+            "--allow-build",
+            "openscp.map.build-routes@1",
+            "--revision",
+            "r1",
+            "--allow-write",
+            "openscp.artifact.write@1",
+            "--output",
+            "wrong.package",
+        ],
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_openscp-mcp"))
             .args(args)

@@ -2,7 +2,7 @@
 use crate::config::Host;
 use openscp_sdk::{
     extension_host::ToolContext,
-    extensions::{ToolError, ToolOutput},
+    extensions::{ToolEffect, ToolError, ToolOutput},
 };
 use serde_json::{Value, json};
 
@@ -184,8 +184,14 @@ impl Session {
                         if matches!(mode, Mode::Text) {
                             tool.as_object_mut().unwrap().remove("outputSchema");
                         } else {
-                            tool["annotations"] =
-                                json!({"readOnlyHint":true,"openWorldHint":false});
+                            tool["annotations"] = json!({
+                                "readOnlyHint":spec.effect==ToolEffect::Read,
+                                "openWorldHint":false
+                            });
+                            if spec.effect != ToolEffect::Read {
+                                tool["annotations"]["destructiveHint"] = json!(false);
+                                tool["_meta"]["openscp.dev/effect"] = json!(spec.effect);
+                            }
                         }
                         tool
                     })
