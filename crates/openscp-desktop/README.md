@@ -45,6 +45,12 @@ Windows 开发入口使用 GPUI 0.2.2 与 wgpu 29，三维视口需要支持 Dir
 
 其他页面接入时复用 [tour.rs](src/ui/tour.rs) 的 `Tour<T>`、`Anchor::mark` 和 `overlay`，按 [guide.rs](src/ui/packages/guide.rs) 的方式实现页面目标与操作回调。JSON 只能选择已接入的目标，不能执行脚本。
 
+### 地图预览示教
+
+在地图面板顶部，点击「重新加载」右侧的「示教」。展开「选择区域」并选择「泰坦峽谷（16）」，再点「渲染」。也可以用卡片上的「下一步」直接选择区域。渲染成功后示教自动结束，失败时可以重试。按 Esc 或点 × 可退出。
+
+默认配置见 [map-preview.json](assets/tours/map-preview.json)。本机覆盖文件为 `%LOCALAPPDATA%\com.fluffy.openscp\tours\map-preview.json`，每次点击「示教」时重新读取。第一步 `region` 通过地形包文件名 `package` 和八位十六进制区域组 ID `group` 定位菜单项，第二步 `render` 调用地图面板的渲染操作。换区域时同步更新两种语言的提示。
+
 ### 视口
 
 - 选择已有地图项目的 `package.json` 或导入正方形灰度图。可在当前视角抬高、降低、平滑和找平。按 I 后单击锁定海拔，多笔沿用这个高度，选择解除可恢复每笔取样。区域平整在拖动中显示轨迹，松开后按原算法计算选区，多次拖动合并为一次撤销。更改参数或选择开始新区域会结束这一组。

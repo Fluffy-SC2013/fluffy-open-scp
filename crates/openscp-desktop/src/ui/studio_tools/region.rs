@@ -20,6 +20,8 @@ mod authored;
 pub(crate) use render_gpu::Scene as MapScene;
 #[path = "region/details.rs"]
 mod details;
+#[path = "region/guide.rs"]
+mod guide;
 #[cfg(all(
     test,
     feature = "overview-tests",
@@ -64,6 +66,7 @@ pub(super) struct Panel {
     pub sources: Sources,
     pub scope_error: Option<String>,
     pub regions: Vec<RegionSummaryDto>,
+    guide: Option<guide::Guide>,
     group: Option<usize>,
     preview: Option<Plan>,
     loader: loading::Loader,
@@ -279,6 +282,7 @@ impl Panel {
             sources: Default::default(),
             scope_error: None,
             regions: vec![],
+            guide: None,
             group: None,
             preview: None,
             loader: Default::default(),
@@ -317,6 +321,7 @@ fn picker(
     values: Vec<String>,
     selected: Option<usize>,
     label: String,
+    guided_item: Option<(usize, tour::Anchor)>,
     cx: &Context<Studio>,
     on_select: fn(&mut Studio, usize, &mut Context<Studio>),
 ) -> AnyElement {
@@ -353,8 +358,21 @@ fn picker(
                 } else {
                     icon
                 };
-                menu = menu.item(
+                let item = if let Some((_, anchor)) = guided_item.as_ref().filter(|(idx, _)| *idx == i) {
+                    let anchor = anchor.clone();
+                    let label = label.clone();
+                    PopupMenuItem::element(move |_, _| {
+                        anchor.mark(
+                            div().debug_selector(|| "map-guide-option".into())
+                                .flex_1().h(px(26.)).flex().items_center().px_1()
+                                .child(label.clone()),
+                        )
+                    })
+                } else {
                     PopupMenuItem::new(label.clone())
+                };
+                menu = menu.item(
+                    item
                         .icon(Icon::default().path(mark))
                         .on_click(move |_, _, cx| {
                             let _ = owner.update(cx, |s, cx| {
@@ -392,6 +410,7 @@ impl Studio {
                 .current()
                 .map(|s| scope::name(&s))
                 .unwrap_or_else(|| l.t("选择已加载的资源包", "Choose a loaded package").into()),
+            None,
             cx,
             Studio::map_file,
         );
@@ -412,6 +431,7 @@ impl Studio {
                 .and_then(|i| m.regions.get(i))
                 .map(|r| title(l, &r.display_name, &r.display_name_en, &r.group))
                 .unwrap_or_else(|| l.t("选择区域", "Pick a region").into()),
+            m.guided_item(),
             cx,
             |s, i, cx| s.shell.tools.map.select_group(i, cx),
         );
@@ -436,7 +456,10 @@ impl Studio {
                         .child(heading(Page::Maps.title(l)).text_size(px(16.))),
                 )
                 .child(
-                    row().flex_wrap().child(files).child(regions).child(
+                    row().flex_wrap()
+                        .child(m.mark_picker(guide::Spot::Package, files))
+                        .child(m.mark_picker(guide::Spot::Region, regions))
+                        .child(
                         ctl(
                             "region-render",
                             if busy && m.group.is_some() {
@@ -456,6 +479,8 @@ impl Studio {
                             },
                         )
                         .h(px(34.))
+                        .debug_selector(|| "region-render".into())
+                        .map(|d| m.guide_mark(guide::Spot::Render, d))
                         .flex_row_reverse()
                         .px_3()
                         .child(Icon::default().path("lucide/Play.svg").size(px(14.)))

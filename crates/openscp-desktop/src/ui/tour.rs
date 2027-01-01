@@ -5,6 +5,26 @@ use gpui_component::tooltip::Tooltip;
 use serde::Deserialize;
 use std::{cell::Cell, rc::Rc};
 
+pub(super) fn button(
+    id: &'static str,
+    l: Locale,
+    cx: &Context<Studio>,
+    start: fn(&mut Studio, &mut Window, &mut Context<Studio>),
+) -> Stateful<Div> {
+    ctl(id, l.t("示教", "Tour"), true, cx, start)
+        .debug_selector(move || id.into())
+        .flex_row_reverse()
+        .gap(px(6.))
+        .child(Icon::default().path("lucide/Lightbulb.svg").size(px(14.)))
+}
+
+pub(super) fn config_path(smoke: bool, name: &str) -> Option<PathBuf> {
+    (!smoke)
+        .then(preferences)
+        .flatten()
+        .and_then(|p| p.parent().map(|dir| dir.join("tours").join(name)))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Text {

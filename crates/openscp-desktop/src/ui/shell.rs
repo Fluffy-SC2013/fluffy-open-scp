@@ -751,6 +751,7 @@ impl Studio {
     pub(super) fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
         if self.shell.page != page {
             self.close_package_guide();
+            self.close_map_guide();
             self.leave_map_workspace();
             if !matches!(page, Page::Develop | Page::Editor) {
                 self.shell.project.map_scene.leave();
@@ -1088,7 +1089,9 @@ impl Render for Studio {
                     s.command_key(&e.keystroke.key, w, cx);
                     return;
                 }
-                if e.keystroke.key == "escape" && !s.modal && s.close_package_guide() {
+                if e.keystroke.key == "escape" && !s.modal
+                    && (s.close_package_guide() || s.close_map_guide())
+                {
                     cx.stop_propagation();
                     w.prevent_default();
                     cx.notify();

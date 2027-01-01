@@ -335,10 +335,7 @@ impl Studio {
     }
 
     pub(super) fn start_package_guide(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let path = (!self.smoke)
-            .then(preferences)
-            .flatten()
-            .and_then(|p| p.parent().map(|dir| dir.join("tours/package-unit.json")));
+        let path = tour::config_path(self.smoke, "package-unit.json");
         match Guide::load(path) {
             Ok(guide) => {
                 self.shell.browser.guide = Some(guide);

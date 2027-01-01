@@ -189,19 +189,7 @@ impl Studio {
                 .flex_row_reverse()
                 .child(Icon::new(IconName::Redo).size(px(14.))),
             )
-            .child(
-                ctl(
-                    "package-guide",
-                    l.t("示教", "Tour"),
-                    true,
-                    cx,
-                    Self::start_package_guide,
-                )
-                .debug_selector(|| "package-guide".into())
-                .flex_row_reverse()
-                .gap(px(6.))
-                .child(Icon::default().path("lucide/Lightbulb.svg").size(px(14.))),
-            )
+            .child(tour::button("package-guide", l, cx, Self::start_package_guide))
     }
     fn package_tree(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = self.language;

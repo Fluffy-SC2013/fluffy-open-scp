@@ -169,11 +169,14 @@ impl Loader {
 
 impl Panel {
     pub(super) fn select_group(&mut self, i: usize, cx: &mut Context<Studio>) {
-        if self.group == Some(i) || i >= self.regions.len() {
+        if i >= self.regions.len() {
             return;
         }
-        self.reset(cx);
-        self.group = Some(i);
+        if self.group != Some(i) {
+            self.reset(cx);
+            self.group = Some(i);
+        }
+        self.guide_selected(i);
         cx.notify();
     }
 }
@@ -189,6 +192,7 @@ impl Studio {
         };
         m.reset(cx);
         m.regions.clear();
+        m.restart_guide();
         m.sources.selected = index;
         self.queue_region(Task::Regions(path), cx);
     }
@@ -242,6 +246,7 @@ impl Studio {
                 Ok(Response::Reuse) => {
                     if let Some(data) = &m.preview {
                         m.camera = data.home();
+                        m.guide_rendered();
                     }
                     m.selected = None;
                     m.drag = None;
@@ -254,6 +259,7 @@ impl Studio {
                     m.camera = view.home();
                     m.preview = Some(*view);
                     m.loader.stamp = stamp;
+                    m.guide_rendered();
                 }
                 Err(error) => m.loader.error = Some(error),
             }

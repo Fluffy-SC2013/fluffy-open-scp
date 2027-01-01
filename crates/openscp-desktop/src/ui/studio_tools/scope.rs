@@ -152,6 +152,7 @@ impl Studio {
                 move |s, result, cx| {
                     let m = &mut s.shell.tools.map;
                     m.reset(cx);
+                    m.restart_guide();
                     m.regions.clear();
                     match result {
                         Ok(files) => {
@@ -183,7 +184,7 @@ impl Studio {
             },
         )
     }
-    fn select_sources(&self, map: bool, cx: &mut Context<Self>) {
+    pub(super) fn select_sources(&self, map: bool, cx: &mut Context<Self>) {
         let paths = crate::ui::path_dialog::pick(
             cx,
             PathPromptOptions {
@@ -258,7 +259,7 @@ impl Studio {
                     cx,
                     move |s, _, cx| s.select_sources(map, cx),
                 )
-                .when(map, |d| d.tab_index(0)),
+                .when(map, |d| t.map.mark_source(d.tab_index(0))),
             )
             .child(
                 ctl(
@@ -271,9 +272,12 @@ impl Studio {
                     },
                 )
                 .border_0()
-                .when(map, |d| d.tab_index(1))
+                .when(map, |d| d.tab_index(1).debug_selector(|| "map-reload".into()))
                 .bg(rgb(p.bg)),
-            );
+            )
+            .when(map, |d| {
+                d.child(tour::button("map-guide", l, cx, Self::start_map_guide).tab_index(2))
+            });
         stack()
             .flex_1()
             .overflow_hidden()
@@ -323,5 +327,6 @@ impl Studio {
             } else {
                 self.raster_source(p, w, cx)
             })
+            .when(map, |d| d.children(self.map_guide_overlay(w, cx)))
     }
 }
