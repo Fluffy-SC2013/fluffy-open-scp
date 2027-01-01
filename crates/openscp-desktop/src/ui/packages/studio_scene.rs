@@ -62,6 +62,10 @@ struct State {
     scene: Option<Box<Renderer>>,
     native: Option<draft::Native>,
     running: bool,
+    // Match the annotations to the last presented frame while the worker
+    // temporarily owns the renderer.
+    dimensions: Option<(Camera, f32, Option<[Vec3; 2]>, Option<[Vec3; 3]>)>,
+    moving_until: Option<std::time::Instant>,
     animated: bool,
     playback: building::Playback,
     frames: u64,
@@ -140,26 +144,15 @@ impl Stage {
         else {
             return root;
         };
-        let Some(renderer) = state.scene.as_ref() else {
+        let Some((camera, extent, bounds, axes)) = state.dimensions else {
             return root;
         };
-        let editor = &renderer.scene.editor;
         let mut viewer = Viewer::default();
         viewer.logical = state.logical;
         viewer.visible[asset::Layer::Dimensions as usize] = true;
-        viewer.extent = editor.doc.extent;
-        viewer.bounds = renderer.building_bounds;
-        if let Content::Scene {
-            floor: Some(floor), ..
-        } = &editor.doc.content
-        {
-            viewer.floor_axes = Some(floor.axes.map(|v| Vec3::from_slice(&v)));
-        } else {
-            // ground.ts lotDimensionPlan uses the authored footprint even
-            // before a ground texture is bound. Only Z comes from the mesh.
-            viewer.floor_axes = draft_lot_axes(&fields["lotSize"]);
-        }
-        let camera = editor.camera;
+        viewer.extent = extent;
+        viewer.bounds = bounds;
+        viewer.floor_axes = axes.or_else(|| draft_lot_axes(&fields["lotSize"]));
         let panel = Panel {
             viewer,
             camera,
@@ -185,6 +178,10 @@ impl Stage {
             p,
             true,
         )
+    }
+
+    pub fn camera_busy(&self) -> bool {
+        self.0.lock().unwrap().running
     }
 
     pub fn reset(&mut self, cx: &mut Context<Studio>) {
@@ -218,12 +215,61 @@ impl Stage {
                     return;
                 }
                 let logical = Vec2::new(b.size.width.into(), b.size.height.into());
-                let request = Request(source, view, size, display);
-                let Some(state) = handle.upgrade() else {
+                let Some(slot) = handle.upgrade() else {
                     return;
                 };
-                let state = state.lock().unwrap();
-                if state.running || (!state.animated && state.last.as_ref() == Some(&request)) {
+                let mut state = slot.lock().unwrap();
+                if state.running {
+                    return;
+                }
+                let mut size = size;
+                if view.lens.is_none()
+                    && matches!(source, Source::Building(..) | Source::Property(..))
+                {
+                    if state
+                        .last
+                        .as_ref()
+                        .is_some_and(|r| r.1 != view && r.0 == source)
+                    {
+                        let schedule = state.moving_until.is_none();
+                        state.moving_until =
+                            Some(std::time::Instant::now() + std::time::Duration::from_millis(130));
+                        if schedule {
+                            let stage = handle.clone();
+                            let owner = owner.clone();
+                            cx.spawn(async move |cx| {
+                                loop {
+                                    let Some(until) =
+                                        stage.upgrade().and_then(|s| s.lock().ok()?.moving_until)
+                                    else {
+                                        break;
+                                    };
+                                    cx.background_executor()
+                                        .timer(
+                                            until.saturating_duration_since(
+                                                std::time::Instant::now(),
+                                            ),
+                                        )
+                                        .await;
+                                    let Some(stage) = stage.upgrade() else {
+                                        break;
+                                    };
+                                    if stage.lock().unwrap().moving_until == Some(until) {
+                                        stage.lock().unwrap().moving_until = None;
+                                        let _ = owner.update(cx, |_, cx| cx.notify());
+                                        break;
+                                    }
+                                }
+                            })
+                            .detach();
+                        }
+                    }
+                    if state.moving_until.is_some() {
+                        size = orbit_size(size);
+                    }
+                }
+                let request = Request(source, view, size, display);
+                if !state.animated && state.last.as_ref() == Some(&request) {
                     return;
                 }
                 cx.defer(move |cx| {
@@ -253,6 +299,7 @@ impl Stage {
                         if scene.is_none() {
                             state.native_schema = None;
                             state.camera = None;
+                            state.dimensions = None;
                             state.animated_mesh = None;
                             state.picks = None;
                             state.model_counts = None;
@@ -368,6 +415,18 @@ impl Stage {
                                         );
                                         state.camera =
                                             Some((edit.camera.matrix(viewport), edit.doc.extent));
+                                        let axes = match &edit.doc.content {
+                                            Content::Scene { floor: Some(f), .. } => {
+                                                Some(f.axes.map(|v| Vec3::from_slice(&v)))
+                                            }
+                                            _ => None,
+                                        };
+                                        state.dimensions = Some((
+                                            edit.camera,
+                                            edit.doc.extent,
+                                            scene.building_bounds,
+                                            axes,
+                                        ));
                                         state.span = scene.span;
                                         state.native = native;
                                         s.gpu.get_or_insert_with(|| scene.scene.gpu.clone());
@@ -415,7 +474,7 @@ impl Stage {
                                     "预览不可用，请检查原版资源包",
                                     "Preview unavailable. Check the game packages"
                                 ),
-                                reason
+                                crate::ui::feedback::message(reason, p.language)
                             ),
                         )
                         .p_2()
@@ -427,6 +486,13 @@ impl Stage {
             })
     }
 }
+// Keep the readback and GPUI upload bounded while orbiting high-DPI views.
+// The settle timer asks for the original physical size even after wheel input.
+fn orbit_size([w, h]: [u32; 2]) -> [u32; 2] {
+    let scale = (614400. / (w as f32 * h as f32).max(1.)).sqrt().min(1.);
+    [w, h].map(|v| (v as f32 * scale).round().max(2.) as u32)
+}
+
 fn draft_lot_axes(size: &Value) -> Option<[Vec3; 3]> {
     let [width, depth] = serde_json::from_value::<[f32; 2]>(size.clone()).ok()?;
     (width.is_finite() && depth.is_finite() && width > 0. && depth > 0.).then_some([
@@ -751,9 +817,29 @@ mod building_test {
     #[test]
     #[ignore = "requires a native LOTM and DirectX 12"]
     fn studio_building_day_night_preview() {
+        render_model(false);
+    }
+
+    #[test]
+    #[ignore = "requires a native LOTM and DirectX 12"]
+    fn studio_white_orbit_preview() {
+        render_model(true);
+    }
+
+    #[test]
+    fn studio_orbit_preserves_aspect_and_small_views() {
+        assert_eq!(super::orbit_size([1536, 1024]), [960, 640]);
+        assert_eq!(super::orbit_size([360, 640]), [360, 640]);
+    }
+
+    fn render_model(orbit: bool) {
         let model = PathBuf::from(std::env::var_os("OPENSCP_STUDIO_MODEL").unwrap());
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tmp/gpui-studio-assets-20261230")
+            .join(
+                std::env::var_os("OPENSCP_PREVIEW_TEST_DIR")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("../../tmp/gpui-studio-assets-20261230")),
+            )
             .join(uuid::Uuid::new_v4().to_string());
         fs::create_dir_all(&root).unwrap();
         let root = root.canonicalize().unwrap();
@@ -778,6 +864,52 @@ mod building_test {
                 stage.scene.editor.asset_preview,
                 "studio building must use the package grid"
             );
+            if orbit {
+                stage.scene.editor.white_model = true;
+                for size in [[1536, 1024], [960, 640]] {
+                    let mut times = vec![];
+                    for i in 0..13 {
+                        let before = std::time::Instant::now();
+                        let image = stage
+                            .paint(
+                                View {
+                                    yaw: i as f32 * 0.01,
+                                    zoom: 0.48,
+                                    pitch: -0.18,
+                                    ..View::default()
+                                },
+                                size,
+                            )
+                            .unwrap();
+                        if i > 0 {
+                            times.push(before.elapsed().as_micros());
+                        }
+                        if i == 0 {
+                            let mut rgba = image.as_bytes(0).unwrap().to_vec();
+                            for pixel in rgba.chunks_exact_mut(4) {
+                                pixel.swap(0, 2);
+                            }
+                            image::save_buffer(
+                                root.join(format!("orbit-{}.png", size[0])),
+                                &rgba,
+                                size[0],
+                                size[1],
+                                image::ColorType::Rgba8,
+                            )
+                            .unwrap();
+                        }
+                    }
+                    times.sort();
+                    eprintln!("orbit {size:?} median {} us", times[6]);
+                }
+                assert!(
+                    stage
+                        .building_hit(glam::Vec2::ZERO, glam::Vec2::new(960., 640.))
+                        .is_some()
+                );
+                eprintln!("{}", root.display());
+                return;
+            }
             let image = stage.paint(View::default(), [720, 660]).unwrap();
             if !night {
                 let turned = stage
@@ -800,15 +932,24 @@ mod building_test {
             let [pos, normal] = hit.expect("the framed model must be pickable");
             assert!(pos.is_finite() && normal.is_normalized());
             let bytes = image.as_bytes(0).unwrap();
-            let coverage = bytes.chunks_exact(4).filter(|p| *p != &bytes[..4]).count();
-            assert!(coverage > 2500, "{coverage}");
+            // The grid fills the bottom half of the viewport. Count only
+            // pixels covered by the model, with identical camera and light.
+            stage.scene.editor.show_building = false;
+            let empty = stage.paint(View::default(), [720, 660]).unwrap();
+            let mut coverage = 0;
             let mut limits = [usize::MAX, 0];
-            for (i, row) in bytes.chunks_exact(720 * 4).enumerate() {
-                if row.chunks_exact(4).any(|p| p != &bytes[..4]) {
-                    limits[0] = limits[0].min(i);
-                    limits[1] = limits[1].max(i);
+            for (index, (a, b)) in bytes
+                .chunks_exact(4)
+                .zip(empty.as_bytes(0).unwrap().chunks_exact(4))
+                .enumerate()
+            {
+                if a != b {
+                    coverage += 1;
+                    limits[0] = limits[0].min(index / 720);
+                    limits[1] = limits[1].max(index / 720);
                 }
             }
+            assert!(coverage > 2500, "{coverage}");
             assert!(
                 ((limits[0] + limits[1]) / 2).abs_diff(330) < 56,
                 "building frame {limits:?}"

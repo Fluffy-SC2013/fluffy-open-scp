@@ -814,7 +814,7 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
                 b.assets.camera.pan += 2. * Vec2::new(f32::from(delta.x), -f32::from(delta.y))
                     / pan_bounds.get().1.max(Vec2::ONE);
                 b.assets.panning = Some(e.position);
-                cx.notify();
+                if !b.assets.stage.camera_busy() {cx.notify();}
                 return;
             }
             if !e.dragging() {
@@ -845,7 +845,7 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
                 camera.yaw += f32::from(delta.x) * radians;
                 camera.pitch = (camera.pitch - f32::from(delta.y) * radians).clamp(-1.45, 1.45);
                 b.assets.drag = Some(e.position);
-                cx.notify();
+                if !b.assets.stage.camera_busy() {cx.notify();}
             }
         }))
         .on_mouse_up(
