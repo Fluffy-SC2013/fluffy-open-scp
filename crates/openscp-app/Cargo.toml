@@ -20,7 +20,8 @@ dirs = "6"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Saving props must round-trip untouched scene coordinates and path tangents.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 dbpf = { path = "../dbpf" }
 rw4 = { path = "../rw4" }

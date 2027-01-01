@@ -231,8 +231,12 @@ fn unit_json(
         "prop" => {
             // modelTgi/modelPackageId = 直挂 RW4 模型的放置单元（schema 扩展位：
             // 既有 resourceId 语义走脚本资源表，直挂模型经构建管线转正）
+            // UnitInput consumes bin before serde flattens the remaining fields.
+            // The scene compiler reads this property independently of the id.
+            if let Some(bin) = unit.bin {
+                object.insert("bin".into(), json!(bin));
+            }
             for key in [
-                "bin",
                 "slot",
                 "resourceId",
                 "scale",
@@ -475,6 +479,7 @@ mod tests {
         assert_eq!(units[0]["fields"]["0x0DA76A05"], json!(1.4));
         // prop id 规则（bin:index）+ 隐藏态入 visible
         assert_eq!(units[1]["id"], "prop:1:3");
+        assert_eq!(units[1]["bin"], 1);
         assert_eq!(units[1]["visible"], false);
         // editor 视图状态
         assert_eq!(value["editor"]["groups"]["decals"], false);
