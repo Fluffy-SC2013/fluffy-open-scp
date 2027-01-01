@@ -582,7 +582,7 @@ pub(super) fn show(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>) -> 
     let mut contents = stack()
         .flex_1()
         .bg(rgb(p.bg))
-        .rounded(px(5.))
+        .rounded(crate::ui::control_radius())
         .overflow_hidden();
     if dlg.scan.is_some() {
         contents = contents
@@ -610,7 +610,7 @@ pub(super) fn show(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>) -> 
                             .w_full()
                             .h(px(30.))
                             .px_2()
-                            .cursor_pointer()
+                            .cursor_pointer().map(crate::ui::pressable)
                             .when(on, |d| d.bg(rgb(p.active)).text_color(rgb(p.brand)))
                             .hover(move |d| d.bg(rgb(p.hover)))
                             .child(
@@ -660,6 +660,7 @@ pub(super) fn show(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>) -> 
         .max_w_full()
         .max_h_full()
         .child(heading(title))
+        .when_some(dlg.error.as_deref(), |d, e| d.child(crate::ui::feedback::banner(p, e)))
         .child(address)
         .child(nav)
         .child(contents);
@@ -708,18 +709,7 @@ pub(super) fn show(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>) -> 
     } else {
         l.t("打开", "Open")
     };
-    let mut footer = row().flex_none();
-    if let Some(e) = &dlg.error {
-        footer = footer.child(
-            muted(p, e.clone())
-                .text_color(rgb(p.danger))
-                .truncate()
-                .flex_1(),
-        );
-    } else {
-        footer = footer.child(div().flex_1());
-    }
-    footer = footer
+    let footer = row().flex_none().child(div().flex_1())
         .child(
             ctl(
                 "path-cancel",

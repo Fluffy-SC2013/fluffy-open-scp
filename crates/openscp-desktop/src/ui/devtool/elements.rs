@@ -92,7 +92,7 @@ impl Studio {
             .bg(rgb(p.surface))
             .border_1()
             .border_color(rgb(p.line))
-            .rounded(px(6.))
+            .rounded(crate::ui::control_radius())
             .overflow_hidden()
             .child(toolbar);
         if let Some((key, err)) = &e.error {

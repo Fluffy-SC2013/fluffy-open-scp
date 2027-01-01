@@ -101,7 +101,7 @@ fn tab(
         .child(label)
         .when(!enabled, |b| b.opacity(0.4))
         .when(enabled, |b| {
-            b.cursor_pointer()
+            b.cursor_pointer().map(crate::ui::pressable)
                 .hover(move |h| h.text_color(rgb(p.ink)))
                 .on_click(cx.listener(move |s, _, w, cx| {
                     act(s, w, cx);
@@ -132,11 +132,11 @@ fn tool(
         .rounded(px(4.))
         .flex_none()
         .child(pictogram(name, 16.))
-        .tooltip(move |w, cx| Tooltip::new(title).build(w, cx))
+        .tooltip(move |w, cx| Tooltip::new(title).rounded(crate::ui::control_radius()).build(w, cx))
         .when(active, |b| b.bg(rgb(p.active)).text_color(rgb(p.brand)))
         .when(!enabled, |b| b.opacity(0.42))
         .when(enabled, |b| {
-            b.cursor_pointer()
+            b.cursor_pointer().map(crate::ui::pressable)
                 .hover(move |h| h.bg(rgb(p.hover)))
                 .on_click(cx.listener(move |s, _, w, cx| {
                     act(s, w, cx);

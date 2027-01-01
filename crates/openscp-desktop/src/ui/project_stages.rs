@@ -15,7 +15,7 @@ pub(super) fn steps(events: &[StageEvent]) -> Vec<&StageEvent> {
     }
     order
 }
-pub(super) fn label(key: &str, l: Locale) -> String {
+pub(in crate::ui::shell) fn label(key: &str, l: Locale) -> String {
     match key {
         "map::saved_project" => l.t(
             "编译已保存的地图并校验产物",
@@ -61,7 +61,8 @@ pub(super) fn label(key: &str, l: Locale) -> String {
         "map_resources::patch" => l.t("写入资源格", "Edit resource cells"),
         "map_resources::verify" => l.t("回读构建产物", "Verify output"),
         "adapter" => l.t("已保存的建筑场景", "Saved building scene"),
-        _ => return format!("{} {key}", l.t("构建步骤", "Build stage")),
+        _ if l.0 => return format!("Build stage {key}"),
+        _ => "构建步骤",
     }
     .to_owned()
 }

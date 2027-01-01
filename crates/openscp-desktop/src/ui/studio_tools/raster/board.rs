@@ -394,7 +394,7 @@ impl Studio {
                     )
                 })
                 .when(pen == Pen::Parking, |v| v.child("P"))
-                .tooltip(move |w, cx| Tooltip::new(label).build(w, cx)),
+                .tooltip(move |w, cx| Tooltip::new(label).rounded(crate::ui::control_radius()).build(w, cx)),
             );
         }
         for (i, (icon, label)) in [
@@ -431,7 +431,7 @@ impl Studio {
                 .px_0()
                 .child(glyph(icon))
                 .when(disabled, |v| v.opacity(0.38))
-                .tooltip(move |w, cx| Tooltip::new(label).build(w, cx)),
+                .tooltip(move |w, cx| Tooltip::new(label).rounded(crate::ui::control_radius()).build(w, cx)),
             )
         }
         toolbar

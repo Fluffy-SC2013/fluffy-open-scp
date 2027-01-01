@@ -218,7 +218,7 @@ impl Studio {
             .when(!waiting, |d| {
                 d.child(muted(
                     p,
-                    self.failed.clone().unwrap_or_else(|| {
+                    self.failed.as_deref().map(|e|crate::ui::feedback::message(e,l)).unwrap_or_else(|| {
                         l.t("无法加载编辑器", "Could not load the editor")
                             .to_string()
                     }),

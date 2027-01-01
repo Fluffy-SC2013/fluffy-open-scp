@@ -439,7 +439,7 @@ pub(super) fn controls(m: &Panel, p: Palette, cx: &Context<Studio>) -> Div {
         let clips = a.clips.clone();
         let owner = cx.weak_entity();
         let serial = m.serial.clone();
-        let select = Button::new("building-motion-clip")
+        let select = Button::new("building-motion-clip").map(crate::ui::pressable)
             .small()
             .label(format!(
                 "{}   {}",

@@ -177,7 +177,7 @@ pub(super) fn view(
                 );
             }
         }
-        Some(Err(e)) => body = body.child(muted(p, e.clone()).text_color(rgb(p.danger))),
+        Some(Err(e)) => body = body.child(crate::ui::feedback::banner(p, &e)),
         None => body = body.child(muted(p, l.t("加载中…", "Loading…"))),
         _ => body = body.child(muted(p, empty)),
     }

@@ -269,7 +269,7 @@ pub(super) fn outline(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         let group_eye = div()
             .id(("asset-group-eye", i))
             .debug_selector(move || format!("asset-group-eye-{i}"))
-            .cursor_pointer()
+            .cursor_pointer().map(crate::ui::pressable)
             .child(eye(!state.groups[i]))
             .on_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
@@ -292,7 +292,7 @@ pub(super) fn outline(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 .child(
                     div()
                         .id(("asset-group-collapse", i))
-                        .cursor_pointer()
+                        .cursor_pointer().map(crate::ui::pressable)
                         .child(
                             Icon::new(if state.collapsed[i] {
                                 IconName::ChevronRight
@@ -350,7 +350,7 @@ pub(super) fn outline(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                             .pl_3()
                             .gap_1()
                             .h(px(24.))
-                            .cursor_pointer()
+                            .cursor_pointer().map(crate::ui::pressable)
                             .text_size(px(12.))
                             .child(Icon::new(icon).size(px(12.)))
                             .child(caption)
@@ -380,7 +380,7 @@ pub(super) fn outline(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                         div()
                             .id(("asset-unit-eye", index))
                             .debug_selector(move || format!("asset-unit-eye-{index}"))
-                            .cursor_pointer()
+                            .cursor_pointer().map(crate::ui::pressable)
                             .child(eye(visible))
                             .on_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
                                 if let Some(b) = s.shell.flow.behavior.as_mut() {
@@ -412,7 +412,7 @@ pub(super) fn outline(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                         .flex_1()
                         .text_size(px(12.))
                         .gap_2()
-                        .child(div().size(px(6.)).rounded_full().bg(rgb(if i == 1 {
+                        .child(div().size(px(6.)).rounded(gpui::px(2.)).bg(rgb(if i == 1 {
                             0xffcc44
                         } else {
                             p.primary
@@ -444,7 +444,7 @@ fn picker(
 ) -> Div {
     let current = u[name].as_str().unwrap_or("—").to_owned();
     let owner = cx.weak_entity();
-    let choice = Button::new(name)
+    let choice = Button::new(name).map(crate::ui::pressable)
         .small()
         .w_full()
         .label(current.clone())
@@ -497,7 +497,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             row()
                 .id(("asset-inspect", i))
                 .debug_selector(move || format!("asset-inspect-{i}"))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .h(px(32.))
                 .flex_none()
                 .px_1()
@@ -891,7 +891,7 @@ pub(super) fn layers(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 .border_1()
                 .border_color(rgb(p.line))
                 .rounded(px(4.))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .text_size(px(11.))
                 .text_color(rgb(p.muted))
                 .hover(|d| d.text_color(rgb(p.ink)).bg(rgb(p.active)))

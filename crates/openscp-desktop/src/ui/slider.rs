@@ -226,7 +226,7 @@ impl RenderOnce for Slider {
                         .left(px(-5.))
                         .right(px(-5.))
                         .border_2()
-                        .rounded(px(RADIUS + 5.))
+                        .rounded(crate::ui::control_radius())
                         .border_color(rgb(p.ring)),
                 )
             });

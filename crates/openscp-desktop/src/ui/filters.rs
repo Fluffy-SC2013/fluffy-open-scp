@@ -1045,7 +1045,7 @@ impl Studio {
                                     .id(("remove-filter", i))
                                     .flex_none()
                                     .px_2()
-                                    .cursor_pointer()
+                                    .cursor_pointer().map(crate::ui::pressable)
                                     .hover(move |v| v.text_color(rgb(p.danger)))
                                     .child("×")
                                     .on_click(cx.listener(move |s, _, _, cx| {

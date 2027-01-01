@@ -159,11 +159,11 @@ fn header(p: Palette, i: usize, f: &Fence, state: &Entity<Preview>) -> Div {
                 .id(("fcode-light", i * 3 + j))
                 .debug_selector(move || format!("doc-light-{i}-{j}"))
                 .size(px(11.))
-                .rounded_full()
+                .rounded(gpui::px(2.))
                 .bg(rgb(tint))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .hover(|s| s.opacity(0.85))
-                .tooltip(move |w, cx| Tooltip::new(title).build(w, cx))
+                .tooltip(move |w, cx| Tooltip::new(title).rounded(crate::ui::control_radius()).build(w, cx))
                 .on_click(move |_, _, cx| {
                     toggle.update(cx, |s, cx| {
                         if let Some(f) = s.parts[i].fence.as_mut() {
@@ -199,7 +199,7 @@ fn header(p: Palette, i: usize, f: &Fence, state: &Entity<Preview>) -> Div {
                 .px(px(7.))
                 .py(px(4.))
                 .rounded(px(3.))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .hover(move |s| s.bg(rgb(p.hover)).text_color(rgb(p.ink)))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(lucide(if f.copied { "Check" } else { "Copy" }).size(px(13.)))

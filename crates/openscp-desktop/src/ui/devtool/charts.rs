@@ -86,7 +86,7 @@ fn chart(p: Palette, hours: &Hours, interval: bool) -> Div {
         legend = legend.child(
             row()
                 .gap_1()
-                .child(div().size(px(8.)).rounded_full().bg(rgb(COLORS[stage])))
+                .child(div().size(px(8.)).rounded(gpui::px(2.)).bg(rgb(COLORS[stage])))
                 .child(muted(p, msg(l, &format!("m.{}", STAGES[stage])))),
         );
         lines.push((stage, points));
@@ -127,9 +127,9 @@ fn chart(p: Palette, hours: &Hours, interval: bool) -> Div {
                     .ml(px(-2.5))
                     .mt(px(-2.5))
                     .size(px(5.))
-                    .rounded_full()
+                    .rounded(gpui::px(2.))
                     .bg(rgb(COLORS[*stage]))
-                    .tooltip(move |w, cx| Tooltip::new(desc.clone()).build(w, cx)),
+                    .tooltip(move |w, cx| Tooltip::new(desc.clone()).rounded(crate::ui::control_radius()).build(w, cx)),
             );
         }
     }

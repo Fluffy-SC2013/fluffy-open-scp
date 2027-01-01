@@ -1,0 +1,308 @@
+//! Render diagnostics in the current language without changing the recorded
+//! error, phase, asset identifiers or raw build and capture logs.
+use super::*;
+
+pub(super) fn banner(p: Palette, raw: &str) -> Div {
+    div()
+        .flex_none()
+        .w_full()
+        .min_w_0()
+        .py_2()
+        .px_3()
+        .rounded(px(4.))
+        .bg(Hsla::from(rgb(p.danger)).opacity(0.10))
+        .border_l_2()
+        .border_color(rgb(p.danger))
+        .text_color(rgb(p.danger))
+        .text_size(px(13.))
+        .line_height(px(19.))
+        .child(message(raw, p.language))
+}
+
+pub(super) fn message(raw: &str, l: Locale) -> String {
+    let raw = raw.trim();
+    let body = raw
+        .split_once(" · ")
+        .filter(|(code, _)| {
+            code.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+        })
+        .map_or(raw, |(_, s)| s);
+    let annex = body.contains("ANNEX ");
+    if let Some((_, tail)) = body.split_once("enlarge the Lot to at least ")
+        && let Some(size) = tail.split_whitespace().next()
+        && size.parse::<f64>().is_ok_and(|n| n.is_finite() && n > 0.)
+    {
+        let subject = if annex {
+            l.t("附楼", "The annex")
+        } else {
+            l.t("建筑", "The building")
+        };
+        return if l.0 {
+            format!(
+                "{subject} would change the parcel footprint. Increase both lot dimensions to at least {size} m before choosing this street edge."
+            )
+        } else {
+            format!(
+                "{subject}超出地块范围。请将地块的宽度和进深都扩大到至少 {size} 米，再选择这条临街边。"
+            )
+        };
+    }
+    let known = match body {
+        "input.size" | "texture.size" | "map.terrain.invalidImageDimensions" => l.t(
+            "文件过大或尺寸不支持，高度图须为正方形，最长边 8192 像素",
+            "Unsupported size. Heightmaps must be square. Maximum dimension is 8192 px.",
+        ),
+        "lot.invalid" | "lot.file" | "lot.mask" | "lot.incomplete" => l.t(
+            "地块配置或遮罩缺失、无效或过大。",
+            "Missing, invalid or oversized Lot metadata or mask.",
+        ),
+        "lot.project" | "lot.scene" => l.t(
+            "项目或场景不支持地面编辑。",
+            "This project or scene does not support Lot editing.",
+        ),
+        "lot.changed" => l.t(
+            "地块文件已在外部修改，请重新加载。",
+            "Lot files changed externally. Reload to continue.",
+        ),
+        "lot.rollback" => l.t(
+            "无法恢复原文件，请检查地面文件后重试。",
+            "Could not restore all files. Check the Lot files before retrying.",
+        ),
+        "input.unsupported" => l.t(
+            "暂不支持预览该资源",
+            "Preview unavailable for this resource",
+        ),
+        "viewport.adapter" | "viewport.surface" | "viewport.window" => l.t(
+            "无法创建 DirectX 12 视口",
+            "Could not create a DirectX 12 viewport",
+        ),
+        "viewport.windows" => l.t("此视口需要 Windows", "This viewport requires Windows"),
+        "scene.changed" | "mapEditor.projectChanged" => l.t(
+            "项目文件已变化，请重新打开项目",
+            "Project files changed. Reopen the project.",
+        ),
+        "mapEditor.heightMismatch" => l.t(
+            "高度图回读不一致，项目未更新",
+            "Heightmap verification failed. Project unchanged.",
+        ),
+        "mapEditor.notMap" => l.t(
+            "请选择已有地图项目的 package.json",
+            "Choose package.json from a saved map project",
+        ),
+        "mapEditor.invalidGreatWork" => l.t(
+            "请在城内陆地选择未被其他伟大工程使用的点位。",
+            "Choose a distinct Great Work site on land inside the CityBox.",
+        ),
+        "mapEditor.greatWorkAccess" => l.t(
+            "工程无法接入高速，请移到靠近地面高速的连续陆地上。",
+            "Move the site onto land with a clear connection to a ground highway.",
+        ),
+        "mapEditor.invalidRoute" => l.t(
+            "路线无效，请检查控制点位置、高度及数量。",
+            "Invalid route. Check control point positions, elevation and count.",
+        ),
+        "scene.empty" | "scene.units" => {
+            l.t("场景没有可移动的单元", "No movable units in this scene")
+        }
+        "scene.writes" | "scene.bin" | "scene.matrix" => {
+            l.t("场景编辑数据无效", "Invalid scene editing data")
+        }
+        "startup.worker" => l.t(
+            "无法准备文件或图形设备，请重新打开。",
+            "Could not prepare the file or graphics device. Reopen to retry.",
+        ),
+        "output.type" => l.t(
+            "场景副本请使用 .json，图像请使用 .png",
+            "Use .json for scenes and .png for images",
+        ),
+
+        "flow.stale" | "lot.stale" => l.t(
+            "项目已在外部修改，请重新加载后重试。",
+            "The project changed externally. Reload it and try again.",
+        ),
+        "behavior.missing" => l.t("请先保存建筑场景。", "Save the building scene first."),
+        "behavior.invalid" | "flow.invalidConfig" => l.t(
+            "场景配置无效，请检查项目设置。",
+            "Invalid scene configuration. Check project settings.",
+        ),
+        "flow.schemaMissing" => l.t(
+            "找不到项目配置文件，请检查项目目录。",
+            "Project configuration file missing. Check the project folder.",
+        ),
+        "flow.contentMismatch" => l.t(
+            "回读数据与保存内容不一致。",
+            "The saved data did not pass verification.",
+        ),
+        "flow.cycle" => l.t(
+            "此连接会形成循环依赖。",
+            "This connection would create a dependency cycle.",
+        ),
+        "flow.invalidLink" | "flow.invalidSlot" => l.t(
+            "连接方向或资源类型不匹配。",
+            "The connection direction or resource type is incompatible.",
+        ),
+        _ => return describe(body, l),
+    };
+    known.to_owned()
+}
+fn describe(body: &str, l: Locale) -> String {
+    let chinese = body.chars().any(|ch| ('一'..='鿿').contains(&ch));
+    let lower = body.to_ascii_lowercase();
+    let mixed = chinese
+        && body
+            .split_whitespace()
+            .filter(|word| word.chars().all(|c| c.is_ascii_alphabetic()))
+            .take(3)
+            .count()
+            >= 3;
+    if !l.0 && chinese && !mixed && !body.contains("] ") {
+        return body.to_owned();
+    }
+    for (markers, zh, en) in [
+        (
+            &[
+                "permission denied",
+                "access is denied",
+                "os error 5)",
+                "拒绝访问",
+            ][..],
+            "没有访问权限，请检查目录权限和文件占用情况。",
+            "Access denied. Check folder permissions and whether the file is in use.",
+        ),
+        (
+            &["os error 32)", "sharing violation", "正在使用"],
+            "文件正被其他程序使用，请关闭占用后重试。",
+            "The file is in use. Close it and try again.",
+        ),
+        (
+            &[
+                "not found",
+                "cannot find",
+                "no such file",
+                "os error 2)",
+                "os error 3)",
+                "找不到文件",
+            ],
+            "找不到所需文件或目录，请检查路径。",
+            "Required file or folder not found. Check the path.",
+        ),
+        (
+            &["already exists", "os error 183)", "已存在"],
+            "目标已存在，请更换名称或位置。",
+            "The destination already exists. Choose another name or location.",
+        ),
+        (
+            &["timed out", "timeout", "超时"],
+            "操作超时，请稍后重试。",
+            "The operation timed out. Try again later.",
+        ),
+        (
+            &[
+                "network",
+                "connection refused",
+                "failed to connect",
+                "连接失败",
+            ],
+            "连接失败，请检查网络和服务状态。",
+            "Connection failed. Check the network and service status.",
+        ),
+        (
+            &["street placement", "streetfacing"],
+            "临街边与地块配置不匹配，请检查地块尺寸和朝向。",
+            "The street edge does not match the lot. Check its size and orientation.",
+        ),
+        (
+            &["lotmask", "lot mask"],
+            "地块遮罩缺失或无效，请重新应用地面。",
+            "The lot mask is missing or invalid. Apply the ground again.",
+        ),
+        (
+            &["material", "texture"],
+            "材质或贴图校验失败，请检查贴图文件和材质槽绑定。",
+            "Material or texture validation failed. Check texture files and slot bindings.",
+        ),
+        (
+            &["model", "mesh", "lotm"],
+            "模型校验失败，请检查文件、尺寸和导入设置。",
+            "Model validation failed. Check the file, dimensions and import settings.",
+        ),
+        (
+            &["scene-semantics", "behavior-bind"],
+            "场景配置校验失败，请检查建筑、附楼和行为设置。",
+            "Scene validation failed. Check the building, annex and behavior settings.",
+        ),
+        (
+            &["compute-identity", "identity-closure"],
+            "无法确定资源标识，请检查项目资源及其引用。",
+            "Resource identification failed. Check the project assets and references.",
+        ),
+        (
+            &["readback", "verification failed"],
+            "写入结果未通过回读校验，请检查输出文件。",
+            "Output verification failed. Check the written files.",
+        ),
+        (
+            &[
+                "invalid json",
+                "expected value",
+                "expected ident",
+                "eof while parsing",
+            ],
+            "配置文件格式不正确或内容不完整。",
+            "The configuration file is malformed or incomplete.",
+        ),
+        (
+            &["missing", "required", "preflight"],
+            "缺少必填配置或依赖，请检查项目设置。",
+            "Required configuration or dependencies are missing. Check project settings.",
+        ),
+    ] {
+        if markers.iter().any(|x| lower.contains(x)) {
+            if l.0 && !chinese {
+                return body.to_owned();
+            }
+            return l.t(zh, en).to_owned();
+        }
+    }
+    if l.0 && !chinese && !body.is_empty() {
+        return body.to_owned();
+    }
+    if !l.0 && chinese && !mixed && !body.contains("] ") {
+        return body.to_owned();
+    }
+    l.t(
+        "操作未完成，请检查输入和项目配置。",
+        "The operation failed. Check the input and project settings.",
+    )
+    .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Locale, message};
+    #[test]
+    fn studio_feedback_translates_recorded_errors_when_language_changes() {
+        let raw = "[compute-identity] ANNEX Oracle-D: [scene-semantics] street placement: the game would change the parcel footprint to fit the model bounds; enlarge the Lot to at least 136.78 on both axes before selecting this edge";
+        let zh = message(raw, Locale(false));
+        assert!(
+            zh.contains("附楼")
+                && zh.contains("136.78 米")
+                && !zh.chars().any(|c| c.is_ascii_alphabetic())
+        );
+        assert!(message(raw, Locale(true)).contains("both lot dimensions"));
+        for code in [
+            "lot.changed",
+            "READ_FAILED · Access is denied. (os error 5)",
+            "unrecognized exception",
+        ] {
+            let localized = message(code, Locale(false));
+            assert!(
+                !localized.chars().any(|c| c.is_ascii_alphabetic()),
+                "{localized}"
+            );
+            assert_ne!(localized, message(code, Locale(true)));
+        }
+        assert_eq!(message("请选择临街边。", Locale(false)), "请选择临街边。");
+    }
+}

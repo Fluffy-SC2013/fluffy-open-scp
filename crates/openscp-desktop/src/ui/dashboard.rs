@@ -284,7 +284,7 @@ impl Dashboard {
                             .px(px(8.))
                             .py(px(2.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .rounded_full()
+                            .rounded(gpui::px(2.))
                             .text_color(rgb(tone))
                             .bg(Hsla::from(rgb(tone)).opacity(if covered < 70. {
                                 0.14
@@ -528,7 +528,7 @@ impl Studio {
             .child(summary::header(p, layout, cx));
         if let Some(err) = &self.failed {
             content = content.child(
-                muted(p, err.clone())
+                crate::ui::feedback::banner(p, err)
                     .debug_selector(|| "overview-error".into())
                     .text_color(rgb(p.danger)),
             );

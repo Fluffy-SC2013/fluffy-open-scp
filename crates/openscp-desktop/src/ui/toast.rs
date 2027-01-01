@@ -75,7 +75,9 @@ fn confirm_detail(p: Palette, text: String) -> Div {
             row()
                 .flex_none()
                 .min_w_0()
-                .when(!label.is_empty(), |d| d.child(muted(p, label.to_owned()).flex_none()))
+                .when(!label.is_empty(), |d| {
+                    d.child(muted(p, label.to_owned()).flex_none())
+                })
                 .child(path_text(p, ("confirm-path", i), value))
         } else {
             muted(p, line.to_owned()).flex_none()
@@ -103,6 +105,7 @@ impl Render for Confirm {
                     .rounded(px(4.))
                     .border_1()
                     .cursor_pointer()
+                    .map(crate::ui::pressable)
                     .border_color(rgb(if self.selected == i { p.brand } else { p.line }))
                     .when(i > 0, |d| d.bg(rgb(p.primary)).text_color(rgb(0xffffff)))
                     .hover(move |d| d.opacity(0.8))
@@ -141,7 +144,7 @@ impl Render for Confirm {
                     .w(px(460.))
                     .max_w(relative(0.94))
                     .p_4()
-                    .rounded(px(6.))
+                    .rounded(crate::ui::control_radius())
                     .gap_3()
                     .bg(rgb(p.surface))
                     .border_1()
@@ -229,16 +232,15 @@ impl Studio {
         let p = *cx.global::<Palette>();
         let l = self.language;
         let width = (w.viewport_size().width - px(36.)).min(px(380.));
-        // Leave Apply / Cancel reachable while a save notification is visible.
-        let footer = self.shell.flow.behavior.as_ref().is_some_and(|b| b.leaf_sheet_open());
         let mut host = stack()
             .absolute()
             .right(px(18.))
-            .bottom(px(if footer { 72. } else { 18. }))
+            .top(px(48.))
             .w(width)
             .gap(px(8.));
-        for (id, item) in &self.toasts.items {
+        for (id, item) in self.toasts.items.iter().rev().take(3) {
             let id = *id;
+            let localized;
             let (tone, title, message) = match item {
                 Notice::Success(zh, en) => {
                     (if p.dark { 0x82e68b } else { 0x005d43 }, None, l.t(zh, en))
@@ -248,17 +250,18 @@ impl Studio {
                     None,
                     l.t("已保存", "Saved"),
                 ),
-                Notice::Error(reason) => (
-                    p.danger,
-                    Some(l.t("操作失败", "Operation failed")),
-                    reason.as_str(),
-                ),
+                Notice::Error(reason) => {
+                    (p.danger, Some(l.t("操作失败", "Operation failed")), {
+                        localized = feedback::message(reason, l);
+                        localized.as_str()
+                    })
+                }
                 Notice::Info(zh, en) => (p.brand, None, l.t(zh, en)),
                 Notice::Warning(zh, en) => {
                     (if p.dark { 0xfed35d } else { 0x955b01 }, None, l.t(zh, en))
                 }
             };
-            let body = stack()
+            let mut body = stack()
                 .flex_1()
                 .min_w_0()
                 .gap(px(3.))
@@ -272,6 +275,21 @@ impl Studio {
                         .line_height(px(17.4))
                         .child(message.to_string()),
                 );
+            if let Notice::Error(reason) = item {
+                let raw = reason.clone();
+                body = body.child(
+                    div()
+                        .id(("copy-toast", id))
+                        .text_color(rgb(p.brand))
+                        .text_size(px(12.))
+                        .cursor_pointer()
+                        .map(crate::ui::pressable)
+                        .child(l.t("复制诊断信息", "Copy diagnostic details"))
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(raw.clone()))
+                        }),
+                );
+            }
             let close = div()
                 .id(("dismiss-toast", id))
                 .debug_selector(move || format!("dismiss-toast-{id}").into())
@@ -279,6 +297,7 @@ impl Studio {
                 .text_color(rgb(p.muted))
                 .hover(move |d| d.text_color(rgb(p.ink)))
                 .cursor_pointer()
+                .map(crate::ui::pressable)
                 .child("×")
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.toasts.dismiss(id);
@@ -298,15 +317,20 @@ impl Studio {
                 .border_color(rgb(mix(p.line, tone)))
                 .child(body)
                 .child(close);
-            let slide = motion::motion_enabled();
-            host = host.child(card.with_animation(
-                ("toast", id),
-                Animation::new(Duration::from_millis(if slide { 240 } else { 120 })),
-                move |d, t| {
-                    d.opacity(t)
-                        .when(slide, |d| d.relative().left(px(40. * (1. - t).powi(3))))
-                },
-            ));
+            host = if motion::motion_enabled() {
+                host.child(card.with_animation(
+                    ("toast", id),
+                    Animation::new(Duration::from_millis(260)).with_easing(motion::ease),
+                    |d, t| {
+                        d.opacity(t)
+                            .relative()
+                            .left(px(42. * (1. - t)))
+                            .top(px(-6. * (1. - t)))
+                    },
+                ))
+            } else {
+                host.child(card)
+            };
         }
         if self.shell.page == Page::Editor {
             let this = cx.weak_entity();
@@ -363,7 +387,7 @@ mod tests {
         });
         cx.run_until_parked();
         let close = cx.debug_bounds("dismiss-toast-1").expect("toast close");
-        assert!(close.center().x > px(1000.) && close.center().y > px(700.));
+        assert!(close.center().x > px(1000.) && close.center().y < px(140.));
         cx.simulate_click(close.center(), Default::default());
         cx.run_until_parked();
         cx.update(|_, cx| {

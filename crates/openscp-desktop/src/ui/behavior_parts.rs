@@ -470,7 +470,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 .h(px(28.))
                 .gap_1()
                 .px_1()
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .text_size(px(11.))
                 .text_color(rgb(if active { p.primary } else { p.muted }))
                 .when(active, |d| d.border_b_2().border_color(rgb(p.primary)))
@@ -568,7 +568,10 @@ fn placement_controls(card: Div, b: &Behaviors, p: Palette, cx: &Context<Studio>
             })),
     )
     .child(layout::tools(b, p, cx))
+    // Keep the placement surface immediately below the active brush. The
+    // automatic lighting controls must not push it below the viewport.
     .child(draw(b, p, cx))
+    .when(lib.kind == 0, |d| d.child(layout::auto_lights(b, p, cx)))
 }
 
 #[cfg(test)]

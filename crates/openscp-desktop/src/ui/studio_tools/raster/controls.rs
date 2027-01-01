@@ -66,7 +66,7 @@ fn fold(
     row()
         .id(("raster-section", id))
         .debug_selector(move || format!("raster-section-{id}"))
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .flex_none()
         .py_2()
         .border_t_1()
@@ -313,7 +313,7 @@ impl Studio {
                                         .id(("raster-palette", i))
                                         .debug_selector(move || format!("decal-palette-{i}"))
                                         .flex_1()
-                                        .cursor_pointer()
+                                        .cursor_pointer().map(crate::ui::pressable)
                                         .gap_0()
                                         .p(px(2.))
                                         .border_1()
@@ -352,7 +352,7 @@ impl Studio {
                                 .border_color(rgb(p.line))
                                 .bg(rgb(0x101622))
                                 .p_1()
-                                .cursor_pointer()
+                                .cursor_pointer().map(crate::ui::pressable)
                                 .hover(move |v| v.border_color(rgb(p.brand)))
                                 .child(
                                     img(image.clone())
@@ -551,7 +551,7 @@ impl Studio {
                         .debug_selector(move || format!("raster-slot-{i}"))
                         .gap_1()
                         .flex_1()
-                        .cursor_pointer()
+                        .cursor_pointer().map(crate::ui::pressable)
                         .child(div().flex_1().child(label))
                         .child(
                             div()
@@ -707,7 +707,7 @@ impl Studio {
                                 .rounded(px(4.))
                                 .border_1()
                                 .border_color(rgb(p.line))
-                                .cursor_pointer()
+                                .cursor_pointer().map(crate::ui::pressable)
                                 .hover(move |s| s.bg(rgb(p.hover)))
                                 .child(
                                     div().h(px(24.)).flex().items_center().child(

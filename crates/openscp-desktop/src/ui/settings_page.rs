@@ -50,11 +50,7 @@ fn error(l: Locale, e: &CommandError) -> String {
                 "Choose an accessible SimCityData folder containing the game packages.",
             )
             .into(),
-        _ => format!(
-            "{} · {}",
-            l.t("目录设置失败", "Could not update directory settings"),
-            e.message
-        ),
+        _ => crate::ui::feedback::message(&e.message,l),
     }
 }
 fn icon(name: &str, n: f32) -> Icon {
@@ -74,7 +70,7 @@ fn disclosure(
         .id(id)
         .gap_1()
         .py_1()
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .hover(move |d| d.text_color(rgb(p.brand)))
         .child(icon(if open { "ChevronDown" } else { "ChevronRight" }, 15.))
         .child(label)
@@ -225,6 +221,7 @@ impl Studio {
             }
         }
         let mut body=panel(p).flex_none().p_3().gap_2()
+            .when_some(state.error.as_ref(), |d, e| d.child(crate::ui::feedback::banner(p,&error(l,e))))
             .child(heading(l.t("SimCityData 文件夹（游戏资源）","SimCityData folder (game resources)")).text_size(px(16.)))
             .child(div().child(l.t("选择包含游戏资源包的 SimCityData 文件夹，供编辑器读取模型、贴图和地图。OpenSCP 会先验证所选位置是否正确。",
               "Choose the SimCityData folder containing the game packages. OpenSCP checks it before loading models, textures and maps.")))
@@ -338,9 +335,6 @@ impl Studio {
                     "The scan could not finish. Select SimCityData manually or scan again.",
                 ),
             ));
-        }
-        if let Some(e) = &state.error {
-            body = body.child(muted(p, error(l, e)).text_color(rgb(p.danger)));
         }
         body = body.child(disclosure(
             "manual-game",

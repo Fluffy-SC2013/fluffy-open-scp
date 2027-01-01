@@ -169,7 +169,7 @@ impl Studio {
                     );
                     types = types.child(
                         row()
-                            .child(div().size(px(9.)).rounded_full().bg(rgb(color)))
+                            .child(div().size(px(9.)).rounded(gpui::px(2.)).bg(rgb(color)))
                             .child(div().flex_1().truncate().child(name.to_owned()))
                             .child(muted(p, percent)),
                     );

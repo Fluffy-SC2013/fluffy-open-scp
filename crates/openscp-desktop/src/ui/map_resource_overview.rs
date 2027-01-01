@@ -371,7 +371,7 @@ impl Summary {
                                 .w(px(114.))
                                 .gap_1()
                                 .text_size(px(12.))
-                                .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
+                                .child(div().size(px(6.)).rounded(gpui::px(2.)).bg(rgb(color)))
                                 .child(l.t(zh, en)),
                         )
                         .child(track.bg(rgb(p.line)).child(fill.bg(rgb(color))))

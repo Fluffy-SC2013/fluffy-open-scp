@@ -80,7 +80,7 @@ impl Loading {
             body.gap_2()
                 .p_3()
                 .child(heading(l.t("预览加载失败", "Could not load preview")))
-                .child(muted(p, message.clone()).text_color(rgb(p.danger)))
+                .child(crate::ui::feedback::banner(p, &message))
                 .child(ctl(
                     "load-dismiss",
                     l.t("返回", "Back"),

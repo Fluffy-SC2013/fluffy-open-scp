@@ -50,7 +50,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 muted(p, key.display(data))
                     .p_2()
                     .bg(rgb(p.bg))
-                    .rounded(px(6.)),
+                    .rounded(crate::ui::control_radius()),
             );
         } else if let Some(e) = b.assets.editing.as_ref().filter(|v| v.key == key) {
             cell = cell.child(Input::new(&e.input).w_full()).child(
@@ -88,7 +88,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                     .bg(rgb(p.bg))
                     .border_1()
                     .border_color(rgb(p.line))
-                    .rounded(px(6.))
+                    .rounded(crate::ui::control_radius())
                     .text_size(px(12.))
                     .child(key.display(data)),
             );
@@ -114,10 +114,10 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             .h(px(height))
             .items_center()
             .justify_center()
-            .rounded(px(6.))
+            .rounded(crate::ui::control_radius())
             .border_1()
             .border_color(rgb(if active { p.ring } else { p.line }))
-            .cursor_pointer()
+            .cursor_pointer().map(crate::ui::pressable)
             .bg(rgb(p.bg))
             .when(active, |d| d.bg(rgb(p.active)))
             .hover(|d| d.border_color(rgb(p.ring)))
@@ -145,7 +145,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                         .bg(rgb(p.bg))
                         .border_1()
                         .border_color(rgb(p.line))
-                        .rounded(px(6.))
+                        .rounded(crate::ui::control_radius())
                         .child(muted(p, l.t("地块", "Lot"))),
                 )
                 .child(edge(3)),

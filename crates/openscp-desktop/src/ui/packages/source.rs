@@ -403,7 +403,7 @@ impl Source {
             ));
         }
         if let Some(error) = &reader.load_error {
-            bar = bar.child(muted(p, error.clone()).text_color(rgb(p.danger)));
+            bar = bar.child(crate::ui::feedback::banner(p, &error));
         }
         if !self.body.is_empty() {
             bar = bar.child(div().flex_1());

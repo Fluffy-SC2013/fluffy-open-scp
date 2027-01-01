@@ -489,10 +489,10 @@ impl Desk {
                         .justify_center()
                         .border_1()
                         .border_color(rgb(p.line))
-                        .rounded(px(6.))
+                        .rounded(crate::ui::control_radius())
                         .text_size(px(30.))
                         .text_color(rgb(p.muted))
-                        .cursor_pointer()
+                        .cursor_pointer().map(crate::ui::pressable)
                         .hover(move |v| v.border_color(rgb(p.primary)).bg(rgb(p.hover)))
                         .child("＋")
                         .on_click(cx.listener(move |s, _, _, cx| {

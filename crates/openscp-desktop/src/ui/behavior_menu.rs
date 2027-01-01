@@ -169,7 +169,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 }
             });
         let owner = cx.weak_entity();
-        let dim = Button::new(("menu-dimension", index))
+        let dim = Button::new(("menu-dimension", index)).map(crate::ui::pressable)
             .small()
             .label(if development {
                 l.t("城市发展", "City development")
@@ -204,7 +204,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 menu
             });
         let owner = cx.weak_entity();
-        let target = Button::new(("menu-category", index))
+        let target = Button::new(("menu-category", index)).map(crate::ui::pressable)
             .small()
             .label(current)
             .dropdown_caret(true)

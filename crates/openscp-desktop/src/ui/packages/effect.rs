@@ -184,7 +184,7 @@ impl Directory {
                     muted(p, l.t("效果解析失败", "Failed to load effect"))
                         .text_color(rgb(p.danger)),
                 )
-                .child(muted(p, error.clone()).px_2());
+                .child(crate::ui::feedback::banner(p, &error).px_2());
         } else {
             view = view.child(muted(
                 p,
@@ -223,7 +223,7 @@ impl Directory {
                 .tooltip(move |w, cx| {
                     gpui_component::tooltip::Tooltip::new(
                         l.t("搜索效果 ID 或序号", "Search by effect ID or index"),
-                    )
+                    ).rounded(crate::ui::control_radius())
                     .build(w, cx)
                 }),
         );
@@ -262,7 +262,7 @@ impl Directory {
                                     .border_1()
                                     .border_color(rgb(if active { p.primary } else { p.line }))
                                     .bg(rgb(if active { p.hover } else { p.surface }))
-                                    .cursor_pointer()
+                                    .cursor_pointer().map(crate::ui::pressable)
                                     .hover(move |d| d.bg(rgb(p.hover)).border_color(rgb(p.primary)))
                                     .child(
                                         div()
@@ -274,7 +274,7 @@ impl Directory {
                                             .child(name.clone()),
                                     )
                                     .tooltip(move |w, cx| {
-                                        gpui_component::tooltip::Tooltip::new(name.clone())
+                                        gpui_component::tooltip::Tooltip::new(name.clone()).rounded(crate::ui::control_radius())
                                             .build(w, cx)
                                     })
                                     .child(
@@ -461,7 +461,7 @@ impl Stage {
                 gpui_component::tooltip::Tooltip::new(p.language.t(
                     "粒子预览 · 拖动旋转，滚轮缩放",
                     "Particle preview · Drag to rotate, scroll to zoom",
-                ))
+                )).rounded(crate::ui::control_radius())
                 .build(w, cx)
             })
             .overflow_hidden()

@@ -38,7 +38,7 @@ mod library;
 #[path = "map_cities.rs"]
 pub(in crate::ui) mod map_cities;
 #[path = "motion.rs"]
-mod motion;
+pub(in crate::ui) mod motion;
 #[path = "navigation.rs"]
 mod navigation;
 #[path = "notices.rs"]
@@ -184,6 +184,9 @@ fn apply_controls(p: Palette, cx: &mut App) {
     let theme = Theme::global_mut(cx);
     theme.font_family = "Segoe UI".into();
     theme.font_size = px(13.);
+    theme.radius = crate::ui::control_radius();
+    theme.radius_lg = theme.radius;
+    theme.tile_radius = px(3.);
     theme.mono_font_family = "Consolas".into();
     theme.highlight_theme = library::syntax_theme(p.dark);
     apply_control_colors(p, &mut theme.colors);
@@ -420,7 +423,7 @@ pub(super) fn panel(p: Palette) -> Div {
         .bg(rgb(p.surface))
         .border_1()
         .border_color(rgb(p.line))
-        .rounded(px(6.))
+        .rounded(crate::ui::control_radius())
         .p_4()
         .gap_3()
 }
@@ -456,7 +459,7 @@ pub(super) fn path_text_with(
         .truncate()
         .text_color(rgb(p.ink))
         .tooltip(move |w, cx| {
-            gpui_component::tooltip::Tooltip::new(full.clone()).build(w, cx)
+            gpui_component::tooltip::Tooltip::new(full.clone()).rounded(crate::ui::control_radius()).build(w, cx)
         })
 }
 pub(super) fn ctl(
@@ -469,11 +472,15 @@ pub(super) fn ctl(
     let p = *cx.global::<Palette>();
     row()
         .id(id)
+        .map(|mut d| {
+            d.style().align_self = Some(gpui::AlignItems::FlexStart);
+            d
+        })
         .h(px(28.))
         .px_2()
         .justify_center()
         .flex_none()
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .rounded(px(4.))
         .text_size(px(12.))
         .font_weight(FontWeight::MEDIUM)
@@ -510,7 +517,7 @@ fn list_item(
         .flex_none()
         .px_2()
         .rounded(px(4.))
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .overflow_hidden()
         .when(active, |d| {
             d.bg(rgb(p.active))
@@ -1093,7 +1100,7 @@ impl Render for Studio {
                             .flex_1()
                             .h_full()
                             .child(top)
-                            .child(motion::route(self.shell.page, self.content(p, w, cx))),
+                            .child(motion::route(self.shell.page, if self.is_project_detail(self.shell.page) { self.repo_tab() as usize + 1 } else { 0 }, self.content(p, w, cx))),
                     ),
             )
         };

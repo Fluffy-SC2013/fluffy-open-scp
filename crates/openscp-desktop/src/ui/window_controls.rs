@@ -75,7 +75,7 @@ pub(super) fn controls(p: Palette, w: &Window, cx: &Context<Studio>) -> Div {
                         d.bg(rgb(p.hover)).text_color(rgb(p.ink))
                     }
                 })
-                .tooltip(move |w, cx| Tooltip::new(title).build(w, cx))
+                .tooltip(move |w, cx| Tooltip::new(title).rounded(crate::ui::control_radius()).build(w, cx))
                 .child(Icon::new(icon).size(px(12.)))
                 .on_click(cx.listener(move |s, _, w, cx| {
                     cx.stop_propagation();

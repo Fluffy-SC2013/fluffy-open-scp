@@ -183,7 +183,7 @@ impl Studio {
         let image_box = row()
             .size(px(88.))
             .justify_center()
-            .rounded_md()
+            .rounded(crate::ui::control_radius())
             .border_1()
             .border_color(rgb(p.line))
             .bg(rgb(p.bg));
@@ -225,7 +225,7 @@ impl Studio {
                     .items_center()
                     .justify_center()
                     .border_1()
-                    .rounded_md()
+                    .rounded(crate::ui::control_radius())
                     .border_color(rgb(p.line))
                     .child(
                         gpui_component::Icon::default()
@@ -379,10 +379,10 @@ impl Artwork {
                         .path(format!("lucide/{icon}.svg"))
                         .size(px(16.)),
                 )
-                .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(hint).build(w, cx))
+                .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(hint).rounded(crate::ui::control_radius()).build(w, cx))
                 .when(n < 2, |v| v.opacity(0.45))
                 .when(n > 1, |v| {
-                    v.cursor_pointer()
+                    v.cursor_pointer().map(crate::ui::pressable)
                         .hover(move |v| v.bg(rgb(p.hover)))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             active(s, project).step(delta);
@@ -470,7 +470,7 @@ impl Artwork {
                         .bg(rgb(p.bg))
                         .border_1()
                         .border_color(rgb(if j == i { p.primary } else { p.line }))
-                        .cursor_pointer()
+                        .cursor_pointer().map(crate::ui::pressable)
                         .map(|v| {
                             if let Some(pic) = entry.image.preview.clone() {
                                 v.child(img(pic).size_full().object_fit(ObjectFit::Cover))

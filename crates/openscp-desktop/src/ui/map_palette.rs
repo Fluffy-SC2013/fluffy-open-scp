@@ -116,7 +116,7 @@ fn control(
         .border_color(rgb(p.line))
         .child(label.into())
         .when(enabled, |d| {
-            d.cursor_pointer()
+            d.cursor_pointer().map(crate::ui::pressable)
                 .hover(move |d| d.bg(rgb(p.hover)))
                 .on_click(cx.listener(move |s, _, w, cx| {
                     if !s.busy {
@@ -143,7 +143,7 @@ fn entry(
         .gap(px(8.))
         .px(px(8.))
         .rounded(px(4.))
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .when(selected, |d| d.bg(rgb(p.active)).text_color(rgb(p.brand)))
         .hover(move |d| d.bg(rgb(p.hover)))
         .child(icon(glyph, 13.))
@@ -195,7 +195,7 @@ fn tile(
         })
         .when(!enabled, |d| d.opacity(0.5))
         .when(enabled, |d| {
-            d.cursor_pointer()
+            d.cursor_pointer().map(crate::ui::pressable)
                 .hover(move |d| d.border_color(rgb(p.muted)))
                 .on_click(cx.listener(move |s, _, w, cx| {
                     if !s.busy {
@@ -488,7 +488,7 @@ fn tabs(tab: usize, enabled: bool, p: Palette, cx: &Context<Studio>) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(enabled, |d| d.cursor_pointer())
+                .when(enabled, |d| d.cursor_pointer().map(crate::ui::pressable))
                 .text_size(px(if l.0 { 11. } else { 12. }))
                 .text_color(rgb(if active { p.primary } else { p.muted }))
                 .border_b_2()

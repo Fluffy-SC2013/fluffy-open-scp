@@ -201,7 +201,7 @@ pub(super) fn view(
         .flex_none()
         .border_1()
         .border_color(rgb(p.line))
-        .rounded(px(6.))
+        .rounded(crate::ui::control_radius())
         .p_3()
         .gap_3();
     match card {

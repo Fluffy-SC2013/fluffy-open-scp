@@ -595,7 +595,7 @@ impl Studio {
                 .overflow_hidden()
                 .bg(rgb(p.bg))
                 .when(!self.shell.working, |d| {
-                    d.cursor_pointer()
+                    d.cursor_pointer().map(crate::ui::pressable)
                         .on_click(cx.listener(move |s, _, _, cx| s.pick_artwork(i, cx)))
                 });
             let available = flow.images.thumbs.get(i).is_some_and(Option::is_some);

@@ -351,9 +351,9 @@ impl Studio {
                 .flex_none()
                 .justify_center()
                 .rounded(px(4.))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .hover(move |d| d.bg(rgb(p.hover)))
-                .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).build(w, cx))
+                .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).rounded(crate::ui::control_radius()).build(w, cx))
                 .child(board::glyph(icon).size(px(if expanded { 18. } else { 14. })))
         };
         if id == 2 && !self.shell.tools.raster.desk.planner.enabled {

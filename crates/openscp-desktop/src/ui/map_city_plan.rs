@@ -853,7 +853,7 @@ impl Plan {
             )));
         }
         if let Some(err) = self.error.as_ref() {
-            return out.child(muted(p, err.clone()).text_color(rgb(p.danger)));
+            return out.child(crate::ui::feedback::banner(p, &err));
         }
         if a.preview.pending.get() || self.pending {
             out = out.child(muted(

@@ -54,7 +54,7 @@ pub(super) fn view(params: &Value, busy: bool, p: Palette, cx: &Context<Studio>)
         .relative()
         .h(px(30.))
         .w_full()
-        .rounded(px(6.))
+        .rounded(crate::ui::control_radius())
         .bg(rgb(p.bg))
         .child(
             canvas(
@@ -107,7 +107,7 @@ pub(super) fn view(params: &Value, busy: bool, p: Palette, cx: &Context<Studio>)
                 .bg(rgb(p.primary))
                 .border_1()
                 .border_color(rgb(p.muted))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |s, e: &MouseDownEvent, _, cx| {

@@ -62,7 +62,7 @@ fn icon(
         .debug_selector(move || format!("studio-viewport-icon-{i}"))
         .size(px(if i >= 4 { 30. } else { 26. }))
         .justify_center()
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .rounded(px(4.))
         .bg(rgb(if active { p.active } else { p.surface }))
         .text_color(rgb(if active { p.ink } else { p.muted }))
@@ -70,7 +70,7 @@ fn icon(
         .border_color(rgb(p.line))
         .hover(|d| d.bg(rgb(p.active)).text_color(rgb(p.ink)))
         .child(asset_icon(name, if i >= 4 { 14. } else { 13. }))
-        .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+        .tooltip(move |w, cx| Tooltip::new(label).rounded(crate::ui::control_radius()).build(w, cx))
         .on_click(cx.listener(move |s, _, _, cx| {
             s.edit_behavior(cx, |b, _| {
                 let a = &mut b.assets;
@@ -158,11 +158,11 @@ pub(super) fn controls(
                     .child(
                         row()
                             .id("studio-close-tools")
-                            .cursor_pointer()
+                            .cursor_pointer().map(crate::ui::pressable)
                             .size(px(22.))
                             .justify_center()
                             .child(asset_icon("X", 14.))
-                            .tooltip(move |w, cx| Tooltip::new(l.t("关闭", "Close")).build(w, cx))
+                            .tooltip(move |w, cx| Tooltip::new(l.t("关闭", "Close")).rounded(crate::ui::control_radius()).build(w, cx))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.edit_behavior(cx, |b, _| b.assets.tools.panel = None)
                             })),
@@ -189,7 +189,7 @@ pub(super) fn controls(
                         r = if exists {
                             r.child(
                                 tile.id(("preview-lod", i))
-                                    .cursor_pointer()
+                                    .cursor_pointer().map(crate::ui::pressable)
                                     .hover(|d| d.bg(rgb(p.active)))
                                     .on_click(cx.listener(move |s, _, _, cx| {
                                         s.edit_behavior(cx, |b, _| {

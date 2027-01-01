@@ -413,7 +413,7 @@ pub(super) fn draw(
                 .top(px(origin.y))
                 .w(px(size.x))
                 .h(px(size.y))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .hover(move |d| {
                     d.bg(rgba(0x4397f517))
                         .border_2()
@@ -450,7 +450,7 @@ pub(super) fn draw(
                         .right(px(-8.))
                         .top(px(-8.))
                         .size(px(18.))
-                        .rounded_full()
+                        .rounded(gpui::px(2.))
                         .text_color(rgb(0xffffff))
                         .bg(rgb(0xc52f3e))
                         .flex()

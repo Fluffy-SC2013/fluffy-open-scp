@@ -363,7 +363,7 @@ impl Studio {
                 .border_color(rgb(if open { p.ring } else { p.line }))
                 .focus(|d| p.focused_control(d))
                 .active(|d| d.border_color(rgb(p.ring)))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .child(div().flex_1().truncate().child(options[selected].clone()))
                 .child(Icon::new(IconName::ChevronDown).size(px(13.)))
                 .on_click(cx.listener(move |s, _, w, cx| {
@@ -460,7 +460,9 @@ impl Studio {
         let busy = self.shell.working;
         let task = pr.task;
         let submit = self.can_submit_project(cx);
-        let mut form = stack().flex_none().gap(px(16.)).p(px(16.)).child(
+        let mut form = stack().flex_none().gap(px(16.)).p(px(16.))
+            .when_some(self.failed.as_deref(), |d, e| d.child(crate::ui::feedback::banner(p, e)))
+            .child(
             row()
                 .child(
                     heading(if create {
@@ -561,9 +563,6 @@ impl Studio {
                     .child(muted(p, l.t("状态", "Status")))
                     .child(statuses),
             );
-        }
-        if let Some(error) = &self.failed {
-            form = form.child(muted(p, error.clone()).text_color(rgb(p.danger)))
         }
         if create && task.is_none() {
             form = form.child(muted(p, l.t("请先选择创作任务。", "Choose a task first.")))
@@ -806,6 +805,7 @@ impl Studio {
         }
         let ready = !busy && !val(&self.shell.group_input, cx).trim().is_empty();
         let form = stack()
+            .when_some(self.failed.as_deref(), |d, e| d.child(crate::ui::feedback::banner(p, e)))
             .flex_none()
             .gap(px(16.))
             .p(px(16.))
@@ -844,9 +844,6 @@ impl Studio {
                         .debug_selector(|| "group-submit".into()),
                     ),
             )
-            .when_some(self.failed.clone(), |v, reason| {
-                v.child(muted(p, reason).text_color(rgb(p.danger)))
-            })
             .child(list)
             .child(muted(
                 p,

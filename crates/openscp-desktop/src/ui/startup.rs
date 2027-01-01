@@ -170,7 +170,7 @@ fn loading_content(id: &'static str, p: Palette, label: SharedString, bounds: Si
     let side = (64. * scale).max(18.).min((width - 8.).max(0.));
     let thickness = height.min(3.);
     let track = (144. * scale).max(36.).min((width * 0.92).max(0.));
-    let bar = div().h_full().rounded_full().bg(rgb(p.primary));
+    let bar = div().h_full().rounded(gpui::px(2.)).bg(rgb(p.primary));
     let bar = if motion::motion_enabled() {
         bar.w(relative(0.4))
             .relative()
@@ -215,7 +215,7 @@ fn loading_content(id: &'static str, p: Palette, label: SharedString, bounds: Si
                 .flex_none()
                 .w(px(track))
                 .h(px(thickness))
-                .rounded_full()
+                .rounded(gpui::px(2.))
                 .overflow_hidden()
                 .bg(rgb(p.line))
                 .child(bar),

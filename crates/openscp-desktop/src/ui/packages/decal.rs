@@ -217,7 +217,7 @@ impl Gallery {
             .border_1()
             .border_color(rgb(p.line))
             .bg(rgb(p.surface))
-            .cursor_pointer()
+            .cursor_pointer().map(crate::ui::pressable)
             .text_color(rgb(p.muted))
             .tab_index(0)
             .focus(|d| p.focused_control(d))
@@ -236,7 +236,7 @@ impl Gallery {
             )
             .child(div().text_size(px(10.)).line_height(px(14.)).child(dims))
             .child(swatches(e, 9.))
-            .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(label.clone()).build(w, cx))
+            .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(label.clone()).rounded(crate::ui::control_radius()).build(w, cx))
             .on_click(move |_, _, cx| {
                 let _ = owner.update(cx, |s, cx| s.decal_open(Some(index), cx));
             });

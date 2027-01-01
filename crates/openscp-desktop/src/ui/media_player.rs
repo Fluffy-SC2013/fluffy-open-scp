@@ -394,7 +394,7 @@ impl Player {
                     .bg(rgb(0x090b0f))
                     .rounded(px(3.))
                     .overflow_hidden()
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.control_media(cx, |p, cx| p.set_playing(!p.playing, cx))
                     }))
@@ -423,7 +423,7 @@ impl Player {
                                 .h_full()
                                 .flex()
                                 .items_center()
-                                .cursor_pointer()
+                                .cursor_pointer().map(crate::ui::pressable)
                                 .on_click(cx.listener(move |s, _, _, cx| {
                                     s.control_media(cx, |player, cx| player.seek(ms, cx))
                                 }))
@@ -608,14 +608,14 @@ fn media_button(
         .border_1()
         .border_color(rgb(p.line))
         .text_color(rgb(p.ink))
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .child(
             Icon::default()
                 .path(format!("lucide/{icon}.svg"))
                 .size(px(15.)),
         )
         .hover(move |d| d.bg(rgb(p.primary)).text_color(rgb(0xffffff)))
-        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+        .tooltip(move |w, cx| Tooltip::new(tip).rounded(crate::ui::control_radius()).build(w, cx))
         .on_click(cx.listener(move |s, _, w, cx| action(s, w, cx)))
 }
 fn clock(ms: usize) -> String {

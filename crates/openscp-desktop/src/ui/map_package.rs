@@ -55,7 +55,7 @@ fn read_only(p: Palette) -> Div {
         .text_size(px(12.))
         .border_1()
         .border_color(rgb(p.line))
-        .rounded(px(5.))
+        .rounded(crate::ui::control_radius())
 }
 
 const TABS: [(&str, &str, &str, &str, Option<Tab>); 10] = [
@@ -1069,7 +1069,7 @@ impl RenderOnce for ConfigInput {
         div().debug_selector(move || selector).min_w_0().child(
             // Input::h applies only to multiline editors.
             Styled::h(Input::new(&input).disabled(disabled), px(CONTROL_HEIGHT))
-                .rounded(px(5.))
+                .rounded(crate::ui::control_radius())
                 .px(px(10.)),
         )
     }
@@ -1083,7 +1083,7 @@ pub(in crate::ui) fn config_select(
     let text = text.into();
     let id = id.into();
     let label_id = id.clone();
-    let mut button = Button::new(id.clone())
+    let mut button = Button::new(id.clone()).map(crate::ui::pressable)
         .debug_selector(move || format!("map-select-{id}"))
         .w_full()
         .min_w_0()
@@ -1093,7 +1093,7 @@ pub(in crate::ui) fn config_select(
         .bg(rgb(if p.dark { p.bg } else { p.surface }))
         .border_1()
         .border_color(rgb(p.line))
-        .rounded(px(5.))
+        .rounded(crate::ui::control_radius())
         .tooltip(text.clone())
         .child(
             div()

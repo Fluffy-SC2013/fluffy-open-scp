@@ -295,7 +295,7 @@ fn properties(m: &Panel, p: Palette, cx: &Context<Studio>) -> Div {
                 .h(px(29.))
                 .justify_between()
                 .rounded(px(4.))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .hover(move |d| d.bg(rgb(p.hover)))
                 .child(layer.label(l))
                 .child(muted(p, format!("{}   ›", v.counts[layer as usize])))
@@ -351,7 +351,7 @@ pub(super) fn panel(m: &Panel, p: Palette, cx: &Context<Studio>) -> Div {
                     .map(|(n, label)| {
                         row()
                             .id(("asset-tab", n))
-                            .cursor_pointer()
+                            .cursor_pointer().map(crate::ui::pressable)
                             .h(px(40.))
                             .px_2()
                             .justify_center()

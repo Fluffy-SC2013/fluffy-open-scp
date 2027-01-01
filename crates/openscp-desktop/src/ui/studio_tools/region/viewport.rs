@@ -594,7 +594,7 @@ impl Panel {
                 .gap_0()
                 .size(px(30.))
                 .child(Icon::default().path("lucide/RotateCcw.svg").size(px(15.)))
-                .tooltip(move |w, cx| Tooltip::new(l.t("复位视角", "Reset view")).build(w, cx)),
+                .tooltip(move |w, cx| Tooltip::new(l.t("复位视角", "Reset view")).rounded(crate::ui::control_radius()).build(w, cx)),
             )
             .child(
                 row()

@@ -217,7 +217,7 @@ impl Panel {
                     Tooltip::new(l.t(
                         "该资源没有可用的静态分布数据",
                         "No static distribution is available for this resource.",
-                    ))
+                    )).rounded(crate::ui::control_radius())
                     .build(w, cx)
                 })
             });
@@ -285,7 +285,7 @@ impl Panel {
                         l.t("关闭", "Close")
                     } else {
                         l.t("全屏检查", "Inspect fullscreen")
-                    })
+                    }).rounded(crate::ui::control_radius())
                     .build(w, cx)
                 }),
             )

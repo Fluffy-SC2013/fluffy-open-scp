@@ -33,11 +33,11 @@ pub(super) fn small_button(
         .flex_none()
         .justify_center()
         .rounded(px(4.))
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .text_color(rgb(p.muted))
         .hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.ink)))
         .child(Icon::new(icon).size(px(14.)))
-        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+        .tooltip(move |w, cx| Tooltip::new(tip).rounded(crate::ui::control_radius()).build(w, cx))
         .on_click(cx.listener(move |s, _, w, cx| {
             cx.stop_propagation();
             f(s, w, cx)
@@ -110,7 +110,7 @@ impl Studio {
         ];
         let mode = ws.default_import as usize;
         let owner = cx.weak_entity();
-        let choose = Button::new("package-import-mode")
+        let choose = Button::new("package-import-mode").map(crate::ui::pressable)
             .small()
             .label(modes[mode])
             .dropdown_caret(true)
@@ -140,7 +140,7 @@ impl Studio {
             .bg(rgb(p.surface))
             .border_1()
             .border_color(rgb(p.line))
-            .rounded(px(6.))
+            .rounded(crate::ui::control_radius())
             .px_3()
             .py_2()
             .child(
@@ -161,7 +161,7 @@ impl Studio {
                         ),
                     )
                     .child(muted(p, l.t("本地实时数据", "Live local data")).truncate())
-                    .tooltip(move |w, cx| Tooltip::new(root.clone()).build(w, cx)),
+                    .tooltip(move |w, cx| Tooltip::new(root.clone()).rounded(crate::ui::control_radius()).build(w, cx)),
             )
             .child(choose)
             .child(
@@ -263,7 +263,7 @@ impl Studio {
                                     .text_color(rgb(if !can_open { p.muted } else { p.ink }))
                                     .when(selected, |d| d.bg(rgb(p.active)))
                                     .when(can_open, |d| {
-                                        d.cursor_pointer().hover(move |d| {
+                                        d.cursor_pointer().map(crate::ui::pressable).hover(move |d| {
                                             d.bg(rgb(if selected { p.active } else { p.hover }))
                                         })
                                     })
@@ -300,7 +300,7 @@ impl Studio {
                                                 .rounded(px(4.)),
                                         )
                                     })
-                                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).rounded(crate::ui::control_radius()).build(w, cx))
                                     .on_click(move |_, _, cx| {
                                         if !can_open {
                                             return;
@@ -369,7 +369,7 @@ impl Studio {
                 .max_w(px(210.))
                 .pl_2()
                 .pr_1()
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .border_b_2()
                 .border_color(rgb(if active { p.primary } else { p.side }))
                 .text_size(px(12.))
@@ -394,7 +394,7 @@ impl Studio {
                     cx,
                     move |s, _, cx| s.close_package_tab(handle, cx),
                 ))
-                .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
+                .tooltip(move |w, cx| Tooltip::new(title.clone()).rounded(crate::ui::control_radius()).build(w, cx))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if !active {
                         s.activate_browser(handle, false, cx)
@@ -440,7 +440,7 @@ impl Studio {
                     .flex_none()
                     .gap_1()
                     .px_2()
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .text_size(px(12.))
                     .text_color(rgb(if active { p.brand } else { p.ink }))
                     .border_b_2()
@@ -452,7 +452,7 @@ impl Studio {
                             .text_size(px(11.))
                             .text_color(rgb(if active { p.brand } else { p.muted }))
                             .px_1()
-                            .rounded(px(6.))
+                            .rounded(crate::ui::control_radius())
                             .bg(rgb(if active { p.active } else { p.side }))
                             .child(number(count)),
                     )
@@ -466,9 +466,9 @@ impl Studio {
             .child(stack().id("package-path").flex_1().overflow_hidden()
                 .child(heading(basename(&path).to_owned()).truncate())
                 .child(muted(p,format!("{} {} · {}",number(v.package.entry_count),l.t("资源","resources"),v.package.kind)).truncate())
-                .tooltip(move|w,cx|Tooltip::new(path.clone()).build(w,cx)))
+                .tooltip(move|w,cx|Tooltip::new(path.clone()).rounded(crate::ui::control_radius()).build(w,cx)))
             .child(small_button("package-statistics",IconName::ChartPie,l.t("统计","Statistics"),p,cx,|s,_,cx|s.stats(cx)))
-            .child(row().gap_1().flex_none().child(div().size(px(6.)).rounded_full().bg(rgb(if self.shell.working{p.brand}else{0x35b876})))
+            .child(row().gap_1().flex_none().child(div().size(px(6.)).rounded(gpui::px(2.)).bg(rgb(if self.shell.working{p.brand}else{0x35b876})))
                 .child(muted(p,if self.shell.working{l.t("正在读取…","Loading…")}else{l.t("就绪","Ready")}))))
             .child(strip("package-types",&b.workspace.categories,types,p,cx))
             .child(div().px_3().py_2().flex_none().child(row().relative().border_1().border_color(rgb(p.line))
@@ -548,7 +548,7 @@ impl Studio {
                     .border_1()
                     .border_color(rgb(p.line))
                     .bg(rgb(p.surface))
-                    .rounded(px(6.))
+                    .rounded(crate::ui::control_radius())
                     .child(
                         canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
                             .absolute()

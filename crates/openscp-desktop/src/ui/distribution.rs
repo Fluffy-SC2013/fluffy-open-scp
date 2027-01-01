@@ -332,7 +332,7 @@ impl Studio {
         let mut head=row().flex_none().flex_wrap().justify_between().p(px(16.)).gap(px(16.))
             .border_b_1().border_color(rgb(p.line))
             .child(row().flex_1().min_w(px(196.)).gap(px(12.))
-                .child(row().size(px(28.)).flex_none().justify_center().rounded(px(10.))
+                .child(row().size(px(28.)).flex_none().justify_center().rounded(crate::ui::control_radius())
                     .bg(Hsla::from(rgb(p.primary)).opacity(0.12)).border_1().border_color(Hsla::from(rgb(p.primary)).opacity(0.25))
                     .child(glyph("Package",18.,p.primary)))
                 .child(stack().flex_1().gap(px(4.)).child(heading("SCMOD").line_height(px(18.)))
@@ -387,7 +387,7 @@ impl Studio {
                     .flex_none()
                     .h(px(29.))
                     .px(px(12.))
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .text_size(px(13.))
                     .text_color(rgb(p.muted))
                     .hover(move |v| v.text_color(rgb(p.ink)))
@@ -1008,7 +1008,7 @@ impl Library {
                     row().flex_none()
                         .child(muted(p, label).flex_none().text_color(rgb(p.danger)))
                         .child(path_text(p, ("scmod-warning-path", i), path).text_color(rgb(p.danger))),
-                ).child(muted(p, reason.to_owned()).text_color(rgb(p.danger)));
+                ).child(crate::ui::feedback::banner(p, &reason));
             } else {
                 body = body.child(muted(p, format!("{label}{warning}")).text_color(rgb(p.danger)));
             }
@@ -1022,7 +1022,7 @@ impl Library {
                 .gap_3()
                 .p_3()
                 .border_1()
-                .rounded_md()
+                .rounded(crate::ui::control_radius())
                 .border_color(rgb(p.line))
                 .debug_selector(move || format!("scmod-candidate-{i}"));
             let mut ready = false;
@@ -1151,7 +1151,7 @@ impl Library {
                                 .text_size(px(11.))
                                 .border_1()
                                 .border_color(rgb(p.line))
-                                .rounded_full()
+                                .rounded(gpui::px(2.))
                                 .px(px(7.))
                                 .py(px(1.)),
                         ),
@@ -1211,7 +1211,7 @@ impl Library {
                     .min_h(px(92.))
                     .p(px(15.))
                     .gap(px(11.))
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .debug_selector(move || format!("scmod-installed-{i}"))
                     .when(i > 0, |v| v.border_t_1().border_color(rgb(p.line)))
                     .hover(move |v| v.bg(rgb(p.hover)))

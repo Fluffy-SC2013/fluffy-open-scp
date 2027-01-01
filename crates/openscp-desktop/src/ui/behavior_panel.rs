@@ -624,7 +624,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 .debug_selector(move || format!("panel-component-{index}"))
                 .focusable()
                 .focus(|d| p.focused_control(d))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .flex_none()
                 .min_h(px(36. * c.zoom))
                 .text_size(px((14. * c.zoom).clamp(9., 32.)))

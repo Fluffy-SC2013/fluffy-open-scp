@@ -18,7 +18,7 @@ pub(super) mod repo;
 #[path = "project_scene_issues.rs"]
 pub(super) mod scene;
 #[path = "project_stages.rs"]
-mod stages;
+pub(super) mod stages;
 #[derive(Default)]
 pub(super) struct Project {
     pub(super) map_scene: map_cities::scene::Workspace,

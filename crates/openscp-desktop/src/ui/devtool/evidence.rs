@@ -188,7 +188,7 @@ fn disclose(
         .flex_none()
         .h(px(26.))
         .gap_1()
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .text_color(rgb(p.brand))
         .child(
             Icon::new(if open {

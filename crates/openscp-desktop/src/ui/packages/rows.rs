@@ -184,7 +184,7 @@ impl Studio {
                             .rounded(px(4.))
                             .px_1()
                             .h(px(23.))
-                            .cursor_pointer()
+                            .cursor_pointer().map(crate::ui::pressable)
                             .text_color(rgb(if notes.is_some() { p.brand } else { p.muted }))
                             .hover(move |d| d.bg(rgb(p.active)))
                             .child(Icon::new(IconName::BookOpen).size(px(13.)))
@@ -220,7 +220,7 @@ impl Studio {
                         })
                         .text_size(px(12.))
                         .line_height(px(17.))
-                        .cursor_pointer()
+                        .cursor_pointer().map(crate::ui::pressable)
                         .when(selected, |d| d.bg(rgb(p.active)))
                         .hover(move |d| d.bg(rgb(if selected { p.active } else { p.hover })))
                         .child(
@@ -239,7 +239,7 @@ impl Studio {
                                         .child(name),
                                 )
                                 .tooltip(move |w, cx| {
-                                    Tooltip::new(format!("{row_name}\n{tip}")).build(w, cx)
+                                    Tooltip::new(format!("{row_name}\n{tip}")).rounded(crate::ui::control_radius()).build(w, cx)
                                 }),
                         )
                         .child(

@@ -488,7 +488,7 @@ fn tag_picker(notes: &Notes, known: &[String], p: Palette, cx: &Context<Studio>)
             row()
                 .id(("asset-tag-option", i))
                 .debug_selector(move || format!("asset-tag-option-{i}"))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .gap_2()
                 .px_2()
                 .h(px(27.))
@@ -524,7 +524,7 @@ fn tag_picker(notes: &Notes, known: &[String], p: Palette, cx: &Context<Studio>)
                 })),
         );
     }
-    let trigger = Button::new("asset-tags")
+    let trigger = Button::new("asset-tags").map(crate::ui::pressable)
         .small()
         .outline()
         .w_full()
@@ -636,7 +636,7 @@ fn tags(b: &Behaviors, key: [u32; 3], p: Palette, cx: &Context<Studio>) -> Div {
                 .p_2()
                 .border_1()
                 .border_color(rgb(p.line))
-                .rounded(px(6.))
+                .rounded(crate::ui::control_radius())
                 .child(tag_picker(notes, &data.known, p, cx))
                 .child(
                     stack()
@@ -655,7 +655,7 @@ fn tags(b: &Behaviors, key: [u32; 3], p: Palette, cx: &Context<Studio>) -> Div {
                         .rounded(px(4.))
                         .border_1()
                         .border_color(rgb(p.line))
-                        .cursor_pointer()
+                        .cursor_pointer().map(crate::ui::pressable)
                         .hover(move |d| d.bg(rgb(p.hover)))
                         .child(Icon::new(IconName::Plus).size(px(13.)))
                         .child(div().text_size(px(12.)).child(l.t("添加标签", "Add tag")))
@@ -665,12 +665,12 @@ fn tags(b: &Behaviors, key: [u32; 3], p: Palette, cx: &Context<Studio>) -> Div {
                 ),
         );
     } else if let Some(Err(e)) = &notes.values {
-        d = d.child(muted(p, e.clone()).text_color(rgb(p.danger)));
+        d = d.child(crate::ui::feedback::banner(p, &e));
     }
     d = d.child(heading(l.t("效果详情", "Effect details")));
     match &notes.detail {
         None => d.child(muted(p, l.t("加载中…", "Loading…"))),
-        Some(Err(e)) => d.child(muted(p, e.clone()).text_color(rgb(p.danger))),
+        Some(Err(e)) => d.child(crate::ui::feedback::banner(p, &e)),
         Some(Ok(v)) if v.is_null() => d.child(muted(
             p,
             l.t("暂无可解析的效果数据。", "No effect detail available."),

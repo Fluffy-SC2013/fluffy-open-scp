@@ -200,7 +200,7 @@ fn selector(studio: &Studio, models: &[SemanticKeyRef], p: Palette, cx: &Context
         .collect::<Vec<_>>();
     let owner = cx.weak_entity();
     let generation = d.generation;
-    let choose = Button::new("vehicle-model")
+    let choose = Button::new("vehicle-model").map(crate::ui::pressable)
         .small()
         .label(labels[active].clone())
         .dropdown_caret(true)

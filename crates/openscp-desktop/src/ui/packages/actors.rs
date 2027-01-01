@@ -256,7 +256,7 @@ pub(super) fn references(
         );
     }
     if let Some(e) = &a.error {
-        return pane.child(muted(p, e.clone()).text_color(rgb(p.danger)));
+        return pane.child(crate::ui::feedback::banner(p, &e));
     }
     let Some(chain) = &a.chain else { return pane };
     let index = a.model;
@@ -582,7 +582,7 @@ pub(super) fn scene(studio: &Studio, scene: &Scene, p: Palette, cx: &Context<Stu
         let line = row()
             .id(("pkg-scene-actor", i))
             .debug_selector(move || format!("pkg-scene-actor-{i}"))
-            .cursor_pointer()
+            .cursor_pointer().map(crate::ui::pressable)
             .hover(move |d| d.bg(rgb(p.hover)))
             .px_2()
             .py_2()

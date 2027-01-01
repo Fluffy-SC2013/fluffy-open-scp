@@ -13,6 +13,10 @@ mod route_controls;
 #[path = "ui/scene_controls.rs"]
 mod scene_controls;
 mod shell;
+#[path = "ui/feedback.rs"]
+mod feedback;
+pub(crate) use shell::motion::pressable;
+pub(crate) fn control_radius() -> gpui::Pixels { gpui::px(4.) }
 pub(crate) use shell::MapScene;
 pub(crate) mod map_labels;
 
@@ -880,7 +884,7 @@ fn button(
         .px_2()
         .h(px(28.))
         .rounded(px(4.))
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .text_size(px(12.))
         .font_weight(FontWeight::MEDIUM)
         .border_1()
@@ -1034,8 +1038,8 @@ fn tools(
                     div()
                         .id(("color", i))
                         .size(px(23.))
-                        .rounded_full()
-                        .cursor_pointer()
+                        .rounded(gpui::px(2.))
+                        .cursor_pointer().map(crate::ui::pressable)
                         .bg(rgb(u32::from_be_bytes(color) >> 8))
                         .when(ed.color == color, |d| {
                             d.border_2().border_color(rgb(p.brand))
@@ -1209,10 +1213,10 @@ impl Studio {
                         .rounded(px(4.))
                         .size(px(28.))
                         .child(Icon::new(icon).size(px(15.)))
-                        .tooltip(move |w, cx| Tooltip::new(name).build(w, cx))
+                        .tooltip(move |w, cx| Tooltip::new(name).rounded(crate::ui::control_radius()).build(w, cx))
                         .when(!enabled, |d| d.opacity(0.35))
                         .when(enabled, |d| {
-                            d.cursor_pointer()
+                            d.cursor_pointer().map(crate::ui::pressable)
                                 .hover(move |a| a.bg(rgb(p.hover)))
                                 .on_click(cx.listener(move |s, _, w, cx| s.action(action, w, cx)))
                         }),
@@ -1260,12 +1264,12 @@ impl Studio {
                     .justify_center()
                     .size(px(28.))
                     .rounded(px(4.))
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .when(self.focus_view, |d| {
                         d.bg(rgb(p.active)).text_color(rgb(p.brand))
                     })
                     .hover(move |d| d.bg(rgb(p.hover)))
-                    .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx))
+                    .tooltip(move |w, cx| Tooltip::new(hint).rounded(crate::ui::control_radius()).build(w, cx))
                     .on_click(cx.listener(|s, _, w, cx| s.action(Action::FocusView, w, cx)))
                     .child(Icon::new(icon).size(px(16.))),
             )
@@ -1300,7 +1304,7 @@ impl Studio {
                                         .flex()
                                         .items_center()
                                         .text_size(px(12.))
-                                        .cursor_pointer()
+                                        .cursor_pointer().map(crate::ui::pressable)
                                         .hover(move |d| d.bg(rgb(p.hover)))
                                         .child(entry.id.to_string())
                                         .on_click(move |_, w, cx| {
@@ -1544,9 +1548,9 @@ impl Studio {
                     row()
                         .id(("open", id as usize))
                         .justify_between()
-                        .rounded_md()
+                        .rounded(crate::ui::control_radius())
                         .p_4()
-                        .cursor_pointer()
+                        .cursor_pointer().map(crate::ui::pressable)
                         .bg(rgb(p.surface))
                         .hover(move |d| d.bg(rgb(p.hover)))
                         .child(title)
@@ -1582,80 +1586,7 @@ impl Studio {
             status = format!("{}   {status}", l.t("已写入", "Written"))
         }
         if let Some(error) = &self.failed {
-            let message = match error.as_str() {
-                "input.size" | "texture.size" | "map.terrain.invalidImageDimensions" => l.t(
-                    "文件过大或尺寸不支持，高度图须为正方形，最长边 8192 像素",
-                    "Unsupported size. Heightmaps must be square. Maximum dimension is 8192 px.",
-                ),
-                "lot.invalid" | "lot.file" | "lot.mask" | "lot.incomplete" => l.t(
-                    "Lot 配置或遮罩缺失、无效或过大。",
-                    "Missing, invalid or oversized Lot metadata or mask.",
-                ),
-                "lot.project" | "lot.scene" => l.t(
-                    "项目或场景不支持地面编辑。",
-                    "This project or scene does not support Lot editing.",
-                ),
-                "lot.changed" => l.t(
-                    "Lot 文件已在外部修改，请重新加载。",
-                    "Lot files changed externally. Reload to continue.",
-                ),
-                "lot.rollback" => l.t(
-                    "无法恢复原文件，请检查地面文件后重试。",
-                    "Could not restore all files. Check the Lot files before retrying.",
-                ),
-                "input.unsupported" => l.t(
-                    "暂不支持预览该资源",
-                    "Preview unavailable for this resource",
-                ),
-                "viewport.adapter" | "viewport.surface" | "viewport.window" => l.t(
-                    "无法创建 DirectX 12 视口",
-                    "Could not create a DirectX 12 viewport",
-                ),
-                "viewport.windows" => l.t("此视口需要 Windows", "This viewport requires Windows"),
-                "scene.changed" | "mapEditor.projectChanged" => l.t(
-                    "项目文件已变化，请重新打开项目",
-                    "Project files changed. Reopen the project.",
-                ),
-                "mapEditor.heightMismatch" => l.t(
-                    "高度图回读不一致，项目未更新",
-                    "Heightmap verification failed. Project unchanged.",
-                ),
-                "mapEditor.notMap" => l.t(
-                    "请选择已有地图项目的 package.json",
-                    "Choose package.json from a saved map project",
-                ),
-                "mapEditor.invalidGreatWork" => l.t(
-                    "请在城内陆地选择未被其他伟大工程使用的点位。",
-                    "Choose a distinct Great Work site on land inside the CityBox.",
-                ),
-                "mapEditor.greatWorkAccess" => l.t(
-                    "工程无法接入高速，请移到靠近地面高速的连续陆地上。",
-                    "Move the site onto land with a clear connection to a ground highway.",
-                ),
-                "mapEditor.invalidRoute" => l.t(
-                    "路线无效，请检查控制点位置、高度及数量。",
-                    "Invalid route. Check control point positions, elevation and count.",
-                ),
-                "scene.empty" | "scene.units" => {
-                    l.t("场景没有可移动的单元", "No movable units in this scene")
-                }
-                "scene.writes" | "scene.bin" | "scene.matrix" => {
-                    l.t("场景编辑数据无效", "Invalid scene editing data")
-                }
-                "startup.worker" => l.t(
-                    "无法准备文件或图形设备，请重新打开。",
-                    "Could not prepare the file or graphics device. Reopen to retry.",
-                ),
-                "output.type" => l.t(
-                    "场景副本请使用 .json，图像请使用 .png",
-                    "Use .json for scenes and .png for images",
-                ),
-                _ => l.t("操作失败", "Operation failed"),
-            };
-            status = format!("{message}   ·   {error}");
-            if self.smoke {
-                eprintln!("{status}")
-            }
+            if self.smoke { eprintln!("{error}"); }
         }
         div()
             .w_full()
@@ -1667,6 +1598,7 @@ impl Studio {
             .text_color(rgb(p.ink))
             .text_size(px(14.))
             .child(bar)
+            .when_some(self.failed.as_deref(),|d,e| d.child(feedback::banner(p,e)))
             .when_some(
                 self.editor.as_ref().filter(|v| {
                     v.doc.lot.is_none() && matches!(v.doc.content, Content::Texture(_))
@@ -1681,11 +1613,7 @@ impl Studio {
                     .flex_none()
                     .bg(rgb(p.side))
                     .text_size(px(12.))
-                    .text_color(rgb(if self.failed.is_some() {
-                        p.danger
-                    } else {
-                        p.muted
-                    }))
+                    .text_color(rgb(p.muted))
                     .min_w_0()
                     .child(div().flex_1().min_w_0().truncate().child(status)),
             )

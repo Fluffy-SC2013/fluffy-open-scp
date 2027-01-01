@@ -106,12 +106,12 @@ fn symbol(
     };
     row()
         .id(id)
-        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+        .tooltip(move |w, cx| Tooltip::new(tip).rounded(crate::ui::control_radius()).build(w, cx))
         .size(px(28.))
         .flex_none()
         .justify_center()
         .rounded_sm()
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .text_color(rgb(p.muted))
         .hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.ink)))
         .child(match id {
@@ -264,7 +264,7 @@ impl Studio {
                     .gap(px(8.))
                     .h(px(30.))
                     .px(px(12.))
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .flex_none()
                     .text_size(px(12.))
                     .text_color(rgb(if selected { p.ink } else { p.muted }))
@@ -284,7 +284,7 @@ impl Studio {
                         )
                     })
                     .when(dirty, |tab| {
-                        tab.child(div().rounded_full().size(px(6.)).bg(rgb(p.brand)))
+                        tab.child(div().rounded(gpui::px(2.)).size(px(6.)).bg(rgb(p.brand)))
                     })
                     .when(page != Page::Overview, |tab| {
                         tab.child(
@@ -299,7 +299,7 @@ impl Studio {
                                 .hover(move |d| d.bg(rgb(p.active)).text_color(rgb(p.ink)))
                                 .child(Icon::new(IconName::Close).size(px(11.)))
                                 .tooltip(move |w, cx| {
-                                    Tooltip::new(l.t("关闭页签  ·  Ctrl W", "Close tab  ·  Ctrl W"))
+                                    Tooltip::new(l.t("关闭页签  ·  Ctrl W", "Close tab  ·  Ctrl W")).rounded(crate::ui::control_radius())
                                         .build(w, cx)
                                 })
                                 .on_click(cx.listener(move |s, _, w, cx| {
@@ -308,7 +308,7 @@ impl Studio {
                                 })),
                         )
                     })
-                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).rounded(crate::ui::control_radius()).build(w, cx))
                     .on_mouse_down(
                         MouseButton::Middle,
                         cx.listener(move |s, _, w, cx| {
@@ -390,7 +390,7 @@ impl Studio {
                     .ml(px(6.))
                     .gap(px(8.))
                     .flex_none()
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .child(img(startup::logo()).size(px(25.)))
                     .when(!narrow, |d| {
                         d.child(div().font_weight(FontWeight::SEMIBOLD).child("OpenSCP"))
@@ -433,7 +433,7 @@ impl Studio {
                             .h(px(28.))
                             .justify_center()
                             .gap(px(7.))
-                            .cursor_pointer()
+                            .cursor_pointer().map(crate::ui::pressable)
                             .rounded(px(3.))
                             .text_color(rgb(p.muted))
                             .hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.ink)))
@@ -463,7 +463,7 @@ impl Studio {
                             .id("language")
                             .px(px(9.))
                             .h(px(28.))
-                            .cursor_pointer()
+                            .cursor_pointer().map(crate::ui::pressable)
                             .rounded(px(3.))
                             .text_color(rgb(p.muted))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -498,7 +498,7 @@ impl Studio {
                                     .px(px(3.))
                                     .text_size(px(10.))
                                     .line_height(px(14.))
-                                    .rounded_full()
+                                    .rounded(gpui::px(2.))
                                     .bg(rgb(0xef4444))
                                     .text_color(rgb(0xffffff))
                                     .child(if n > 9 {
@@ -776,7 +776,7 @@ impl Studio {
                     .p(px(8.))
                     .gap(px(3.))
                     .rounded(px(3.))
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .when(nav.selected == i, |d| d.bg(rgb(p.hover)))
                     .child(command_line(name, text_width, true, cx))
                     .child(command_line(path, text_width, false, cx).text_color(subtle))

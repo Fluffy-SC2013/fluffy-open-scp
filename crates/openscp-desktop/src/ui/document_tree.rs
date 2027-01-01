@@ -117,7 +117,7 @@ pub(super) fn tree(d: &Desk, p: Palette, cx: &Context<Studio>) -> Div {
                     Tooltip::new(l.t(
                         "右键空白区或条目可创建、重命名与移动",
                         "Right-click empty space or entries to create, rename, and move",
-                    ))
+                    )).rounded(crate::ui::control_radius())
                     .build(w, cx)
                 }),
         );
@@ -152,11 +152,11 @@ pub(super) fn tree(d: &Desk, p: Palette, cx: &Context<Studio>) -> Div {
                 .py(px(3.))
                 .child(lucide("RefreshCw").size(px(14.)))
                 .child(div().truncate().child(title))
-                .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                .tooltip(move |w, cx| Tooltip::new(hint.clone()).rounded(crate::ui::control_radius()).build(w, cx))
                 .when(!status.can_sync || d.documents_syncing, |e| e.opacity(0.5))
                 .when(status.can_sync && !d.documents_syncing, |e| {
                     e.hover(move |e| e.bg(rgb(p.active)).text_color(rgb(p.ink)))
-                        .cursor_pointer()
+                        .cursor_pointer().map(crate::ui::pressable)
                         .on_click(cx.listener(|s, _, w, cx| s.sync_documents(w, cx)))
                 }),
         );
@@ -176,7 +176,7 @@ pub(super) fn tree(d: &Desk, p: Palette, cx: &Context<Studio>) -> Div {
             .w_full()
             .h(px(28.))
             .flex_none()
-            .cursor_pointer()
+            .cursor_pointer().map(crate::ui::pressable)
             .overflow_hidden()
             .gap(px(7.))
             .pl(px(10. + 14. * depth as f32))
@@ -325,11 +325,12 @@ impl Studio {
             .bg(rgb(p.surface))
             .border_1()
             .border_color(rgb(p.line))
-            .rounded(px(8.))
+            .rounded(crate::ui::control_radius())
             .shadow_md()
             .gap(px(12.))
             .p(px(16.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when_some(self.failed.as_deref(), |d, e| d.child(crate::ui::feedback::banner(p, e)))
             .child(heading(op.title(l)))
             .when(!d.tabs.selected.is_empty(), |e| {
                 e.child(muted(p, d.tabs.selected.clone()).truncate())
@@ -353,7 +354,7 @@ impl Studio {
                     .border_1()
                     .border_color(rgb(p.line))
                     .rounded(px(4.))
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .child(div().flex_1().truncate().child(current))
                     .child(Icon::new(IconName::ChevronDown).size(px(12.)))
                     .on_click(cx.listener(|s, _, _, cx| {
@@ -407,9 +408,6 @@ impl Studio {
             body = body
                 .child(muted(p, l.t("名称", "Name")))
                 .child(Input::new(&self.shell.name).disabled(self.shell.working));
-        }
-        if let Some(message) = &self.failed {
-            body = body.child(muted(p, message.clone()).text_color(rgb(p.danger)))
         }
         body = body.child(
             row()

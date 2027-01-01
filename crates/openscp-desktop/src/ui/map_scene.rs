@@ -537,7 +537,7 @@ impl Studio {
                 .text_color(rgb(p.ink))
                 .when(!enabled, |d| d.opacity(0.45))
                 .when(enabled, |d| {
-                    d.cursor_pointer()
+                    d.cursor_pointer().map(crate::ui::pressable)
                         .hover(move |d| d.text_color(rgb(p.brand)))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if let Some(ed) = s.editor.as_mut() {
@@ -557,7 +557,7 @@ impl Studio {
             .px_2()
             .gap_2()
             .occlude()
-            .rounded(px(5.))
+            .rounded(crate::ui::control_radius())
             .bg(rgb(p.surface))
             .border_1()
             .border_color(rgb(p.line))
@@ -587,7 +587,7 @@ impl Studio {
                     .min_w_0()
                     .h_full()
                     .justify_between()
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .text_size(px(12.))
                     .child(
                         div()
@@ -619,7 +619,7 @@ impl Studio {
                     )
                     .when(!ed.can_undo(), |d| d.opacity(0.65))
                     .when(ed.can_undo(), |d| {
-                        d.cursor_pointer()
+                        d.cursor_pointer().map(crate::ui::pressable)
                             .hover(move |d| d.text_color(rgb(p.ink)))
                             .on_click(cx.listener(|s, _, w, cx| s.action(Action::Undo, w, cx)))
                     }),
@@ -628,7 +628,7 @@ impl Studio {
                 row()
                     .id("terrain-fit")
                     .debug_selector(|| "map-scene-reset".into())
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .flex_none()
                     .h_full()
                     .child(Icon::default().path("lucide/RotateCcw.svg").size(px(14.)))

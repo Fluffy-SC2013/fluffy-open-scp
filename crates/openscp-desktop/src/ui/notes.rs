@@ -306,7 +306,7 @@ fn mode_tabs(state: &Notes, p: Palette, cx: &Context<Studio>) -> Div {
         .w_full()
         .gap(px(3.))
         .p(px(3.))
-        .rounded(px(6.))
+        .rounded(crate::ui::control_radius())
         .bg(rgb(p.surface))
         .border_1()
         .border_color(rgb(p.line));
@@ -329,7 +329,7 @@ fn mode_tabs(state: &Notes, p: Palette, cx: &Context<Studio>) -> Div {
                 .text_size(px(12.))
                 .text_color(rgb(p.muted))
                 .justify_center()
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .hover(move |d| d.text_color(rgb(p.ink)))
                 .when(active, move |d| {
                     d.bg(rgb(p.active))

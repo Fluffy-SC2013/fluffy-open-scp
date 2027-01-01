@@ -18,7 +18,7 @@ impl Tab {
         match self {
             Overview => l.t("概览", "Overview"),
             Code => l.t("源文件", "Code"),
-            Issues => l.t("Issues", "Issues"),
+            Issues => l.t("问题", "Issues"),
             Develop => l.t("编辑", "Edit"),
             Actions => l.t("构建", "Build"),
             Settings => l.t("发布与安装", "Publish & install"),
@@ -80,17 +80,20 @@ pub(super) fn failure(job: &BuildJob, p: Palette) -> Div {
         .filter(|s| !s.trim().is_empty())
         .or_else(|| failed.and_then(|e| e.detail.as_str()))
         .unwrap_or_default();
-    if failed.is_none() && error.is_empty() {
+    if failed.is_none() && error.is_empty() && job.status!=BuildJobStatus::Failed {
         return div();
     }
     let phase = failed
         .map(|e| e.stage.as_str())
         .or_else(|| error.strip_prefix('[')?.split_once(']').map(|v| v.0))
-        .unwrap_or_default();
+        .unwrap_or("project-preflight");
+    let phase = stages::label(phase,p.language);
     stack()
         .flex_none()
         .gap_1()
-        .pl_2()
+        .px_3().py_2()
+        .bg(Hsla::from(rgb(p.danger)).opacity(0.10))
+        .rounded(px(4.))
         .border_l_2()
         .border_color(rgb(p.danger))
         .text_color(rgb(p.danger))
@@ -98,7 +101,7 @@ pub(super) fn failure(job: &BuildJob, p: Palette) -> Div {
             "{}  {phase}",
             p.language.t("构建失败", "Build failed")
         )))
-        .child(div().font_family("Consolas").child(error.to_owned()))
+        .child(div().child(feedback::message(error,p.language)))
 }
 impl Studio {
     pub(in crate::ui::shell) fn is_project_detail(&self, page: Page) -> bool {
@@ -215,7 +218,7 @@ impl Studio {
                 .bg(rgb(p.surface))
                 .when(!enabled, |d| d.opacity(0.46))
                 .when(enabled, |d| {
-                    d.cursor_pointer()
+                    d.cursor_pointer().map(crate::ui::pressable)
                         .hover(move |d| d.bg(rgb(p.hover)))
                         .on_click(cx.listener(move |s, _, w, cx| act(s, w, cx)))
                 })
@@ -360,7 +363,7 @@ impl Studio {
                     })
                     .when(!enabled, |d| d.opacity(0.45))
                     .when(enabled, |d| {
-                        d.cursor_pointer()
+                        d.cursor_pointer().map(crate::ui::pressable)
                             .hover(move |s| s.text_color(rgb(p.ink)))
                             .on_click(cx.listener(move |s, _, w, cx| s.show_tab(tab, w, cx)))
                     }),
@@ -373,7 +376,7 @@ impl Studio {
                 .line_height(px(17.))
                 .px(px(9.))
                 .py(px(2.))
-                .rounded_full()
+                .rounded(gpui::px(2.))
                 .border_1()
                 .border_color(rgb(p.line))
                 .text_color(rgb(p.muted))
@@ -393,7 +396,7 @@ impl Studio {
                     row()
                         .id("repo-back")
                         .debug_selector(|| "repo-back".into())
-                        .cursor_pointer()
+                        .cursor_pointer().map(crate::ui::pressable)
                         .gap(px(6.))
                         .text_size(px(12.))
                         .text_color(rgb(p.muted))
@@ -658,7 +661,7 @@ impl Studio {
                         .gap_2()
                         .p_1()
                         .rounded(px(4.))
-                        .cursor_pointer()
+                        .cursor_pointer().map(crate::ui::pressable)
                         .hover(move |d| d.bg(rgb(p.hover)))
                         .child(
                             row()
@@ -668,7 +671,7 @@ impl Studio {
                                         .items_center()
                                         .justify_center()
                                         .size(px(28.))
-                                        .rounded_full()
+                                        .rounded(gpui::px(2.))
                                         .border_1()
                                         .border_color(rgb(p.line))
                                         .when(index == 1 || c.state == State::Ready, |d| {
@@ -747,7 +750,7 @@ impl Studio {
                     .mx_2()
                     .border_t_1()
                     .border_color(rgb(p.line))
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .hover(move |v| v.bg(rgb(p.hover)))
                     .child(muted(p, format!("{path}  ↗")).text_color(rgb(p.primary)))
                     .children(items)
@@ -755,9 +758,6 @@ impl Studio {
             );
         }
         pane=pane.child(steps).child(muted(p,l.t("这里显示已保存项目的构建与分发状态。编辑器中尚未保存的修改不包含在内。","Build and distribution status reflect the saved project. Unsaved edits are excluded."))).child(checks.child(checklist));
-        for e in &evidence.errors {
-            pane = pane.child(muted(p, e.clone()).text_color(rgb(p.danger)))
-        }
         for (tab, label, state, link) in [
             (
                 Develop,
@@ -795,9 +795,9 @@ impl Studio {
                     )),
             );
         }
-        if let Some(job) = job {
-            pane = pane.child(failure(job, p))
-        }
-        stack().flex_1().child(pane)
+        stack().flex_1().w_full().max_w(px(1360.))
+            .when_some(job, |d, job| d.child(failure(job,p)))
+            .children(evidence.errors.iter().map(|e| feedback::banner(p,e)))
+            .child(pane)
     }
 }

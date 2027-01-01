@@ -34,7 +34,7 @@ impl Studio {
             .child(
                 row()
                     .h(px(24.))
-                    .rounded_full()
+                    .rounded(gpui::px(2.))
                     .px_2()
                     .gap_1()
                     .bg(rgb(p.bg))
@@ -46,7 +46,7 @@ impl Studio {
                     .child(
                         div()
                             .size(px(6.))
-                            .rounded_full()
+                            .rounded(gpui::px(2.))
                             .bg(rgb(running_tint.unwrap_or(p.muted))),
                     )
                     .child(n.game_state(l)),
@@ -60,7 +60,7 @@ impl Studio {
                     .border_1()
                     .border_color(rgb(p.line))
                     .px(px(8.))
-                    .rounded_full()
+                    .rounded(gpui::px(2.))
                     .child(muted(
                         p,
                         msg(

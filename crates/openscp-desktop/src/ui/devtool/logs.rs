@@ -604,7 +604,7 @@ impl Studio {
                                         )
                                 }))
                         })
-                        .w(px(width))
+                        .w(px(width)).rounded(crate::ui::control_radius())
                         .build(w, cx)
                     }),
             );

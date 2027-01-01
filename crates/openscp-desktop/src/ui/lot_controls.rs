@@ -55,7 +55,7 @@ pub(super) fn controls(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
                 .border_1()
                 .border_color(rgb(if i == j { p.brand } else { p.hover }))
                 .rounded(px(4.))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .bg(rgb(if i == j { p.active } else { p.bg }))
                 .child(
                     div()
@@ -104,7 +104,7 @@ pub(super) fn controls(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
                 .id(("lot-color", j))
                 .size(px(26.))
                 .rounded(px(3.))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .bg(rgb(u32::from_be_bytes([0, rgb8[0], rgb8[1], rgb8[2]])))
                 .when((0..3).all(|k| mat[k] == rgb8[k]), |d| {
                     d.border_2().border_color(rgb(p.brand))
@@ -142,7 +142,7 @@ pub(super) fn controls(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
                     tiles = tiles.child(
                         div()
                             .id(("pattern", id * 16 + j))
-                            .cursor_pointer()
+                            .cursor_pointer().map(crate::ui::pressable)
                             .size(px(21.))
                             .flex_none()
                             .rounded(px(3.))
@@ -153,7 +153,7 @@ pub(super) fn controls(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
                                 tile.child(img(texture).size_full())
                             })
                             .tooltip(move |w, cx| {
-                                Tooltip::new(format!("{label} · {j}")).build(w, cx)
+                                Tooltip::new(format!("{label} · {j}")).rounded(crate::ui::control_radius()).build(w, cx)
                             })
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 s.action(Action::Lot(LotAction::Pattern(delta, base)), w, cx)

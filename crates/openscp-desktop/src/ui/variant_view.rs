@@ -245,7 +245,7 @@ impl Studio {
             )))
         }
         for e in &v.saved.warnings {
-            layout = layout.child(muted(p, e.clone()).text_color(rgb(p.danger)).truncate())
+            layout = layout.child(crate::ui::feedback::banner(p, &e).truncate())
         }
         let busy = self.shell.working;
         layout.child(match v.tab {

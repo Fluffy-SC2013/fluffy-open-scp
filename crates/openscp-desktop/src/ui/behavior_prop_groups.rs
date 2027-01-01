@@ -31,7 +31,7 @@ pub(super) fn header(
         .px_2()
         .rounded(px(4.))
         .bg(rgb(p.side))
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .hover(move |d| d.bg(rgb(p.hover)))
         .child(
             div()
@@ -43,7 +43,7 @@ pub(super) fn header(
         .child(
             muted(p, count.to_string())
                 .text_size(px(11.))
-                .rounded_full()
+                .rounded(gpui::px(2.))
                 .bg(rgb(p.hover))
                 .px(px(7.)),
         )
@@ -81,7 +81,7 @@ pub(super) fn entry_cell(
                 .truncate()
                 .child(name),
         )
-        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).rounded(crate::ui::control_radius()).build(w, cx))
 }
 pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;

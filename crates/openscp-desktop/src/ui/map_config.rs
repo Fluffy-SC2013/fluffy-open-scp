@@ -745,7 +745,7 @@ pub(super) fn welcome(p: Palette, cx: &Context<Studio>) -> Div {
         .gap_3()
         .flex_none()
         .child(
-            row().size(px(44.)).justify_center().rounded_md().bg(rgb(p.active)).child(Icon::default()
+            row().size(px(44.)).justify_center().rounded(crate::ui::control_radius()).bg(rgb(p.active)).child(Icon::default()
                 .path("lucide/Map.svg")
                 .size(px(22.))
                 .text_color(rgb(p.brand))),

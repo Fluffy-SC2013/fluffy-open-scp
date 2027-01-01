@@ -328,7 +328,7 @@ impl Studio {
                                     .h(px(42.))
                                     .justify_center()
                                     .px_2()
-                                    .cursor_pointer()
+                                    .cursor_pointer().map(crate::ui::pressable)
                                     .hover(move |d| d.bg(rgb(p.hover)))
                                     .child(div().text_size(px(12.)).child(tgi(&e.tgi)))
                                     .child(muted(

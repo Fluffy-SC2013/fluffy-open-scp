@@ -52,7 +52,7 @@ fn tick(v: f64) -> String {
 }
 fn dot(p: Palette, hollow: bool) -> Div {
     div()
-        .rounded_full()
+        .rounded(gpui::px(2.))
         .flex_none()
         .size(px(8.))
         .border_1()
@@ -146,7 +146,7 @@ impl Dashboard {
                     .id("clear-telemetry")
                     .flex_none()
                     .justify_center()
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .text_size(px(12.))
                     .border_1()
                     .border_color(rgb(p.line))
@@ -166,7 +166,7 @@ impl Dashboard {
             .gap(px(12.))
             .child(header);
         if let Some(e) = &self.telemetry_error {
-            return body.child(muted(p, e.clone()).text_color(rgb(p.danger)));
+            return body.child(crate::ui::feedback::banner(p, &e));
         }
         let Some(summary) = &self.telemetry else {
             return body.child(

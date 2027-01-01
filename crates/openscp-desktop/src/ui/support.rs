@@ -291,12 +291,12 @@ impl Studio {
                         line.child(
                             cell.id(("type-id", i))
                                 .debug_selector(move || format!("type-id-{i}"))
-                                .cursor_pointer()
+                                .cursor_pointer().map(crate::ui::pressable)
                                 .child(text)
                                 .tooltip(move |w, cx| {
                                     gpui_component::tooltip::Tooltip::new(
                                         l.t("复制类型 ID", "Copy type ID"),
-                                    )
+                                    ).rounded(crate::ui::control_radius())
                                     .build(w, cx)
                                 })
                                 .on_click(move |_, _, cx| {

@@ -332,7 +332,7 @@ impl Studio {
                     .rounded(px(4.))
                     .border_2()
                     .border_color(rgb(if selected == i { p.primary } else { p.line }))
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .hover(move |d| d.border_color(rgb(p.brand)))
                     .when_some(d.sheet.as_ref(), |v, sheet| {
                         v.child(

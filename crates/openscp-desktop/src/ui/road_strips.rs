@@ -116,7 +116,7 @@ pub(super) fn strip_row(
                 .justify_center()
                 .border_2()
                 .border_color(rgb(if i == selected { p.ring } else { p.side }))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .child(
                     div()
                         .h(px(34.))

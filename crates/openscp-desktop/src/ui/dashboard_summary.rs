@@ -292,7 +292,7 @@ impl Dashboard {
         let open = row()
             .id("logs")
             .flex_none()
-            .cursor_pointer()
+            .cursor_pointer().map(crate::ui::pressable)
             .justify_center()
             .text_size(px(12.))
             .border_1()

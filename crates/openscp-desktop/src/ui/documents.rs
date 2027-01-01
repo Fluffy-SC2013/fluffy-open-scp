@@ -546,8 +546,8 @@ impl Studio {
         let docs = &d.tabs;
         if docs.loaded && d.workspace.is_none() {
             return div().flex().flex_1().items_center().justify_center().child(
-                row().max_w(px(760.)).mx_4().p(px(24.)).gap(px(12.)).bg(rgb(p.surface)).rounded(px(8.)).border_1().border_color(rgb(p.line))
-                .child(row().size(px(42.)).flex_none().justify_center().bg(rgb(p.active)).rounded(px(6.)).text_color(rgb(p.primary)).child(lucide("FolderPlus").size(px(22.))))
+                row().max_w(px(760.)).mx_4().p(px(24.)).gap(px(12.)).bg(rgb(p.surface)).rounded(crate::ui::control_radius()).border_1().border_color(rgb(p.line))
+                .child(row().size(px(42.)).flex_none().justify_center().bg(rgb(p.active)).rounded(crate::ui::control_radius()).text_color(rgb(p.primary)).child(lucide("FolderPlus").size(px(22.))))
                 .child(stack().flex_1().gap_1().child(heading(l.t("内部文档目录不可用","Managed documents folder unavailable"))).child(muted(p,l.t("文档目录由应用在安装（首次启动）时自动创建于安装目录下；当前不可用，请检查应用数据目录权限后重启。","The documents folder is created automatically next to the app on first run; it is currently unavailable. Check the app data directory permissions and restart.")))));
         }
         let mut tabs = row()
@@ -611,12 +611,12 @@ impl Studio {
                             .gap(px(6.))
                             .pl(px(12.))
                             .pr(px(4.))
-                            .cursor_pointer()
+                            .cursor_pointer().map(crate::ui::pressable)
                             .when(changed, |d| {
                                 d.child(
                                     div()
                                         .size(px(6.))
-                                        .rounded_full()
+                                        .rounded(gpui::px(2.))
                                         .flex_none()
                                         .bg(rgb(p.primary)),
                                 )
@@ -624,7 +624,7 @@ impl Studio {
                             .when(loading, |d| d.child(lucide("LoaderCircle").size(px(12.))))
                             .child(div().whitespace_nowrap().overflow_hidden().child(title))
                             .tooltip(move |w, cx| {
-                                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(w, cx)
+                                gpui_component::tooltip::Tooltip::new(tooltip.clone()).rounded(crate::ui::control_radius()).build(w, cx)
                             })
                             .on_mouse_down(
                                 MouseButton::Middle,
@@ -645,12 +645,12 @@ impl Studio {
                             .mr(px(6.))
                             .justify_center()
                             .flex_none()
-                            .cursor_pointer()
+                            .cursor_pointer().map(crate::ui::pressable)
                             .rounded(px(3.))
                             .text_color(rgb(if p.dark { 0x78899f } else { 0x52667d }))
                             .hover(move |d| d.text_color(rgb(p.ink)).bg(rgba((p.ink << 8) | 36)))
                             .tooltip(move |w, cx| {
-                                gpui_component::tooltip::Tooltip::new(close_tip.clone())
+                                gpui_component::tooltip::Tooltip::new(close_tip.clone()).rounded(crate::ui::control_radius())
                                     .build(w, cx)
                             })
                             .child(lucide("X").size(px(12.)))
@@ -703,7 +703,7 @@ impl Studio {
                                 "edit-tab".into()
                             }
                         })
-                        .cursor_pointer()
+                        .cursor_pointer().map(crate::ui::pressable)
                         .text_size(px(12.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(p.muted))
@@ -746,18 +746,18 @@ impl Studio {
                     .tooltip(move |w, cx| {
                         gpui_component::tooltip::Tooltip::new(
                             l.t("保存（Ctrl+S）", "Save (Ctrl+S)"),
-                        )
+                        ).rounded(crate::ui::control_radius())
                         .build(w, cx)
                     })
                     .when(!dirty || self.shell.working, |d| d.opacity(0.45))
                     .when(dirty && !self.shell.working, |d| {
-                        d.cursor_pointer()
+                        d.cursor_pointer().map(crate::ui::pressable)
                             .on_click(cx.listener(|s, _, _, cx| s.save_text(cx)))
                     }),
             );
             if let Some(error) = &t.error {
                 body = body.child(
-                    muted(p, error.clone())
+                    crate::ui::feedback::banner(p, &error)
                         .debug_selector(|| "doc-error".into())
                         .px(px(14.))
                         .pt(px(10.))
@@ -811,7 +811,7 @@ impl Studio {
                         .min_w_0()
                         .child(muted(p, path.clone()).truncate())
                         .tooltip(move |w, cx| {
-                            gpui_component::tooltip::Tooltip::new(path.clone()).build(w, cx)
+                            gpui_component::tooltip::Tooltip::new(path.clone()).rounded(crate::ui::control_radius()).build(w, cx)
                         }),
                 )
                 .when(dirty, |r| {
@@ -821,7 +821,7 @@ impl Studio {
                             .bg(rgb(p.active))
                             .px(px(8.))
                             .py(px(1.))
-                            .rounded_full()
+                            .rounded(gpui::px(2.))
                             .font_weight(FontWeight::SEMIBOLD),
                     )
                 })
@@ -868,7 +868,7 @@ impl Studio {
                         .absolute()
                         .right(px(16.))
                         .top(px(16.))
-                        .rounded(px(6.))
+                        .rounded(crate::ui::control_radius())
                         .shadow_md()
                         .border_1()
                         .border_color(rgb(p.line))

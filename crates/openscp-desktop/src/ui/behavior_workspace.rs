@@ -30,7 +30,7 @@ pub(in super::super) fn title(b: &Behaviors, p: Palette, cx: &Context<Studio>) -
                 .whitespace_nowrap()
                 .px_1()
                 .py_1()
-                .rounded(px(12.))
+                .rounded(crate::ui::control_radius())
                 .border_1()
                 .border_color(rgb(p.line)),
         )
@@ -222,7 +222,7 @@ fn library(_s: &Studio, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div 
                 .items_center()
                 .px(px(2.))
                 .text_size(px(10.5))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .gap(px(3.))
                 .child(asset_icon(
                     match section {
@@ -526,7 +526,7 @@ fn divider(i: usize, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Statefu
                     p.line
                 })),
         )
-        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).build(w, cx))
+        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).rounded(crate::ui::control_radius()).build(w, cx))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |s, e: &MouseDownEvent, _, cx| {

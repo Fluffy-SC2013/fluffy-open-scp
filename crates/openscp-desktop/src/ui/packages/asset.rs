@@ -670,7 +670,7 @@ fn icon(
         .justify_center()
         .size(px(30.))
         .rounded(px(4.))
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .text_color(rgb(if active { p.brand } else { p.ink }))
         .when(active, |d| d.bg(rgb(p.active)))
         .hover(move |d| d.bg(rgb(p.hover)))
@@ -679,7 +679,7 @@ fn icon(
                 .path(format!("lucide/{name}.svg"))
                 .size(px(16.)),
         )
-        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+        .tooltip(move |w, cx| Tooltip::new(tip).rounded(crate::ui::control_radius()).build(w, cx))
         .on_click(cx.listener(move |s, _, w, cx| action(s, w, cx)))
 }
 fn layer_panel(model: &Panel, p: Palette, cx: &Context<Studio>) -> Stateful<Div> {
@@ -700,7 +700,7 @@ fn layer_panel(model: &Panel, p: Palette, cx: &Context<Studio>) -> Stateful<Div>
         .bg(rgb(p.surface))
         .border_1()
         .border_color(rgb(p.line))
-        .rounded(px(6.))
+        .rounded(crate::ui::control_radius())
         .p_1()
         .gap_0();
     for layer in LAYERS {
@@ -809,7 +809,7 @@ pub(super) fn screen(
                     .h(px(24.))
                     .px(px(10.))
                     .text_size(px(11.))
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .when(!white, |d| d.border_l_1().border_color(rgb(p.line)))
                     .text_color(rgb(if selected { p.ink } else { p.muted }))
                     .bg(rgb(if selected { p.active } else { p.surface }))
@@ -886,7 +886,7 @@ pub(super) fn screen(
                     .flex_none()
                     .text_size(px(11.))
                     .text_color(rgb(p.muted))
-                    .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx))
+                    .tooltip(move |w, cx| Tooltip::new(hint).rounded(crate::ui::control_radius()).build(w, cx))
                     .child(div().debug_selector(move || id.into()).child(
                         Switch::new(id).small().checked(on).on_click(cx.listener(
                             move |s, value: &bool, _, cx| {
@@ -952,7 +952,7 @@ pub(super) fn screen(
         .bg(rgb(p.surface))
         .border_1()
         .border_color(rgb(p.line))
-        .rounded(px(6.))
+        .rounded(crate::ui::control_radius())
         .p_1();
     let mut lod_popup = None;
     if let Some(session) = &v.session
@@ -1011,7 +1011,7 @@ pub(super) fn screen(
                     .bg(rgb(p.surface))
                     .border_1()
                     .border_color(rgb(p.line))
-                    .rounded(px(6.))
+                    .rounded(crate::ui::control_radius())
                     .children(list),
             );
         }
@@ -1078,7 +1078,7 @@ pub(super) fn screen(
                 .top(px(60.))
                 .w(px(262.))
                 .p_3()
-                .rounded(px(6.))
+                .rounded(crate::ui::control_radius())
                 .border_1()
                 .border_color(rgb(p.line))
                 .bg(rgb(p.surface)),
@@ -1093,7 +1093,7 @@ pub(super) fn screen(
             .gap_2()
             .w(px(222.))
             .bg(rgb(p.surface))
-            .rounded(px(6.))
+            .rounded(crate::ui::control_radius())
             .border_1()
             .border_color(rgb(p.line));
         clock = clock.child(
@@ -1201,9 +1201,7 @@ pub(super) fn screen(
             _ => {}
         }
     }
-    if let Some(e) = &s.failed {
-        footer = footer.child(muted(p, e.clone()).text_color(rgb(p.danger)))
-    } else if s.shell.working || model.frame.is_none() {
+    if s.shell.working || model.frame.is_none() {
         footer = footer.child(muted(p, l.t("正在处理…", "Working…")))
     } else if s.saved {
         footer = footer.child(muted(p, l.t("已保存", "Saved")))
@@ -1215,6 +1213,7 @@ pub(super) fn screen(
     stack()
         .size_full()
         .child(top)
+        .when_some(s.failed.as_deref(), |d, e| d.child(crate::ui::feedback::banner(p, e)))
         .when(v.motion.enabled(), |d| {
             d.child(motion::controls(model, p, cx))
         })

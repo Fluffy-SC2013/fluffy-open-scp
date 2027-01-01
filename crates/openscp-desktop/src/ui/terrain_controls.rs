@@ -42,7 +42,7 @@ pub(super) fn controls(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
                 .child(
                     div()
                         .id("terrain-unpin")
-                        .cursor_pointer()
+                        .cursor_pointer().map(crate::ui::pressable)
                         .text_size(px(12.))
                         .text_color(rgb(p.brand))
                         .hover(|d| d.underline())
@@ -130,7 +130,7 @@ fn area_controls(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
                     .rounded(px(3.))
                     .border_1()
                     .border_color(rgb(p.line))
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .hover(move |d| d.bg(rgb(p.hover)))
                     .child(format!("{delta:+}"))
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -159,7 +159,7 @@ fn area_controls(ed: &Editor, l: Locale, cx: &Context<Studio>) -> Div {
     }
     view=view.child(caption(format!("{count} / 4096 · {}",l.t("路径点","Path points"))))
         .child(caption(l.t("拖动后松开以平整。继续绘制可扩展同一区域，调整参数会开始新区域。","Release to flatten. Keep drawing to extend the area. Changing the settings starts a new area.")))
-        .child(div().id("flat-reset").cursor_pointer().rounded(px(4.)).px_2().py_1().text_size(px(12.))
+        .child(div().id("flat-reset").cursor_pointer().map(crate::ui::pressable).rounded(px(4.)).px_2().py_1().text_size(px(12.))
             .text_color(rgb(p.brand)).hover(move|d|d.bg(rgb(p.hover)))
             .child(l.t("开始新的平整区域","Start a new flat area"))
             .on_click(cx.listener(|s,_,_,cx|{

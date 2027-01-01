@@ -128,7 +128,7 @@ pub(super) fn controls(
                         } else {
                             p.muted
                         }))
-                        .cursor_pointer()
+                        .cursor_pointer().map(crate::ui::pressable)
                         .bg(rgb(if Some(index) == selected {
                             p.active
                         } else {
@@ -402,7 +402,7 @@ fn coordinate(
             Tooltip::new(l.t(
                 "输入精确坐标，按 Enter 应用",
                 "Enter an exact coordinate and press Enter",
-            ))
+            )).rounded(crate::ui::control_radius())
             .build(w, cx)
         })
         .on_click(cx.listener(move |s, _, w, cx| s.begin_coordinate(axis, w, cx)))

@@ -292,7 +292,7 @@ impl Studio {
             .border_color(rgb(p.line))
             .child(heading(title))
             .when_some(self.failed.as_ref(), |d, reason| {
-                d.child(muted(p, reason.clone()).text_color(rgb(p.danger)).flex_1())
+                d.child(crate::ui::feedback::banner(p, &reason).flex_1())
             })
             .child(div().flex_1())
             .when(
@@ -357,7 +357,7 @@ impl Studio {
                 .gap_0()
                 .px_0()
                 .child(board::glyph("X"))
-                .tooltip(move |w, cx| Tooltip::new(l.t("关闭", "Close")).build(w, cx)),
+                .tooltip(move |w, cx| Tooltip::new(l.t("关闭", "Close")).rounded(crate::ui::control_radius()).build(w, cx)),
             )
     }
 }

@@ -955,7 +955,7 @@ impl Studio {
           .child(header).child(toggle)
           .child(stack().gap_1().flex_none().child(largetext(l.t("安装位置（随目标游戏实例解析）","Install location (target game instance)")))
             .child(muted(p,l.t("资源包安装到所选实例的 SimCityData，存档导入该实例指定的存档根目录。安装器根据包内的目标声明定位，无需沿用作者的磁盘路径。","Packages go into the selected instance’s SimCityData folder. Saves go into its configured save folder. The installer resolves the destinations without using the author’s local paths."))))
-          .child(row().flex_none().child(row().id("dist-local").cursor_pointer().debug_selector(||"studio-dist-local".into())
+          .child(row().flex_none().child(row().id("dist-local").cursor_pointer().map(crate::ui::pressable).debug_selector(||"studio-dist-local".into())
            .child(gpui_component::Icon::default().path(if d.local_expanded{"lucide/ChevronDown.svg"}else{"lucide/ChevronRight.svg"}).size(px(14.)))
            .child(largetext(l.t("本机试装目录（可选）","Local test installation folders (optional)")))
            .on_click(cx.listener(|s,_,_,cx|{

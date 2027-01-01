@@ -398,10 +398,10 @@ fn tile(card: &Card, p: Palette, cx: &Context<Studio>, index: usize) -> impl Int
         .id(("lot-copy", index))
         .debug_selector(move || format!("lot-copy-{index}"))
         .p_2()
-        .rounded(px(5.))
+        .rounded(crate::ui::control_radius())
         .flex_none()
         .gap_1()
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .border_1()
         .border_color(rgb(p.line))
         .hover(move |d| d.border_color(rgb(p.primary)))
@@ -432,14 +432,15 @@ pub(in super::super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) ->
         .gap_2()
         .flex_none()
         .child(heading(l.t("地块素材库", "Lot library")))
+        .when_some(shelf.error.as_deref(), |d,e| d.child(crate::ui::feedback::banner(p,e)))
         .child(
             stack()
                 .id("asset-lot-open")
                 .debug_selector(|| "asset-lot-open".into())
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .border_1()
                 .border_color(rgb(p.line))
-                .rounded(px(5.))
+                .rounded(crate::ui::control_radius())
                 .items_center()
                 .justify_center()
                 .h(px(82.))
@@ -483,9 +484,6 @@ pub(in super::super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) ->
                     .debug_selector(|| "store-lot-drawing".into()),
                 ),
         );
-    }
-    if let Some(reason) = &shelf.error {
-        section = section.child(muted(p, reason.clone()).text_color(rgb(p.danger)))
     }
     if shelf.cards.is_empty() {
         section = section.child(muted(

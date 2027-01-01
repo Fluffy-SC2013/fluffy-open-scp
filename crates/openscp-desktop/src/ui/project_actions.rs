@@ -109,10 +109,7 @@ impl Panel {
                 })));
             }
         }
-        if let Some(message) = &self.error {
-            body = body.child(muted(p, message.clone()).text_color(rgb(p.danger)));
-        }
-        (self.logic.is_some() || self.error.is_some()).then_some(body)
+        self.logic.is_some().then_some(body)
     }
 }
 impl Project {
@@ -320,7 +317,7 @@ impl Studio {
             .bg(rgb(p.primary))
             .text_color(rgb(0xffffff))
             .rounded(px(4.))
-            .cursor_pointer()
+            .cursor_pointer().map(crate::ui::pressable)
             .hover(move |d| d.bg(rgb(p.brand)))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.shell.working {
@@ -407,7 +404,7 @@ impl Studio {
                     )
                     .child(
                         muted(p, count.to_string())
-                            .rounded_full()
+                            .rounded(gpui::px(2.))
                             .px_2()
                             .bg(rgb(p.surface))
                             .border_1()
@@ -426,7 +423,7 @@ impl Studio {
                         .child(
                             div()
                                 .p_2()
-                                .rounded_full()
+                                .rounded(gpui::px(2.))
                                 .border_1()
                                 .border_color(rgb(p.line))
                                 .text_color(rgb(p.muted))
@@ -436,10 +433,18 @@ impl Studio {
                 )
             })
             .when(count > 0, |d| d.child(self.job_history(pr, home, p, cx)));
+        let jobs = if home { &project.catalog.jobs } else { &project.jobs };
+        let latest=jobs.iter().max_by_key(|job| job.submitted_at_ms);
+        let mut host=stack().w_full().max_w(px(1360.));
+        if let Some(job)=latest.filter(|j| j.status==BuildJobStatus::Failed || j.error.is_some()) {
+            host=host.child(repo::failure(job,p));
+        } else if let Some(msg)=state.error.as_deref() {
+            host=host.child(feedback::banner(p,msg));
+        }
         if home {
-            body
+            host.flex_none().child(body)
         } else {
-            stack().flex_1().child(scroll("build-actions").child(body))
+            host.flex_1().child(scroll("build-actions").child(body))
         }
     }
 
@@ -500,7 +505,7 @@ impl Studio {
                     row()
                         .id(("build-run", i))
                         .debug_selector(move || format!("studio-job-{i}"))
-                        .cursor_pointer()
+                        .cursor_pointer().map(crate::ui::pressable)
                         .gap_3()
                         .px_3()
                         .py_2()
@@ -513,7 +518,7 @@ impl Studio {
                         .child(
                             row()
                                 .size(px(26.))
-                                .rounded_full()
+                                .rounded(gpui::px(2.))
                                 .bg(tint)
                                 .justify_center()
                                 .flex_none()
@@ -538,7 +543,7 @@ impl Studio {
                                             div()
                                                 .text_size(px(11.))
                                                 .px_2()
-                                                .rounded_full()
+                                                .rounded(gpui::px(2.))
                                                 .bg(tint)
                                                 .text_color(rgb(color))
                                                 .child(caption),
@@ -562,7 +567,7 @@ impl Studio {
                         row()
                             .id(("reveal-build", i))
                             .debug_selector(move || format!("studio-artifact-{i}"))
-                            .cursor_pointer()
+                            .cursor_pointer().map(crate::ui::pressable)
                             .size(px(30.))
                             .justify_center()
                             .rounded(px(4.))
@@ -572,7 +577,7 @@ impl Studio {
                             .tooltip(move |w, cx| {
                                 gpui_component::tooltip::Tooltip::new(
                                     l.t("打开构建产物所在位置", "Show build output in folder"),
-                                )
+                                ).rounded(crate::ui::control_radius())
                                 .build(w, cx)
                             })
                             .child(Icon::default().path("lucide/FolderOpen.svg").size(px(16.)))
@@ -585,7 +590,7 @@ impl Studio {
                 stack()
                     .flex_none()
                     .overflow_hidden()
-                    .rounded(px(5.))
+                    .rounded(crate::ui::control_radius())
                     .border_1()
                     .border_color(rgb(if selected { p.ring } else { p.line }))
                     .child(head)
@@ -612,6 +617,7 @@ impl Studio {
             .bg(rgb(p.surface))
             .border_t_1()
             .border_color(rgb(p.line))
+            .when(job.status==BuildJobStatus::Failed || job.error.is_some(), |d| d.child(repo::failure(job,p)))
             .child(
                 row()
                     .justify_between()
@@ -632,7 +638,7 @@ impl Studio {
                     .py_1()
                     .px_2()
                     .rounded(px(4.))
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .gap_2()
                     .hover(move |v| v.bg(rgb(p.hover)))
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -673,31 +679,13 @@ impl Studio {
             }
         }
         if job.status == BuildJobStatus::Failed || job.error.is_some() {
-            let phase = job
-                .events
-                .iter()
-                .rev()
-                .find(|e| matches!(e.kind, StageEventKind::Failed));
-            let error = job
-                .error
-                .as_deref()
-                .or_else(|| phase.and_then(|e| e.detail.as_str()))
-                .unwrap_or_default();
-            let stage = phase
-                .map(|ev| ev.stage.as_str())
-                .unwrap_or("project-preflight");
-            out = out.child(div().text_color(rgb(p.danger)).child(format!(
-                "{} · {} ({stage})",
-                l.t("构建失败", "Build failed"),
-                stages::label(stage, l)
-            )));
-            if !error.is_empty() {
-                out = out
-                    .child(div().text_color(rgb(p.danger)).child(error.to_owned()))
-                    .child(self.diagnostic(home, false, ui.raw_error, p, cx));
-                if ui.raw_error {
-                    out = out.child(repo::failure(job, p))
-                }
+            // Keep the recorded phase and payload behind the explicit log disclosure.
+            out=out.child(self.diagnostic(home,false,ui.raw_error,p,cx));
+            if ui.raw_error {
+                let failed=job.events.iter().rev().find(|e|matches!(e.kind,StageEventKind::Failed));
+                let raw=job.error.as_deref().or_else(||failed.and_then(|e|e.detail.as_str())).unwrap_or_default();
+                let phase=failed.map_or("project-preflight",|e|e.stage.as_str());
+                out=out.child(div().font_family("Consolas").child(format!("[{phase}] {raw}")));
             }
         } else if let Some(result) = &job.result {
             out = out.child(
@@ -741,7 +729,7 @@ impl Studio {
             row()
                 .id(name)
                 .debug_selector(move || name.into())
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .gap_1()
                 .child(muted(p, if open { "▾" } else { "▸" }))
                 .child(muted(p, l.t("原始信息", "Raw details")))
@@ -769,7 +757,7 @@ impl Studio {
                     .id("job-panel-runtime")
                     .underline()
                     .debug_selector(|| "job-panel-runtime".into())
-                    .when(!self.shell.working, |link| link.cursor_pointer()
+                    .when(!self.shell.working, |link| link.cursor_pointer().map(crate::ui::pressable)
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.export_shared_panel(home, job.clone(), cx)
                         }))),

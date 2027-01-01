@@ -509,7 +509,7 @@ impl Studio {
                                     .line_height(px(18.))
                                     .border_b_1()
                                     .border_color(rgb(p.line))
-                                    .cursor_pointer()
+                                    .cursor_pointer().map(crate::ui::pressable)
                                     .hover(move |d| d.bg(rgb(p.hover)))
                                     .child(
                                         stack()
@@ -528,7 +528,7 @@ impl Studio {
                                             .child(value),
                                     )
                                     .tooltip(move |w, cx| {
-                                        gpui_component::tooltip::Tooltip::new(tip.clone())
+                                        gpui_component::tooltip::Tooltip::new(tip.clone()).rounded(crate::ui::control_radius())
                                             .build(w, cx)
                                     })
                                     .on_click(move |_, _, cx| {

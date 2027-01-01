@@ -172,7 +172,7 @@ impl Studio {
                 muted(p, status)
                     .id("studio-packages-status")
                     .flex_none()
-                    .tooltip(move |w, cx| Tooltip::new(message.clone()).build(w, cx)),
+                    .tooltip(move |w, cx| Tooltip::new(message.clone()).rounded(crate::ui::control_radius()).build(w, cx)),
             )
             .child(ctl(
                 "studio-packages-pick",

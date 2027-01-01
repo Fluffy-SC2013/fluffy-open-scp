@@ -29,7 +29,7 @@ fn rail(
         .bg(rgb(p.surface))
         .border_1()
         .border_color(rgb(p.line))
-        .rounded(px(6.))
+        .rounded(crate::ui::control_radius())
         .on_key_down(cx.listener(move |s, event: &KeyDownEvent, w, cx| {
             let state = &mut s.shell.desk.annotations;
             if let Some(next) = nav_key(
@@ -80,7 +80,7 @@ fn rail(
                 .px(px(9.))
                 .gap(px(8.))
                 .rounded(px(4.))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .text_size(px(12.))
                 .text_color(rgb(if chosen { p.ink } else { p.muted }))
                 .when(chosen, |r| r.bg(rgb(p.active)))
@@ -98,7 +98,7 @@ fn rail(
                         .child(g.label.clone()),
                 )
                 .child(div().flex_none().child(g.shown.len().to_string()))
-                .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx))
+                .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).rounded(crate::ui::control_radius()).build(w, cx))
                 .on_click(cx.listener(move |s, _, w, cx| {
                     focus.focus(w);
                     s.shell.desk.annotations.select(i);
@@ -152,7 +152,7 @@ fn header(s: &Studio, p: Palette, w: &Window, cx: &Context<Studio>) -> Div {
         .child(l.t("刷新", "Refresh"))
         .when(loading, |v| v.opacity(0.55))
         .when(!loading, |v| {
-            v.cursor_pointer()
+            v.cursor_pointer().map(crate::ui::pressable)
                 .hover(move |d| d.bg(rgb(p.active)))
                 .on_click(cx.listener(|s, _, _, cx| s.refresh(cx)))
         });
@@ -198,7 +198,7 @@ fn group_head(state: &Notes, group: &Group, p: Palette, cx: &Context<Studio>) ->
                 .truncate()
                 .px(px(12.))
                 .py(px(3.))
-                .rounded_full()
+                .rounded(gpui::px(2.))
                 .bg(rgb(p.active))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(group.label.clone()),
@@ -214,7 +214,7 @@ fn group_head(state: &Notes, group: &Group, p: Palette, cx: &Context<Studio>) ->
                     .text_size(px(10.5))
                     .truncate()
                     .child(name.clone())
-                    .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx)),
+                    .tooltip(move |w, cx| Tooltip::new(name.clone()).rounded(crate::ui::control_radius()).build(w, cx)),
             )
         })
         .child(
@@ -228,7 +228,7 @@ fn group_head(state: &Notes, group: &Group, p: Palette, cx: &Context<Studio>) ->
                 .border_1()
                 .border_color(rgb(p.line))
                 .rounded(px(4.))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .hover(move |d| d.bg(rgb(p.active)))
                 .child(lucide("Copy").size(px(13.)))
                 .child(l.t("复制全部 TGI", "Copy all TGIs"))
@@ -256,10 +256,10 @@ fn item_button(
         .rounded(px(4.))
         .border_color(rgb(p.line))
         .text_color(rgb(p.muted))
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .hover(move |d| d.bg(rgb(p.active)).text_color(rgb(p.ink)))
         .child(lucide(icon).size(px(13.)))
-        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+        .tooltip(move |w, cx| Tooltip::new(tip).rounded(crate::ui::control_radius()).build(w, cx))
 }
 
 fn record(
@@ -338,10 +338,10 @@ fn record(
         code()
             .id(("instance", i))
             .debug_selector(move || format!("note-tgi-{i}"))
-            .cursor_pointer()
+            .cursor_pointer().map(crate::ui::pressable)
             .hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.ink)))
             .child(format!("{:08x}", n.key().2))
-            .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
+            .tooltip(move |w, cx| Tooltip::new(title.clone()).rounded(crate::ui::control_radius()).build(w, cx))
             .on_click(cx.listener(move |s, _, _, cx| {
                 cx.stop_propagation();
                 s.copy_annotation(instance.clone(), cx)
@@ -355,7 +355,7 @@ fn record(
                 .debug_selector(move || format!("note-origin-{i}"))
                 .bg(rgb(p.hover))
                 .child(source[18..].to_owned())
-                .tooltip(move |w, cx| Tooltip::new(description.clone()).build(w, cx)),
+                .tooltip(move |w, cx| Tooltip::new(description.clone()).rounded(crate::ui::control_radius()).build(w, cx)),
         );
     } else if !effect && !shared {
         label = label.child(
@@ -375,7 +375,7 @@ fn record(
         .pl(px(6.))
         .pb(px(7.))
         .pr(px(8.))
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .text_size(px(12.))
         .on_click(cx.listener(move |s, _, w, cx| {
             focus.focus(w);
@@ -481,7 +481,7 @@ fn pane(
         .bg(rgb(p.surface))
         .border_1()
         .border_color(rgb(p.line))
-        .rounded(px(6.))
+        .rounded(crate::ui::control_radius())
         .child(group_head(state, group, p, cx));
     let shared = group.package.is_some();
     if group.shown.len() <= 40 {
@@ -664,7 +664,7 @@ impl Studio {
                     .bg(rgb(p.surface))
                     .border_1()
                     .border_color(rgb(p.line))
-                    .rounded(px(6.))
+                    .rounded(crate::ui::control_radius())
                     .p(px(10.))
                     .shadow_md()
                     .child(lucide("CircleCheck").size(px(14.)))

@@ -342,7 +342,7 @@ impl Panel {
                             Tooltip::new(l.t(
                                 "筛选音源（ID、Bank 或包名）",
                                 "Filter sources (ID, bank or package)",
-                            ))
+                            )).rounded(crate::ui::control_radius())
                             .build(w, cx)
                         })
                         .child(
@@ -453,11 +453,11 @@ impl Panel {
                                         l.t("份来源", "matches")
                                     );
                                     line = line
-                                        .cursor_pointer()
+                                        .cursor_pointer().map(crate::ui::pressable)
                                         .hover(move |d| d.bg(rgb(p.hover)))
                                         .child(muted(p, source_size(sound.bytes)).flex_none())
                                         .tooltip(move |w, cx| {
-                                            Tooltip::new(hint.clone()).build(w, cx)
+                                            Tooltip::new(hint.clone()).rounded(crate::ui::control_radius()).build(w, cx)
                                         })
                                         .on_click(move |_, _, cx| {
                                             let _ =
@@ -501,7 +501,7 @@ impl Panel {
             body = body.child(muted(p, l.t("正在加载音源…", "Loading audio…")))
         }
         if let Some(error) = &self.decode_error {
-            body = body.child(muted(p, error.clone()).text_color(rgb(p.danger)))
+            body = body.child(crate::ui::feedback::banner(p, &error))
         }
         if let Some(current) = self.current() {
             let mut actions = row().flex_wrap().flex_none();
@@ -528,7 +528,7 @@ impl Panel {
                             .whitespace_nowrap()
                             .debug_selector(|| "audio-source-text".into()),
                     )
-                    .tooltip(move |w, cx| Tooltip::new(location.clone()).build(w, cx));
+                    .tooltip(move |w, cx| Tooltip::new(location.clone()).rounded(crate::ui::control_radius()).build(w, cx));
                 let identity = row()
                     .w_full()
                     .flex_none()

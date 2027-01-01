@@ -329,7 +329,7 @@ fn picker(
     let width = px(if package { 320. } else { 300. });
     let owner = cx.weak_entity();
     let empty = values.is_empty();
-    let button = Button::new(id)
+    let button = Button::new(id).map(crate::ui::pressable)
         .small()
         .h(px(34.))
         .max_w(px(336.))
@@ -582,7 +582,7 @@ impl Studio {
                     .right(px(24.))
                     .flex_col()
                     .items_start()
-                    .rounded_md()
+                    .rounded(crate::ui::control_radius())
                     .border_1()
                     .occlude()
             }));

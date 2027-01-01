@@ -138,6 +138,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         ));
     }
     let arranging = b.assets.planner.open && !rows.is_empty();
+    if !arranging { card = card.w_full().max_w(px(960.)); }
     if !rows.is_empty() {
         card = card.child(trial::toggle(b, p, cx))
     }

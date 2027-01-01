@@ -178,7 +178,7 @@ impl ProjectGallery {
                     .px_2()
                     .rounded(px(4.))
                     .bg(rgb(p.bg))
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .child(
                         Icon::new(if expanded {
                             IconName::ChevronDown
@@ -196,7 +196,7 @@ impl ProjectGallery {
                     .child(
                         muted(p, total.to_string())
                             .px_2()
-                            .rounded_full()
+                            .rounded(gpui::px(2.))
                             .bg(rgb(p.hover)),
                     )
                     .on_click(cx.listener(move |s, _, _, cx| s.toggle_decal_group(group, cx))),
@@ -214,7 +214,7 @@ impl ProjectGallery {
                         .flex_none()
                         .h(px(17.))
                         .tooltip(move |w, cx| {
-                            gpui_component::tooltip::Tooltip::new(path.clone()).build(w, cx)
+                            gpui_component::tooltip::Tooltip::new(path.clone()).rounded(crate::ui::control_radius()).build(w, cx)
                         })
                         .font_family("Consolas")
                         .text_size(px(10.))
@@ -223,7 +223,7 @@ impl ProjectGallery {
                 );
                 if let Some(error) = self.failed.get(&i) {
                     body = body
-                        .child(section.child(muted(p, error.clone()).text_color(rgb(p.danger))));
+                        .child(section.child(crate::ui::feedback::banner(p, &error)));
                     continue;
                 }
                 let Some(g) = self.dictionaries.get(&i) else {
@@ -326,7 +326,7 @@ impl ProjectGallery {
                             .id(("studio-decal", pos))
                             .debug_selector(move || format!("studio-decal-{i}-{pos}"))
                             .tooltip(move |w, cx| {
-                                gpui_component::tooltip::Tooltip::new(hint.clone()).build(w, cx)
+                                gpui_component::tooltip::Tooltip::new(hint.clone()).rounded(crate::ui::control_radius()).build(w, cx)
                             })
                             .flex_1()
                             .h_full()
@@ -336,7 +336,7 @@ impl ProjectGallery {
                             .border_1()
                             .rounded(px(4.))
                             .border_color(rgb(p.line))
-                            .cursor_pointer()
+                            .cursor_pointer().map(crate::ui::pressable)
                             .hover(move |d| d.bg(rgb(p.hover)))
                             .text_size(px(10.))
                             .relative()

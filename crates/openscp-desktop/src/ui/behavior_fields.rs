@@ -661,7 +661,7 @@ pub(super) fn form(b: &Behaviors, k: &str, busy: bool, p: Palette, cx: &Context<
                 ("inherit", l.t("继承 donor", "Inherit donor")),
                 ("explicit", l.t("显式写入", "Write values")),
             ];
-            let select = Button::new(("asset-utility", i))
+            let select = Button::new(("asset-utility", i)).map(crate::ui::pressable)
                 .small()
                 .w_full()
                 .disabled(busy)

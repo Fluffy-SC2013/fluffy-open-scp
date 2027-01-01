@@ -246,7 +246,7 @@ pub(in super::super) fn overlay(
                 let selected = options.iter().position(|o| o.0 == current);
                 let label = selected.map_or(legacy, |i| l.t(options[i].1, options[i].2));
                 let show_legacy = current.is_empty();
-                let picker = Button::new("asset-residence-profile")
+                let picker = Button::new("asset-residence-profile").map(crate::ui::pressable)
                     .w_full()
                     .label(label)
                     .dropdown_caret(true)

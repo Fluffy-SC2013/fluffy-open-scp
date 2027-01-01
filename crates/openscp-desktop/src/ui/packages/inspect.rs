@@ -103,7 +103,7 @@ impl Studio {
                 .justify_center()
                 .flex_1()
                 .h_full()
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .text_size(px(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(if mode == preview { p.brand } else { p.muted }))
@@ -142,7 +142,7 @@ impl Studio {
                                 .truncate()
                                 .id("package-preview-title")
                                 .tooltip(move |w, cx| {
-                                    gpui_component::tooltip::Tooltip::new(name.clone()).build(w, cx)
+                                    gpui_component::tooltip::Tooltip::new(name.clone()).rounded(crate::ui::control_radius()).build(w, cx)
                                 }),
                         ),
                     )
@@ -158,7 +158,7 @@ impl Studio {
                                     .truncate()
                                     .id("package-preview-tgi")
                                     .tooltip(move |w, cx| {
-                                        gpui_component::tooltip::Tooltip::new(tip.clone())
+                                        gpui_component::tooltip::Tooltip::new(tip.clone()).rounded(crate::ui::control_radius())
                                             .build(w, cx)
                                     }),
                             )

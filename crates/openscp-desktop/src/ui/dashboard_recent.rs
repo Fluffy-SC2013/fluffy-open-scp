@@ -78,7 +78,7 @@ impl Dashboard {
                         .id("overview-view-all")
                         .debug_selector(|| "overview-view-all".into())
                         .flex_none()
-                        .cursor_pointer()
+                        .cursor_pointer().map(crate::ui::pressable)
                         .text_color(rgb(p.primary))
                         .text_size(px(12.))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -153,7 +153,7 @@ impl Dashboard {
                                     list_row(p, file, details, marker)
                                         .id(("overview-package", i))
                                         .tooltip(move |w, cx| {
-                                            Tooltip::new(path.clone()).build(w, cx)
+                                            Tooltip::new(path.clone()).rounded(crate::ui::control_radius()).build(w, cx)
                                         })
                                         .child(
                                             muted(p, age(now, pkg.last_opened_at))
@@ -195,7 +195,7 @@ impl Dashboard {
                                     "warn" => summary::warning(p),
                                     _ => p.primary,
                                 };
-                                let marker = div().size(px(7.)).rounded_full().bg(rgb(tone));
+                                let marker = div().size(px(7.)).rounded(gpui::px(2.)).bg(rgb(tone));
                                 let hint = event.message.clone();
                                 Some(
                                     list_row(
@@ -205,7 +205,7 @@ impl Dashboard {
                                         marker,
                                     )
                                     .id(("overview-event", i))
-                                    .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx)),
+                                    .tooltip(move |w, cx| Tooltip::new(hint.clone()).rounded(crate::ui::control_radius()).build(w, cx)),
                                 )
                             })
                             .collect()

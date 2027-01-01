@@ -99,11 +99,11 @@ pub(in crate::ui::shell) fn menu(
     if values.is_empty() {
         return div()
             .opacity(0.48)
-            .child(Button::new(id).small().label(label).dropdown_caret(true))
+            .child(Button::new(id).map(crate::ui::pressable).small().label(label).dropdown_caret(true))
             .into_any_element();
     }
     let owner = cx.weak_entity();
-    Button::new(id)
+    Button::new(id).map(crate::ui::pressable)
         .label(label)
         .small()
         .dropdown_caret(true)
@@ -295,7 +295,7 @@ impl Studio {
                             .debug_selector(||"map-scope-error".into())
                             .px_3()
                             .pb_2()
-                            .tooltip(move|w,cx|Tooltip::new(raw.clone()).build(w,cx)),
+                            .tooltip(move|w,cx|Tooltip::new(raw.clone()).rounded(crate::ui::control_radius()).build(w,cx)),
                         )
                     })
                     .when(!sources.missing.is_empty(), |d| {

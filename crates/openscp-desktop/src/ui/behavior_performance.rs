@@ -154,7 +154,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     labels.extend(values.iter().map(|k| caption(k, l)));
     let preset = values.get(index.wrapping_sub(1));
     let owner = cx.weak_entity();
-    let selector = Button::new("asset-performance-preset")
+    let selector = Button::new("asset-performance-preset").map(crate::ui::pressable)
         .small()
         .w_full()
         .label(labels[index].clone())

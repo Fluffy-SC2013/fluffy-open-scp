@@ -74,7 +74,7 @@ impl Studio {
         let owner = cx.weak_entity();
         let origin = b.selected();
         let l = self.language;
-        let choices = Button::new("resource-export-choices")
+        let choices = Button::new("resource-export-choices").map(crate::ui::pressable)
             .small()
             .label(l.t("导出", "Export"))
             .dropdown_caret(true)
@@ -162,7 +162,7 @@ impl Studio {
         };
         let owner = cx.weak_entity();
         let l = self.language;
-        let button = Button::new("model-export-choices")
+        let button = Button::new("model-export-choices").map(crate::ui::pressable)
             .small()
             .label(l.t("导出", "Export"))
             .dropdown_caret(true)

@@ -642,7 +642,7 @@ impl Preview {
                                 .child(muted(p, raster_hint(active, l)).flex_1().min_w_0()),
                         )
                         .when_some(rotation.channel_error.as_ref(), |d, e| {
-                            d.child(muted(p, e.clone()).text_color(rgb(p.danger)))
+                            d.child(crate::ui::feedback::banner(p, &e))
                         })
                         .child(
                             muted(

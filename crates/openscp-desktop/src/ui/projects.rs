@@ -212,7 +212,7 @@ impl Studio {
             .gap_2()
             .border_1()
             .border_color(rgb(p.line))
-            .rounded(px(5.))
+            .rounded(crate::ui::control_radius())
             .bg(rgb(p.surface))
             .child(Icon::default().path("lucide/FolderOpen.svg").size(px(15.)))
             .child(muted(p, l.t("项目管理目录", "Mod project root")).flex_none())
@@ -342,7 +342,7 @@ impl Studio {
                     .h_full()
                     .px_2()
                     .flex_none()
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .text_color(rgb(p.muted))
                     .when(active, |d| {
                         d.border_b_2()
@@ -354,7 +354,7 @@ impl Studio {
                     .child(title.to_owned())
                     .child(
                         div()
-                            .rounded_full()
+                            .rounded(gpui::px(2.))
                             .bg(rgb(p.hover))
                             .px(px(7.))
                             .text_size(px(11.))
@@ -379,7 +379,7 @@ impl Studio {
         let start = page * PER_PAGE;
         let mut table = stack()
             .flex_none()
-            .rounded(px(6.))
+            .rounded(crate::ui::control_radius())
             .bg(rgb(p.surface))
             .border_1()
             .border_color(rgb(p.line))
@@ -468,7 +468,7 @@ impl Studio {
                     .child(
                         row().w(px(92.)).child(
                             badge(status(&v.status, l).into(), color)
-                                .rounded_full()
+                                .rounded(gpui::px(2.))
                                 .px(px(9.)),
                         ),
                     )

@@ -69,7 +69,7 @@ pub(in super::super) fn toolbar(
                 .debug_selector(move || id.into())
                 .h(px(26.))
                 .px_2()
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .text_size(px(12.))
                 .text_color(rgb(if r.refined == flag { 0xffffff } else { p.muted }))
                 .bg(rgb(if r.refined == flag {
@@ -99,7 +99,7 @@ pub(in super::super) fn toolbar(
                     Tooltip::new(l.t(
                         "调整场景时段，预览昼夜光照。",
                         "Adjust the time to preview daylight and night lighting.",
-                    ))
+                    )).rounded(crate::ui::control_radius())
                     .build(w, cx)
                 })
                 .child(l.t("时段", "Time"))
@@ -157,7 +157,7 @@ pub(in super::super) fn toolbar(
                     .flex_none()
                     .text_size(px(11.))
                     .text_color(rgb(p.muted))
-                    .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx))
+                    .tooltip(move |w, cx| Tooltip::new(hint).rounded(crate::ui::control_radius()).build(w, cx))
                     .child(div().debug_selector(move || id.into()).child(
                         Switch::new(id).small().checked(on).on_click(cx.listener(
                             move |s, on: &bool, _, cx| {

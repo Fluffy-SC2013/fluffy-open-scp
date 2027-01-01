@@ -135,16 +135,16 @@ impl Studio {
                     .border_color(rgb(p.line))
                     .child(
                         row()
-                            .child(div().rounded_full().size(px(7.)).bg(rgb(color)))
+                            .child(div().rounded(gpui::px(2.)).size(px(7.)).bg(rgb(color)))
                             .child(div().flex_1().truncate().child(item.label.clone()))
                             .child(muted(p, label).text_color(rgb(color))),
                     )
                     .when_some(item.error.clone(), |d, msg| {
-                        d.child(muted(p, msg).text_color(rgb(p.danger)))
+                        d.child(crate::ui::feedback::banner(p, &msg))
                     })
                     .child(muted(
                         p,
-                        format!("{}   {}", item.stage.as_deref().unwrap_or_default(), time),
+                        format!("{}   {}", item.stage.as_deref().map(|k| workbench::stages::label(k,l)).unwrap_or_default(), time),
                     )),
             );
         }

@@ -134,7 +134,7 @@ pub(in super::super) fn menu(b: &Behaviors, p: Palette, cx: &Context<Studio>) ->
     let refined = b.assets.render.refined;
     let l = p.language;
     let owner = cx.weak_entity();
-    let trigger = Button::new("asset-export-menu")
+    let trigger = Button::new("asset-export-menu").map(crate::ui::pressable)
         .small()
         .icon(asset_icon("Download", 14.))
         .dropdown_menu(move |mut menu, _, _| {
@@ -206,10 +206,10 @@ fn action(
         .bg(rgb(if active { p.active } else { p.surface }))
         .text_color(rgb(if active { p.primary } else { p.ink }))
         .child(asset_icon(name, 14.))
-        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).build(w, cx))
+        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).rounded(crate::ui::control_radius()).build(w, cx))
         .map(|d| {
             if enabled {
-                d.cursor_pointer()
+                d.cursor_pointer().map(crate::ui::pressable)
                     .hover(|d| d.bg(rgb(p.hover)))
                     .on_click(cx.listener(move |s, _, w, cx| run(s, w, cx)))
             } else {

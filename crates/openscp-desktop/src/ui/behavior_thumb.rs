@@ -117,7 +117,7 @@ pub(in super::super) fn view(
         .bg(rgb(p.bg));
     if let Some(id) = key.clone() {
         card = card
-            .cursor_pointer()
+            .cursor_pointer().map(crate::ui::pressable)
             .on_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
                 s.open_asset_target(Some(id.clone()), Section::Model, cx)
             }));

@@ -99,7 +99,7 @@ impl Specimen {
                 format!("{} B", workspace::number(self.data.len())),
             ))
             .tooltip(move |w, cx| {
-                gpui_component::tooltip::Tooltip::new(metadata.clone()).build(w, cx)
+                gpui_component::tooltip::Tooltip::new(metadata.clone()).rounded(crate::ui::control_radius()).build(w, cx)
             });
         let samples = stack()
             .min_h(px(220.))

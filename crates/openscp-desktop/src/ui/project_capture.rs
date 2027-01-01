@@ -226,7 +226,7 @@ fn picker(
                 .rounded(px(4.))
                 .border_1()
                 .border_color(rgb(p.line))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .child(div().flex_1().truncate().child(caption))
                 .child(Icon::new(IconName::ChevronDown).size(px(13.)))
                 .on_click(cx.listener(move |s, _, _, cx| {
@@ -273,6 +273,7 @@ impl Studio {
         let l = p.language;
         let a = &self.shell.analysis;
         let mut pane = stack().gap_2().flex_none();
+        if let Some(e) = &pr.targets.error { pane = pane.child(crate::ui::feedback::banner(p,e)); }
         let map = matches!(pr.kind_name.as_str(), "map" | "map_resources");
         if !map {
             let mut selected = if pr.targets.choices.is_empty() {
@@ -309,7 +310,7 @@ impl Studio {
                     })
                     .child(div().flex_1().truncate().child(title))
                     .tooltip(move |w, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                        gpui_component::tooltip::Tooltip::new(tip.clone()).rounded(crate::ui::control_radius()).build(w, cx)
                     }),
                 );
             }
@@ -333,9 +334,6 @@ impl Studio {
                         |s, _, cx| s.refresh(cx),
                     )),
             );
-            if let Some(message) = &pr.targets.error {
-                pane = pane.child(muted(p, message.clone()).text_color(rgb(p.danger)))
-            }
             pane = pane.child(a.inventory.view(p));
         }
         let mut selected = l.t("全部", "All");

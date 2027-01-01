@@ -310,7 +310,7 @@ pub(in crate::ui::shell) fn render(
         rows = rows.child(
             div()
                 .id(("scene-issue", i))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .p_2()
                 .text_color(rgb(if p.dark { 0xf6bf61 } else { 0x9a5009 }))
                 .child(format!("{}   ", issue.text(l)))
@@ -325,7 +325,7 @@ pub(in crate::ui::shell) fn render(
             rows = rows.child(
                 div()
                     .id(("scene-repair", i))
-                    .cursor_pointer()
+                    .cursor_pointer().map(crate::ui::pressable)
                     .p_2()
                     .text_color(rgb(p.primary))
                     .child(if l.0 {

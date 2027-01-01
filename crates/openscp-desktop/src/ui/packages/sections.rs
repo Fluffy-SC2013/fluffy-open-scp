@@ -105,7 +105,7 @@ impl Sections {
                                     .px(px(10.))
                                     .border_b_1()
                                     .border_color(rgb(p.line))
-                                    .cursor_pointer()
+                                    .cursor_pointer().map(crate::ui::pressable)
                                     .hover(move |d| d.bg(rgb(p.hover)))
                                     .child(
                                         muted(p, format!("#{n}"))
@@ -281,11 +281,11 @@ impl Studio {
             .size(px(28.))
             .justify_center()
             .rounded(px(3.))
-            .cursor_pointer()
+            .cursor_pointer().map(crate::ui::pressable)
             .hover(move |d| d.bg(rgb(p.hover)))
             .child(Icon::new(IconName::Close).small())
             .tooltip(move |w, cx| {
-                gpui_component::tooltip::Tooltip::new(l.t("关闭", "Close")).build(w, cx)
+                gpui_component::tooltip::Tooltip::new(l.t("关闭", "Close")).rounded(crate::ui::control_radius()).build(w, cx)
             })
             .on_click(cx.listener(|s, _, _, cx| s.close_rw4_section(cx)));
         let mut panel = stack()

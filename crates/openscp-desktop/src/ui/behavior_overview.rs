@@ -171,7 +171,7 @@ pub(in super::super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>, bu
                 })
                 .when(!enabled, |d| d.opacity(0.65))
                 .when(enabled, |d| {
-                    d.cursor_pointer()
+                    d.cursor_pointer().map(crate::ui::pressable)
                         .on_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
                             s.edit_behavior(cx, |b, _| {
                                 b.assets.section = if annex {
@@ -252,7 +252,7 @@ pub(in super::super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>, bu
             .border_1()
             .border_color(rgb(p.line))
             .bg(rgb(p.surface))
-            .cursor_pointer()
+            .cursor_pointer().map(crate::ui::pressable)
             .hover(move |d| d.border_color(rgb(p.brand)).bg(rgb(p.hover)))
             .child(stack().flex_1().justify_center().child(art))
             .child(meta)
@@ -355,7 +355,7 @@ pub(in super::super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>, bu
                 .rounded(px(4.))
                 .text_size(px(14.))
                 .text_color(rgb(p.muted))
-                .cursor_pointer()
+                .cursor_pointer().map(crate::ui::pressable)
                 .hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.brand)))
                 .child(dashed(p))
                 .child(div().text_size(px(24.)).child("+"))

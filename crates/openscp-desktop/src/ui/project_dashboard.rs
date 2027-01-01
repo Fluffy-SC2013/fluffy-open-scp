@@ -163,8 +163,8 @@ impl Calendar {
                 let text = self.label(date, l);
                 column = column.child(
                     cell.id(("project-day", ((date - self.start) / DAY) as usize))
-                        .cursor_pointer()
-                        .tooltip(move |w, cx| Tooltip::new(text.clone()).build(w, cx))
+                        .cursor_pointer().map(crate::ui::pressable)
+                        .tooltip(move |w, cx| Tooltip::new(text.clone()).rounded(crate::ui::control_radius()).build(w, cx))
                         .hover(move |d| d.border_color(rgb(p.ring)))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.shell.project.catalog.day = Some(date);
@@ -265,7 +265,7 @@ pub(super) fn view(
                 .flex_1()
                 .px_3()
                 .h(px(38.))
-                .rounded(px(6.))
+                .rounded(crate::ui::control_radius())
                 .border_1()
                 .border_color(rgb(p.line))
                 .bg(rgb(p.surface))

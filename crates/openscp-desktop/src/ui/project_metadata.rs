@@ -452,6 +452,7 @@ impl Studio {
                     .border_l_1()
                     .border_color(rgb(p.line))
                     .shadow_xl()
+                    .when_some(self.failed.as_deref(), |d, e| d.child(crate::ui::feedback::banner(p, e)))
                     .child(
                         row().child(heading(title).flex_1()).child(
                             ctl("source-sheet-close", "", false, cx, |s, w, cx| {
@@ -481,9 +482,6 @@ impl Studio {
                             )
                             .when(remaining < 0, |d| d.text_color(rgb(p.danger))),
                         )
-                    })
-                    .when_some(self.failed.as_ref(), |v, error| {
-                        v.child(muted(p, error.clone()).text_color(rgb(p.danger)))
                     })
                     .child(
                         row()

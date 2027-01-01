@@ -568,7 +568,7 @@ impl Studio {
                     .bg(rgb(p.hover))
                     .child(
                         row()
-                            .rounded_full()
+                            .rounded(gpui::px(2.))
                             .border_1()
                             .border_color(rgb(p.line))
                             .px_2()
@@ -592,7 +592,7 @@ impl Studio {
                     .child(
                         div()
                             .id("reload-tree")
-                            .cursor_pointer()
+                            .cursor_pointer().map(crate::ui::pressable)
                             .text_color(rgb(p.muted))
                             .child(Icon::default().path("lucide/RefreshCw.svg").size(px(13.)))
                             .on_click(cx.listener(|s, _, _, cx| s.refresh(cx))),
@@ -808,10 +808,10 @@ fn tool(
         .flex_none()
         .size(px(26.))
         .justify_center()
-        .cursor_pointer()
+        .cursor_pointer().map(crate::ui::pressable)
         .rounded_sm()
         .text_color(rgb(p.muted))
-        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).build(w, cx))
+        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).rounded(crate::ui::control_radius()).build(w, cx))
         .hover(move |d| d.bg(rgb(p.hover)).text_color(rgb(p.ink)))
         .child(icon.size(px(14.)))
         .on_click(cx.listener(move |s, _, w, cx| action(s, w, cx)))

@@ -210,7 +210,6 @@ pub(super) fn tools(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             }));
     }
     card.child(bar)
-        .when(b.assets.parts.kind == 0, |d| d.child(auto_lights(b, p, cx)))
 }
 pub(super) fn auto_lights(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> impl IntoElement {
     lights::controls(b, p, cx)
