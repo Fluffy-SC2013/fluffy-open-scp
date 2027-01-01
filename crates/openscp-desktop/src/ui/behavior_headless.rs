@@ -197,13 +197,85 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     cx.update(|_, cx| {
         let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
         let path = &b.draft.data["paths"][0];
+        assert!(!b.assets.drawing_path);
         assert_eq!(path["type"], "vehicle");
         assert_eq!(path["pointIds"].as_array().unwrap().len(), 3);
     });
     assert!(cx.debug_bounds("asset-add-path").is_some());
+    // Click a middle point, enter a precise height, then exercise the same
+    // path history bindings as the viewport without touching other units.
+    click(cx, "asset-path-select-1");
+    cx.simulate_keystrokes("g");
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+        assert_eq!(b.assets.tools.mode, 1);
+        assert_eq!(
+            b.assets.inspector.selected,
+            Some(super::inspector::Unit::Path(1))
+        );
+    });
+    click(cx, "asset-coordinate-z");
+    cx.update(|w, cx| {
+        let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+        let input = b.assets.editing.as_ref().unwrap().input.clone();
+        input.update(cx, |v, cx| v.set_value("5.75", w, cx));
+    });
+    cx.run_until_parked();
+    click(cx, "asset-field-apply");
+    click(cx, "asset-path-select-1");
+    for (keys, count) in [
+        ("delete", 2),
+        ("ctrl-z", 3),
+        ("ctrl-shift-z", 2),
+        ("ctrl-z", 3),
+    ] {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+            let data = &b.draft.data;
+            assert_eq!(
+                super::array(&data["paths"][0]["pointIds"]).len(),
+                count,
+                "{keys}"
+            );
+            if count == 3 {
+                assert_eq!(data["pathPointUnits"][1]["point"][2], 5.75);
+                assert_eq!(data["pathPointUnits"][0]["tangent"][2], 5.75);
+            }
+        });
+    }
+    cx.simulate_keystrokes("ctrl-z");
+    cx.run_until_parked();
     click(cx, "asset-path-finish");
+    cx.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .shell
+                .flow
+                .behavior
+                .as_ref()
+                .unwrap()
+                .assets
+                .drawing_path
+        )
+    });
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert!(
+            !view
+                .read(cx)
+                .shell
+                .flow
+                .behavior
+                .as_ref()
+                .unwrap()
+                .assets
+                .drawing_path
+        )
+    });
     assert!(cx.debug_bounds("asset-add-path").is_some());
     click(cx, "asset-new-path-type-0");
     click(cx, "asset-add-path");

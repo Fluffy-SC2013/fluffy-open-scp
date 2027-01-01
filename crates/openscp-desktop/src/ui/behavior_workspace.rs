@@ -266,6 +266,7 @@ fn library(_s: &Studio, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div 
         .border_t_1()
         .border_color(rgb(p.line));
     let loaded = !b.base.revision.is_empty()
+        || (b.assets.section == Section::Paths && !array(&b.draft.data["pathPointUnits"]).is_empty())
         || b.draft.data["pendingScene"].is_object()
         || b.draft.data["assetPath"].is_string();
     let subpage = matches!(

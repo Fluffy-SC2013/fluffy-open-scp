@@ -1,6 +1,8 @@
 //! Typed asset paths. The workbench stores ordered references to scene
 //! pathPoint units. Entry resolution is shared with the package compiler.
 use super::*;
+#[path = "behavior_path_edit.rs"]
+pub(super) mod edit;
 use service::asset_build_m1::path_catalog;
 use std::{cell::Cell, rc::Rc};
 
@@ -60,18 +62,22 @@ pub(super) fn tangents(doc: &mut Value, index: usize) {
                 0.5
             };
             let tangent = std::array::from_fn::<f32, 3, _>(|k| (next[k] - prev[k]) * scale);
-            (key.as_str().unwrap_or_default().to_owned(), tangent)
+            (key.as_str().unwrap_or_default().to_owned(), (i, tangent))
         })
         .collect::<HashMap<_, _>>();
     if let Some(units) = doc["pathPointUnits"].as_array_mut() {
         for unit in units {
-            if let Some(tangent) = updates.get(id(unit)) {
+            if let Some((index, tangent)) = updates.get(id(unit)) {
+                unit["pointIndex"] = json!(index);
                 unit["tangent"] = json!(tangent);
             }
         }
     }
 }
 pub(super) fn append(doc: &mut Value, index: usize, position: [f32; 3]) {
+    append_after(doc, index, position, None)
+}
+fn append_after(doc: &mut Value, index: usize, position: [f32; 3], last: Option<u64>) {
     // Undo may leave a reserved reference in a restored path. A new point
     // cannot take that ID, even when the corresponding unit is absent.
     let reserved = array(&doc["paths"])
@@ -82,6 +88,7 @@ pub(super) fn append(doc: &mut Value, index: usize, position: [f32; 3]) {
         .map(id)
         .chain(reserved)
         .filter_map(|k| k.strip_prefix("pathPoint:")?.parse::<u64>().ok())
+        .chain(last)
         .max();
     let index_next = match high {
         Some(u64::MAX) => return,
@@ -233,6 +240,7 @@ pub(super) fn drawing(b: &Behaviors) -> bool {
 fn begin(b: &mut Behaviors, index: usize) {
     b.assets.path = index;
     b.assets.drawing_path = true;
+    b.assets.path_focus = true;
     b.assets.model_selected = false;
     b.assets.inspector.selected = None;
     b.assets.inspector.show_paths();
@@ -245,18 +253,114 @@ pub(super) fn place(b: &mut Behaviors, at: [f32; 3]) {
     }
     let i = b.assets.path;
     let before = array(&b.draft.data["pathPointUnits"]).len();
-    b.mutate(|d| append(&mut d.data, i, at));
+    let last = b.assets.last_point_index;
+    b.mutate(|d| append_after(&mut d.data, i, at, last));
     if array(&b.draft.data["pathPointUnits"]).len() > before {
+        b.assets.last_point_index = b.draft.data["pathPointUnits"][before]["index"].as_u64();
         b.assets.inspector.selected = Some(inspector::Unit::Path(before));
     }
 }
 
+pub(super) fn focus(b: &Behaviors) -> Option<usize> {
+    (b.assets.section == Section::Paths
+        && b.assets.path_focus
+        && b.assets.path < array(&b.draft.data["paths"]).len())
+    .then_some(b.assets.path)
+}
+pub(super) fn in_focus(b: &Behaviors, row: &Value) -> bool {
+    focus(b).is_none_or(|i| array(&b.draft.data["paths"][i]["pointIds"]).contains(&row["id"]))
+}
+fn delete_point(data: &mut Value, i: usize) {
+    let Some(row) = array(&data["pathPointUnits"]).get(i) else {
+        return;
+    };
+    let key = row["id"].clone();
+    if !key.is_string() {
+        return;
+    }
+    data["pathPointUnits"].as_array_mut().unwrap().remove(i);
+    for n in 0..array(&data["paths"]).len() {
+        let Some(ids) = data["paths"][n]["pointIds"].as_array_mut() else {
+            continue;
+        };
+        if ids.contains(&key) {
+            ids.retain(|v| v != &key);
+            tangents(data, n);
+        }
+    }
+    if array(&data["pathPointUnits"]).is_empty() {
+        data.as_object_mut().unwrap().remove("pathPointUnits");
+    }
+}
+
+fn delete_selected(b: &mut Behaviors, i: usize) {
+    b.assets.path_drag = None;
+    b.mutate(|d| delete_point(&mut d.data, i));
+    b.assets.inspector.selected = None;
+}
+
+pub(super) fn sync_point(data: &mut Value, i: usize) {
+    let name = id(&data["pathPointUnits"][i]).to_owned();
+    for k in 0..array(&data["paths"]).len() {
+        if array(&data["paths"][k]["pointIds"])
+            .iter()
+            .any(|p| p == &name)
+        {
+            tangents(data, k);
+        }
+    }
+}
 impl Studio {
-    pub(in crate::ui::shell) fn finish_path_draw(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(b) = self.shell.flow.behavior.as_mut().filter(|b| drawing(b)) else {
+    pub(in crate::ui::shell) fn path_key(
+        &mut self,
+        e: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(b) = self.shell.flow.behavior.as_mut() else {
             return false;
         };
-        b.assets.drawing_path = false;
+        if b.assets.locked
+            || b.assets.native.is_some()
+            || b.assets.sheet.is_some()
+            || self.shell.working
+            || b.assets.section != Section::Paths
+        {
+            return false;
+        }
+        let key = e.keystroke.key.as_str();
+        let mods = e.keystroke.modifiers;
+        if mods.alt {
+            return false;
+        }
+        if mods.control || mods.platform {
+            if key != "z" && key != "y" {
+                return false;
+            }
+            b.assets.path_drag = None;
+            b.history(key == "y" || mods.shift);
+            self.saved = false;
+        } else if drawing(b) && matches!(key, "escape" | "enter") {
+            b.assets.drawing_path = false;
+            b.assets.inspector.tab = 1;
+        } else if !drawing(b)
+            && key == "delete"
+            && let Some(inspector::Unit::Path(i)) = b.assets.inspector.selected
+        {
+            delete_selected(b, i);
+            self.saved = false;
+        } else if !drawing(b) && key == "g" {
+            b.assets.tools.mode = 1;
+            b.assets.inspector.tab = 1;
+        } else if key == "escape" {
+            b.assets.path_drag = None;
+            if b.assets.tools.mode != 0 {
+                b.assets.tools.mode = 0;
+            } else {
+                b.assets.inspector.selected = None;
+            }
+        } else {
+            return false;
+        }
         cx.notify();
         true
     }
@@ -267,6 +371,9 @@ impl Panel {
         if self.path >= n || self.section != Section::Paths || self.locked || self.native.is_some()
         {
             self.drawing_path = false;
+        }
+        if n == 0 {
+            self.path_focus = false;
         }
         self.path = self.path.min(n.saturating_sub(1));
         if matches!(self.inspector.selected,Some(inspector::Unit::Path(i)) if i>=array(&data["pathPointUnits"]).len())
@@ -298,60 +405,12 @@ pub(super) fn overlay(b: &Behaviors, p: Palette) -> Div {
     let active = drawing(b);
     let mut layer = div()
         .absolute()
+        .inset_0()
         .size_full()
         .when(active, |d| d.child(hint(p)));
-    let Some((matrix, extent)) = b.assets.stage.camera_matrix() else {
-        return layer;
-    };
-    let Some(path) = array(&b.draft.data["paths"]).get(b.assets.path) else {
-        return layer;
-    };
-    let vertices = points(&b.draft.data, path);
-    if b.assets.inspector.paths_hidden() {
-        return layer;
+    if let Some(overlay) = edit::overlay(b, p) {
+        layer = layer.child(overlay);
     }
-    layer = layer.child(
-        canvas(
-            |_, _, _| (),
-            move |area, _, w, _| {
-                let project = |v: [f32; 3]| {
-                    let ndc = matrix.project_point3(glam::Vec3::from(v) / extent);
-                    area.origin
-                        + point(
-                            area.size.width * ((ndc.x + 1.) * 0.5),
-                            area.size.height * ((1. - ndc.y) * 0.5),
-                        )
-                };
-                let mut pts = vertices.iter().copied().map(project).collect::<Vec<_>>();
-                let cursor = w.mouse_position();
-                if active && area.contains(&cursor) {
-                    pts.push(cursor);
-                }
-                if pts.len() > 1 {
-                    for (width, color) in [(5., p.bg), (2.5, p.brand)] {
-                        let mut path = PathBuilder::stroke(px(width));
-                        path.move_to(pts[0]);
-                        for &point in &pts[1..] {
-                            path.line_to(point);
-                        }
-                        if let Ok(line) = path.build() {
-                            w.paint_path(line, rgb(color));
-                        }
-                    }
-                }
-                for (i, &pt) in pts.iter().take(vertices.len()).enumerate() {
-                    for (r, color) in [(5., p.bg), (3.5, if i == 0 { p.brand } else { 0xffffff })] {
-                        w.paint_quad(fill(
-                            Bounds::new(pt - point(px(r), px(r)), size(px(r * 2.), px(r * 2.))),
-                            rgb(color),
-                        ));
-                    }
-                }
-            },
-        )
-        .absolute()
-        .size_full(),
-    );
     layer
 }
 
@@ -367,9 +426,16 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         ("custom", l.t("自定义", "Custom")),
     ];
     let active = drawing(b);
-    let mut card = panel(p)
-        .flex_none()
-        .child(heading(l.t("路径规划", "Path planning")));
+    let mut card = stack().flex_none().gap_2();
+    if b.assets.locked || b.assets.native.is_some() {
+        return card.child(muted(
+            p,
+            l.t(
+                "解锁建筑后即可编辑路线。",
+                "Unlock the building to edit paths.",
+            ),
+        ));
+    }
     let mut actions = row().flex_wrap();
     if !active {
         let mut types = row().flex_wrap();
@@ -424,6 +490,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                     s.edit_behavior(cx, |b, _| {
                         if active {
                             b.assets.drawing_path = false;
+                            b.assets.inspector.tab = 1;
                         } else {
                             begin(b, index);
                         }
@@ -471,6 +538,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             cx,
             move |s, _, cx| {
                 s.edit_behavior(cx, |b, _| {
+                    b.assets.path_focus = true;
                     b.assets.path = i;
                     b.assets.drawing_path = false;
                     b.assets.inspector.selected = None;
@@ -488,9 +556,78 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             ),
         ));
     };
+    if !active {
+        let mut point_list = row()
+            .id("path-point-strip")
+            .h(px(30.))
+            .overflow_x_scroll()
+            .gap_1()
+            .flex_none();
+        let by_id = array(&data["pathPointUnits"])
+            .iter()
+            .enumerate()
+            .map(|(i, u)| (id(u), i))
+            .collect::<HashMap<_, _>>();
+        for (n, key) in array(&path["pointIds"]).iter().enumerate() {
+            if let Some(&i) = key.as_str().and_then(|k| by_id.get(k)) {
+                point_list = point_list.child(
+                    ctl(
+                        ("asset-path-select", i),
+                        format!("#{}", n + 1),
+                        b.assets.inspector.selected == Some(inspector::Unit::Path(i)),
+                        cx,
+                        move |s, w, cx| {
+                            s.focus.focus(w);
+                            s.edit_behavior(cx, |b, _| {
+                                b.assets.inspector.show_paths();
+                                edit::select(b, i);
+                            })
+                        },
+                    )
+                    .debug_selector(move || format!("asset-path-select-{i}").into()),
+                );
+            }
+        }
+        if let Some(inspector::Unit::Path(i)) = b.assets.inspector.selected {
+            point_list = point_list.child(ctl(
+                "asset-delete-path-point",
+                l.t("删除选中点", "Delete selected point"),
+                false,
+                cx,
+                move |s, _, cx| s.edit_behavior(cx, |b, _| delete_selected(b, i)),
+            ));
+        }
+        if !array(&path["pointIds"]).is_empty() {
+            card = card.child(point_list).child(muted(p, l.t(
+                "选点后按 G，拖中心平移，拖蓝色 Z 轴调高度。",
+                "Select a point and press G. Drag the center to move or the blue Z axis to change height.",
+            )));
+        }
+    }
     card = card.child(strip);
+    if !active {
+        card = card.child(ctl(
+            "asset-path-focus",
+            if focus(b).is_some() {
+                l.t("显示全部路线", "Show all paths")
+            } else {
+                l.t("只显示这条路线", "Isolate this path")
+            },
+            false,
+            cx,
+            |s, _, cx| {
+                s.edit_behavior(cx, |b, _| {
+                    b.assets.path_focus = !b.assets.path_focus;
+                    b.assets.inspector.show_paths();
+                })
+            },
+        ));
+    }
     if active {
-        return card.child(muted(p,l.t("在主视口单击加点，拖动旋转，右键平移。回车或 Esc 完成。","Click to place points in the viewport. Drag to orbit, right-drag to pan. Enter or Esc finishes.")));
+        return card.child(muted(p, l.t(
+            "在主视口单击加点，拖动旋转，右键平移。回车或 Esc 完成。",
+            "Click to place points in the viewport. Drag to orbit, right-drag to pan. Enter or Esc finishes.",
+        )));
     }
     let mut kinds = row()
         .flex_wrap()
@@ -562,6 +699,28 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         path["scope"] != "global",
         path["roadConnect"] == true,
     );
+    if let Ok(recipe) = &valid {
+        let scope = if recipe.scope_local {
+            l.t("局部", "Local")
+        } else {
+            l.t("全局", "Global")
+        };
+        let connection = if recipe.road_connect {
+            l.t("连接道路", "Road connection")
+        } else {
+            l.t("不连接道路", "No road connection")
+        };
+        card = card.child(muted(
+            p,
+            format!(
+                "{} {:08X} · {} · {}",
+                l.t("入口", "Entry"),
+                recipe.entry_instance,
+                scope,
+                connection
+            ),
+        ));
+    }
     let coords = points(data, path);
     if valid.is_err() || coords.len() < 2 || coords.len() != array(&path["pointIds"]).len() {
         card = card.child(
@@ -607,6 +766,26 @@ mod tests {
     use super::{append, create, json, remove};
 
     #[test]
+    fn studio_paths_point_removal_keeps_ids_order_and_elevation() {
+        let mut d = json!({});
+        let n = create(&mut d, "pedestrian");
+        for i in 0..3 {
+            append(&mut d, n, [i as f32 * 2., 0., i as f32]);
+        }
+        super::delete_point(&mut d, 1);
+        assert_eq!(
+            d["paths"][n]["pointIds"],
+            json!(["pathPoint:0", "pathPoint:2"])
+        );
+        assert_eq!(d["pathPointUnits"][1]["pointIndex"], 1);
+        assert_eq!(d["pathPointUnits"][1]["tangent"], json!([4., 0., 2.]));
+        remove(&mut d, n, false);
+        let n = create(&mut d, "vehicle");
+        super::append_after(&mut d, n, [0., 0., 0.], Some(2));
+        assert_eq!(d["paths"][n]["pointIds"], json!(["pathPoint:3"]));
+    }
+
+    #[test]
     fn studio_paths_preserve_reserved_ids_and_tangents() {
         let mut doc = json!({"paths":[{"id":"path:7","pointIds":["pathPoint:14"]}]});
         let i = create(&mut doc, "vehicle");
@@ -621,5 +800,143 @@ mod tests {
         remove(&mut doc, i, true);
         assert!(doc.get("pathPointUnits").is_none());
         assert_eq!(doc["paths"][0]["pointIds"][0], "pathPoint:14");
+    }
+}
+
+#[cfg(all(windows, feature = "shell-smoke", debug_assertions))]
+impl Studio {
+    pub(in crate::ui::shell) fn smoke_path_click(
+        &mut self,
+        step: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use glam::Vec3;
+        assert!(self.smoke && self.shell_test);
+        let b = self.shell.flow.behavior.as_mut().unwrap();
+        if step == 2 {
+            b.assets.editing_primary = true;
+            b.assets.render.refined = false;
+            b.assets.camera.pan = Vec2::new(0.04, 0.8);
+            b.assets.camera.zoom = 0.35;
+            b.assets.camera.yaw = 0.16;
+            b.assets.camera.pitch = -0.16;
+            parts::activate(self, w, cx, 5);
+            return true;
+        }
+        if b.assets.stage.camera_busy() || !b.assets.stage.frame_metrics().1 {
+            return false;
+        }
+        let path = b.assets.path;
+        match step {
+            3 => {
+                let mut n = 0;
+                b.mutate(|d| n = create(&mut d.data, "pedestrian"));
+                begin(b, n);
+            }
+            4 | 5 | 7 | 8 => {
+                let world = match step {
+                    4 => Vec3::new(0., -65., 0.),
+                    5 => Vec3::new(4., -76., 0.),
+                    7 => Vec3::new(10., -60., 0.),
+                    _ => Vec3::new(0., -80., 0.),
+                };
+                let screen = b.assets.stage.path_test_target(world);
+                crate::ui::shell::window_smoke::click(w, cx, screen.x, screen.y);
+            }
+            6 => {
+                eprintln!(
+                    "First pair {:?}",
+                    points(&b.draft.data, &b.draft.data["paths"][path])
+                );
+                b.assets.camera.pan = Vec2::new(-0.07, 0.18);
+                b.assets.camera.yaw = -0.42;
+                b.assets.camera.pitch = -0.39;
+                b.assets.camera.zoom = -0.14;
+            }
+            9 => {
+                let pts = points(&b.draft.data, &b.draft.data["paths"][path]);
+                assert_eq!(pts.len(), 4);
+                for (v, ideal) in pts.iter().zip([
+                    [0., -65., 0.],
+                    [4., -76., 0.],
+                    [10., -60., 0.],
+                    [0., -80., 0.],
+                ]) {
+                    assert!(Vec3::from(*v).distance(ideal.into()) < 0.9, "{pts:?}");
+                }
+                eprintln!("Four native clicks landed at {pts:?}");
+                b.assets.drawing_path = false;
+                b.assets.inspector.selected = None;
+                b.assets.inspector.tab = 0;
+                let target = b.assets.stage.path_test_target(Vec3::from(pts[3]));
+                crate::ui::shell::window_smoke::click(w, cx, target.x, target.y);
+            }
+            10 => {
+                let Some(inspector::Unit::Path(i)) = b.assets.inspector.selected else {
+                    panic!("Expected a path marker")
+                };
+                assert_eq!(
+                    b.draft.data["pathPointUnits"][i]["id"],
+                    b.draft.data["paths"][path]["pointIds"][3]
+                );
+                assert_eq!(b.assets.inspector.tab, 1);
+                b.assets.tools.mode = 1;
+                let point = Vec3::from(points(&b.draft.data, &b.draft.data["paths"][path])[3]);
+                let anchor = b.assets.stage.path_test_target(point);
+                let z = (b.assets.stage.path_test_target(point + Vec3::Z) - anchor).normalize();
+                crate::ui::shell::window_smoke::drag_in_viewport(
+                    w,
+                    anchor + z * 48.,
+                    anchor + z * 69.,
+                );
+            }
+            11 => {
+                let moved = b.draft.data.clone();
+                let pt = |d: &Value| Vec3::from(points(d, &d["paths"][path])[3]);
+                eprintln!("Raised path point {:?}", pt(&moved));
+                assert!(pt(&moved).z > 1.);
+                b.history(false);
+                assert_eq!(pt(&b.draft.data).z, 0.);
+                assert_eq!(pt(&moved).truncate(), pt(&b.draft.data).truncate());
+                b.history(true);
+                assert_eq!(moved, b.draft.data);
+                let anchor = b.assets.stage.path_test_target(pt(&moved));
+                crate::ui::shell::window_smoke::drag_in_viewport(
+                    w,
+                    anchor,
+                    anchor + Vec2::new(19., -8.),
+                );
+            }
+            12 => {
+                let moved = b.draft.data.clone();
+                let pt = |d: &Value| Vec3::from(points(d, &d["paths"][path])[3]);
+                eprintln!("Moved path point {:?}", pt(&moved));
+                b.history(false);
+                assert_eq!(pt(&moved).z, pt(&b.draft.data).z);
+                assert!(pt(&moved).distance(pt(&b.draft.data)) > 1.);
+                b.history(true);
+                assert_eq!(moved, b.draft.data);
+                self.save_behavior(cx);
+            }
+            13 => {
+                assert!(self.saved, "{:?}", self.failed);
+                let disk = std::fs::read(&b.base.path).unwrap();
+                assert_eq!(disk, *b.base.revision);
+                let saved: Value = serde_json::from_slice(&disk).unwrap();
+                let paths = &saved["editor"]["workbench"]["paths"];
+                let last = paths[path]["pointIds"][3].as_str().unwrap();
+                let u = array(&saved["units"])
+                    .iter()
+                    .find(|r| id(r) == last)
+                    .unwrap();
+                assert!(u["point"][2].as_f64().unwrap() > 1.);
+                assert_eq!(u["tangent"][2], u["point"][2]);
+                eprintln!("Reopened {} at {}", last, u["point"]);
+            }
+            _ => assert_eq!(b.assets.stage.loads(), 1),
+        }
+        cx.notify();
+        true
     }
 }

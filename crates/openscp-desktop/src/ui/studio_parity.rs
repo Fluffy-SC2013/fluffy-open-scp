@@ -438,8 +438,13 @@ impl Studio {
                             return false;
                         }
                         1 => s.develop_project(w, cx),
-                        2..=10 if layout => {
-                            let ready = if std::env::var_os("OPENSCP_LIGHT_SMOKE").is_some() {
+                        2..=14 if layout && (step<=10 || std::env::var_os("OPENSCP_PATH_SMOKE").is_some()) => {
+                            let ready = if std::env::var_os("OPENSCP_PATH_SMOKE").is_some() {
+                                #[cfg(windows)]
+                                { s.smoke_path_click(step, w, cx) }
+                                #[cfg(not(windows))]
+                                { panic!("Native path input smoke requires Windows") }
+                            } else if std::env::var_os("OPENSCP_LIGHT_SMOKE").is_some() {
                                 s.smoke_lighting(step,w,cx)
                             } else {
                                 s.smoke_prop_replacement(step,w,cx)
@@ -450,7 +455,7 @@ impl Studio {
                             hold = 2;
                         }
                         #[cfg(windows)]
-                        11 if layout => {
+                        11 | 15 if layout => {
                             s.read_service(cx, |_| {
                                 std::thread::sleep(Duration::from_secs(8));
                                 Ok(())

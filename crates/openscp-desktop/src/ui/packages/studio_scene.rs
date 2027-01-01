@@ -59,6 +59,8 @@ pub struct Lens {
 struct Request(Source, View, [u32; 2], Option<BuildingDisplay>);
 #[derive(Default)]
 struct State {
+    frame_origin: Vec2,
+    frame_size: Vec2,
     last: Option<Request>,
     logical: Vec2,
     scene: Option<Box<Renderer>>,
@@ -91,6 +93,32 @@ struct State {
 #[derive(Default)]
 pub struct Stage(Arc<Mutex<State>>);
 impl Stage {
+    /// The last presented image uses ObjectFit::Contain, including while a
+    /// differently sized target is pending. Pointer units are logical pixels.
+    pub fn image_rect(&self) -> (Vec2, Vec2) {
+        let state = self.0.lock().unwrap();
+        let size = state.frame_size;
+        let Some(image) = &state.frame else {
+            return (state.frame_origin, size);
+        };
+        let dims = image.size(0);
+        let source = Vec2::new(u32::from(dims.width) as f32, u32::from(dims.height) as f32);
+        let fitted = source * (size / source).min_element();
+        (state.frame_origin + (size - fitted) * 0.5, fitted)
+    }
+    #[cfg(all(windows, feature = "shell-smoke", debug_assertions))]
+    pub fn path_test_target(&self, point: Vec3) -> Vec2 {
+        let state = self.0.lock().unwrap();
+        let (m, extent) = state.camera.unwrap();
+        let ndc = m.project_point3(point / extent);
+        let target = state.frame_origin + state.logical * Vec2::new(1. + ndc.x, 1. - ndc.y) * 0.5;
+        eprintln!(
+            "Stage {:?} {:?} project {point:?} -> {ndc:?} -> {target:?}",
+            state.frame_origin, state.logical
+        );
+        target
+    }
+
     #[cfg(all(
         test,
         feature = "overview-tests",
@@ -225,6 +253,10 @@ impl Stage {
                     return;
                 };
                 let mut state = slot.lock().unwrap();
+                // Use the actual image container, including its window offset.
+                // Reflow may move it without scheduling a GPU frame.
+                state.frame_origin = Vec2::new(b.origin.x.into(), b.origin.y.into());
+                state.frame_size = logical;
                 if state.running {
                     return;
                 }
@@ -497,6 +529,7 @@ impl Stage {
             },
         )
         .absolute()
+        .inset_0()
         .size_full();
         let state = self.0.lock().unwrap();
         div()

@@ -106,6 +106,9 @@ pub(super) struct Panel {
     panning: Option<Point<Pixels>>,
     drawing_path: bool,
     path_kind: usize,
+    path_focus: bool,
+    last_point_index: Option<u64>,
+    path_drag: Option<paths::edit::Drag>,
     render: packages::studio_scene::BuildingDisplay,
     lod: usize,
     drag: Option<Point<Pixels>>,
@@ -743,20 +746,6 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
             cx.notify();
         }
     };
-    let dims = std::rc::Rc::new(std::cell::Cell::new((Vec2::ZERO, Vec2::ZERO)));
-    let read = dims.clone();
-    let pan_bounds = dims.clone();
-    let measure = canvas(
-        |_, _, _| (),
-        move |area, _, _, _| {
-            dims.set((
-                Vec2::new(area.origin.x.into(), area.origin.y.into()),
-                Vec2::new(area.size.width.into(), area.size.height.into()),
-            ));
-        },
-    )
-    .absolute()
-    .size_full();
     let canvas = div()
         .id("asset-3d-preview")
         .debug_selector(|| "asset-3d-preview".into())
@@ -765,16 +754,18 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
         .relative()
         .overflow_hidden()
         .child(stage)
-        .child(measure)
-        .when(a.section == Section::Paths && a.native.is_none(), |v| {
-            v.child(paths::overlay(b, p))
-        })
+        .when(
+            a.native.is_none()
+                && (a.section == Section::Paths
+                    || matches!(a.inspector.selected, Some(inspector::Unit::Path(_)))),
+            |v| v.child(paths::overlay(b, p)),
+        )
         .when(paths::drawing(b), |v| v.cursor_crosshair())
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|s, e: &MouseDownEvent, w, cx| {
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
-                    if paths::drawing(b) {
+                    if b.assets.section == Section::Paths {
                         s.focus.focus(w);
                     }
                     if b.assets.tools.mode != 0
@@ -784,6 +775,7 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
                         cx.notify();
                         return;
                     }
+                    b.assets.path_drag = paths::edit::start(b, e.position);
                     b.assets.tools.begin();
                     b.assets.drag = Some(e.position);
                     b.assets.tap = Some(e.position);
@@ -795,6 +787,7 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
             MouseButton::Right,
             cx.listener(|s, e: &MouseDownEvent, _, _| {
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
+                    b.assets.path_drag = None;
                     b.assets.panning = Some(e.position);
                     b.assets.tap = None;
                     b.assets.drag = None;
@@ -826,9 +819,11 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
             {
                 let delta = e.position - start;
                 b.assets.camera.pan += 2. * Vec2::new(f32::from(delta.x), -f32::from(delta.y))
-                    / pan_bounds.get().1.max(Vec2::ONE);
+                    / b.assets.stage.image_rect().1.max(Vec2::ONE);
                 b.assets.panning = Some(e.position);
-                if !b.assets.stage.camera_busy() {cx.notify();}
+                if !b.assets.stage.camera_busy() {
+                    cx.notify();
+                }
                 return;
             }
             if !e.dragging() {
@@ -836,6 +831,11 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
                     cx.notify();
                 }
                 b.assets.drag = None;
+                return;
+            }
+            if b.assets.path_drag.is_some() {
+                paths::edit::drag(b, e.position);
+                cx.notify();
                 return;
             }
             if let Some(start) = b.assets.drag {
@@ -874,15 +874,24 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(move |s, e: &MouseUpEvent, _, cx| {
-                let (origin, wh) = read.get();
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
                     b.assets.drag = None;
                     let tap = b.assets.tap.take();
+                    if b.assets.path_drag.is_some() {
+                        paths::edit::drag(b, e.position);
+                        b.assets.path_drag = None;
+                        cx.notify();
+                        return;
+                    }
+                    let (origin, wh) = b.assets.stage.image_rect();
                     if wh.min_element() <= 0. {
                         return;
                     }
                     let at = (Vec2::new(e.position.x.into(), e.position.y.into()) - origin) / wh;
                     let ndc = Vec2::new(at.x * 2. - 1., 1. - at.y * 2.);
+                    if !ndc.is_finite() || ndc.abs().max_element() > 1. {
+                        return;
+                    }
                     if let Some(payload) = b.assets.parts.dragging.take() {
                         parts::drop_component(s, payload, ndc, e.modifiers.shift, cx);
                     } else if let Some(start) = tap
@@ -895,6 +904,16 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
                     {
                         s.edit_behavior(cx, |b, _| viewport::click(b, ndc, wh, e.modifiers.shift));
                     }
+                }
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|s, _, _, _| {
+                if let Some(b) = s.shell.flow.behavior.as_mut() {
+                    b.assets.tap = None;
+                    b.assets.drag = None;
+                    b.assets.path_drag = None;
                 }
             }),
         )

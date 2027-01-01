@@ -307,6 +307,10 @@ pub(super) fn transform(b: &mut Behaviors, delta: Vec2, l: Locale) -> Result<boo
         return Ok(false);
     }
     let selected = b.assets.inspector.selected;
+    if mode == 1 && matches!(selected, Some(Unit::Path(_))) {
+        // Path handles capture their own drag. Orbit everywhere else.
+        return Ok(false);
+    }
     let model = b.assets.model_selected && selected.is_none();
     if !model && selected.is_none() {
         return Ok(false);
@@ -389,11 +393,23 @@ pub(super) fn ground(stage: &Stage, ndc: Vec2) -> Option<glam::Vec3> {
     intersect_ground(camera, extent, ndc)
 }
 fn intersect_ground(camera: glam::Mat4, extent: f32, ndc: Vec2) -> Option<glam::Vec3> {
-    let inv = camera.inverse();
+    intersect_plane(camera, extent, ndc, 0.)
+}
+pub(super) fn intersect_plane(
+    camera: glam::Mat4,
+    extent: f32,
+    ndc: Vec2,
+    z: f32,
+) -> Option<glam::Vec3> {
+    // Inverting a perspective projection at the far plane loses precision
+    // for oblique views. Keep both ray endpoints in double precision.
+    let inv = camera.as_dmat4().inverse();
+    let ndc = ndc.as_dvec2();
+    let extent = f64::from(extent);
     let a = inv.project_point3(ndc.extend(0.));
     let d = inv.project_point3(ndc.extend(1.)) - a;
-    let t = -a.z / d.z;
-    let point = (a + d * t) * extent;
+    let t = (f64::from(z) / extent - a.z) / d.z;
+    let point = ((a + d * t) * extent).truncate().as_vec2().extend(z);
     (t >= 0. && t <= 1. && point.is_finite()).then_some(point)
 }
 // View.zoom is logarithmic. Keep precision scrolling proportional while
@@ -417,6 +433,9 @@ pub(super) fn click(b: &mut Behaviors, ndc: Vec2, wh: Vec2, shift: bool) {
         if let Some(at) = ground(&b.assets.stage, ndc) {
             paths::place(b, at.to_array());
         }
+        return;
+    }
+    if paths::edit::pick(b, ndc, wh) {
         return;
     }
     if parts::surface_click(b, ndc, shift) {

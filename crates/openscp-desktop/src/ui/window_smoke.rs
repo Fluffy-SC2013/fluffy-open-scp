@@ -22,6 +22,26 @@ pub(super) fn click(w: &mut Window, _: &mut App, x: f32, y: f32) {
         unsafe { PostMessageW(Some(hwnd(w)), message, WPARAM(keys), pos) }.unwrap();
     }
 }
+pub(super) fn drag_in_viewport(w: &Window, start: glam::Vec2, end: glam::Vec2) {
+    use windows::Win32::{
+        Foundation::{LPARAM, WPARAM},
+        UI::WindowsAndMessaging::{PostMessageW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE},
+    };
+    for (message, keys, pos) in [
+        (WM_MOUSEMOVE, 0, start),
+        (WM_LBUTTONDOWN, 1, start),
+        (WM_MOUSEMOVE, 1, start.lerp(end, 0.5)),
+        (WM_MOUSEMOVE, 1, end),
+        (WM_LBUTTONUP, 0, end),
+    ] {
+        let [x, y] = pos
+            .to_array()
+            .map(|v| (v * w.scale_factor()).round() as isize);
+        unsafe { PostMessageW(Some(hwnd(w)), message, WPARAM(keys), LPARAM((y << 16) | x)) }
+            .unwrap();
+    }
+}
+
 impl Studio {
     pub(super) fn check_window(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(w, async move |this, cx| {

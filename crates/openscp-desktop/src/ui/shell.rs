@@ -1066,8 +1066,9 @@ impl Render for Studio {
                     return;
                 }
                 let command = e.keystroke.modifiers.control || e.keystroke.modifiers.platform;
-                if s.shell.page == Page::Develop && matches!(e.keystroke.key.as_str(),"enter"|"escape")
-                    && !gpui_component::WindowExt::has_focused_input(w,cx) && s.finish_path_draw(cx) {
+                // Root may retain a previous Input after it is removed. Only the
+                // actual workbench focus owns path shortcuts, never a text field.
+                if s.shell.page == Page::Develop && s.focus.is_focused(w) && s.path_key(e, cx) {
                     cx.stop_propagation();
                     w.prevent_default();
                     return;

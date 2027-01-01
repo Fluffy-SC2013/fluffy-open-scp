@@ -20,6 +20,7 @@ pub(super) enum Unit {
     Saved(usize),
 }
 struct Projection {
+    path_focus: Option<usize>,
     revision: Arc<Vec<u8>>,
     groups: [bool; 7],
     hidden: HashSet<Unit>,
@@ -45,8 +46,8 @@ impl Inspector {
     pub(super) fn show_paths(&mut self) {
         self.groups[6] = false;
     }
-    pub(super) fn paths_hidden(&self) -> bool {
-        self.groups[6]
+    pub(super) fn point_hidden(&self, i: usize) -> bool {
+        self.groups[6] || self.hidden.contains(&Unit::Path(i))
     }
 }
 impl Panel {
@@ -124,13 +125,15 @@ pub(super) fn projection(b: &Behaviors, fields: &mut Value) -> Arc<Vec<u8>> {
     // animation and resize. Serialize an edited scene only once per draft.
     if let Some(cache) = state.projection.borrow().as_ref()
         && Arc::ptr_eq(&cache.revision, &b.base.revision)
+        && cache.path_focus == paths::focus(b)
         && cache.groups == state.groups
         && cache.hidden == state.hidden
     {
         fields["pathPointUnits"] = cache.points.clone();
         return cache.bytes.clone();
     }
-    if state.groups[1..].iter().all(|off| !*off)
+    if paths::focus(b).is_none()
+        && state.groups[1..].iter().all(|off| !*off)
         && state.hidden.is_empty()
         && array(&b.draft.data["pendingScene"]["units"]).is_empty()
         && b.draft.data["lightUnits"] == b.base.authored["lightUnits"]
@@ -146,7 +149,10 @@ pub(super) fn projection(b: &Behaviors, fields: &mut Value) -> Arc<Vec<u8>> {
     let mut rows = vec![];
     let mut points = vec![];
     for (key, u) in units(b) {
-        if state.hidden.contains(&key) || group(u).is_some_and(|i| state.groups[i]) {
+        if (matches!(key, Unit::Path(_)) && !paths::in_focus(b, u))
+            || state.hidden.contains(&key)
+            || group(u).is_some_and(|i| state.groups[i])
+        {
             continue;
         }
         let mut u = u.clone();
@@ -165,6 +171,7 @@ pub(super) fn projection(b: &Behaviors, fields: &mut Value) -> Arc<Vec<u8>> {
     scene["units"] = Value::Array(rows);
     let bytes = Arc::new(serde_json::to_vec(&scene).unwrap_or_default());
     state.projection.replace(Some(Projection {
+        path_focus: paths::focus(b),
         revision: b.base.revision.clone(),
         groups: state.groups,
         hidden: state.hidden.clone(),
@@ -245,15 +252,7 @@ impl Unit {
         })?;
         *slot = json!(v);
         if let Self::Path(i) = self {
-            let name = id(&data["pathPointUnits"][i]).to_owned();
-            for k in 0..array(&data["paths"]).len() {
-                if array(&data["paths"][k]["pointIds"])
-                    .iter()
-                    .any(|p| p == &name)
-                {
-                    paths::tangents(data, k);
-                }
-            }
+            paths::sync_point(data, i);
         }
         Ok(())
     }
@@ -673,11 +672,16 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 .into_iter()
                 .enumerate()
                 {
+                    let title = if i == 2 && matches!(key, Unit::Path(_)) {
+                        l.t("Z 高度", "Z height")
+                    } else {
+                        title
+                    };
                     let field = Property::Position(i);
                     if editable && key.display(&b.draft.data, field).is_number() {
                         body =
                             body.child(text_field(b, Key::Unit(key, field), id, title, "—", p, cx));
-                    } else if let Some(n) = u["transform"]["matrix"][i + 9].as_f64() {
+                    } else if let Some(n) = key.display(&b.draft.data, field).as_f64() {
                         body = body.child(line(p, title, n.to_string()));
                     }
                 }
@@ -1025,6 +1029,7 @@ pub(super) fn pick(b: &Behaviors, ndc: Vec2, wh: Vec2) -> (Option<Unit>, bool) {
             .iter()
             .filter(|(key, u)| {
                 u["kind"] == kind
+                    && (kind != "pathPoint" || paths::in_focus(b, u))
                     && !state.hidden.contains(key)
                     && !group(u).is_some_and(|i| state.groups[i])
             })
@@ -1036,7 +1041,10 @@ pub(super) fn pick(b: &Behaviors, ndc: Vec2, wh: Vec2) -> (Option<Unit>, bool) {
     let nearby = rows
         .into_iter()
         .filter_map(|(key, u)| {
-            if state.hidden.contains(&key) || state.groups[group(u)?] {
+            if (matches!(key, Unit::Path(_)) && !paths::in_focus(b, u))
+                || state.hidden.contains(&key)
+                || state.groups[group(u)?]
+            {
                 return None;
             }
             let pos = |i| {
