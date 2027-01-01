@@ -283,7 +283,7 @@ static void __fastcall terrainInit(void* object,void*,void* config,void* envProp
         city12::clearGraphs();
         if(!trafficMode::bypass && hostPeTimestamp==0x69ebfe4d && hostImageSize==0xc6e000)traffic37::begin(selfModule);
 #endif
-    }else if(nativeProfile::routing()){
+    }else if(nativeProfile::needsCity()){
         InterlockedIncrement(&meshEpoch);
         InterlockedExchangePointer(&sdkTerrain,object);
     }
@@ -318,7 +318,7 @@ static void __fastcall terrainEnd(void* object,void*) {
 #endif
             releaseCityCaches();
             releaseMeshes();
-        }else if(nativeProfile::routing()){
+        }else if(nativeProfile::needsCity()){
             InterlockedCompareExchangePointer(&sdkTerrain,nullptr,terrain);
             InterlockedIncrement(&meshEpoch);
         }
@@ -450,6 +450,7 @@ static void releaseCityCaches() {
 }
 static bool sdkReady;
 extern "C" bool sdkMaterialsEnabled(){return sdkReady;}
+extern "C" bool sdkCloudCity(){return inSdkCity();}
 extern "C" unsigned sdkSelectedMaterials(){return nativeProfile::materials();}
 extern "C" unsigned sdkSwellPercent(){return nativeProfile::swellPercent();}
 extern "C" bool sdkCityActive(){return sdkReady && inSdkCity();}
@@ -487,6 +488,7 @@ static void prepare(Byte* capturedImage=nullptr) {
 #ifdef OPENSCP_SDK_PRELOAD
     sdkReady=false;
     if(!nativeProfile::legacy() && mapEnvironments.empty() &&
+       !(nativeProfile::flags&nativeProfile::clouds) &&
        (!(nativeProfile::flags&nativeProfile::path) || trafficMode::bypass)){
         prepareSelected(nt);
         return;
@@ -509,8 +511,8 @@ static void prepare(Byte* capturedImage=nullptr) {
             sdkReady=true;
         }else{
             prepareSelected(nt);
-            if(!nativeProfile::routing()){
-                // No lifecycle bindings on a stock map if routing was rejected.
+            if(!nativeProfile::needsCity()){
+                // Release both lifecycle bindings if no selected feature needs them.
                 patches.erase(patches.begin(),patches.begin()+2);
                 codeUsed=0;
             }

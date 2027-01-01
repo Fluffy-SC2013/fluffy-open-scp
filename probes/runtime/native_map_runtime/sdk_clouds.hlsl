@@ -3,7 +3,7 @@
 float3 eye : register(c1);
 float3 sun : register(c13);
 float3 sunlight : register(c15);
-float4 weather : register(c215); // integrated wind XY (m), flash, 1 + rain (0 outside city)
+float4 weather : register(c215); // integrated wind XY (m), flash, 1 + rain (0 outside city, -1 clouds only)
 
 // Four shared lattice corners. Hash integer coordinates before interpolation
 // so a cloud stays continuous at cell boundaries, also in negative map space.
@@ -33,37 +33,55 @@ float4 main(float3 ray:TEXCOORD0, float depth:TEXCOORD1):COLOR0 {
         layer=float4(veil*float3(.147,.171,.20),1-veil);
     }
 
-    // Match the stock moving shadow heights. Fade across the camera and
-    // scene intersections instead of showing a hard cut through tall lots.
+    // Retail uses 0.99 to select the far atmosphere. A sky pixel has no
+    // solid hit at depth * farRay. Intersecting it as if it had one cuts
+    // holes in the sky at short draw distances and at grazing angles.
+    float3 view=ray*rsqrt(max(dot(ray,ray),1e-6));
+    float farSky=smoothstep(.990,.999,depth);
+    float elevation=view.z;
+    float horizon=smoothstep(.003,.052,elevation);
     float2 gap=float2(230,350)-eye.z;
-    float2 t=gap*(ray.z/max(ray.z*ray.z,1));
-    float2 gate=saturate(t*abs(ray.z)/64)*saturate((depth-t)*abs(ray.z)/45);
-    [branch] if (weather.w>0 && gate.x+gate.y>0) {
-        float2 p=(eye.xy+ray.xy*t.x-weather.xy*3.1)/247;
-        float2 q=(eye.xy+ray.xy*t.y-weather.xy*4.7)/float2(388,171);
-        float2 mid=float2(1.8*p.x-1.3*p.y,1.3*p.x+1.8*p.y);
+    float2 reach=depth*ray.z-gap;
+    float2 across=saturate(abs(gap)/64)*saturate(sign(gap)*reach/45);
+    float2 gate=lerp(across,1,farSky)*horizon;
+    // A thin aerial layer only where the eye and the scene hit straddle it.
+    gate+=across*.145*smoothstep(.04,.45,-elevation);
+    [branch] if (weather.w!=0 && gate.x+gate.y>0) {
+        // Cap horizon stretch with a curved sky shell. The residual height
+        // above high cameras avoids a singularity on crossing either deck.
+        float2 height=lerp(abs(gap),max(gap,float2(155,245)),farSky*step(0,elevation));
+        float2 t=height*rsqrt(elevation*elevation+float2(.0049,.0036));
+        float2 x=eye.xy+view.xy*t.x-weather.xy*1.35;
+        float2 y=eye.xy+view.xy*t.y-weather.xy*1.91;
+        float2 p=float2(.86*x.x+.51*x.y,-.51*x.x+.86*x.y)/float2(316,185);
+        float2 q=float2(y.x+.17*y.y,y.y-.17*y.x)/float2(585,173);
         float broad=noise(p);
-        float base=.52*broad+.28*noise(mid)+.14*noise(5.3*p)+.06*noise(6.7*mid);
-        float mass=smoothstep(.395,.68,base+.136*rain);
-        float high=smoothstep(.45,.78,noise(q)+.08*rain);
-        float3 view=normalize(ray);
-        float fromAbove=saturate(-view.z*5);
-        float opacity=(gate.x*mass+gate.y*high*.39*(1-mass*gate.x))*
-            lerp(.74,.17,fromAbove)*saturate(abs(view.z)*14);
-        // Optical depth toward the sun controls relief. Thin edges scatter
-        // forward, dense cores cool off and soften under rain.
-        float relief=broad-noise(p+sun.xy*.36);
+        float2 mid=float2(2.18*p.x-1.16*p.y,1.16*p.x+2.18*p.y);
+        float fringe=noise(mid*6.3);
+        mid+=.36*(fringe-.5);
+        float base=.47*broad+.26*noise(mid)+.17*noise(p*6.28)+.10*fringe;
+        float mass=smoothstep(.516,.609,base+.183*rain);
+        float high=smoothstep(.59,.74,.73*noise(q)+.27*noise(3.65*q)+.09*rain);
+        float front=mass*gate.x;
+        float veilHigh=high*gate.y*.67;
+        float opacity=.94*(front+veilHigh*(1-front));
+        // Offset toward the sun for self-shadow and forward scatter.
+        float2 toSun=float2(.86*sun.x+.51*sun.y,-.51*sun.x+.86*sun.y);
+        float relief=broad-noise(p+toSun*float2(.28,.48));
         float lining=saturate(dot(view,sun));
         lining*=lining;
-        float lit=saturate(.48+relief*1.65+.23*abs(sun.z)+.16*fromAbove-.31*mass);
-        float3 direct=saturate(sunlight*1.45);
+        float lit=saturate(.58+1.62*relief+.14*fringe+.14*sun.z-.45*mass);
+        float3 direct=saturate(sunlight*1.55);
         float daylight=max(direct.r,max(direct.g,direct.b));
-        float3 light=float3(.019,.028,.048)+daylight*float3(.19,.246,.31);
-        light+=direct*(.53*lit+.43*lining*lining*(1-mass)+.13*high);
-        light*=1-.42*rain;
+        float lowSun=saturate(1-abs(sun.z)*3.6);
+        direct*=lerp(1,float3(1,.73,.49),lowSun);
+        float3 light=float3(.012,.019,.037)+daylight*float3(.205,.265,.345);
+        light+=direct*(.9*lit+.69*lining*lining*(1-.75*mass)+.105*high);
+        light*=1-.46*rain;
         layer.rgb=lerp(layer.rgb,light,opacity);
         layer.w*=1-opacity;
     }
+
     layer.rgb+=weather.z;
     return layer;
 }

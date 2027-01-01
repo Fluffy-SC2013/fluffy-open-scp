@@ -17,7 +17,9 @@ static bool match(const DWORD* body,unsigned n,const Program (&list)[N]){
 // The only SM3 pass reading sunSky.mDynamicWeather is the depth
 // atmosphere composite. Work in metres in this pass, before the game's
 // own transmittance, so neither the HUD nor foreground get a flat veil.
-static bool fog(const DWORD* body,unsigned n,DWORD* out){
+template<unsigned N>
+static bool fog(const DWORD* body,unsigned n,DWORD (&target)[N]){
+    auto out=target;
     constexpr Program atmosphere[]={{323,0xac9128143a45bc3cULL}};
     if(!match(body,n,atmosphere))return false;
     #include "sdk_clouds.inl"
@@ -28,7 +30,7 @@ static bool fog(const DWORD* body,unsigned n,DWORD* out){
     constexpr DWORD color[]={
         0x04000004,0x80270800,0x80000000,0x80e40001,0x80e4001f,D3DSIO_END};
     static_assert(1+_countof(cloudConstants)+318+_countof(cloudBody)+
-                  2*_countof(transmit)+_countof(color)<=1600);
+                  2*_countof(transmit)+_countof(color)<=N);
     auto emit=[&](const DWORD* p,size_t words){memcpy(out,p,words*4);out+=words;};
     *out++=0xffff0300;
     emit(cloudConstants,_countof(cloudConstants));

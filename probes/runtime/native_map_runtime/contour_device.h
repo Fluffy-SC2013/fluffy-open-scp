@@ -225,6 +225,7 @@ static void publishVariants(bool changed=true){
 namespace draw {static bool weatherPass(IDirect3DDevice9*);}
 #include "sdk_ocean.h"
 extern "C" unsigned sdkSelectedMaterials();
+extern "C" bool sdkCloudCity();
 extern "C" unsigned sdkSwellPercent();
 extern "C" bool sdk_selected_material(const DWORD*,unsigned,unsigned);
 #include "sdk_weather_material.h"
@@ -429,6 +430,12 @@ static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,u
     // Explicit sessions may only enter the exact selected material passes.
     // Never run the legacy weather, atlas, focus or postprocessing profile.
     if(const unsigned mask=sdkSelectedMaterials()){
+        if((mask&4) && alt && weatherMaterial::fog(body,n+1,alt->ocean)){
+            alt->fog=true;
+            out[0]=0xffff0300;
+            memcpy(out+1,body,(n+1)*4);
+            return n+2;
+        }
         if(n+1!=190 && n+1!=353 && n+1!=653 && n+1!=688)return 0;
         DWORD selected[688];
         memcpy(selected,body,(n+1)*sizeof(DWORD));
@@ -790,7 +797,11 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
     ocean::restore(device);
     if(sdkSelectedMaterials()){
         const auto hr=selectShader(device,shader);
-        if(hr==D3D_OK && ocean::matches(shader))ocean::update(device,shader,sdkSwellPercent());
+        if(hr==D3D_OK && shader){
+            const unsigned type=ocean::kind(shader);
+            if(type==1)ocean::update(device,shader,sdkSwellPercent());
+            if(type==3)ocean::cloudOnly(device,sdkCloudCity());
+        }
         return hr;
     }
 #endif

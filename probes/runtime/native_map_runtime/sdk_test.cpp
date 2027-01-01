@@ -853,10 +853,17 @@ static int verifyNativeProfile(Byte* data,const wchar_t* mode){
     bool stock=mode[0]==L's';
     if(!stock && mode[0]!=L'm')return 13;
     if(stock)mapEnvironments.clear();
+    // Two hex digits distinguish sky bit 0x10 from the damage suffix 'd'.
     unsigned mask=0;
-    if(mode[1]>=L'0' && mode[1]<=L'9')mask=mode[1]-L'0';
-    else if(mode[1]>=L'a' && mode[1]<=L'f')mask=mode[1]-L'a'+10;
-    else return 14;
+    for(int i=0;i<2;++i){
+        const auto c=*++mode;
+        if(c>=L'0' && c<=L'9')mask=mask*16+c-L'0';
+        else if(c>=L'a' && c<=L'f')mask=mask*16+c-L'a'+10;
+        else return 14;
+    }
+    --mode;
+    if(mask>31)return 14;
+    const bool sky=(mask&16)!=0;
     const bool routes=(mask&1)!=0,solar=(mask&2)!=0;
     bool damagedSun=false;
     if(mode[2]==L'r')data[0x49f020]^=1; // final route entry
@@ -866,8 +873,8 @@ static int verifyNativeProfile(Byte* data,const wchar_t* mode){
     nativeProfile::configure(L"OpenSCP-map-runtime.ini");
     assert(!nativeProfile::legacy() && !trafficMode::assisted);
     prepare(data);
-    assert(!sdkMaterialsEnabled() && !sdkCityActive() && needsContour()==(!stock || (mask&12)!=0));
-    assert(nativeProfile::accepted==((mask&3)*4+(mask>>2)*64));
+    assert(!sdkMaterialsEnabled() && !sdkCityActive() && needsContour()==(!stock || (mask&28)!=0));
+    assert(nativeProfile::accepted==((mask&3)*4+((mask&12)>>2)*64+(sky?1u<<18:0)));
     assert(sdkSelectedMaterials()==(mask>>2));
     assert(sdkSwellPercent()==((mask&4)?gain:0u));
     assert(!load42::enabled && !city12::road_edit::transport);
@@ -888,9 +895,9 @@ static int verifyNativeProfile(Byte* data,const wchar_t* mode){
     assert(matched==(routes?15u:0u));
     if(damagedSun){assert(!solar && !sunMotion::matches(data));}
     else verifySunMotion(data,solar);
-    const unsigned base=stock?(routes?2u:0u):21u;
+    const unsigned base=stock?((routes || sky)?2u:0u):21u;
     assert(patches.size()==base+matched+unsigned(solar));
-    if(stock && !routes)assert(!codeUsed);
+    if(stock && !routes && !sky)assert(!codeUsed);
     for(size_t i=0;i<patches.size();++i){
         const auto& p=patches[i];
         for(size_t j=0;j<i;++j)assert(retail::separate(p.site,p.before.size(),patches[j].site,patches[j].before.size()));

@@ -14,6 +14,7 @@ pub const NATIVE_SESSION_KEY: &str = "OPENSCP_NATIVE_SESSION_V2";
 pub const NATIVE_INTERFACE: &str = "openscp.native.session";
 pub const NATIVE_BUILD: &str = "ea-69ebfe4d-c6e000";
 pub const NATIVE_ADAPTER: &str = "openscp.native.ea.1";
+pub const CLOUDS: &str = "weather.clouds";
 pub const WATER: &str = "render.water";
 pub const GLASS: &str = "render.glass";
 const DEFAULT_SWELL: u8 = 100;
@@ -41,7 +42,7 @@ fn labels<S: serde::Serializer>(
     serializer.collect_map(labels.iter().copied())
 }
 
-const CATALOG: [NativeCapability; 4] = [
+const CATALOG: [NativeCapability; 5] = [
     NativeCapability {
         id: SUN_MOTION,
         major: 1,
@@ -71,6 +72,15 @@ const CATALOG: [NativeCapability; 4] = [
         major: 1,
         impact: "visual",
         label: [("zh-CN", "玻璃反射"), ("en-US", "Glass reflections")],
+        apply: "nextLaunch",
+        requires: &[],
+        conflicts: &[],
+    },
+    NativeCapability {
+        id: CLOUDS,
+        major: 1,
+        impact: "visual",
+        label: [("zh-CN", "连片云层"), ("en-US", "Layered clouds")],
         apply: "nextLaunch",
         requires: &[],
         conflicts: &[],
@@ -443,6 +453,8 @@ pub struct NativeSelection {
     /// None means stock water. Zero retains the other water enhancements.
     pub swell_percent: Option<u8>,
     pub glass: bool,
+    pub clouds: bool,
+    pub require_clouds: bool,
     pub require_water: bool,
     pub require_glass: bool,
 }
@@ -472,6 +484,8 @@ impl NativeSelection {
             require_sun: w.required.contains(SUN_MOTION),
             swell_percent: w.swell,
             glass: w.selected.contains_key(GLASS),
+            clouds: w.selected.contains_key(CLOUDS),
+            require_clouds: w.required.contains(CLOUDS),
             require_water: w.required.contains(WATER),
             require_glass: w.required.contains(GLASS),
         })

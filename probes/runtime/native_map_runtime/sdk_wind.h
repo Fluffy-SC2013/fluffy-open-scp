@@ -16,9 +16,11 @@ struct Motion {
     double last,clock,driftX,driftY;
     float x,y;
     void step(Field f,double now){
-        if(epoch!=f.epoch || device!=f.device || now<last || now-last>.5){
+        if(epoch!=f.epoch || device!=f.device || now<last){
             *this={f.epoch,f.device,now};
         }
+        // A loading hitch must not teleport the cloud deck back to its origin.
+        if(now-last>.5)last=now;
         const double dt=now-last;
         last=now;
         if(!f.moving)return;

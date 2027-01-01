@@ -4,7 +4,7 @@ use openscp_sdk::{extensions::NativeProfile, launch::*};
 use std::{ffi::OsString, path::PathBuf};
 
 fn profile(mask: u8, required: bool) -> NativeProfile {
-    let items = [PATHFINDING, SUN_MOTION, WATER, GLASS]
+    let items = [PATHFINDING, SUN_MOTION, WATER, GLASS, CLOUDS]
         .into_iter()
         .enumerate()
         .filter(|(i, _)| mask & (1 << i) != 0)
@@ -31,11 +31,11 @@ fn fixture(exe: PathBuf, args: Vec<OsString>) -> (LaunchIntent, RuntimeEvidence,
     facts
         .libraries
         .insert(NATIVE_INTERFACE.into(), NATIVE_ADAPTER.into());
-    for id in [PATHFINDING, SUN_MOTION, WATER, GLASS] {
+    for id in [PATHFINDING, SUN_MOTION, WATER, GLASS, CLOUDS] {
         facts.set_adapter_revision(id, NATIVE_ADAPTER);
     }
     let mut planner = NativePlanner::new(intent.inspect(facts.clone())).unwrap();
-    for id in [PATHFINDING, SUN_MOTION, WATER, GLASS] {
+    for id in [PATHFINDING, SUN_MOTION, WATER, GLASS, CLOUDS] {
         planner.grant("player", id);
     }
     (intent, facts, planner)
@@ -44,13 +44,13 @@ fn fixture(exe: PathBuf, args: Vec<OsString>) -> (LaunchIntent, RuntimeEvidence,
 #[test]
 fn native_profiles() {
     let (intent, facts, mut planner) = fixture(std::env::current_exe().unwrap(), vec![]);
-    assert_eq!(planner.catalog().count(), 4);
+    assert_eq!(planner.catalog().count(), 5);
     let catalog = planner.catalog_json();
     let entry = &catalog["entries"][0];
     assert_eq!(entry["label"]["zh-CN"], "连续日照与投影");
     assert_eq!(entry["label"]["en-US"], "Continuous sunlight and shadows");
     assert_eq!(entry["optionsSchema"]["additionalProperties"], false);
-    for mask in 0..16 {
+    for mask in 0..32 {
         let p = profile(mask, true);
         let preview = planner.preview(&[("player", &p)]);
         assert!(preview.ready() && preview.issues().is_empty());
@@ -62,6 +62,7 @@ fn native_profiles() {
         assert_eq!(preview.selected().any(|id| id == SUN_MOTION), mask & 2 != 0);
         assert_eq!(preview.selected().any(|id| id == WATER), mask & 4 != 0);
         assert_eq!(preview.selected().any(|id| id == GLASS), mask & 8 != 0);
+        assert_eq!(preview.selected().any(|id| id == CLOUDS), mask & 16 != 0);
         let prepare = |route| planner.prepare(intent.clone(), route, facts.clone(), &preview);
         assert!(prepare(Route::IsolatedChild).is_ok());
         assert!(matches!(
@@ -187,30 +188,34 @@ fn native_adapter_matrix() {
         );
     };
     for map in ["s", "m"] {
-        for mask in 0..16 {
-            run(map, mask, true, &format!("{mask:x}"));
+        for mask in 0..32 {
+            run(map, mask, true, &format!("{mask:02x}"));
         }
-        run(map, 4, true, "4p0");
-        run(map, 4, false, "4p150");
-        run(map, 15, false, "er");
-        run(map, 15, false, "dd");
-        run(map, 15, true, "0d");
-        run(map, 15, true, "0r");
-        run(map, 3, false, "2r");
-        run(map, 3, false, "1d");
-        run(map, 3, true, "0r");
-        run(map, 3, true, "0d");
+        run(map, 31, false, "1er");
+        run(map, 31, false, "1dd");
+        run(map, 31, true, "00r");
+        run(map, 31, true, "00d");
+        run(map, 4, true, "04p0");
+        run(map, 4, false, "04p150");
+        run(map, 15, false, "0er");
+        run(map, 15, false, "0dd");
+        run(map, 15, true, "00d");
+        run(map, 15, true, "00r");
+        run(map, 3, false, "02r");
+        run(map, 3, false, "01d");
+        run(map, 3, true, "00r");
+        run(map, 3, true, "00d");
         // Bypass the planner only to feed a broken envelope to the independent
         // harness. Neither a legacy opt-in nor an emergency veto can grant extra work.
         for (wire, expected) in [
-            ("{broken", "0"),
+            ("{broken", "00"),
             (
                 r#"{"session":"veto","build":"ea-69ebfe4d-c6e000","adapter":"openscp.native.ea.1","selected":{"render.sun-motion":1,"traffic.pathfinding":1},"required":[]}"#,
-                "2",
+                "02",
             ),
             (
                 r#"{"session":"veto","build":"ea-69ebfe4d-c6e000","adapter":"openscp.native.ea.1","selected":{"render.sun-motion":1,"traffic.pathfinding":1},"required":["traffic.pathfinding"]}"#,
-                "0",
+                "00",
             ),
         ] {
             let status = std::process::Command::new(&exe)

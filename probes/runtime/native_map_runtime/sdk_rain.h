@@ -62,17 +62,30 @@ static void lightning(Byte* data,unsigned size){
     keys(meta+8,{.55f,.9f,0.f,3.5f,7.f,1.f,8.f});
     keys(meta+68,{-110.f,-110.f,140.f,110.f,110.f,260.f});
 }
-// Swarm visuals 63/64 use five BD643918 cloud billboards. Increase
-// coverage with more, thinner fragments. Preserve transparent endpoints.
+// Swarm visuals 63/64. Double the life range and preroll while halving
+// EA100 emission rates. Preserve the mean live count and transparent ends.
+// Rain visual 109 must still clear on its original weather clock.
 static void clouds(Byte* data,bool low){
     constexpr float tint[][3]={
         {.76f,.805f,.865f},{.34f,.405f,.495f},{.955f,.965f,.985f},
         {.68f,.745f,.825f},{.79f,.83f,.89f}};
     for(unsigned i=0;i<5;++i){
         auto p=data+75802+i*445;
-        keys(p+100,{i==2?4.5f:2.25f});
-        keys(p+178,{i==1?.315f:.39f});
+        const float life=i==2?10.f:20.f;
+        keys(p+8,{life,3*life,3*life});
+        keys(p+100,{i==2?2.25f:1.125f});
+        keys(p+178,{i==1?.165f:.225f});
         keys(p+194,{tint[i][0],tint[i][1],tint[i][2]});
+    }
+    // Visual 64 nests 63, 145 and 146. Their (rate, size, alpha)
+    // triples at 0 and 6000 both end in zero, regardless of emitter rate.
+    // Keep the 10000/20000 keys and do not shift the visual or its children.
+    // This table precedes a second low-tier omission in the rain section.
+    const unsigned first=low?808275u:808711u;
+    for(unsigned i=0;i<3;++i){
+        Byte* lod=data+first+157*i+65;
+        keys(lod+8,{i==0?.12f:.08f});
+        keys(lod+20,{i==0?.23f:.16f});
     }
     // Visual 109: retain the low tier's reduced emitter budget.
     for(auto p:{data+101196,data+101641}){

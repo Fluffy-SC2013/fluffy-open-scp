@@ -629,6 +629,7 @@ static void checkTerrain(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS& pp){
     printf("PASS %u terrain shader pairs, warm/reset/release, 256 identical bindings to 1, failure and state blocks\n",count);
 }
 extern "C" bool sdkCityActive(){return city;}
+extern "C" bool sdkCloudCity(){return city;}
 extern "C" void mapDiagnostic(const char*){}
 static unsigned calls;
 static DWORD submitted;
@@ -678,7 +679,7 @@ static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
     assert(SUCCEEDED(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1|D3DFVF_TEXCOORDSIZE3(0))));
     assert(SUCCEEDED(d->SetTexture(15,tex.Get())));
     assert(SUCCEEDED(d->SetTexture(11,tex.Get())));
-    float worldX=0,worldY=0,altitude=20,energy=1;
+    float worldX=0,worldY=0,altitude=20,energy=1,horizontal=0;
     auto draw=[&](float east,float elevation,float farPlane,float rain,float flash){
         rainSky::latest.store({unsigned(testRenderEpoch),sceneDevice::current(),{rain,rain,rain,0,flash}});
         assert(SUCCEEDED(d->BeginScene()));
@@ -687,11 +688,12 @@ static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
         const float sun[]={east,0,elevation,0};
         const float light[]={energy,energy,energy,0};
         assert(SUCCEEDED(d->SetPixelShaderConstantF(15,light,1)));
-        const float air[]={0,2,2.5f,.001f};
+        // Neutralize far extinction for the sky-only comparison. Retail c17.z otherwise changes with ray length.
+        const float air[]={0,2,horizontal?0.f:2.5f,.001f};
         assert(SUCCEEDED(d->SetPixelShaderConstantF(0,info,2)));
         assert(SUCCEEDED(d->SetPixelShaderConstantF(13,sun,1)));
         assert(SUCCEEDED(d->SetPixelShaderConstantF(17,air,1)));
-        const float v[][7]={{-1,-1,0,1,0,0,-farPlane},{10,-1,0,1,0,0,-farPlane},{-1,10,0,1,0,0,-farPlane}};
+        const float v[][7]={{-1,-1,0,1,horizontal,0,-farPlane},{10,-1,0,1,horizontal,0,-farPlane},{-1,10,0,1,horizontal,0,-farPlane}};
         assert(SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,v,sizeof(v[0]))));
         assert(SUCCEEDED(d->SetPixelShader(nullptr)));
         assert(SUCCEEDED(d->EndScene()));
@@ -732,11 +734,23 @@ static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
             ++bright;
         }
     }
+    // An individual sample can stay in clear sky for the full interval.
+    // Freeze the wind before comparing frames, then translate the deck.
+    cityWind::publish(unsigned(testRenderEpoch),sceneDevice::current(),5,0,false);
+    unsigned shifted=0;
+    for(unsigned i=0;i<16;++i){
+        worldX=137.f*i;
+        worldY=53.f*i;
+        cityWind::motion.driftX=0;
+        const auto still=draw(0,1,-800,0,0);
+        cityWind::motion.driftX=120;
+        const auto drifting=draw(0,1,-800,0,0);
+        if(still!=drifting)++shifted;
+        assert(drifting==draw(0,1,-800,0,0));
+    }
+    printf("Cloud drift: %u of 16 samples changed, repeat stable\n",shifted);
+    assert(shifted>=6);
     worldX=worldY=0;
-    const auto still=draw(0,1,-800,0,0);
-    cityWind::motion.driftX=120;
-    const auto drifting=draw(0,1,-800,0,0);
-    assert(drifting!=still && drifting==draw(0,1,-800,0,0));
     frameReady=false;
     assert((draw(0,1,-800,1,0)>>24)==255);
     frameReady=true;
@@ -746,6 +760,27 @@ static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
            thick,thin,bright,rainier,aerial>>24);
     fflush(stdout);
     assert(thick<145 && thin>200 && bright>=3 && rainier>=5 && (aerial>>24)>=210);
+    // The same low sky direction ends below the old 230 m plane at short
+    // clip distances. Only the far-depth sentinel should see past that limit.
+    altitude=24;
+    assert(SUCCEEDED(d->ColorFill(depth.Get(),nullptr,0xffff0000)));
+    unsigned covered=0,holes=0;
+    for(unsigned i=0;i<32;++i){
+        worldX=float(i)*150;
+        horizontal=600;
+        auto close=draw(0,1,-48,0,0);
+        horizontal=4800;
+        auto distant=draw(0,1,-384,0,0);
+        assert(std::abs(int(close>>24)-int(distant>>24))<=2);
+        if((close>>24)<165)++covered;
+        if((close>>24)>215)++holes;
+    }
+    printf("PASS low sky at 600/4800 m: %u cloudy, %u clear samples\n",covered,holes);
+    assert(covered>=6 && holes>=2);
+    assert(SUCCEEDED(d->ColorFill(depth.Get(),nullptr,0xff800000)));
+    horizontal=600;
+    assert((draw(0,1,-48,0,0)>>24)==255);
+    assert((draw(0,1,48,0,0)>>24)==255);
     assert(SUCCEEDED(d->SetRenderTarget(0,prior.Get())));
     assert(SUCCEEDED(state->Apply()));
 }
@@ -764,6 +799,9 @@ static void checkWeatherPrograms(IDirect3DDevice9* dev){
     assert(bend[0]>0 && !bend[1] && waves[0]>0 && waves[1]>waves[0] && waves[2]>.99f);
     east.moving=false;wind.step(east,1.5);
     assert(wind.clock==.25);
+    const auto drift=wind.driftX;
+    wind.step(east,3);
+    assert(drift>0 && wind.driftX==drift && wind.clock==.25);
     cityWind::motion=wind;
     cityWind::publish(epoch,device,5,0,true);
     rainSky::latest.store({epoch,device,{1,1,1,0}});
@@ -786,7 +824,7 @@ static void checkWeatherPrograms(IDirect3DDevice9* dev){
     assert(SUCCEEDED(dev->GetVertexShaderConstantF(255,got,1)) && got[0]>.05f && !got[1]);
     FILE* file=nullptr;
     assert(!_wfopen_s(&file,path,L"rb") && file);
-    DWORD code[1024],bytes=0,out[1600];
+    DWORD code[1024],bytes=0,out[2048];
     unsigned roads=0,trees=0,fog=0;
     IDirect3DPixelShader9* atmosphere=nullptr;
     while(fread(&bytes,4,1,file)==1){
@@ -842,7 +880,7 @@ static void checkWeatherPrograms(IDirect3DDevice9* dev){
     assert(SUCCEEDED(dev->GetVertexShaderConstantF(255,got,1)) && !memcmp(got,bank+4,16));
     assert(SUCCEEDED(dev->SetPixelShaderConstantF(215,original,1)));
     assert(SUCCEEDED(dev->SetVertexShaderConstantF(255,vsOriginal,1)));
-    cityWind::publish(epoch,device,5,0,false);
+    cityWind::publish(unsigned(testRenderEpoch),sceneDevice::current(),5,0,false);
     cityWind::motion={};
     checkFogPixels(dev,atmosphere);
     atmosphere->Release();
@@ -1011,6 +1049,38 @@ static void checkSelectedMaterials(IDirect3DDevice9* dev){
     selectedMaterials=selectedSwell=0;
     assert(matched==7 && SUCCEEDED(dev->SetPixelShaderConstantF(215,prior,1)));
     puts("PASS V2 water and glass alone/together, unrelated passes untouched, gain and phase isolation");
+    if(!GetEnvironmentVariableW(L"OPENSCP_WEATHER_FIXTURE",path,MAX_PATH))return;
+    assert(SUCCEEDED(dev->SetPixelShaderConstantF(215,sentinel,1)));
+    assert(!_wfopen_s(&f,path,L"rb") && f);
+    unsigned layers=0;
+    while(fread(&bytes,4,1,f)==1){
+        assert(bytes<=sizeof(code) && fread(code,1,bytes,f)==bytes);
+        for(unsigned mask=1;mask<=7;++mask){
+            selectedMaterials=mask;
+            const bool enabled=bytes==324*4 && (mask&4);
+            contour::Alternatives alt{};
+            assert(bool(contour::tryMaterial(code,rewrite,false,512,&alt))==enabled);
+            assert(alt.fog==enabled);
+            if(!enabled)continue;
+            IDirect3DPixelShader9* ps=nullptr;
+            assert(SUCCEEDED(dev->CreatePixelShader(code,&ps)) && contour::ocean::kind(ps)==3);
+            for(bool active:{false,true,false}){
+                city=active;
+                assert(SUCCEEDED(dev->SetPixelShader(ps)));
+                assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,value,1)));
+                assert(value[2]==0 && value[3]==(active?-1.f:0.f));
+                assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+                assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,value,1)) && !memcmp(value,sentinel,16));
+            }
+            ps->Release();
+            ++layers;
+        }
+    }
+    fclose(f);
+    assert(layers==4);
+    puts("PASS isolated clouds: city, menu, no fog/flash, no road/forest and c215 restored");
+    selectedMaterials=selectedSwell=0;
+    assert(SUCCEEDED(dev->SetPixelShaderConstantF(215,prior,1)));
 }
 static void checkOcean(IDirect3DDevice9* dev){
     wchar_t path[MAX_PATH]{};

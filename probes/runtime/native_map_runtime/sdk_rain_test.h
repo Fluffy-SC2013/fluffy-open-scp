@@ -30,9 +30,25 @@ static void check(const Bytes& stock,Bytes out,unsigned size,bool low){
         }
     };
     for(unsigned base=75802;base<78027;base+=445){
-        assert(scalar(out.data()+base+100)==1.5f*scalar(stock.data()+base+100));
-        assert(scalar(out.data()+base+178)<.5f);
+        for(unsigned slot:{8u,12u,16u})
+            assert(scalar(out.data()+base+slot)==2*scalar(stock.data()+base+slot));
+        assert(scalar(out.data()+base+100)==.75f*scalar(stock.data()+base+100));
+        assert(scalar(out.data()+base+178)<.25f);
+        assert(!scalar(out.data()+base+174) && !scalar(out.data()+base+182));
+        restore(base+8,3);
         restore(base+100,1);restore(base+178,1);restore(base+194,3);
+    }
+    for(unsigned i=0;i<3;++i){
+        const unsigned block=808711+157*i-(low?436:0);
+        const auto p=stock.data()+block;
+        assert(p[59]==1 && p[60]==4 && _byteswap_ulong(word(p+61))==4);
+        assert(_byteswap_ulong(word(p+153))==(i?144+i:63));
+        const auto q=out.data()+block;
+        assert(!scalar(p+73) && !scalar(p+85));
+        assert(scalar(q+73)<scalar(q+85) && scalar(q+85)<scalar(p+97));
+        assert(scalar(p+97)==(i?.2f:.3f) && scalar(p+109)==.5f);
+        restore(block+73,1);
+        restore(block+85,1);
     }
     for(unsigned base:{101196u,101641u}){
         assert(scalar(out.data()+base+100)==(low?4.f:13.f));

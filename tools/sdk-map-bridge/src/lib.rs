@@ -143,6 +143,8 @@ pub extern "C" fn openscp_native_selection() -> u32 {
             | ((plan.require_water as u32) << 8)
             | ((plan.require_glass as u32) << 9)
             | (u32::from(plan.swell_percent.unwrap_or(0)) << 10)
+            | ((plan.clouds as u32) << 18)
+            | ((plan.require_clouds as u32) << 19)
     })
     .unwrap_or(2)
 }

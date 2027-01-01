@@ -56,6 +56,18 @@ static void restore(Device* d){
        !memcmp(value,phase.value,sizeof(value)))
         d->SetPixelShaderConstantF(215,phase.saved,1);
 }
+// V2 has no rain or wind worker. Drive just the sky shader, on its own
+// monotonic clock. Never import fog, flash or wetness from another profile.
+static void cloudOnly(Device* d,bool inCity){
+    if(FAILED(d->GetPixelShaderConstantF(215,phase.saved,1)))return;
+    static thread_local ULONGLONG origin=GetTickCount64();
+    const float time=float(GetTickCount64()-origin)*.001f;
+    phase.value[0]=time*.74f;
+    phase.value[1]=time*.31f;
+    phase.value[2]=0;
+    phase.value[3]=inCity?-1.f:0.f;
+    if(SUCCEEDED(d->SetPixelShaderConstantF(215,phase.value,1)))phase.device=d;
+}
 static void update(Device* d,Shader* shader,unsigned swellPercent=100){
     const unsigned type=kind(shader);
     if(!type || FAILED(d->GetPixelShaderConstantF(215,phase.saved,1)))return;

@@ -80,12 +80,13 @@ static void prepareSelected(const IMAGE_NT_HEADERS32* nt){
         accepted|=sun;
     }
 #if defined(OPENSCP_SCENE84) && defined(OPENSCP_SKYLINE_PHOTO)
-    // Shader selection reuses the existing device adapter. No city hooks,
-    // worker, legacy graphics profile, or traffic preset is required.
-    accepted|=flags&(water|glass);
+    // Water and glass use the device adapter alone. Clouds also use the
+    // existing terrain lifetime guard. No draw worker or traffic preset.
+    accepted|=flags&(water|glass|clouds);
 #endif
     if(((flags&requirePath) && !(accepted&path)) || ((flags&requireSun) && !(accepted&sun)) ||
-       ((flags&requireWater) && !(accepted&water)) || ((flags&requireGlass) && !(accepted&glass))){
+       ((flags&requireWater) && !(accepted&water)) || ((flags&requireGlass) && !(accepted&glass)) ||
+       ((flags&requireClouds) && !(accepted&clouds))){
         patches.resize(count);
         codeUsed=bytes;
         accepted=0;
