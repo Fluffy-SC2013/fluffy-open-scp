@@ -610,6 +610,12 @@ impl Painter {
         bounds: Option<[Vec3; 2]>,
         changes: OverlayChanges,
     ) -> Result<()> {
+        if changes.lights
+            && let Some(scene) = &self.scene
+            && scene.light_data.usage().contains(w::BufferUsages::COPY_DST)
+        {
+            self.uploaded += asset_lights::refresh(gpu, doc, &scene.light_data)?;
+        }
         if let Some(layers) = &mut self.preview {
             layers.refresh(gpu, doc, bounds, changes, &mut self.uploaded)?;
             self.last_uniform = None;
@@ -857,11 +863,10 @@ impl Painter {
         // Keep their binding stable across prop insertions and removals. Reserve
         // the scene parser's maximum slot count only for a live Studio building.
         let usage = w::BufferUsages::STORAGE | w::BufferUsages::COPY_DST;
-        let transforms = if preview
-            && matches!(&doc.content, Content::Scene {
-            building: Some(_), json, ..
-        } if json["packagePreview"] != true)
-        {
+        let live_building = preview
+            && matches!(&doc.content,
+            Content::Scene { building: Some(_), json, .. } if json["packagePreview"] != true);
+        let transforms = if live_building {
             let buffer = d.create_buffer(&w::BufferDescriptor {
                 label: Some("Studio instance slots"),
                 size: (crate::document::MAX_SCENE_UNITS as u64 + 1) * 64,
@@ -879,7 +884,7 @@ impl Painter {
             })
         };
         let shadow = shadow::Shadow::new(gpu, &pipelines, doc, &transforms);
-        let light_data = asset_lights::upload(d, doc)?;
+        let light_data = asset_lights::upload(gpu, doc, live_building)?;
         let bind = |uniform: &w::Buffer| {
             Self::bind_layers(
                 d,
@@ -1498,7 +1503,8 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
         && ed.show_lights
         && ed.powered
         && !ed.white_model
-        && matches!(&ed.doc.content, Content::Scene { json, .. } if json["packagePreview"] == true)
+        && matches!(&ed.doc.content, Content::Scene { json, .. }
+            if ed.asset_preview || json["packagePreview"] == true)
     {
         params[120] = 1.;
     }

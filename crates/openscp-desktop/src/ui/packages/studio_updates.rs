@@ -30,21 +30,6 @@ fn rows<'a>(scene: &'a Value, kind: &'static str) -> impl Iterator<Item = &'a Va
         .filter(move |row| row["kind"] == kind)
 }
 
-fn prop_rows(scene: &Value) -> impl Iterator<Item = (Option<usize>, &Value)> {
-    scene["units"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-        .filter_map(|(i, row)| {
-            if row["kind"] != "prop" {
-                return None;
-            }
-            let implicit = row["index"].as_u64().or(row["slot"].as_u64()).is_none();
-            Some((implicit.then_some(i), row))
-        })
-}
-
 impl Changes {
     fn between(old: &Value, new: &Value) -> Self {
         let a = &old["editor"]["workbench"];
@@ -62,7 +47,9 @@ impl Changes {
                     "source",
                 ],
             ),
-            props: !prop_rows(old).eq(prop_rows(new)),
+            // A light insertion can shift the absolute index of every prop.
+            // Compare the ordered prop rows only; remap_units updates picking.
+            props: !rows(old, "prop").eq(rows(new, "prop")),
             ground: changed(a, b, &["lotStyle", "lotSize"]) || old["lot"] != new["lot"],
             decals: old["decalLight"] != new["decalLight"]
                 || !rows(old, "decal").eq(rows(new, "decal")),
@@ -259,10 +246,7 @@ mod tests {
         assert_eq!(Changes::between(&old, &next), Changes::default());
     }
 
-    #[::core::prelude::v1::test]
-    #[ignore = "requires OPENSCP_LAYOUT_FIXTURE, OPENSCP_GAME_DATA, OPENSCP_PREVIEW_TEST_DIR and DX12"]
-    fn studio_live_layers_keep_model_and_camera() {
-        use base64::{Engine, engine::general_purpose::STANDARD};
+    fn lighting_fixture() -> (Arc<Services>, PathBuf, Value, Value) {
         use std::fs;
         let root = PathBuf::from(std::env::var_os("OPENSCP_LAYOUT_FIXTURE").unwrap());
         let tmp = PathBuf::from(std::env::var_os("OPENSCP_PREVIEW_TEST_DIR").unwrap())
@@ -277,10 +261,145 @@ mod tests {
             })
             .unwrap(),
         );
-        let mut json: Value =
+        let json: Value =
             serde_json::from_slice(&fs::read(root.join("asset.lot.json")).unwrap()).unwrap();
         let mut fields = json["editor"]["workbench"].clone();
         fields["gameDirectory"] = json!(std::env::var("OPENSCP_GAME_DATA").unwrap());
+        (app, root, json, fields)
+    }
+
+    #[::core::prelude::v1::test]
+    #[ignore = "requires OPENSCP_LAYOUT_FIXTURE with visible lamps, OPENSCP_GAME_DATA and DX12"]
+    fn studio_night_receives_real_lights_after_edits() {
+        let (app, root, original, fields) = lighting_fixture();
+        let source = |data: &Value| {
+            Source::Building(
+                root.clone(),
+                Arc::new(serde_json::to_vec(data).unwrap()),
+                fields.clone(),
+                false,
+            )
+        };
+        let mut renderer = Renderer::load(
+            app.clone(),
+            pollster::block_on(Gpu::new()).unwrap(),
+            source(&original),
+            &mut None,
+        )
+        .unwrap();
+        let resources = renderer.scene.painter.studio_resources();
+        assert!(
+            matches!(
+                &renderer.scene.editor.doc.content,
+                Content::Scene { floor: Some(_), .. }
+            ),
+            "fixture needs a visible Lot"
+        );
+        let mut config = BuildingDisplay {
+            refined: true,
+            hour: 0.5,
+            ..Default::default()
+        };
+        let render = |r: &mut Renderer, cfg, label: &str| {
+            r.apply_display(&app, cfg);
+            let shot = r
+                .paint(
+                    View {
+                        yaw: 1.34,
+                        zoom: 0.22,
+                        ..Default::default()
+                    },
+                    [960, 720],
+                )
+                .unwrap();
+            let mut pixels = shot.as_bytes(0).unwrap().to_vec();
+            for px in pixels.chunks_exact_mut(4) {
+                px.swap(0, 2);
+            }
+            if let Some(dir) = std::env::var_os("OPENSCP_BUILDING_SHOTS") {
+                image::save_buffer(
+                    PathBuf::from(dir).join(format!("{label}.png")),
+                    &pixels,
+                    960,
+                    720,
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+            }
+            pixels
+        };
+        let brighter = |x: &[u8], y: &[u8]| {
+            x.chunks_exact(4)
+                .zip(y.chunks_exact(4))
+                .filter(|(a, b)| (0..3).any(|i| a[i].saturating_sub(b[i]) >= 5))
+                .count()
+        };
+        let on = render(&mut renderer, config, "night");
+        let mut empty = original.clone();
+        empty["units"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|u| u["kind"] != "light");
+        let update = |r: &mut Renderer, d: &Value| {
+            r.refresh_units(&app, &source(d)).unwrap();
+            assert_eq!(resources, r.scene.painter.studio_resources());
+        };
+        update(&mut renderer, &empty);
+        let off = render(&mut renderer, config, "night-no-lamps");
+        let affected = brighter(&on, &off);
+        eprintln!("00:30 local lights: {affected} brighter pixels");
+        assert!(affected > 100);
+        let mut manual = empty.clone();
+        manual["units"].as_array_mut().unwrap().push(json!({"kind":"light","lightType":"Point","outerRadius":8,"color":[1,1,1],"transform":{"matrix":[1,0,0,0,1,0,0,0,1,0,-68,4]}}));
+        update(&mut renderer, &manual);
+        let lamp = render(&mut renderer, config, "manual-point");
+        eprintln!("Manual point: {} brighter pixels", brighter(&lamp, &off));
+        assert!(brighter(&lamp, &off) > 0);
+        renderer.scene.editor.show_lights = false;
+        assert!(
+            off == render(&mut renderer, config, "hidden"),
+            "hidden lights still on"
+        );
+        renderer.scene.editor.show_lights = true;
+        for kind in ["Spot", "Point", "Line"] {
+            manual["units"] = empty["units"].clone();
+            manual["units"].as_array_mut().unwrap().extend(
+                rows(&original, "light")
+                    .filter(|u| u["lightType"] == kind)
+                    .cloned(),
+            );
+            update(&mut renderer, &manual);
+            let one = render(&mut renderer, config, kind);
+            let n = brighter(&one, &off);
+            eprintln!("{kind}: {n} brighter pixels");
+            assert!(n > 0, "{kind}");
+        }
+        update(&mut renderer, &original);
+        assert!(
+            on == render(&mut renderer, config, "night-restored"),
+            "restored lamp pixels changed"
+        );
+        config.powered = false;
+        let blackout = render(&mut renderer, config, "blackout");
+        update(&mut renderer, &empty);
+        assert!(
+            blackout == render(&mut renderer, config, "blackout-no-lamps"),
+            "unpowered lights still on"
+        );
+        config.powered = true;
+        config.hour = 12.;
+        let unlit = render(&mut renderer, config, "day-no-lamps");
+        update(&mut renderer, &original);
+        let day = render(&mut renderer, config, "day");
+        assert!(brighter(&day, &unlit) > 0);
+        assert!(brighter(&day, &on) > 100);
+    }
+
+    #[::core::prelude::v1::test]
+    #[ignore = "requires OPENSCP_LAYOUT_FIXTURE, OPENSCP_GAME_DATA, OPENSCP_PREVIEW_TEST_DIR and DX12"]
+    fn studio_live_layers_keep_model_and_camera() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let (app, root, mut json, mut fields) = lighting_fixture();
         let source = |json: &Value, fields: &Value| {
             Source::Building(
                 root.clone(),
@@ -321,10 +440,12 @@ mod tests {
                 ..Default::default()
             }
         );
-        assert_eq!(
-            renderer.scene.painter.uploaded - uploaded,
-            64,
-            "only one light symbol"
+        // Only light data and the new marker move to the GPU. Existing
+        // vertex, material, prop and ground resources stay bound.
+        let written = renderer.scene.painter.uploaded - uploaded;
+        assert!(
+            written > 64 && written < 128 * 1024,
+            "light upload: {written}"
         );
         assert_eq!(camera, paint(&mut renderer));
         assert_eq!(resources, renderer.scene.painter.studio_resources());
