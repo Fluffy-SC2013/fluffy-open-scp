@@ -1,29 +1,24 @@
-# 在 GPUI 验证包中复用 Dawn 的地图安装器
+# GPUI 包与地图安装器
 
-当前锁定的 `scmod-install 0.2.12` 早于 UI Fast 地图卡片合并修复。
-发布包含该修复的 SDK 前，GPUI 打包和地图安装测试使用同一份 Cargo 配置。
-配置仅用于编译，桌面应用运行时不依赖临时目录。
+OpenSCP 使用 crates.io 上的 `openscp-sdk 0.4.0` 和 `scmod-install 0.2.13`。
+地图卡片和 UI Fast 的合并逻辑已经随依赖发布。打包及测试时请去掉旧的
+`OPENSCP_INSTALLER_CARGO_CONFIG` 临时覆盖，无需另行导出 Dawn 安装器源码。
 
-在仓库根目录用 PowerShell 执行以下命令。SDK 源码来自
-`dev/native-sdk` 的固定提交，保持当前开发分支不变。
+在 Windows x64 上从仓库根目录运行以下命令。打包使用 Python 3.11 或更新版本、
+Rust 和 WiX 3.14。可用 `WIX_BIN` 指向 WiX 工具目录，默认查找 PATH 和本机的
+`%LOCALAPPDATA%\tauri\WixTools314`。
 
 ```powershell
-$rev = "c7775aff8b3815e411d7c55446bface84bce0680"
-$work = (New-Item -ItemType Directory "tmp/map-ui-$(Get-Date -Format yyyyMMdd)/$PID" -Force).FullName
-$env:TMP = $env:TEMP = $env:TMPDIR = $work
-$homeDir = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE/.cargo" }
-$archive = Get-ChildItem "$homeDir/registry/cache/*/scmod-install-0.2.12.crate" | Select-Object -First 1
-git archive --output="$work/installer.tar" $rev crates/scmod-install/src crates/openscp-sdk/examples/lens
-tar -xf "$work/installer.tar" -C $work
-Push-Location $work
-try {
-    python -B crates/openscp-sdk/examples/lens/stage_map_ui_installer.py $archive.FullName
-    if ($LASTEXITCODE) { throw "SDK staging failed" }
-} finally { Pop-Location }
-$env:OPENSCP_INSTALLER_CARGO_CONFIG = "$work/ea97.toml"
-python scripts/package_native_desktop.py --profile release
+Remove-Item Env:OPENSCP_INSTALLER_CARGO_CONFIG -ErrorAction SilentlyContinue
+python scripts/package_native_desktop.py --profile release --msi
 ```
 
-准备脚本核验原始 crate 的 SHA-256。沿用的文件名 `ea97.toml` 只指定安装器源码路径，
-不会切换 Dawn 的运行库。相同环境变量也适用于 `scripts/run_lib_tests.py`。
-更新锁定版本后，移除该变量即可使用新版本。
+脚本按 `crates/openscp-app/Cargo.toml` 的版本生成
+`target/release/bundle/msi/OpenSCP_<版本>_x64_en-US.msi`，并回读内嵌文件校验哈希。
+使用 `--msi zh-CN` 可生成简体中文安装包。
+安装时沿用原 Windows 安装目录、升级标识、程序文件名和 `openscp-build.exe` 入口。
+安装包只包含 GPUI 程序、同版命令行工具和内置资源。打包不会执行安装。
+
+Windows Installer 比较版本号的前三段，原有 beta 序号位于第四段。
+WiX 的 `AllowSameVersionUpgrades` 允许从 `1.0.0.6` 升级到 `1.0.0.7`，
+也允许同一前三段内的版本互相替换。请按 beta 序号确认升级方向。

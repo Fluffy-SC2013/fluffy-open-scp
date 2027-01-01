@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="OpenSCP" Manufacturer="fluffy" Language="!(loc.Language)"
+           UpgradeCode="cf29e33e-c71e-5637-a757-79c582796548" Version="$(var.Version)">
+    <Package InstallerVersion="450" Compressed="yes" InstallScope="perMachine" SummaryCodepage="!(loc.Codepage)" />
+    <!-- Windows Installer compares the first three fields. Beta builds differ in the fourth. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="!(loc.NewerVersionInstalled)" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="ProductIcon" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
+    <Property Id="INSTALLDIR">
+      <RegistrySearch Id="NsisPath" Root="HKCU" Key="Software\fluffy\OpenSCP" Type="raw" />
+      <RegistrySearch Id="MsiPath" Root="HKCU" Key="Software\fluffy\OpenSCP" Name="InstallDir" Type="raw" />
+    </Property>
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
+    <UIRef Id="WixUI_InstallDir" />
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="2">1</Publish>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2">1</Publish>
+    </UI>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="OpenSCP">
+          <Component Id="App" Guid="85b32f9e-c44a-5eaf-87d2-b6c55fd3b843" Win64="yes">
+            <File Id="AppExe" Name="fluffy-open-scp.exe" Source="$(var.App)" KeyPath="yes" Checksum="yes" />
+            <Shortcut Id="UninstallShortcut" Name="!(loc.UninstallApp)"
+                      Target="[System64Folder]msiexec.exe" Arguments="/x [ProductCode]" />
+          </Component>
+          <Component Id="Cli" Guid="bd043653-b69e-4f75-b543-b456602a3b1c" Win64="yes">
+            <File Id="CliExe" Name="openscp-build.exe" Source="$(var.Cli)" KeyPath="yes" />
+          </Component>
+          <Component Id="InstallLocation" Guid="*">
+            <RegistryValue Root="HKCU" Key="Software\fluffy\OpenSCP" Name="InstallDir"
+                           Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="DesktopFolder">
+        <Component Id="DesktopLink" Guid="*">
+          <Shortcut Id="DesktopShortcut" Name="OpenSCP" Target="[INSTALLDIR]fluffy-open-scp.exe" WorkingDirectory="INSTALLDIR" />
+          <RegistryValue Root="HKCU" Key="Software\fluffy\OpenSCP" Name="Desktop Shortcut"
+                         Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="OpenSCP">
+          <Component Id="MenuLink" Guid="*">
+            <Shortcut Id="StartMenuShortcut" Name="OpenSCP" Target="[INSTALLDIR]fluffy-open-scp.exe" Icon="ProductIcon" WorkingDirectory="INSTALLDIR">
+              <ShortcutProperty Key="System.AppUserModel.ID" Value="com.fluffy.openscp" />
+            </Shortcut>
+            <RemoveFolder Id="ApplicationProgramsFolder" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\fluffy\OpenSCP" Name="Start Menu Shortcut"
+                           Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="MainProgram" Level="1" Absent="disallow">
+      <ComponentRef Id="App" />
+      <ComponentRef Id="Cli" />
+      <ComponentRef Id="InstallLocation" />
+      <ComponentRef Id="DesktopLink" />
+      <ComponentRef Id="MenuLink" />
+      <ComponentGroupRef Id="DesktopResources" />
+    </Feature>
+  </Product>
+</Wix>

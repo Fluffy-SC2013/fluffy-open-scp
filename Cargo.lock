@@ -5703,7 +5703,7 @@ dependencies = [
 
 [[package]]
 name = "openscp-app"
-version = "1.0.0-beta.6"
+version = "1.0.0-beta.7"
 dependencies = [
  "base64 0.22.1",
  "dbpf 0.12.0",
