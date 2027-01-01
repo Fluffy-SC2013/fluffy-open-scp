@@ -46,7 +46,14 @@ def main():
     for package in ("scmod", "sc-protocol", "sc-save", "sc-launch", "scmod-install", "openscp-extension"):
         cargo("test", "--locked", "--manifest-path", str(ROOT / "crates" / package / "Cargo.toml"))
     cargo("test", "--locked", "-p", "openscp-extension-host", "--features", "test-fixtures")
+    cargo("test", "--locked", "-p", "sc-map", "--test", "native_8k")
     cargo("test", "--locked", "-p", "openscp-mcp")
+    cargo("test", "--locked", "-p", "openscp-sdk", "--no-default-features",
+          "--features", "llm-offline", "--doc")
+    cargo("test", "--locked", "-p", "openscp-sdk", "--no-default-features",
+          "--features", "extensions,launch", "--test", "native_profile")
+    cargo("test", "--locked", "-p", "openscp-sdk", "--no-default-features",
+          "--features", "ui-fast-installed", "--lib", "ui_fast")
     cargo("test", "--locked", "-p", "openscp-sdk", "--no-default-features",
           "--features", "llm-offline", "--test", "llm", "--test", "offline_tools", "--test", "visual",
           "--test", "build_tools")
@@ -54,8 +61,12 @@ def main():
     cargo("test", "--manifest-path", str(CONSUMER))
     cargo("test", "--manifest-path", str(CONSUMER), "--features", "extensions,extension-api,extension-host,llm")
     cargo("test", "--manifest-path", str(CONSUMER), "--features", "argscript")
+    cargo("test", "--locked", "--manifest-path", str(CONSUMER),
+          "--features", "llm-offline,native-profile,ui-fast", "--test", "sdk_entries")
     # Inspect normal edges only: sc-properties intentionally uses registry in tests.
-    tree = cargo("tree", "--manifest-path", str(CONSUMER), "--features", "extensions,extension-api,extension-host,argscript,llm", "--edges", "normal", "--prefix", "none", capture=True)
+    tree = cargo("tree", "--locked", "--manifest-path", str(CONSUMER), "--features",
+                 "extensions,extension-api,extension-host,argscript,llm-offline,native-profile,ui-fast",
+                 "--edges", "normal", "--prefix", "none", capture=True)
     names = {line.split()[0] for line in tree.splitlines() if line.strip()}
     forbidden = {name for name in names if name.startswith("tauri") or name in {
         "rusqlite", "libsqlite3-sys", "sc-registry", "sc-store", "fluffy-open-scp",

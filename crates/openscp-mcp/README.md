@@ -4,6 +4,10 @@
 
 ## 构建与接入
 
+Windows x64 发布包解压后即可使用。先用 PowerShell 的 `Get-FileHash -Algorithm SHA256 <压缩包路径>` 与同名 `.zip.sha256` 文件核对，再将 [mcp.example.json](mcp.example.json) 里的 `command` 改为解压后 `openscp-mcp.exe` 的绝对路径，将配置合并到客户端。该示例只授权格式识别，不授予文件输入、构建或写入权限。
+
+维护者可在 Windows x64 的仓库根目录运行 `python scripts/package_sdk_mcp.py`，构建并回读 ZIP。脚本会用解压后的程序和示例参数执行握手、工具列表和一次 DBPF 识别。
+
 在 SDK 仓库根目录构建。开发时也可以省略 `--release`，可执行文件随之位于 `target/debug`。
 
 ```sh

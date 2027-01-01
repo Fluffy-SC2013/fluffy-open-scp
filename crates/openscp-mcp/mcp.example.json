@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "openscp": {
+      "command": "D:/tools/openscp-mcp.exe",
+      "args": ["--locale", "zh-CN", "--allow", "openscp.format.probe@1"]
+    }
+  }
+}

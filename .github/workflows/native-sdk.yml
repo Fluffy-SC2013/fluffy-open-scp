@@ -7,6 +7,9 @@ on:
       - 'crates/**'
       - 'Cargo.*'
       - 'scripts/check_native_sdk.py'
+      - 'scripts/check_sdk_release.py'
+      - 'scripts/package_sdk_mcp.py'
+      - 'tools/sdk-map-bridge/Cargo.lock'
       - '.github/workflows/native-sdk.yml'
   push:
     branches: [master, dev/native-sdk]
@@ -14,6 +17,9 @@ on:
       - 'crates/**'
       - 'Cargo.*'
       - 'scripts/check_native_sdk.py'
+      - 'scripts/check_sdk_release.py'
+      - 'scripts/package_sdk_mcp.py'
+      - 'tools/sdk-map-bridge/Cargo.lock'
       - '.github/workflows/native-sdk.yml'
 
 permissions:
@@ -42,6 +48,8 @@ jobs:
         env:
           RUSTDOCFLAGS: '-D warnings'
       - run: cargo fmt -p openscp-sdk --check
+      - run: cargo fmt -p openscp-mcp --check
+      - run: rustfmt --edition 2024 --check crates/openscp-sdk/tests/consumer/tests/sdk_entries.rs crates/sc-map/build.rs
       - run: cargo fmt -p openscp-extension --check
       - run: cargo clippy --locked -p openscp-extension --all-targets -- -D warnings
       - run: cargo fmt -p openscp-extension-host --check
@@ -66,7 +74,31 @@ jobs:
           $env:TEMP = $env:TMP
           cargo test --locked -p openscp-extension-host --features test-fixtures --target i686-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --manifest-path crates/openscp-sdk/tests/consumer/Cargo.toml --features extensions,extension-api,extension-host --target i686-pc-windows-msvc
+          cargo test --locked --manifest-path crates/openscp-sdk/tests/consumer/Cargo.toml --features extensions,extension-api,extension-host --target i686-pc-windows-msvc
+
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - if: runner.os == 'Linux'
+        run: python scripts/check_sdk_release.py
+      - if: runner.os == 'Windows'
+        run: python scripts/package_sdk_mcp.py
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: openscp-mcp-windows
+          path: tmp/sdk-mcp-*/openscp-mcp-*.zip*
+          if-no-files-found: error
+          compression-level: 0
 
   macos-launch:
     runs-on: macos-latest
