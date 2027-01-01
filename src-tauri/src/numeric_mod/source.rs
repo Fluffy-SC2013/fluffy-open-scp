@@ -151,10 +151,10 @@ pub(super) fn capture(
     PropertyFile::parse(&read(input)?).map_err(error)?;
     let mut ids: Vec<_> = index.keys().copied().collect();
     ids.sort_by_key(|id| (id.group, id.instance));
-    let status = super::graphics_identity::index(&ids, &simulation, &read).resolve(input);
+    let status = super::graphics_identity::lookup(input, &ids, &simulation, &read);
     let shared = matches!(
         &status,
-        openscp_building_sdk::building::related::Resolution::Resolved {
+        openscp_sdk::building::related::Resolution::Resolved {
             shared_component: true,
             ..
         }
