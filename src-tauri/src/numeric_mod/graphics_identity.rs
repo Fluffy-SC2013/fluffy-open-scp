@@ -1,19 +1,52 @@
 //! Application adapter only. All relationship semantics live in the SDK.
-use super::*;
-use openscp_building_sdk::building::{
+use super::ResourceId;
+use openscp_sdk::building::{
     MENU_UNIT, MenuResolution,
     related::{RelatedIndex, Resolution},
     resolve_menu_anchor,
 };
-pub(super) fn index(
+use openscp_sdk::{ResourceId as SdkId, properties::PropertyFile};
+
+// The editor and the published SDK use different DBPF crates. Preserve all
+// three identity fields and parse the original bytes directly in the SDK.
+fn sdk_id(
+    ResourceId {
+        type_id,
+        group,
+        instance,
+    }: ResourceId,
+) -> SdkId {
+    SdkId {
+        type_id,
+        group,
+        instance,
+    }
+}
+
+fn editor_id(
+    SdkId {
+        type_id,
+        group,
+        instance,
+    }: SdkId,
+) -> ResourceId {
+    ResourceId {
+        type_id,
+        group,
+        instance,
+    }
+}
+
+pub(super) fn lookup(
+    input: ResourceId,
     ids: &[ResourceId],
     simulation: &std::collections::HashSet<ResourceId>,
     read: impl Fn(ResourceId) -> Result<Vec<u8>, String>,
-) -> RelatedIndex {
+) -> Resolution {
     let units = ids
         .iter()
         .filter(|id| simulation.contains(id) && id.group & 0xffff == 0xC000)
-        .copied()
+        .map(|&id| sdk_id(id))
         .collect::<Vec<_>>();
     let files = ids
         .iter()
@@ -21,7 +54,7 @@ pub(super) fn index(
             read(*id)
                 .ok()
                 .and_then(|b| PropertyFile::parse(&b).ok())
-                .map(|f| (*id, f))
+                .map(|f| (sdk_id(*id), f))
         })
         .collect::<Vec<_>>();
     let anchors = files
@@ -32,7 +65,7 @@ pub(super) fn index(
             _ => None,
         })
         .collect::<Vec<_>>();
-    RelatedIndex::new(files, &units, &anchors)
+    RelatedIndex::new(files, &units, &anchors).resolve(sdk_id(input))
 }
 pub(super) fn resolve(
     input: ResourceId,
@@ -40,11 +73,14 @@ pub(super) fn resolve(
     simulation: &std::collections::HashSet<ResourceId>,
     read: impl Fn(ResourceId) -> Result<Vec<u8>, String>,
 ) -> Result<Option<(ResourceId, Vec<ResourceId>)>, String> {
-    owner(index(ids, simulation, read).resolve(input))
+    owner(lookup(input, ids, simulation, read))
 }
 pub(super) fn owner(result: Resolution) -> Result<Option<(ResourceId, Vec<ResourceId>)>, String> {
     match result {
-        Resolution::Resolved { unit, witness, .. } => Ok(Some((unit, witness))),
+        Resolution::Resolved { unit, witness, .. } => Ok(Some((
+            editor_id(unit),
+            witness.into_iter().map(editor_id).collect(),
+        ))),
         Resolution::Ambiguous { .. } => Err("numericStudio.errors.ambiguous".into()),
         Resolution::Missing(_) => Err("numericStudio.errors.notFound".into()),
         Resolution::InvalidInheritance(_) => Err("numericStudio.errors.inheritance".into()),
