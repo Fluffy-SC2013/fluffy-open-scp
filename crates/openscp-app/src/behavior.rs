@@ -132,7 +132,22 @@ fn update_saved_units(scene: &mut Value, after: &Value) -> Result<(), String> {
         .ok_or("behavior.invalid")?
         .iter();
     let mut families = Vec::new();
-    for row in scene["units"].as_array_mut().ok_or("behavior.invalid")? {
+    let rows = scene["units"].as_array_mut().ok_or("behavior.invalid")?;
+    // Only a complete, explicit prop replacement can remove saved rows.
+    // Record even bins that become empty so writeback clears their old data.
+    if after["replaceSavedProps"] == true {
+        if edits.clone().any(|row| row["kind"] == "prop") {
+            return Err("behavior.invalid".into());
+        }
+        rows.retain(|row| {
+            if row["kind"] != "prop" {
+                return true;
+            }
+            families.push(json!(scene_family(row)));
+            false
+        });
+    }
+    for row in rows {
         let Some(family) = scene_family(row) else {
             continue;
         };

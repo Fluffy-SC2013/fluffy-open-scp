@@ -204,3 +204,28 @@ fn isolated_scene_revision_matches_viewport_and_preserves_authored_data() {
         "behavior.invalid"
     );
 }
+
+#[test]
+fn studio_prop_layout_requires_explicit_full_bin_removal() {
+    let (folder,a,project)=isolated();
+    let file=folder.join("asset.lot.json");
+    let scene=json!({"editor":{"workbench":{"writes":["lights"]}},
+        "units":[{"kind":"prop","bin":0},{"kind":"decal","id":"decal:0"},
+            {"kind":"prop","bin":9},{"kind":"light","id":"light:0"},{"kind":"prop","bin":0},
+            {"kind":"spawner","id":"spawner:1"},{"kind":"effect","id":"effect:0"}]});
+    fs::write(&file,scene.to_string()).unwrap();
+    let (base,_)=workflow::load_behavior(&a,&project).unwrap();
+    let mut changes=base.authored.clone();
+    changes.as_object_mut().unwrap().remove("savedUnits");
+    assert_eq!(base.scene_snapshot(&project,&changes).unwrap()["units"],scene["units"]);
+    let mut changes=base.authored.clone();
+    changes["savedUnits"].as_array_mut().unwrap().remove(0);
+    assert!(base.scene_snapshot(&project,&changes).is_err());
+    changes["replaceSavedProps"]=json!(true);
+    assert!(base.scene_snapshot(&project,&changes).is_err());
+    changes["savedUnits"].as_array_mut().unwrap().retain(|u|u["kind"]!="prop");
+    let updated=base.scene_snapshot(&project,&changes).unwrap();
+    assert_eq!(updated["units"],json!([scene["units"][1],scene["units"][3],scene["units"][5],scene["units"][6]]));
+    assert_eq!(updated["editor"]["workbench"]["writes"],json!(["lights","props:0","props:9"]));
+    assert!(updated["editor"]["workbench"].get("replaceSavedProps").is_none());
+}

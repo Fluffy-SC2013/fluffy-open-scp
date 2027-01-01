@@ -34,6 +34,14 @@ pub(super) struct Inspector {
     collapsed: [bool; 7],
 }
 impl Panel {
+    pub(in super::super) fn reset_unit_indices(&mut self) {
+        let state = &mut self.inspector;
+        if matches!(state.selected, Some(Unit::Saved(_) | Unit::Pending(_))) {
+            state.selected = None;
+        }
+        state.hidden.retain(|u| !matches!(u, Unit::Saved(_) | Unit::Pending(_)));
+    }
+
     pub(in super::super) fn refresh_units(&mut self, base: &BehaviorSource) {
         let state = &mut self.inspector;
         state.scene = serde_json::from_slice(&base.revision).unwrap_or_default();

@@ -165,6 +165,11 @@ impl Behaviors {
             (&mut self.undo, &mut self.redo)
         };
         if let Some(previous) = from.pop() {
+            if previous.data["savedUnits"] != self.draft.data["savedUnits"]
+                || previous.data["pendingScene"]["units"] != self.draft.data["pendingScene"]["units"]
+            {
+                self.assets.reset_unit_indices();
+            }
             to.push(std::mem::replace(&mut self.draft, previous));
             self.invalidate()
         }
@@ -506,6 +511,10 @@ impl Studio {
                     return;
                 };
                 if save {
+                    // A zero-density arrangement can remove every saved prop
+                    // without adding a pending row. Replay the deletion too.
+                    let scene_batch = !b.draft.data["pendingScene"].is_null()
+                        || b.draft.data["replaceSavedProps"] == true;
                     if let Some(ed) = s.editor.as_mut()
                         && let crate::document::Content::Scene {
                             source: Some(file),
@@ -530,7 +539,7 @@ impl Studio {
                         // The saved projection contains new lights in lightUnits.
                         // Replay the draft once, with additions in pendingScene.
                         let mut revision = next.clone();
-                        if !b.draft.data["pendingScene"].is_null() {
+                        if scene_batch {
                             revision.authored = b.draft.data.clone();
                         }
                         if file.rebase_behavior(json, &b.base, &revision) && geometry {
@@ -542,7 +551,7 @@ impl Studio {
                             s.prepared = None;
                         }
                     }
-                    if !b.draft.data["pendingScene"].is_null() {
+                    if scene_batch {
                         b.assets.ground = serde_json::from_slice::<Value>(&next.revision)
                             .is_ok_and(|scene| {
                                 scene["editor"]["workbench"]["lotStyle"]["authored"] == true

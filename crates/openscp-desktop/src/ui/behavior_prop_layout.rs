@@ -30,7 +30,6 @@ pub(super) struct Layout {
     sequence: u64,
     sliders: Vec<Entity<SliderState>>,
     seed: Option<Entity<InputState>>,
-    generated: Vec<Value>,
     counts: Option<[usize; 3]>,
 }
 struct Ground {
@@ -296,15 +295,49 @@ fn footprint(m: &mut Ground, tris: &[[Vec3; 3]]) {
         if det.abs() < 1e-10 {
             continue;
         }
-        for y in lo.y as usize..hi.y as usize {
-            for x in lo.x as usize..hi.x as usize {
-                let p = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
-                if [(a, b), (b, c), (c, a)].into_iter().all(|(v, u)| {
-                    let e = u - v;
-                    e.perp_dot(p - v) * det.signum() >= -0.5 * (e.x.abs() + e.y.abs())
-                }) {
-                    m.mask[y * m.w + x] = true;
+        if !det.is_finite() || lo.x >= hi.x || lo.y >= hi.y {
+            continue;
+        }
+        // Intersect the three conservative half planes once per scanline.
+        // Roof fans can have hundreds of long, thin overlapping bounding
+        // boxes. Testing every pixel in each box stalls large Lot layouts.
+        let edges = [(a, b), (b, c), (c, a)].map(|(v, u)| {
+            let e = (u - v) * det.signum();
+            (v, e, 0.5 * (e.x.abs() + e.y.abs()))
+        });
+        'row: for y in lo.y as usize..hi.y as usize {
+            let cy = y as f64 + 0.5;
+            let (mut left, mut right) = (lo.x, hi.x);
+            for &(v, e, pad) in &edges {
+                let d = e.x * (cy - v.y) + pad;
+                if e.y == 0. {
+                    if d < 0. {
+                        continue 'row;
+                    }
+                    continue;
                 }
+                let x = v.x - 0.5 + d / e.y;
+                // Round outwards. Retest both boundary pixels below using
+                // the original edge predicate, including ties on grid lines.
+                if e.y > 0. {
+                    right = right.min(x.ceil() + 1.);
+                } else {
+                    left = left.max(x.floor());
+                }
+            }
+            let (mut start, mut end) = (left as usize, right as usize);
+            let inside = |x: usize| {
+                let p = DVec2::new(x as f64 + 0.5, cy);
+                edges.iter().all(|&(v, e, pad)| e.perp_dot(p - v) >= -pad)
+            };
+            while start < end && !inside(start) {
+                start += 1;
+            }
+            while end > start && !inside(end - 1) {
+                end -= 1;
+            }
+            if start < end {
+                m.mask[y * m.w + start..y * m.w + end].fill(true);
             }
         }
     }
@@ -360,14 +393,7 @@ fn read(
     footprint(&mut map, triangles);
     Ok(map)
 }
-fn batch(
-    data: &mut Value,
-    scene: &Value,
-    m: &Ground,
-    opt: Options,
-    previous: &[Value],
-    catalog: &[Value],
-) -> (Vec<Value>, [usize; 3]) {
+fn batch(data: &mut Value, m: &Ground, opt: Options, catalog: &[Value]) -> Option<[usize; 3]> {
     let mut available = BTreeMap::new();
     for row in catalog {
         if let Some(id) = row["resourceId"].as_u64()
@@ -377,44 +403,33 @@ fn batch(
             available.insert(id as u32, row);
         }
     }
+    if available.is_empty() {
+        return None;
+    }
+    // A new Lot can move the entire parking area. Neither saved nor
+    // pending props are obstacles in a full replacement.
+    let (output, counts) = generate(m, opt, &available.keys().copied().collect::<Vec<_>>(), &[]);
+    if let Some(rows) = data.get_mut("savedUnits").and_then(Value::as_array_mut) {
+        let original = rows.len();
+        rows.retain(|u| u["kind"] != "prop");
+        if original != rows.len() {
+            data["replaceSavedProps"] = json!(true);
+        }
+    }
     if let Some(rows) = data
-        .get_mut("pendingScene")
-        .and_then(|scene| scene.get_mut("units"))
+        .pointer_mut("/pendingScene/units")
         .and_then(Value::as_array_mut)
     {
-        rows.retain(|r| !previous.contains(r));
+        rows.retain(|u| u["kind"] != "prop");
     }
-    let occupied = array(&scene["units"])
-        .iter()
-        .chain(array(&data["pendingScene"]["units"]))
-        .filter(|u| u["kind"] == "prop")
-        .filter_map(|u| {
-            let m = &u["transform"]["matrix"];
-            if let (Some(x), Some(y)) = (m[9].as_f64(), m[10].as_f64()) {
-                return Some(DVec2::new(x, y));
-            }
-            let p = &u["position"];
-            Some(DVec2::new(p[0].as_f64()?, p[1].as_f64()?))
-        })
-        .collect::<Vec<_>>();
-    let (output, counts) = generate(
-        m,
-        opt,
-        &available.keys().copied().collect::<Vec<_>>(),
-        &occupied,
-    );
-    let mut generated = vec![];
     for item in output {
         let mut row = prop(available[&item.resource]);
         let (s, c) = item.angle.sin_cos();
         row["transform"] = json!({"matrix":[c,s,0.,-s,c,0.,0.,0.,1.]});
         row["scale"] = json!(item.scale);
         place(data, row, [item.p.x as f32, item.p.y as f32, 0.]);
-        if let Some(row) = array(&data["pendingScene"]["units"]).last() {
-            generated.push(row.clone());
-        }
     }
-    (generated, counts)
+    Some(counts)
 }
 fn run(s: &mut Studio, cx: &mut Context<Studio>) {
     if s.shell.working {
@@ -439,13 +454,12 @@ fn run(s: &mut Studio, cx: &mut Context<Studio>) {
         };
         opt.seed = n as u32;
     }
-    let previous = panel.auto.generated.clone();
     let catalog = panel.props.clone();
     let Some(root) = b.base.path.parent().map(std::path::Path::to_owned) else {
         return;
     };
     let revision = b.base.revision.clone();
-    let mut data = b.draft.data.clone();
+    let data = b.draft.data.clone();
     let project = b.project.clone();
     let tris = b.assets.stage.building_triangles();
     if tris.is_none()
@@ -462,16 +476,25 @@ fn run(s: &mut Studio, cx: &mut Context<Studio>) {
         cx.notify();
         return;
     }
-    s.service(
+    s.read_service(
         cx,
         move |_| {
             let scene: Value = serde_json::from_slice(&revision).unwrap_or(Value::Null);
             let m = read(&root, &data, &scene, &tris.unwrap_or_default(), l)
                 .map_err(support::invalid)?;
-            let (generated, counts) = batch(&mut data, &scene, &m, opt, &previous, &catalog);
-            Ok((project, data, generated, counts))
+            let mut updated = data.clone();
+            let counts = batch(&mut updated, &m, opt, &catalog).ok_or_else(|| {
+                support::invalid(
+                    l.t(
+                        "道具目录尚未就绪，原有道具已保留。",
+                        "Prop catalog unavailable. Existing props were kept.",
+                    )
+                    .to_owned(),
+                )
+            })?;
+            Ok((project, data, updated, counts))
         },
-        move |s, (project, data, generated, counts), _| {
+        move |s, (project, data, updated, counts), _| {
             if let Some(b) = s
                 .shell
                 .flow
@@ -479,9 +502,19 @@ fn run(s: &mut Studio, cx: &mut Context<Studio>) {
                 .as_mut()
                 .filter(|b| b.project == project)
             {
-                b.mutate(|d| d.data = data);
+                if b.draft.data != data {
+                    s.failed = Some(
+                        l.t(
+                            "场景已更改，请重新自动布置。",
+                            "Scene changed. Arrange props again.",
+                        )
+                        .into(),
+                    );
+                    return;
+                }
+                b.assets.reset_unit_indices();
+                b.mutate(|d| d.data = updated);
                 let a = &mut b.assets.parts.auto;
-                a.generated = generated;
                 a.counts = Some(counts);
                 a.options = opt;
             }
@@ -569,7 +602,8 @@ pub(super) fn view(lib: &Library, p: Palette, cx: &Context<Studio>) -> Div {
     let a = &lib.auto;
     let mut out = stack()
         .gap_2()
-        .child(heading(l.t("整块地段自动布置", "Automatic Lot props")));
+        .child(heading(l.t("整块地段自动布置", "Automatic Lot props")))
+        .child(muted(p, l.t("自动布置和调参会替换所有道具，包括手动放置的道具。可一次撤销。", "Arranging or adjusting replaces all props, including manually placed ones. Undo restores them.")));
     if let Some(input) = &a.seed {
         out = out.child(
             row()
@@ -640,6 +674,60 @@ pub(super) fn view(lib: &Library, p: Palette, cx: &Context<Studio>) -> Div {
     out
 }
 
+#[cfg(all(feature = "shell-smoke", debug_assertions))]
+impl Studio {
+    pub(in crate::ui::shell) fn smoke_prop_replacement(
+        &mut self,
+        step: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        assert!(self.smoke && self.shell_test);
+        let b = self.shell.flow.behavior.as_mut().expect("asset editor");
+        if step == 2 {
+            b.assets.editing_primary = true;
+            super::activate(self, w, cx, 1);
+            return true;
+        }
+        if b.assets.stage.building_triangles().is_none() {
+            return false;
+        }
+        if step == 3 {
+            assert!(!b.assets.parts.props.is_empty());
+            run(self, cx);
+        } else {
+            if step == 5 {
+                assert_eq!(b.draft.data, b.base.authored);
+                b.history(true);
+            } else {
+                assert_eq!(b.draft.data["replaceSavedProps"], true);
+                let counts = b.assets.parts.auto.counts.expect("layout finished");
+                let rows = array(&b.draft.data["pendingScene"]["units"]);
+                assert_eq!(
+                    rows.iter().filter(|u| u["kind"] == "prop").count(),
+                    counts[0] + counts[1]
+                );
+                assert!(counts[0] + counts[1] > 0);
+                eprintln!("Studio layout step {step}, {counts:?}");
+                match step {
+                    4 => b.history(false),
+                    6..=9 => {
+                        b.assets.parts.auto.options.density = (step * 10) as u32;
+                        run(self, cx);
+                    }
+                    _ => {
+                        while !b.undo.is_empty() {
+                            b.history(false);
+                        }
+                        assert_eq!(b.draft.data, b.base.authored);
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{DVec2, Ground, Options, Vec3, batch, footprint, generate, json, parking};
@@ -654,6 +742,48 @@ mod tests {
             patterns: [1, 2, 3, 4],
             base: 8,
             layout: None,
+        }
+    }
+    #[test]
+    fn studio_prop_layout_scanlines_match_conservative_pixel_test() {
+        let mut m = lot();
+        let dims = DVec2::new(m.w as f64, m.h as f64);
+        for i in 0..120 {
+            let t = i as f32 * 0.13;
+            let [x, y] = [t.cos() * 31., t.sin() * 22.];
+            let tri = [
+                Vec3::new(-8., -7., 0.),
+                Vec3::new(x, y, 0.),
+                match i % 4 {
+                    0 => Vec3::new(x, -7., 0.),
+                    1 => Vec3::new(-8., y, 0.),
+                    2 => Vec3::new(x + 0.01, y - 0.01, 0.),
+                    _ => Vec3::new(y, -x, 0.),
+                },
+            ];
+            m.mask.fill(false);
+            footprint(&mut m, &[tri]);
+            let result = m.mask.clone();
+            m.mask.fill(false);
+            let [a, b, c] =
+                tri.map(|v| (v.truncate().as_dvec2() - m.center) * dims / m.size + dims / 2.);
+            let lo = a.min(b).min(c).floor().max(DVec2::ZERO);
+            let hi = a.max(b).max(c).ceil().min(dims);
+            let det = (b - a).perp_dot(c - a);
+            if det.abs() >= 1e-10 {
+                for y in lo.y as usize..hi.y as usize {
+                    for x in lo.x as usize..hi.x as usize {
+                        let p = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
+                        if [(a, b), (b, c), (c, a)].into_iter().all(|(v, u)| {
+                            let e = u - v;
+                            e.perp_dot(p - v) * det.signum() >= -0.5 * (e.x.abs() + e.y.abs())
+                        }) {
+                            m.mask[y * m.w + x] = true;
+                        }
+                    }
+                }
+            }
+            assert!(m.mask == result, "triangle {i}");
         }
     }
     #[test]
@@ -800,7 +930,7 @@ mod tests {
         }
     }
     #[test]
-    fn studio_prop_layout_scene_repeat_preserves_manual_units_and_footprint() {
+    fn studio_prop_layout_replaces_all_props_preserving_other_units_and_footprint() {
         let mut m = lot();
         footprint(
             &mut m,
@@ -815,32 +945,131 @@ mod tests {
             json!({"resourceId":0x14984c6b,"model":{"typeId":1,"group":2,"instance":3},"modelPackageId":7}),
         ];
         let mut empty = json!({});
-        let (fresh, _) = batch(
-            &mut empty,
-            &json!({}),
-            &m,
-            Options::default(),
-            &[],
-            &catalog,
+        assert_eq!(
+            batch(&mut empty, &m, Options::default(), &catalog),
+            Some([0, 12, 0])
         );
-        assert_eq!(fresh.len(), 12);
-        assert_eq!(empty["pendingScene"]["units"], json!(fresh));
-        let mut data = json!({"pendingScene":{"format":"openscp.blend-scene/1","units":[{"kind":"prop","resourceId":13,"transform":{"matrix":[1,0,0,0,1,0,0,0,1,4,4,0]}}]}});
-        let (a, count) = batch(&mut data, &json!({}), &m, Options::default(), &[], &catalog);
-        assert_eq!(count, [0, 12, 0]);
+        let fresh = &empty["pendingScene"]["units"];
+        let mut data = json!({"savedUnits":[{"kind":"prop","bin":3},{"kind":"decal"},{"kind":"prop","bin":9}],
+            "pendingScene":{"format":"openscp.blend-scene/1","lot":{"offset":[0,1]},"units":[{"kind":"light"}]}});
+        for i in 0..20 {
+            data["pendingScene"]["units"].as_array_mut().unwrap().push(json!({"kind":"prop","bin":4,"index":i,"transform":{"matrix":[1,0,0,0,1,0,0,0,1,4,4,0]}}));
+        }
+        let original = data.clone();
+        assert_eq!(batch(&mut data, &m, Options::default(), &[]), None);
+        assert_eq!(data, original);
+        assert_eq!(
+            batch(&mut data, &m, Options::default(), &catalog),
+            Some([0, 12, 0])
+        );
         let before = data.clone();
-        let (b, _) = batch(&mut data, &json!({}), &m, Options::default(), &a, &catalog);
-        assert_eq!(a, b);
+        batch(&mut data, &m, Options::default(), &catalog).unwrap();
         assert_eq!(data, before);
-        for u in b {
+        assert_eq!(data["savedUnits"], json!([{"kind":"decal"}]));
+        assert_eq!(data["replaceSavedProps"], true);
+        assert_eq!(data["pendingScene"]["lot"], original["pendingScene"]["lot"]);
+        let rows = data["pendingScene"]["units"].as_array().unwrap();
+        assert_eq!(rows[0]["kind"], "light");
+        assert_eq!(&rows[1..], fresh.as_array().unwrap());
+        for u in &rows[1..] {
             assert_eq!(u["bin"], 9);
             let matrix = u["transform"]["matrix"].as_array().unwrap();
             assert_eq!(matrix.len(), 12);
             let pt = DVec2::new(matrix[9].as_f64().unwrap(), matrix[10].as_f64().unwrap());
-            assert!(pt.distance(DVec2::splat(4.)) >= 5.);
             let px = (pt - m.center + 16.) * 4.;
             assert!(!m.mask[px.y as usize * 128 + px.x as usize]);
             assert!((0.05..=0.3).contains(&u["scale"].as_f64().unwrap()));
+        }
+    }
+    #[test]
+    #[ignore = "requires OPENSCP_LAYOUT_FIXTURE and OPENSCP_DESKTOP_GRAPHICS"]
+    fn studio_prop_layout_real_lot_replaces_and_reopens() {
+        use super::{Locale, Value, package_service, service, studio_tools, workflow};
+        use std::{fs, path::PathBuf};
+        let (folder, a, project) = super::super::super::super::tests::isolated();
+        let root = PathBuf::from(std::env::var_os("OPENSCP_LAYOUT_FIXTURE").unwrap());
+        let file = folder.join("asset.lot.json");
+        fs::copy(root.join("asset.lot.json"), &file).unwrap();
+        let (base, _) = workflow::load_behavior(&a, &project).unwrap();
+        let mut data = base.authored.clone();
+        let scene: Value = serde_json::from_slice(&base.revision).unwrap();
+        let model = workflow::project_model(&root, data["assetPath"].as_str().unwrap()).unwrap();
+        let placement = service::asset_build_m1::native_model::placement_from_bounds(
+            model.meshes.iter().map(|(m, _)| m),
+        );
+        let mut tris = vec![];
+        for (m, _) in model.meshes {
+            for tri in m.indices.chunks_exact(3) {
+                tris.push(std::array::from_fn(|i| {
+                    Vec3::from(placement.apply(m.positions[tri[i] as usize]))
+                }))
+            }
+        }
+        let m = super::read(&root, &data, &scene, &tris, Locale(false)).unwrap();
+        let dir = PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap())
+            .parent()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let catalog = studio_tools::scope::acquire(&a, dir, false, |_| {
+            let props = a.block_on(package_service::list_prop_bin_catalog(&a.state))?;
+            Ok(super::array(&serde_json::to_value(props).unwrap()).to_vec())
+        })
+        .unwrap();
+        let old = super::array(&data["savedUnits"])
+            .iter()
+            .filter(|u| u["kind"] == "prop")
+            .count();
+        let counts = batch(&mut data, &m, Options::default(), &catalog).unwrap();
+        eprintln!(
+            "{} triangles, {} catalog rows, {old} old props -> {counts:?}",
+            tris.len(),
+            catalog.len()
+        );
+        assert!(old > 0 && counts[0] + counts[1] > 0);
+        workflow::check_behavior(&a, &project, &base, data, true).unwrap();
+        let (saved, _) = workflow::load_behavior(&a, &project).unwrap();
+        let after: Value = serde_json::from_slice(&saved.revision).unwrap();
+        let others = |s: &Value| {
+            super::array(&s["units"])
+                .iter()
+                .filter(|u| u["kind"] != "prop")
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(others(&scene), others(&after));
+        assert_eq!(
+            super::array(&after["units"]).len(),
+            others(&scene).len() + counts[0] + counts[1]
+        );
+        assert!(
+            after["editor"]["workbench"]
+                .get("replaceSavedProps")
+                .is_none()
+        );
+        let mut cleared = saved.authored.clone();
+        batch(
+            &mut cleared,
+            &m,
+            Options {
+                density: 0,
+                trees: 0,
+                ..Options::default()
+            },
+            &catalog,
+        )
+        .unwrap();
+        workflow::check_behavior(&a, &project, &saved, cleared, true).unwrap();
+        let after: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        assert_eq!(super::array(&after["units"]), others(&scene));
+        for row in super::array(&scene["units"])
+            .iter()
+            .filter(|u| u["kind"] == "prop")
+        {
+            assert!(
+                super::array(&after["editor"]["workbench"]["writes"])
+                    .contains(&json!(format!("props:{}", row["bin"])))
+            );
         }
     }
 }

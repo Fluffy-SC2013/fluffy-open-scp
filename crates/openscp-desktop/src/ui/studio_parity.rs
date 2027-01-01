@@ -307,7 +307,8 @@ impl Studio {
             return self.studio_catalog_parity(page, w, cx);
         }
         let empty = page.ends_with("-empty");
-        let mut fixture = std::env::var_os("OPENSCP_STUDIO_MAP_FIXTURE").map(PathBuf::from);
+        let layout = page=="assets" && std::env::var_os("OPENSCP_LAYOUT_FIXTURE").is_some();
+        let mut fixture = std::env::var_os(if layout {"OPENSCP_LAYOUT_FIXTURE"} else {"OPENSCP_STUDIO_MAP_FIXTURE"}).map(PathBuf::from);
         let task = match page.trim_end_matches("-empty") {
             "assets" => "assets",
             "picture_filter" => "picture_filter",
@@ -391,7 +392,7 @@ impl Studio {
                             s.shell.author = field(w, cx, "OpenSCP");
                             s.create_project(task, cx);
                         }
-                        1 if task == "map" && fixture.is_some() => {
+                        1 if (task == "map" || layout) && fixture.is_some() => {
                             // Load through the normal project service, after copying only authored
                             // inputs into the fresh isolated workspace. Never open the original for editing.
                             let source = fixture.take().unwrap();
@@ -437,6 +438,22 @@ impl Studio {
                             return false;
                         }
                         1 => s.develop_project(w, cx),
+                        2..=10 if layout => {
+                            if !s.smoke_prop_replacement(step,w,cx) {
+                                return false;
+                            }
+                            hold = 2;
+                        }
+                        #[cfg(windows)]
+                        11 if layout => {
+                            s.read_service(cx, |_| {
+                                std::thread::sleep(Duration::from_secs(8));
+                                Ok(())
+                            }, |_,_,_| panic!("read completed after close"));
+                            eprintln!("Closing isolated Studio during read at {:?}", std::time::SystemTime::now());
+                            super::super::window_smoke::click(w,cx,-23.,18.);
+                            return true;
+                        }
                         2 if !empty => match task {
                             "assets" => s.studio_asset_visual(w,cx),
                             // The project entry already loads SimCity_App from the selected
