@@ -197,11 +197,17 @@ impl Host {
         (success && failed.is_none()).then_some(Notice::Saved)
     }
 }
-fn mix(base: u32, tone: u32) -> u32 {
-    [0, 8, 16]
-        .into_iter()
-        .map(|n| ((((base >> n) & 255) * 58 + ((tone >> n) & 255) * 42) / 100) << n)
-        .sum()
+impl Notice {
+    // Use the same solid fills in both themes. The dark foreground stays
+    // legible on the status color, including the close and copy controls.
+    fn colors(&self) -> (u32, u32) {
+        match self {
+            Self::Saved | Self::Success(..) => (0x47d19b, 0x006745),
+            Self::Info(..) => (0x66adff, 0x034eab),
+            Self::Warning(..) => (0xffb444, 0x994206),
+            Self::Error(..) => (0xff7051, 0x920f12),
+        }
+    }
 }
 impl Studio {
     pub(super) fn toast(&mut self, item: Notice, cx: &mut Context<Self>) {
@@ -229,8 +235,8 @@ impl Studio {
             }
             return None;
         }
-        let p = *cx.global::<Palette>();
         let l = self.language;
+        let ink = Palette::new(l, false).ink;
         let width = (w.viewport_size().width - px(36.)).min(px(380.));
         let mut host = stack()
             .absolute()
@@ -241,24 +247,18 @@ impl Studio {
         for (id, item) in self.toasts.items.iter().rev().take(3) {
             let id = *id;
             let localized;
-            let (tone, title, message) = match item {
-                Notice::Success(zh, en) => {
-                    (if p.dark { 0x82e68b } else { 0x005d43 }, None, l.t(zh, en))
+            let (fill, stripe) = item.colors();
+            let (title, message) = match item {
+                Notice::Success(zh, en) | Notice::Info(zh, en) | Notice::Warning(zh, en) => {
+                    (None, l.t(zh, en))
                 }
-                Notice::Saved => (
-                    if p.dark { 0x82e68b } else { 0x005d43 },
-                    None,
-                    l.t("已保存", "Saved"),
-                ),
+                Notice::Saved => (None, l.t("已保存", "Saved")),
                 Notice::Error(reason) => {
-                    (p.danger, Some(l.t("操作失败", "Operation failed")), {
-                        localized = feedback::message(reason, l);
-                        localized.as_str()
-                    })
-                }
-                Notice::Info(zh, en) => (p.brand, None, l.t(zh, en)),
-                Notice::Warning(zh, en) => {
-                    (if p.dark { 0xfed35d } else { 0x955b01 }, None, l.t(zh, en))
+                    localized = feedback::message(reason, l);
+                    (
+                        Some(l.t("操作失败", "Operation failed")),
+                        localized.as_str(),
+                    )
                 }
             };
             let mut body = stack()
@@ -266,13 +266,13 @@ impl Studio {
                 .min_w_0()
                 .gap(px(3.))
                 .when_some(title, |d, title| {
-                    d.child(heading(title).text_color(rgb(tone)))
+                    d.child(heading(title).text_color(rgb(ink)))
                 })
                 .child(
                     div()
-                        .text_color(rgb(p.muted))
-                        .text_size(px(12.))
-                        .line_height(px(17.4))
+                        .text_size(px(13.))
+                        .line_height(px(19.))
+                        .when(title.is_none(), |d| d.font_weight(FontWeight::MEDIUM))
                         .child(message.to_string()),
                 );
             if let Notice::Error(reason) = item {
@@ -280,7 +280,9 @@ impl Studio {
                 body = body.child(
                     div()
                         .id(("copy-toast", id))
-                        .text_color(rgb(p.brand))
+                        .debug_selector(move || format!("copy-toast-{id}").into())
+                        .underline()
+                        .hover(|d| d.opacity(0.75))
                         .text_size(px(12.))
                         .cursor_pointer()
                         .map(crate::ui::pressable)
@@ -293,9 +295,14 @@ impl Studio {
             let close = div()
                 .id(("dismiss-toast", id))
                 .debug_selector(move || format!("dismiss-toast-{id}").into())
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(22.))
+                .rounded(crate::ui::control_radius())
                 .text_size(px(18.))
-                .text_color(rgb(p.muted))
-                .hover(move |d| d.text_color(rgb(p.ink)))
+                .hover(|d| d.bg(rgba(0x00000018)))
                 .cursor_pointer()
                 .map(crate::ui::pressable)
                 .child("×")
@@ -305,16 +312,21 @@ impl Studio {
                 }));
             let card = div()
                 .flex()
-                .items_start()
+                .debug_selector(move || format!("toast-card-{id}").into())
+                .items_center()
+                .when(title.is_some(), |d| d.items_start())
                 .gap(px(12.))
                 .occlude()
-                .p(px(12.))
-                .bg(rgb(p.surface))
+                .pl(px(12.))
+                .pr(px(8.))
+                .py(px(11.))
+                .text_color(rgb(ink))
+                .bg(rgb(fill))
                 .w_full()
-                .rounded(px(4.))
+                .rounded(crate::ui::control_radius())
                 .shadow_lg()
-                .border_1()
-                .border_color(rgb(mix(p.line, tone)))
+                .border_l_4()
+                .border_color(rgb(stripe))
                 .child(body)
                 .child(close);
             host = if motion::motion_enabled() {
@@ -359,6 +371,41 @@ mod tests {
     use gpui::{AppContext, PromptLevel, TestAppContext, px, size};
 
     #[test]
+    fn studio_feedback_status_colors_keep_dark_stripes_and_legible_text() {
+        use super::{Locale, Notice, Palette};
+
+        fn luminance(rgb: u32) -> f32 {
+            let linear = |shift: u32| {
+                let v = ((rgb >> shift) & 255) as f32 / 255.;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+        }
+        assert_eq!(
+            Notice::Saved.colors(),
+            Notice::Success("已保存", "Saved").colors()
+        );
+        let mut fills = std::collections::HashSet::new();
+        let ink = Palette::new(Locale(false), false).ink;
+        for item in [
+            Notice::Saved,
+            Notice::Info("", ""),
+            Notice::Warning("", ""),
+            Notice::Error(String::new()),
+        ] {
+            let (fill, edge) = item.colors();
+            assert!(fills.insert(fill));
+            let contrast = |color| (luminance(fill) + 0.05) / (luminance(color) + 0.05);
+            assert!(contrast(edge) >= 3.);
+            assert!(contrast(ink) >= 4.5);
+        }
+    }
+
+    #[test]
     fn studio_feedback_dismiss_expiry_and_in_window_confirmation() {
         let mut app = TestAppContext::single();
         let timer = app.executor();
@@ -386,6 +433,17 @@ mod tests {
             })
         });
         cx.run_until_parked();
+        let card = cx.debug_bounds("toast-card-1").expect("error notification");
+        let copy = cx.debug_bounds("copy-toast-1").expect("copy diagnostics");
+        assert!(card.contains(&copy.center()));
+        cx.simulate_click(copy.center(), Default::default());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some("detail")
+            );
+        });
         let close = cx.debug_bounds("dismiss-toast-1").expect("toast close");
         assert!(close.center().x > px(1000.) && close.center().y < px(140.));
         cx.simulate_click(close.center(), Default::default());
