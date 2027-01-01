@@ -62,6 +62,23 @@ impl Panel {
         state.hidden.retain(|u| !matches!(u, Unit::Saved(_) | Unit::Pending(_)));
     }
 
+    // Replaying a deletion can shift every later index in that family.
+    pub(in super::super) fn reset_changed_indices(&mut self, before: &Value, after: &Value) {
+        let shifted = |name: &str| array(&before[name]).len() != array(&after[name]).len();
+        let lights = shifted("lightUnits");
+        let points = shifted("pathPointUnits");
+        let stale = |key: Unit| match key {
+            Unit::Light(_) => lights,
+            Unit::Path(_) => points,
+            _ => false,
+        };
+        let state = &mut self.inspector;
+        if state.selected.is_some_and(stale) {
+            state.selected = None;
+        }
+        state.hidden.retain(|k| !stale(*k));
+    }
+
     pub(in super::super) fn refresh_units(&mut self, base: &BehaviorSource) {
         let state = &mut self.inspector;
         state.scene = serde_json::from_slice(&base.revision).unwrap_or_default();
@@ -111,6 +128,83 @@ fn units(b: &Behaviors) -> Vec<(Unit, &Value)> {
             .map(|(i, u)| (Unit::Pending(i), u)),
     );
     all
+}
+pub(super) fn selected_unit(b: &Behaviors) -> Option<(Unit, &Value)> {
+    let state = &b.assets.inspector;
+    let key = state.selected?;
+    let row = b.draft.data.pointer(&key.path())?;
+    (!state.hidden.contains(&key) && !state.groups[group(row)?]).then_some((key, row))
+}
+
+pub(super) fn selection_text(b: &Behaviors, l: Locale) -> Option<String> {
+    if b.assets.model_selected
+        && b.assets.inspector.selected.is_none()
+        && !b.assets.inspector.hide_model
+    {
+        return Some(l.t("建筑模型", "Building model").to_owned());
+    }
+    let (key, row) = selected_unit(b)?;
+    let ordinal = units(b)
+        .into_iter()
+        .take_while(|(k, _)| *k != key)
+        .filter(|(_, v)| v["kind"] == row["kind"])
+        .count();
+    Some(title(row, l, ordinal))
+}
+
+pub(super) fn delete(b: &mut Behaviors, key: Unit) {
+    if b.assets.locked || b.assets.native.is_some() || selected_unit(b).map(|(k, _)| k) != Some(key)
+    {
+        return;
+    }
+    if let Unit::Path(index) = key {
+        paths::delete_selected(b, index);
+        return;
+    }
+    let mut data = b.draft.data.clone();
+    match key {
+        Unit::Light(i) | Unit::Saved(i) => {
+            if !b
+                .base
+                .remove_scene_unit(&mut data, matches!(key, Unit::Light(_)), i)
+            {
+                return;
+            }
+        }
+        Unit::Pending(i) => {
+            let Some(rows) = data["pendingScene"]["units"].as_array_mut() else {
+                return;
+            };
+            rows.remove(i);
+            if rows.is_empty()
+                && data["pendingScene"]["lot"].is_null()
+                && array(&data["pendingScene"]["errors"]).is_empty()
+            {
+                data.as_object_mut().unwrap().remove("pendingScene");
+            }
+        }
+        Unit::Path(_) => unreachable!(),
+    }
+    b.mutate(|d| d.data = data);
+    b.assets.inspector.selected = None;
+    b.assets.inspector.shift_hidden(key);
+}
+
+impl Inspector {
+    pub(super) fn shift_hidden(&mut self, removed: Unit) {
+        self.hidden = self
+            .hidden
+            .drain()
+            .filter(|&k| k != removed)
+            .map(|k| match (removed, k) {
+                (Unit::Light(i), Unit::Light(n)) if n > i => Unit::Light(n - 1),
+                (Unit::Saved(i), Unit::Saved(n)) if n > i => Unit::Saved(n - 1),
+                (Unit::Pending(i), Unit::Pending(n)) if n > i => Unit::Pending(n - 1),
+                (Unit::Path(i), Unit::Path(n)) if n > i => Unit::Path(n - 1),
+                _ => k,
+            })
+            .collect();
+    }
 }
 pub(super) fn projection(b: &Behaviors, fields: &mut Value) -> Arc<Vec<u8>> {
     let state = &b.assets.inspector;

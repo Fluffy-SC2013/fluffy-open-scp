@@ -94,6 +94,9 @@ struct State {
 #[derive(Default)]
 pub struct Stage(Arc<Mutex<State>>);
 impl Stage {
+    pub fn frame_origin(&self) -> Vec2 {
+        self.0.lock().unwrap().frame_origin
+    }
     /// The last presented image uses ObjectFit::Contain, including while a
     /// differently sized target is pending. Pointer units are logical pixels.
     pub fn image_rect(&self) -> (Vec2, Vec2) {

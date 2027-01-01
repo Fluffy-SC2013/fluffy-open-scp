@@ -2,13 +2,12 @@
 use super::*;
 use crate::ui::shell::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::tooltip::Tooltip;
-use inspector::Unit;
 const INITIAL: [f32; 3] = [45., 55., 1.];
 #[derive(Default)]
 pub(super) struct Tools {
     panel: Option<usize>,
     pub(super) mode: usize,
-    dragging: bool,
+    pub(super) gesture: Option<gizmo::Drag>,
 }
 #[derive(IntoElement)]
 struct LightSlider {
@@ -90,6 +89,7 @@ fn icon(
                     }
                     _ => {
                         a.tools.mode = i - 4;
+                        a.tools.gesture = None;
                         a.tools.panel = None;
                         if i != 4 {
                             a.inspector.tab = 1;
@@ -292,100 +292,6 @@ pub(super) fn controls(
         }
     }
     stage
-}
-
-impl Tools {
-    pub(super) fn begin(&mut self) {
-        self.dragging = false;
-    }
-}
-/// A single drag writes the same matrix as the inspector. Keep the original
-/// draft once for Undo, irrespective of the number of mouse-move events.
-pub(super) fn transform(b: &mut Behaviors, delta: Vec2, l: Locale) -> Result<bool, String> {
-    let mode = b.assets.tools.mode;
-    if mode == 0 || paths::drawing(b) || b.assets.native.is_some() || b.assets.locked {
-        return Ok(false);
-    }
-    let selected = b.assets.inspector.selected;
-    if mode == 1 && matches!(selected, Some(Unit::Path(_))) {
-        // Path handles capture their own drag. Orbit everywhere else.
-        return Ok(false);
-    }
-    let model = b.assets.model_selected && selected.is_none();
-    if !model && selected.is_none() {
-        return Ok(false);
-    }
-    if delta.length_squared() < 0.01 {
-        return Ok(true);
-    }
-    let mut next = b.draft.data.clone();
-    if model && next["modelTransform"].is_null() {
-        next["modelTransform"] = json!([1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0.]);
-    }
-    if mode == 1 {
-        for (i, d) in [delta.x, -delta.y].into_iter().enumerate() {
-            if model {
-                let value = next["modelTransform"][9 + i].as_f64().unwrap_or(0.);
-                Key::Offset(i).patch(&mut next, &(value + f64::from(d) * 0.1).to_string(), l)?;
-                continue;
-            }
-            let Some(unit) = selected else {
-                return Ok(false);
-            };
-            let key = inspector::Property::Position(i);
-            let Some(x) = unit.display(&next, key).as_f64() else {
-                return Ok(false);
-            };
-            unit.patch(&mut next, key, &(x + f64::from(d) * 0.1).to_string(), l)?;
-        }
-    } else {
-        if matches!(selected, Some(Unit::Path(_))) {
-            return Err(l
-                .t(
-                    "路径点仅支持移动。",
-                    "Path points support translation only.",
-                )
-                .into());
-        }
-        let path = selected.map_or_else(
-            || "/modelTransform".to_string(),
-            |unit| format!("{}/transform/matrix", unit.path()),
-        );
-        let Some(values) = next
-            .pointer_mut(&path)
-            .and_then(Value::as_array_mut)
-            .filter(|v| v.len() == 12)
-        else {
-            return Ok(false);
-        };
-        let mut basis = [0.; 9];
-        for (dst, v) in basis.iter_mut().zip(values.iter()) {
-            let Some(x) = v.as_f64() else {
-                return Ok(false);
-            };
-            *dst = x as f32;
-        }
-        let m = glam::Mat3::from_cols_array(&basis);
-        let transformed = if mode == 2 {
-            glam::Mat3::from_rotation_z(delta.x * 0.01) * m
-        } else {
-            m * ((delta.x - delta.y) * 0.005).exp()
-        };
-        if !transformed.is_finite() || transformed.determinant().abs() < 1e-9 {
-            return Ok(true);
-        }
-        for (dst, v) in values.iter_mut().zip(transformed.to_cols_array()) {
-            *dst = json!(v);
-        }
-    }
-    if b.assets.tools.dragging {
-        b.draft.data = next;
-        b.invalidate();
-    } else {
-        b.mutate(|draft| draft.data = next);
-        b.assets.tools.dragging = true;
-    }
-    Ok(true)
 }
 
 pub(super) fn ground(stage: &Stage, ndc: Vec2) -> Option<glam::Vec3> {

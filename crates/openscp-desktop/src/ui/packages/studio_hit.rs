@@ -443,6 +443,35 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
+    fn studio_selection_checks_cone_rims_and_playback_in_mixed_scene() {
+        let kinds = ["prop", "effect", "spawner", "prop", "effect"];
+        let units: Vec<_> = kinds.iter().enumerate().map(|(i,kind)|serde_json::json!({
+            "kind":kind, "bin":3, "transform":{"matrix":[1,0,0,0,1,0,0,0,1,i as i32*4-8,0,1]}
+        })).collect();
+        let doc =
+            crate::document::Document::scene("test".into(), serde_json::json!({"units":units}))
+                .unwrap();
+        let picks = Picking::collect(&doc).unwrap();
+        let pick = |i: usize, effects: &[bool]| {
+            picks
+                .nearest(
+                    Mat4::IDENTITY,
+                    Vec2::new(i as f32 * 4. - 8. + 0.8, 0.) / doc.extent,
+                    true,
+                    effects,
+                    Vec2::splat(2048.),
+                )
+                .map(|(key, _)| key)
+        };
+        for (i, kind) in kinds.into_iter().enumerate() {
+            let ordinal = usize::from(i >= 3);
+            assert_eq!(pick(i, &[]), Some((kind.to_owned(), ordinal)));
+        }
+        assert_eq!(pick(1, &[true, false]), None);
+        assert_eq!(pick(4, &[true, false]), Some(("effect".to_owned(), 1)));
+    }
+
+    #[::core::prelude::v1::test]
     fn studio_viewport_triangle_depth_preserves_visible_unit_ordinals() {
         let doc=crate::document::Document::scene("test".into(),serde_json::json!({"units":[
             {"kind":"decal"},

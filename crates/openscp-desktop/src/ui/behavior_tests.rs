@@ -229,3 +229,50 @@ fn studio_prop_layout_requires_explicit_full_bin_removal() {
     assert_eq!(updated["editor"]["workbench"]["writes"],json!(["lights","props:0","props:9"]));
     assert!(updated["editor"]["workbench"].get("replaceSavedProps").is_none());
 }
+
+#[test]
+fn studio_selection_deletes_exact_saved_units_and_persists_empty_families() {
+    let (folder, app, project) = isolated();
+    let file = folder.join("asset.lot.json");
+    let rows = json!([
+        {"kind":"prop","id":"prop:2:0","bin":2,"scale":0.9},
+        {"kind":"light","id":"light:0","length":3.},
+        {"kind":"decal","id":"decal:0"},
+        {"kind":"prop","id":"prop:2:1","bin":2,"scale":1.2},
+        {"kind":"effect","id":"effect:5"},
+        {"kind":"spawner","id":"spawner:1"},
+        {"kind":"prop","id":"prop:6:4","bin":6,"fieldRows":[{"unknown":42}]}
+    ]);
+    let original = json!({"editor":{"workbench":{"writes":[]}},"units":rows});
+    fs::write(&file, original.to_string()).unwrap();
+    let (base, _) = workflow::load_behavior(&app, &project).unwrap();
+    let mut changes = base.authored.clone();
+    for i in [2, 2, 1, 1] {
+        assert!(base.remove_scene_unit(&mut changes, false, i));
+    }
+    assert!(base.remove_scene_unit(&mut changes, true, 0));
+    assert!(!base.remove_scene_unit(&mut changes, true, 0));
+    let mut bad = changes.clone();
+    bad["removedSceneRows"]["savedUnits"][0] = json!(9999);
+    assert!(base.scene_snapshot(&project, &bad).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), original.to_string());
+    let mut combined = changes.clone();
+    combined["replaceSavedProps"] = json!(true);
+    combined["savedUnits"] = json!([]);
+    assert_eq!(
+        base.scene_snapshot(&project, &combined).unwrap()["units"],
+        json!([])
+    );
+    let (saved, _) = workflow::check_behavior(&app, &project, &base, changes, true).unwrap();
+    let (reopened, _) = workflow::load_behavior(&app, &project).unwrap();
+    assert_eq!(reopened.authored, saved.authored);
+    let scene: Value = serde_json::from_slice(&reopened.revision).unwrap();
+    assert_eq!(scene["units"], json!([rows[0], rows[6]]));
+    let wb = &scene["editor"]["workbench"];
+    assert!(wb.get("removedSceneRows").is_none());
+    let writes = wb["writes"].as_array().unwrap();
+    for k in ["props:2", "lights", "effects", "spawners", "decals"] {
+        assert!(writes.contains(&json!(k)), "{k} {writes:?}");
+    }
+    assert!(!writes.contains(&json!("props:6")));
+}

@@ -353,7 +353,7 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     });
     cx.update(|_, cx| {
         view.update(cx, |s, cx| {
-            s.edit_behavior(cx, |b, l| {
+            s.edit_behavior(cx, |b, _| {
                 let unit = super::inspector::Unit::Pending(0);
                 let before = b.draft.clone();
                 let previous = b.assets.inspector.selected;
@@ -361,13 +361,34 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
                 for mode in 1..=3 {
                     let count = b.undo.len();
                     b.assets.tools.mode = mode;
-                    b.assets.tools.begin();
-                    for _ in 0..2 {
-                        assert!(super::viewport::transform(b, glam::Vec2::new(3., 1.), l).unwrap());
-                    }
+                    super::gizmo::exercise_drag(b);
                     assert_ne!(b.draft.data, before.data);
                     assert_eq!(b.undo.len(), count + 1);
                     b.draft = b.undo.pop().unwrap();
+                    assert_eq!(b.draft.data, before.data);
+                }
+                b.assets.tools.mode = 0;
+                super::inspector::delete(b, unit);
+                assert_eq!(
+                    super::array(&b.draft.data["pendingScene"]["units"]).len(),
+                    8
+                );
+                assert!(b.assets.inspector.selected.is_none());
+                b.history(false);
+                assert_eq!(b.draft.data, before.data);
+                let i = super::array(&before.data["pathPointUnits"])
+                    .iter()
+                    .position(|r| r["tangent"][1].as_f64().is_some_and(|n| n.abs() > 0.001))
+                    .unwrap();
+                b.assets.inspector.selected = Some(super::inspector::Unit::Path(i));
+                for mode in [2, 3] {
+                    b.assets.tools.mode = mode;
+                    super::gizmo::exercise_drag(b);
+                    let row = &b.draft.data["pathPointUnits"][i];
+                    assert_eq!(row["point"], before.data["pathPointUnits"][i]["point"]);
+                    assert_ne!(row["tangent"], before.data["pathPointUnits"][i]["tangent"]);
+                    assert!(row.get("transform").is_none());
+                    b.history(false);
                     assert_eq!(b.draft.data, before.data);
                 }
                 b.assets.inspector.selected = previous;

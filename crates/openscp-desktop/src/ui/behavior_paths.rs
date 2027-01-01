@@ -319,9 +319,10 @@ fn delete_point(data: &mut Value, i: usize) {
     }
 }
 
-fn delete_selected(b: &mut Behaviors, i: usize) {
+pub(super) fn delete_selected(b: &mut Behaviors, i: usize) {
     b.assets.path_drag = None;
     b.mutate(|d| delete_point(&mut d.data, i));
+    b.assets.inspector.shift_hidden(inspector::Unit::Path(i));
     b.assets.inspector.selected = None;
 }
 

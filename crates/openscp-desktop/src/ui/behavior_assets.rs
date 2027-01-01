@@ -7,6 +7,8 @@ mod annex;
 pub(super) mod display;
 #[path = "behavior_export.rs"]
 pub(super) mod export;
+#[path = "behavior_gizmo.rs"]
+mod gizmo;
 #[cfg(all(test, feature = "overview-tests"))]
 #[path = "behavior_headless.rs"]
 mod headless;
@@ -806,7 +808,7 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
                         return;
                     }
                     b.assets.path_drag = paths::edit::start(b, e.position);
-                    b.assets.tools.begin();
+                    b.assets.tools.gesture = gizmo::start(b, e.position);
                     b.assets.drag = Some(e.position);
                     b.assets.tap = Some(e.position);
                     cx.notify();
@@ -819,6 +821,7 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
                     b.assets.path_drag = None;
                     b.assets.panning = Some(e.position);
+                    b.assets.tools.gesture = None;
                     b.assets.tap = None;
                     b.assets.drag = None;
                 }
@@ -863,6 +866,11 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
                 b.assets.drag = None;
                 return;
             }
+            if b.assets.tools.gesture.is_some() {
+                gizmo::drag(b, e.position);
+                cx.notify();
+                return;
+            }
             if b.assets.path_drag.is_some() {
                 paths::edit::drag(b, e.position);
                 cx.notify();
@@ -870,26 +878,11 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
             }
             if let Some(start) = b.assets.drag {
                 let delta = e.position - start;
-                if paths::drawing(b) && b.assets.tap.is_some() {
+                if b.assets.tap.is_some() {
                     if Vec2::new(delta.x.into(), delta.y.into()).length() <= 6. {
                         return;
                     }
                     b.assets.tap = None;
-                }
-                match viewport::transform(b, Vec2::new(delta.x.into(), delta.y.into()), s.language)
-                {
-                    Ok(true) => {
-                        b.assets.drag = Some(e.position);
-                        cx.notify();
-                        return;
-                    }
-                    Err(message) => {
-                        b.assets.drag = None;
-                        s.failed = Some(message);
-                        cx.notify();
-                        return;
-                    }
-                    Ok(false) => (),
                 }
                 let camera = &mut b.assets.camera;
                 // Match ThreeViewer.orbit and the package preview. Pitch is a
@@ -907,6 +900,12 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
                     b.assets.drag = None;
                     let tap = b.assets.tap.take();
+                    if b.assets.tools.gesture.is_some() {
+                        gizmo::drag(b, e.position);
+                        b.assets.tools.gesture = None;
+                        cx.notify();
+                        return;
+                    }
                     if b.assets.path_drag.is_some() {
                         paths::edit::drag(b, e.position);
                         b.assets.path_drag = None;
@@ -917,7 +916,8 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
                     if wh.min_element() <= 0. {
                         return;
                     }
-                    let at = (Vec2::new(e.position.x.into(), e.position.y.into()) - origin) / wh;
+                    let pos = tap.unwrap_or(e.position);
+                    let at = (Vec2::new(pos.x.into(), pos.y.into()) - origin) / wh;
                     let ndc = Vec2::new(at.x * 2. - 1., 1. - at.y * 2.);
                     if !ndc.is_finite() || ndc.abs().max_element() > 1. {
                         return;
@@ -944,6 +944,7 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
                     b.assets.tap = None;
                     b.assets.drag = None;
                     b.assets.path_drag = None;
+                    b.assets.tools.gesture = None;
                 }
             }),
         )
@@ -960,6 +961,9 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
         .flex_1()
         .min_h_0()
         .child(canvas.flex_1().min_h_0());
+    if let Some(overlay) = gizmo::overlay(b, p, cx) {
+        viewport = viewport.child(overlay);
+    }
     if a.native.is_none() && (data["assetPath"].is_string() || data["nativeLotm"].is_string()) {
         viewport = viewport.child(inspector::layers(b, p, cx));
     }

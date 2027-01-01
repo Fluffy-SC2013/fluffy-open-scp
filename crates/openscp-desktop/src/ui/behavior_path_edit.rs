@@ -1,7 +1,8 @@
 //! PropertyEditorViewport.vue::ensureGizmo / commitGizmo and
 //! ModAssetWorkbench.vue::commitTransform. Paths store a point, never a TRS.
 use super::*;
-use glam::{Mat4, Vec3};
+#[cfg(test)]
+use glam::Mat4;
 use inspector::Unit;
 
 fn xy(p: Point<Pixels>) -> Vec2 {
@@ -12,87 +13,7 @@ pub(super) fn position(row: &Value) -> Option<Vec3> {
     v.is_finite().then_some(v)
 }
 
-#[derive(Clone, Copy)]
-struct Frame {
-    matrix: Mat4,
-    extent: f32,
-    origin: Vec2,
-    size: Vec2,
-}
-impl Frame {
-    fn from_stage(stage: &Stage) -> Option<Self> {
-        let (matrix, extent) = stage.camera_matrix()?;
-        let (origin, size) = stage.image_rect();
-        (size.min_element() > 0.).then_some(Self {
-            matrix,
-            extent,
-            origin,
-            size,
-        })
-    }
-    fn ndc(self, screen: Vec2) -> Vec2 {
-        ((screen - self.origin) / self.size * 2. - Vec2::ONE) * Vec2::new(1., -1.)
-    }
-    fn screen(self, p: Vec3) -> Option<Vec2> {
-        let clip = self.matrix * (p / self.extent).extend(1.);
-        if !clip.is_finite() || clip.w <= 0. || !(0.0..=clip.w).contains(&clip.z) {
-            return None;
-        }
-        let v = clip.truncate().truncate() / clip.w;
-        Some(self.origin + self.size * 0.5 * (Vec2::ONE + v * Vec2::new(1., -1.)))
-    }
-    fn plane(self, cursor: Vec2, height: f32) -> Option<Vec3> {
-        viewport::intersect_plane(self.matrix, self.extent, self.ndc(cursor), height)
-    }
-    // Project world-space axes at the anchor. A fixed pixel length keeps
-    // handles usable while zooming. Omit an axis looking straight at the eye.
-    fn axes(self, p: Vec3) -> impl Iterator<Item = Axis> {
-        let clip = self.matrix * (p / self.extent).extend(1.);
-        [Vec3::X, Vec3::Y, Vec3::Z]
-            .into_iter()
-            .enumerate()
-            .filter_map(move |(index, axis)| {
-                let d = self.matrix * (axis / self.extent).extend(0.);
-                let k = d.w / clip.w;
-                let slope = (d - clip * k).truncate().truncate() / clip.w
-                    * self.size
-                    * Vec2::new(0.5, -0.5);
-                let scale = slope.length();
-                (scale.is_finite() && scale > 0.001).then(|| Axis {
-                    index,
-                    dir: slope / scale,
-                    scale,
-                    k,
-                })
-            })
-    }
-}
-
-const LENGTH: f32 = 62.;
-#[derive(Clone, Copy)]
-struct Axis {
-    index: usize,
-    dir: Vec2,
-    scale: f32,
-    k: f32,
-}
-impl Axis {
-    fn distance(self, offset: Vec2) -> f32 {
-        let along = offset.dot(self.dir).clamp(11., LENGTH + 10.);
-        (offset - self.dir * along).length()
-    }
-    fn move_by(self, mut point: Vec3, delta: Vec2) -> Option<Vec3> {
-        // screen displacement = slope * metres / (1 + k * metres).
-        let pixels = delta.dot(self.dir);
-        let divisor = self.scale - self.k * pixels;
-        if divisor <= 0.0001 {
-            return None;
-        }
-        point[self.index] += pixels / divisor;
-        point.is_finite().then_some(point)
-    }
-}
-
+use super::super::gizmo::{Axis, Frame, LENGTH};
 fn selected(b: &Behaviors) -> Option<(usize, Vec3)> {
     let Unit::Path(i) = b.assets.inspector.selected? else {
         return None;

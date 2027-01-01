@@ -172,6 +172,8 @@ impl Behaviors {
             {
                 self.assets.reset_unit_indices();
             }
+            self.assets
+                .reset_changed_indices(&self.draft.data, &previous.data);
             to.push(std::mem::replace(&mut self.draft, previous));
             self.assets.sync_drawing(&self.draft.data);
             self.invalidate()
@@ -524,6 +526,7 @@ impl Studio {
                     // A zero-density arrangement can remove every saved prop
                     // without adding a pending row. Replay the deletion too.
                     let scene_batch = !b.draft.data["pendingScene"].is_null()
+                        || !b.draft.data["removedSceneRows"].is_null()
                         || b.draft.data["replaceSavedProps"] == true;
                     if let Some(ed) = s.editor.as_mut()
                         && let crate::document::Content::Scene {

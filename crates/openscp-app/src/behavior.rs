@@ -126,6 +126,9 @@ fn scene_family(unit: &Value) -> Option<String> {
         _ => None,
     }
 }
+#[path = "behavior_removal.rs"]
+mod removal;
+
 fn update_saved_units(scene: &mut Value, after: &Value) -> Result<(), String> {
     let mut edits = after["savedUnits"]
         .as_array()
@@ -133,7 +136,7 @@ fn update_saved_units(scene: &mut Value, after: &Value) -> Result<(), String> {
         .iter();
     let mut families = Vec::new();
     let rows = scene["units"].as_array_mut().ok_or("behavior.invalid")?;
-    // Only a complete, explicit prop replacement can remove saved rows.
+    // Bulk prop replacement is independent of individual removals.
     // Record even bins that become empty so writeback clears their old data.
     if after["replaceSavedProps"] == true {
         if edits.clone().any(|row| row["kind"] == "prop") {
@@ -209,6 +212,9 @@ pub fn merge_behavior(scene: &mut Value, before: &Value, after: &Value) -> Resul
             .any(|v| !v.is_null() && !v.is_object())
     {
         return Err("flow.stale".into());
+    }
+    if let Some(removed) = after.get("removedSceneRows") {
+        removal::apply(scene, before, after, removed)?;
     }
     // Older workbench drafts omit savedUnits and intentionally preserve all
     // geometry. Never interpret absence as a deletion or mask a stale revision.
