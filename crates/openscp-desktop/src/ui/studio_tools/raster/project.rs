@@ -259,7 +259,7 @@ impl Studio {
             && e.keystroke.key == "s"
         {
             self.save_project_drawing(w, cx);
-        } else if !self.raster_key(e, cx) {
+        } else if !self.raster_key(e, w, cx) {
             if e.keystroke.key != "escape" {
                 return;
             }

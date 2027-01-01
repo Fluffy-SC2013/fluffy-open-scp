@@ -1,6 +1,8 @@
 //! Integer-grid masks from generateSign.ts and pixelMural.ts. The RNG and
 //! rounding rules deliberately follow JavaScript's unsigned shifts and Math.round.
 use serde::{Deserialize, Serialize};
+#[path = "decal.rs"]
+pub mod decal;
 pub const SIGN_COLORS: [u32; 4] = [0xffe7a6, 0xff737d, 0x74e6dc, 0xa9b9ff];
 pub const GRAFFITI_COLORS: [u32; 4] = [0xeec866, 0x5ac4a6, 0xe17c76, 0xe4e3dd];
 pub const PALETTES: [[u32; 4]; 5] = [
@@ -72,9 +74,14 @@ pub struct Recipe {
     pub sub: String,
     pub seed: u32,
     pub palette: usize,
+    #[serde(default, skip_serializing_if = "decal::Options::standard")]
+    pub options: decal::Options,
 }
 impl Recipe {
     pub fn parse(mode: usize, text: &str, seed: u32, palette: usize) -> Option<Self> {
+        if mode >= decal::CLASSIC {
+            return decal::parse(mode, text, seed, palette);
+        }
         let words: Vec<_> = text.split_whitespace().collect();
         let (a, b) = match words.as_slice() {
             [a, b] => (*a, *b),
@@ -95,12 +102,33 @@ impl Recipe {
             sub: b.to_ascii_uppercase(),
             seed,
             palette,
+            options: decal::Options::default(),
         })
+    }
+    pub fn valid(&self) -> bool {
+        if self.options.direction > 2
+            || self.options.detail > 2
+            || (self.mode < decal::CLASSIC && !self.options.standard())
+        {
+            return false;
+        }
+        let Some(mut parsed) = Self::parse(self.mode, &self.title(), self.seed, self.palette)
+        else {
+            return false;
+        };
+        parsed.options = self.options;
+        &parsed == self
+    }
+    pub fn colors(&self) -> [u32; 4] {
+        decal::palettes(self.mode)[self.palette]
     }
     pub fn title(&self) -> String {
         format!("{} {}", self.word, self.sub).trim().to_string()
     }
     pub fn size(&self) -> [u32; 2] {
+        if self.mode >= decal::CLASSIC {
+            return decal::size(self);
+        }
         match self.mode {
             5 | 10 => [64, 128],
             4 | 8 => [128, 128],
@@ -108,6 +136,9 @@ impl Recipe {
         }
     }
     pub fn generate(&self) -> Vec<u8> {
+        if self.mode >= decal::CLASSIC {
+            return decal::generate(self);
+        }
         let [w, h] = self.size().map(|n| n as i32);
         let mut a = Mask::new(w, h);
         let mut state = self.seed;

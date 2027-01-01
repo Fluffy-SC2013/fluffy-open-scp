@@ -41,7 +41,7 @@ fn pixel(colors: [u32; 4], pixel: [u8; 4], profile: usize) -> [u8; 4] {
 }
 pub(super) fn thumbnail(recipe: &Recipe) -> Bitmap {
     let [w, h] = recipe.size().map(|n| n as usize);
-    let colors = sign::PALETTES[recipe.palette];
+    let colors = recipe.colors();
     let bytes = recipe.generate();
     bitmap(
         w,
@@ -409,13 +409,13 @@ impl Studio {
         {
             let disabled = i < 2 && (planning || !art.history(i == 1));
             toolbar = toolbar.child(
-                ctl(("raster-tool", i), "", false, cx, move |s, _, cx| {
+                ctl(("raster-tool", i), "", false, cx, move |s, w, cx| {
                     if disabled {
                         return;
                     }
                     let d = &mut s.shell.tools.raster.desk;
                     match i {
-                        0 | 1 => d.history(i == 1),
+                        0 | 1 => d.history(i == 1, w, cx),
                         2 => d.zoom = (d.zoom / 1.25).max(0.125),
                         3 => d.zoom = (d.zoom * 1.25).min(64.),
                         _ => {

@@ -428,6 +428,7 @@ struct Desk {
     pattern_base: bool,
     mode: usize,
     palette: usize,
+    options: sign::decal::Options,
     free: bool,
     fold: [bool; 6],
     caption: Entity<InputState>,
@@ -553,6 +554,7 @@ impl Desk {
             pattern_base: false,
             mode: 0,
             palette: 0,
+            options: Default::default(),
             free: false,
             fold: [true, true, false, true, false, false],
             caption,
@@ -577,12 +579,21 @@ impl Desk {
         }
     }
     fn recipe(&self, cx: &App) -> Option<Recipe> {
-        Recipe::parse(
+        let caption = if sign::decal::text(self.mode) {
+            val(&self.caption, cx)
+        } else {
+            String::new()
+        };
+        let mut r = Recipe::parse(
             self.mode,
-            &val(&self.caption, cx),
+            &caption,
             val(&self.seed, cx).trim().parse().ok()?,
             self.palette,
-        )
+        )?;
+        if self.mode >= sign::decal::CLASSIC {
+            r.options = self.options;
+        }
+        Some(r)
     }
     fn install(
         &mut self,
@@ -604,9 +615,10 @@ impl Desk {
         self.cursor = None;
         self.drag.clear();
         self.drawing = false;
-        self.mode = 0;
-        self.palette = 0;
-        self.free = profile == 2;
+        self.mode = if profile == 2 { 16 } else { 0 };
+        self.palette = if profile == 2 { 2 } else { 0 };
+        self.options = Default::default();
+        self.free = false;
         self.tiles.borrow_mut().reset();
         self.variants.take();
         let style = art
@@ -616,6 +628,7 @@ impl Desk {
         if let Some(recipe) = &style.recipe {
             self.mode = recipe.mode;
             self.palette = recipe.palette;
+            self.options = recipe.options;
             self.fold[1] = false;
             self.free = false
         } else if art
@@ -632,7 +645,7 @@ impl Desk {
                 .as_ref()
                 .map(|r| r.title().replace(' ', "\n"))
                 .unwrap_or_else(|| {
-                    if self.free {
+                    if self.free || !sign::decal::text(self.mode) {
                         String::new()
                     } else {
                         "ORBIT\nHOTEL".into()
@@ -698,11 +711,15 @@ impl Desk {
         self.panning = None;
         self.refresh()
     }
-    fn history(&mut self, redo: bool) {
+    fn history(&mut self, redo: bool, w: &mut Window, cx: &mut Context<Studio>) {
         self.end_path(false);
         if let Some(art) = &mut self.art {
+            let before = art.style.recipe.clone();
             art.undo(redo);
             self.lot.history(art, self.sheet.as_ref());
+            if before != art.style.recipe {
+                self.sync_design(w, cx);
+            }
         }
         self.refresh()
     }
@@ -717,7 +734,7 @@ impl Tools {
     }
 }
 impl Studio {
-    pub(crate) fn raster_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn raster_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) -> bool {
         let k = &e.keystroke;
         let command = k.modifiers.control || k.modifiers.platform;
         let d = &mut self.shell.tools.raster.desk;
@@ -741,8 +758,8 @@ impl Studio {
             return false;
         }
         match k.key.as_str() {
-            "z" if command => d.history(k.modifiers.shift),
-            "y" if command => d.history(true),
+            "z" if command => d.history(k.modifiers.shift, w, cx),
+            "y" if command => d.history(true, w, cx),
             "s" if command => self.raster_save(Format::Json, cx),
             "escape" if !d.drag.is_empty() => d.end_path(false),
             "enter" if !d.drag.is_empty() => d.end_path(true),
@@ -1048,20 +1065,40 @@ impl Studio {
         };
         if let Some(index) = choice {
             recipe.seed = recipe.seed.wrapping_add(index as u32)
-        } else if let Some(art) = &mut d.art
+        }
+        let graphic = recipe.mode >= sign::decal::CLASSIC;
+        let label = if graphic && recipe.sub.is_empty() {
+            Some(format!("{} #{}", controls::design_name(recipe.mode, self.language), recipe.seed))
+        } else {
+            None
+        };
+        if let Some(art) = &mut d.art
             && let Some(old) = art.style.recipe.as_ref()
+            && old.mode == recipe.mode
+            && art.size == recipe.size()
+            && (graphic || choice.is_none())
         {
-            recipe.mode = old.mode;
-            recipe.seed = old.seed;
-            recipe.palette = old.palette;
-            art.revise(recipe);
-            set(&d.name, art.style.name.clone(), w, cx);
-            d.refresh();
-            cx.notify();
+            if !graphic {
+                recipe.seed = old.seed;
+                recipe.palette = old.palette;
+            }
+            if *old != recipe {
+                art.revise(recipe);
+                if let Some(name) = label {
+                    art.style.name = name;
+                }
+                d.sync_design(w, cx);
+                d.refresh();
+                cx.notify();
+            }
             return;
         }
         self.raster_replace(w, cx, move |s, w, cx| {
-            s.raster_install(profile, Some(Art::sign(recipe, profile)), w, cx)
+            let mut art = Art::sign(recipe, profile);
+            if let Some(name) = label {
+                art.style.name = name;
+            }
+            s.raster_install(profile, Some(art), w, cx)
         })
     }
     fn raster_mural(&mut self, kind: usize, w: &mut Window, cx: &mut Context<Self>) {

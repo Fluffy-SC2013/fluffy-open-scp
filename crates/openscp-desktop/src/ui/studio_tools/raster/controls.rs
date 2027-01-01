@@ -4,6 +4,12 @@ use super::*;
 use board::glyph;
 use gpui_component::Sizable;
 use paint::Style;
+use sign::decal;
+#[path = "decal_controls.rs"]
+mod motifs;
+pub(super) fn design_name(mode: usize, l: Locale) -> &'static str {
+    motifs::name(mode, l)
+}
 fn number(
     id: usize,
     title: &'static str,
@@ -154,120 +160,99 @@ impl Studio {
             set(&d.seed, n.to_string(), w, cx);
             cx.notify()
         };
-        if graffiti {
-            rail = rail
-                .child(heading(l.t("像素画种子", "Pixel art seed")))
-                .child(
-                    row()
-                        .child(div().flex_1().min_w_0().child(Input::new(&d.seed).small()))
-                        .child(ctl(
-                            "mural-roll",
-                            l.t("换一批", "Shuffle"),
-                            false,
-                            cx,
-                            shuffle,
-                        )),
-                );
-            for (i, title) in [
-                l.t("像素机器人", "Pixel robot"),
-                l.t("日落街区", "Sunset skyline"),
-                l.t("几何花卉", "Geometric flower"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                rail = rail.child(ctl(
-                    ("raster-mural", i),
-                    title,
-                    false,
-                    cx,
-                    move |s, w, cx| s.raster_mural(i, w, cx),
+        let classic = d.mode < decal::CLASSIC;
+        let graphic = !d.free && !classic;
+        rail = rail.child(d.motifs(l, cx));
+        let locked = d.style().layers.iter().any(|s| s.locked);
+        let valid = if d.free {
+            !val(&d.caption, cx).trim().is_empty() && d.style().layers[d.brush.slot].editable()
+        } else {
+            !locked && d.recipe(cx).is_some()
+        };
+        let caption = d.free || decal::text(d.mode);
+        let label = if d.free {
+            l.t("手绘文字", "Free text")
+        } else if caption {
+            l.t("招牌文字", "Lettering")
+        } else {
+            l.t("图案", "Artwork")
+        };
+        rail = rail.child(row().flex_wrap().child(heading(label)).when_some(
+            recipe,
+            |row, recipe| {
+                row.child(muted(
+                    p,
+                    format!("{} · #{}", motifs::name(recipe.mode, l), recipe.seed),
                 ))
-            }
-        }
-        if d.art.is_some() && recipe.is_none() {
+            },
+        ));
+        if caption {
             rail = rail.child(
-                row().children(
-                    [l.t("手绘文字", "Free text"), l.t("像素招牌", "Templates")]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, title)| {
-                            ctl(
-                                ("raster-type", i),
-                                title,
-                                d.free == (i == 0),
-                                cx,
-                                move |s, w, cx| {
-                                    let d = &mut s.shell.tools.raster.desk;
-                                    d.free = i == 0;
-                                    d.fold[1] = !d.free;
-                                    if i == 1 && val(&d.caption, cx).trim().is_empty() {
-                                        set(
-                                            &d.caption,
-                                            sign::TITLES[d.mode].replace(' ', "\n"),
-                                            w,
-                                            cx,
-                                        )
-                                    }
-                                    cx.notify()
-                                },
-                            )
-                        }),
-                ),
-            );
-        }
-        if !graffiti || d.art.is_some() {
-            let locked = d.style().layers.iter().any(|s| s.locked);
-            let valid = if d.free {
-                !val(&d.caption, cx).trim().is_empty() && d.style().layers[d.brush.slot].editable()
-            } else {
-                !locked && d.recipe(cx).is_some()
-            };
-            let title = if graffiti {
-                l.t("涂鸦文字", "Graffiti text")
-            } else {
-                l.t("招牌文字", "Sign text")
-            };
-            let header = row()
-                .child(heading(title))
-                .when_some(recipe, |row, recipe| {
-                    let (zh, en) = LAYOUTS[recipe.mode];
-                    row.child(muted(p, format!("{} · #{}", l.t(zh, en), recipe.seed)))
-                });
-            let action = if d.free {
-                l.t("绘制文字", "Paint text")
-            } else if recipe.is_some() {
-                l.t("替换招牌文字", "Replace sign text")
-            } else {
-                l.t("生成招牌", "Generate sign")
-            };
-            rail = rail.child(header).child(
                 div()
-                    .h(px(65.))
+                    .h(px(if d.mode == 13 { 83. } else { 65. }))
                     .flex_none()
                     .child(Input::new(&d.caption).h_full()),
             );
-            if !d.free {
-                let hint = if locked {
+        }
+        if !d.free {
+            let hint = if locked {
+                Some(l.t("请先解锁所有图层。", "Unlock all layers first."))
+            } else if val(&d.seed, cx).trim().parse::<u32>().is_err() {
+                Some(l.t(
+                    "种子须为 0 至 4294967295 的整数。",
+                    "Enter a seed from 0 to 4294967295.",
+                ))
+            } else if !caption {
+                None
+            } else if matches!(d.mode, 12..=14) {
+                Some(if d.mode == 13 {
                     l.t(
-                        "请先解锁所有图层再修改招牌。",
-                        "Unlock all layers before changing the sign.",
+                        "最多三行，每行 1–9 个英文字母或数字。留空只生成图徽。",
+                        "Up to 3 rows of 1–9 letters or digits. Clear for the emblem alone.",
                     )
                 } else {
-                    l.t("空格或回车分行，每行最多 9 个英文字母或数字。","Separate lines with a space or Enter. Use up to 9 letters or digits per line.")
-                };
-                rail = rail.child(muted(p, hint));
-            }
-            rail = rail.child(
-                ctl("raster-create-sign", action, true, cx, move |s, w, cx| {
-                    if valid {
-                        s.raster_generate(None, w, cx)
-                    }
+                    l.t(
+                        "最多两行，每行 1–9 个英文字母或数字。留空只生成图徽。",
+                        "Up to 2 rows of 1–9 letters or digits. Clear for the emblem alone.",
+                    )
                 })
-                .debug_selector(|| "raster-generate".into())
-                .when(!valid, |v| v.opacity(0.48)),
-            );
-            if !d.free {
+            } else if graphic {
+                Some(l.t("输入 1–9 个英文字母或数字。", "Use 1–9 letters or digits."))
+            } else {
+                Some(l.t(
+                    "空格或回车分行，每行最多 9 个英文字母或数字。",
+                    "Separate lines with a space or Enter. Use up to 9 letters or digits per line.",
+                ))
+            };
+            if let Some(hint) = hint {
+                rail = rail.child(muted(p, hint))
+            }
+        }
+        let revise = recipe.is_some_and(|r| {
+            r.mode == d.mode && d.recipe(cx).is_some_and(|v| v.size() == r.size())
+        });
+        let action = if d.free {
+            l.t("绘制文字", "Paint text")
+        } else if graphic && revise {
+            l.t("更新图案", "Update design")
+        } else if graphic {
+            l.t("生成图案", "Generate design")
+        } else if revise {
+            l.t("替换招牌文字", "Replace sign text")
+        } else {
+            l.t("生成招牌", "Generate sign")
+        };
+        rail = rail.child(
+            ctl("raster-create-sign", action, true, cx, move |s, w, cx| {
+                if valid {
+                    s.raster_generate(None, w, cx)
+                }
+            })
+            .debug_selector(|| "raster-generate".into())
+            .when(!valid, |v| v.opacity(0.48)),
+        );
+        if !d.free {
+            if classic {
                 rail = rail.child(fold(
                     d,
                     1,
@@ -298,70 +283,112 @@ impl Studio {
                             cx.notify()
                         },
                     ));
-                    if !graffiti {
-                        rail = rail.child(
-                            row()
-                                .child(div().min_w_0().flex_1().child(Input::new(&d.seed).small()))
-                                .child(ctl(
-                                    "raster-roll",
-                                    l.t("换一批", "Shuffle"),
-                                    false,
-                                    cx,
-                                    shuffle,
-                                )),
-                        )
-                    }
-                    rail = rail.child(row().gap_1().children(
-                        sign::PALETTES.into_iter().enumerate().map(|(i, colors)| {
-                            row()
-                                .id(("raster-palette", i))
+                }
+            } else {
+                rail = rail.child(d.adjustments(l, cx));
+            }
+            if graphic || d.fold[1] {
+                rail = rail.child(
+                    row()
+                        .gap_1()
+                        .child(l.t("种子", "Seed"))
+                        .child(
+                            div()
+                                .min_w_0()
                                 .flex_1()
-                                .cursor_pointer()
-                                .gap_0()
-                                .p(px(2.))
-                                .border_1()
-                                .border_color(rgb(if i == d.palette { p.brand } else { p.line }))
+                                .debug_selector(|| "decal-seed".into())
+                                .child(Input::new(&d.seed).small()),
+                        )
+                        .child(
+                            ctl("raster-roll", l.t("换一批", "Next six"), false, cx, shuffle)
+                                .debug_selector(|| "decal-next".into()),
+                        ),
+                );
+                rail =
+                    rail.child(
+                        row().gap_1().children(
+                            decal::palettes(d.mode).iter().copied().enumerate().map(
+                                |(i, colors)| {
+                                    row()
+                                        .id(("raster-palette", i))
+                                        .debug_selector(move || format!("decal-palette-{i}"))
+                                        .flex_1()
+                                        .cursor_pointer()
+                                        .gap_0()
+                                        .p(px(2.))
+                                        .border_1()
+                                        .border_color(rgb(if i == d.palette {
+                                            p.brand
+                                        } else {
+                                            p.line
+                                        }))
+                                        .rounded(px(4.))
+                                        .children(
+                                            colors
+                                                .into_iter()
+                                                .map(|c| div().h(px(20.)).flex_1().bg(rgb(c))),
+                                        )
+                                        .on_click(cx.listener(move |s, _, _, cx| {
+                                            s.shell.tools.raster.desk.palette = i;
+                                            cx.notify()
+                                        }))
+                                },
+                            ),
+                        ),
+                    );
+                let thumbs = d.variants(cx);
+                for (j, pair) in thumbs.chunks(2).enumerate() {
+                    rail = rail.child(row().gap_2().flex_none().children(
+                        pair.iter().enumerate().map(|(k, image)| {
+                            let index = j * 2 + k;
+                            stack()
+                                .id(("raster-variant", index))
+                                .debug_selector(move || format!("raster-design-{index}"))
+                                .flex_1()
+                                .min_w_0()
+                                .h(px(70.))
                                 .rounded(px(4.))
-                                .children(
-                                    colors
-                                        .into_iter()
-                                        .map(|c| div().h(px(20.)).flex_1().bg(rgb(c))),
+                                .border_1()
+                                .border_color(rgb(p.line))
+                                .bg(rgb(0x101622))
+                                .p_1()
+                                .cursor_pointer()
+                                .hover(move |v| v.border_color(rgb(p.brand)))
+                                .child(
+                                    img(image.clone())
+                                        .size_full()
+                                        .object_fit(ObjectFit::Contain),
                                 )
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.shell.tools.raster.desk.palette = i;
-                                    cx.notify()
+                                .on_click(cx.listener(move |s, _, w, cx| {
+                                    if valid {
+                                        s.raster_generate(Some(index), w, cx)
+                                    }
                                 }))
                         }),
-                    ));
-                    let thumbs = d.variants(cx);
-                    for (j, pair) in thumbs.chunks(2).enumerate() {
-                        rail = rail.child(row().gap_2().flex_none().children(
-                            pair.iter().enumerate().map(|(k, image)| {
-                                let index = j * 2 + k;
-                                stack()
-                                    .id(("raster-variant", index))
-                                    .debug_selector(move || format!("raster-design-{index}"))
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h(px(70.))
-                                    .rounded(px(4.))
-                                    .border_1()
-                                    .border_color(rgb(p.line))
-                                    .bg(rgb(0x101622))
-                                    .p_1()
-                                    .cursor_pointer()
-                                    .hover(move |v| v.border_color(rgb(p.brand)))
-                                    .child(
-                                        img(image.clone())
-                                            .size_full()
-                                            .object_fit(ObjectFit::Contain),
-                                    )
-                                    .on_click(cx.listener(move |s, _, w, cx| {
-                                        s.raster_generate(Some(index), w, cx)
-                                    }))
-                            }),
-                        ))
-                    }
+                    ))
+                }
+            }
+            if graffiti && (16..20).contains(&d.mode) {
+                rail = rail.child(heading(l.t("经典像素画", "Classic pixel art")));
+                for (i, title) in [
+                    l.t("像素机器人", "Pixel robot"),
+                    l.t("日落街区", "Sunset skyline"),
+                    l.t("几何花卉", "Geometric flower"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    rail = rail.child(ctl(
+                        ("raster-mural", i),
+                        title,
+                        false,
+                        cx,
+                        move |s, w, cx| {
+                            if valid {
+                                s.raster_mural(i, w, cx)
+                            }
+                        },
+                    ))
                 }
             }
         }

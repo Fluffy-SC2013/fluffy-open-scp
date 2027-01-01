@@ -167,8 +167,12 @@ impl Art {
     }
     pub fn sign(recipe: Recipe, profile: usize) -> Self {
         let mut art = Self::new(profile, recipe.size(), recipe.generate());
-        art.style.name = recipe.title();
-        art.style.colors = sign::PALETTES[recipe.palette];
+        art.style.name = if recipe.sub.is_empty() {
+            format!("#{}", recipe.seed)
+        } else {
+            recipe.title()
+        };
+        art.style.colors = recipe.colors();
         art.style.recipe = Some(recipe);
         art
     }
@@ -189,9 +193,11 @@ impl Art {
                 self.pixels[4 * i..4 * i + 4].copy_from_slice(new)
             }
         }
-        self.style.name = recipe.title();
+        if !recipe.sub.is_empty() {
+            self.style.name = recipe.title();
+        }
         if palette_changed {
-            self.style.colors = sign::PALETTES[recipe.palette]
+            self.style.colors = recipe.colors()
         }
         self.style.recipe = Some(recipe);
         self.finish()

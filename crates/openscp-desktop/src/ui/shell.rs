@@ -1025,7 +1025,7 @@ impl Render for Studio {
                 }
                 if s.shell.page == Page::Raster
                     && !gpui_component::WindowExt::has_focused_input(w, cx)
-                    && s.raster_key(e, cx)
+                    && s.raster_key(e, w, cx)
                 {
                     cx.stop_propagation();
                     w.prevent_default();

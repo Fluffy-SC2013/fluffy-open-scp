@@ -182,13 +182,57 @@ fn raster_standalone_generate_paint_history_and_replace() {
             }
         });
     }
+    // Select visual motifs without changing the destination material.
+    click(cx, "decal-family-1");
+    click(cx, "decal-subject-13");
+    cx.update(|_, cx| {
+        let desk = &view.read(cx).shell.tools.raster.desk;
+        assert_eq!(desk.recipe(cx).unwrap().title(), "MID TECH FACTORY");
+    });
+    click(cx, "decal-family-2");
+    click(cx, "decal-subject-17");
+    click(cx, "decal-family-3");
+    click(cx, "decal-subject-21");
+    click(cx, "decal-adjust-0-2");
+    click(cx, "decal-adjust-1-2");
+    click(cx, "decal-palette-5");
+    click(cx, "decal-next");
+    click(cx, "raster-design-1");
+    let check = |cx: &mut VisualTestContext, seed| {
+        cx.update(|_, cx| {
+            let d = &view.read(cx).shell.tools.raster.desk;
+            let art = d.art.as_ref().unwrap();
+            let r = art.style.recipe.as_ref().unwrap();
+            assert_eq!(art.profile, 2);
+            assert_eq!((r.mode, r.seed, r.palette), (21, seed, 5));
+            assert_eq!((r.options.direction, r.options.detail), (2, 2));
+            assert_eq!(d.recipe(cx).as_ref(), Some(r));
+            assert!(r.generate() == art.pixels);
+        })
+    };
+    check(cx, 2083);
+    click(cx, "raster-design-2");
+    check(cx, 2085);
+    click(cx, "raster-action-0");
+    check(cx, 2083);
+    click(cx, "raster-action-1");
+    check(cx, 2085);
+    let zh = cx.debug_bounds("decal-adjust-0-2").unwrap();
     cx.update(|w, cx| {
         view.update(cx, |s, cx| {
             s.language = Locale(true);
             apply_controls(Palette::new(s.language, false), cx);
-            s.raster_blank([64, 128], w, cx);
+            w.refresh();
         })
     });
+    cx.run_until_parked();
+    assert_ne!(
+        cx.debug_bounds("decal-adjust-0-2").unwrap().size.width,
+        zh.size.width
+    );
+    cx.update(|w, cx| view.update(cx, |s, cx| s.raster_blank([64, 128], w, cx)));
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Discard");
     cx.run_until_parked();
     cx.update(|_, cx| {
         let s = view.read(cx);

@@ -222,11 +222,7 @@ pub(super) fn unpack(mut v: Value, l: Locale) -> Result<Art, CommandError> {
         if !d["generator"].is_null() {
             let r: Recipe =
                 serde_json::from_value(d["generator"].clone()).map_err(support::invalid)?;
-            require(
-                Recipe::parse(r.mode, &r.title(), r.seed, r.palette).as_ref() == Some(&r)
-                    && size == r.size(),
-                l,
-            )?;
+            require(r.valid() && size == r.size(), l)?;
             a.style.recipe = Some(r);
         }
         if !d["sign"].is_null() {
@@ -570,6 +566,38 @@ mod tests {
         broken["image"]["width"] = 0.into();
         assert!(unpack(broken, Locale(true)).is_err());
     }
+    #[test]
+    fn decal_motifs_round_trip_in_both_materials_and_reject_bad_options() {
+        use super::sign::decal;
+        for profile in [1, 2] {
+            for mode in decal::CLASSIC..decal::CLASSIC + decal::TITLES.len() {
+                let mut r = Recipe::parse(mode, decal::title(mode), u32::MAX, 5).unwrap();
+                r.options = decal::Options {
+                    direction: 2,
+                    detail: 0,
+                };
+                let mut art = Art::sign(r.clone(), profile);
+                art.style.marquee = profile == 1;
+                let json = schema(&art, true);
+                let result = unpack(json.clone(), Locale(true)).unwrap();
+                assert_eq!(result.profile, profile);
+                assert_eq!(result.style.colors, r.colors());
+                assert_eq!(result.style.marquee, profile == 1);
+                assert!(result.export() == r.generate());
+                assert_eq!(result.style.recipe, Some(r));
+                let mut bad = json;
+                bad["decal"]["generator"]["options"]["detail"] = 3.into();
+                assert!(unpack(bad, Locale(false)).is_err());
+            }
+        }
+        let old = Art::sign(Recipe::parse(0, "ORBIT HOTEL", 2076, 0).unwrap(), 1);
+        assert!(
+            schema(&old, true)["decal"]["generator"]
+                .get("options")
+                .is_none()
+        );
+    }
+
     #[test]
     fn raster_lot_orientation_is_reversible() {
         let mut bytes = (0..24u8).collect::<Vec<_>>();
