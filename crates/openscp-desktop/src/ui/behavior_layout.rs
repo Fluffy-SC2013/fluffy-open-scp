@@ -8,6 +8,7 @@ use glam::Vec3;
 pub(super) struct Placement {
     status: Option<lights::Status>,
     lamp: usize,
+    lighting: lights::Look,
     surface: bool,
     axis: usize,
     spacing: u32,

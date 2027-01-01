@@ -1,5 +1,8 @@
 //! structureLights.ts. Scan in the dominant facade frame, in Lot metres.
 use super::*;
+#[path = "behavior_illumination.rs"]
+mod illumination;
+pub(super) use illumination::Look;
 type Tri = [Vec3; 3];
 const OFFSET: f32 = 3.6919;
 const HEIGHT: f32 = 3.4313;
@@ -146,7 +149,13 @@ fn pose(v: &Value) -> Option<(Vec3, Vec3, Vec3)> {
         },
     ))
 }
-fn tune(tree: &Tree, rot: glam::Quat, units: &mut [Value], target: Option<usize>) -> usize {
+fn tune(
+    tree: &Tree,
+    rot: glam::Quat,
+    units: &mut [Value],
+    target: Option<usize>,
+    look: Look,
+) -> usize {
     let lamps: Vec<_> = units
         .iter()
         .enumerate()
@@ -155,6 +164,9 @@ fn tune(tree: &Tree, rot: glam::Quat, units: &mut [Value], target: Option<usize>
                 return None;
             }
             let (start, dir, mut mid) = pose(v)?;
+            if !start.is_finite() || !mid.is_finite() || !dir.is_finite() {
+                return None;
+            }
             let line = v["lightType"] == "Line";
             let spot = v["lightType"] == "Spot";
             let profile = if spot {
@@ -185,11 +197,28 @@ fn tune(tree: &Tree, rot: glam::Quat, units: &mut [Value], target: Option<usize>
             } else {
                 f64::from(tree.near(rot * mid) / if line { OFFSET } else { 2.8 }).clamp(0.65, 2.)
             };
-            Some((i, mid, profile, len, scale, scale * profile[0]))
+            let kind = if spot {
+                0
+            } else if line {
+                1
+            } else {
+                2
+            };
+            let h = illumination::height(tree, rot * start);
+            let (profile, scale) = if look == Look::Classic {
+                (profile, scale)
+            } else {
+                let length = len.or_else(|| v["length"].as_f64()).unwrap_or(1.);
+                (
+                    look.profile(kind, length, f64::from(tree.near(rot * mid)), h),
+                    1.,
+                )
+            };
+            Some((i, mid, profile, len, scale, scale * profile[0], kind, h))
         })
         .collect();
     let mut count = 0;
-    for &(i, mid, p, len, s, r) in &lamps {
+    for &(i, mid, p, len, s, r, kind, h) in &lamps {
         if target.is_some_and(|n| n != i) {
             continue;
         }
@@ -204,7 +233,14 @@ fn tune(tree: &Tree, rot: glam::Quat, units: &mut [Value], target: Option<usize>
         v["innerRadius"] = json!(s * p[1]);
         v["diffuse"] = json!(p[2] / (1. + overlap));
         v["specular"] = json!(p[3]);
-        v["cullDistance"] = json!("Max");
+        if look == Look::Classic || v["cullDistance"].is_null() {
+            v["cullDistance"] = json!("Max");
+        }
+        if !matches!(look, Look::Classic | Look::Adaptive)
+            || v["color"].is_null() && look != Look::Classic
+        {
+            v["color"] = json!(look.color(kind, h));
+        }
         if let Some(l) = len {
             v["length"] = json!(l)
         }
@@ -242,6 +278,7 @@ fn plan_in_lot(
     data: &mut Value,
     action: Action,
     center: Vec2,
+    look: Look,
 ) -> Option<Status> {
     let started = std::time::Instant::now();
     if tris.is_empty() || tris.len() > 1_000_000 || tris.iter().flatten().any(|p| !p.is_finite()) {
@@ -264,7 +301,7 @@ fn plan_in_lot(
             None
         };
         let mut values: Vec<_> = scene_lamps(data).cloned().collect();
-        let count = tune(&tree, rot, &mut values, target);
+        let count = tune(&tree, rot, &mut values, target, look);
         let mut values = values.into_iter();
         for path in ["/lightUnits", "/pendingScene/units"] {
             if let Some(rows) = data.pointer_mut(path).and_then(Value::as_array_mut) {
@@ -276,7 +313,7 @@ fn plan_in_lot(
         return Some(Status::Changed(count));
     }
     let lot = Vec2::from(serde_json::from_value::<[f32; 2]>(data["lotSize"].clone()).ok()?);
-    if lot.min_element() <= 0. {
+    if !lot.is_finite() || !center.is_finite() || lot.min_element() <= 0. {
         return None;
     }
     let inside = |p: Vec3| ((p.truncate() - center).abs() - lot * 0.5).max_element() <= 0.;
@@ -284,8 +321,8 @@ fn plan_in_lot(
         .filter_map(|v| pose(v).map(|v| v.2))
         .collect();
     let mut counts = [0; 3];
-    let mut emit = |a: Vec3, b: Option<Vec3>, profile: [f64; 4]| {
-        if counts.iter().sum::<usize>() >= 64 {
+    let mut emit = |a: Vec3, b: Option<Vec3>, profile: [f64; 4], aim: Option<Vec3>| {
+        if accepted.len() >= 64 {
             return;
         }
         let spot = profile == DOWN;
@@ -300,6 +337,33 @@ fn plan_in_lot(
             return;
         }
         let middle = (start + end) * 0.5;
+        let k = if spot {
+            0
+        } else if b.is_some() {
+            1
+        } else {
+            2
+        };
+        let facing = aim.unwrap_or(Vec3::NEG_Z);
+        let length = if spot && look != Look::Classic {
+            let reach = tree
+                .cast(a, facing, 60.)
+                .map(|p| p.distance(a))
+                .unwrap_or(a.z.max(1.));
+            f64::from((reach * 1.1).clamp(1., 60.))
+        } else if spot {
+            8.0668
+        } else if b.is_some() {
+            f64::from(len)
+        } else {
+            profile[0]
+        };
+        let h = illumination::height(&tree, a);
+        let profile = if look == Look::Classic {
+            profile
+        } else {
+            look.profile(k, length, f64::from(tree.near(a + delta * 0.5)), h)
+        };
         if accepted
             .iter()
             .any(|v| v.distance(middle) < profile[0] as f32 * 0.65)
@@ -316,35 +380,17 @@ fn plan_in_lot(
         let y = if b.is_some() {
             (end - start).normalize()
         } else {
-            Vec3::NEG_Z
+            rot.inverse() * facing
         };
-        let x = if y.z.abs() > 0.999 {
+        let x = if y.truncate().length_squared() < 1e-10 {
             Vec3::X
         } else {
             y.cross(Vec3::Z).normalize()
         };
         let z = x.cross(y).normalize();
-        let k = if spot {
-            0
-        } else if b.is_some() {
-            1
-        } else {
-            2
-        };
         let matrix = [x.to_array(), y.to_array(), z.to_array()].concat();
         let kind = ["Spot", "Line", "Point"][k];
-        let color = if spot {
-            [0.9862, 0.8955, 0.6838]
-        } else {
-            [0.9483, 0.8583, 0.7453]
-        };
-        let length = if spot {
-            8.0668
-        } else if b.is_some() {
-            f64::from(len)
-        } else {
-            profile[0]
-        };
+        let color = look.color(k, h);
         place(
             data,
             json!({"kind":"light","lightType":kind,"transform":{"matrix":matrix},"color":color,"outerRadius":profile[0],"innerRadius":profile[1],"diffuse":profile[2],"specular":profile[3],"length":length,"cullDistance":"Max","isVolumetric":false,"volumetricStrength":0,"debugName":null,"fields":[]}),
@@ -410,7 +456,7 @@ fn plan_in_lot(
                         for &off in offsets {
                             let start = group[mid.wrapping_add_signed(off)].1 - Vec3::Z * 0.15;
                             if tree.cast(start, Vec3::NEG_Z, HEIGHT - 0.2).is_none() {
-                                emit(start, None, DOWN)
+                                emit(start, None, DOWN, None)
                             }
                         }
                     } else {
@@ -421,6 +467,7 @@ fn plan_in_lot(
                                 group[i * last / count].0,
                                 Some(group[(i + 1) * last / count].0),
                                 BASE,
+                                None,
                             )
                         }
                     }
@@ -467,7 +514,17 @@ fn plan_in_lot(
                 if b.z <= lo.z + BASE[0] as f32 && tree.cast(a, Vec3::Z, BASE[0] as f32).is_some() {
                     continue;
                 }
-                emit(a, (a != b).then_some(b), FILL);
+                emit(a, (a != b).then_some(b), FILL, None);
+            }
+            if look != Look::Classic {
+                illumination::exposed(
+                    &tree,
+                    inward,
+                    look,
+                    skin,
+                    |p| inside(rot.inverse() * p),
+                    &mut emit,
+                );
             }
         }
     }
@@ -507,6 +564,7 @@ fn run(s: &mut Studio, action: Action, cx: &mut Context<Studio>) {
         cx.notify();
         return;
     }
+    let look = b.assets.parts.mode.lighting;
     b.assets.parts.mode.status = None;
     s.service(
         cx,
@@ -517,7 +575,7 @@ fn run(s: &mut Studio, action: Action, cx: &mut Context<Studio>) {
                 .unwrap_or(&scene["lot"]["overlayBoxOffset"]);
             let center =
                 Vec2::from(serde_json::from_value::<[f32; 2]>(offset.clone()).unwrap_or_default());
-            let status = plan_in_lot(tris, &mut next, action, center).ok_or_else(|| {
+            let status = plan_in_lot(tris, &mut next, action, center, look).ok_or_else(|| {
                 support::invalid(l.t(
                     "自动布光失败，请检查模型或地块尺寸。",
                     "Lighting failed. Check the model and lot dimensions.",
@@ -543,7 +601,47 @@ fn run(s: &mut Studio, action: Action, cx: &mut Context<Studio>) {
 pub(super) fn controls(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
     let lamps: Vec<_> = scene_lamps(&b.draft.data).enumerate().collect();
-    let mut box_ = stack().gap_1().flex_none();
+    let style = b.assets.parts.mode.lighting;
+    let mut box_ = stack()
+        .gap_1()
+        .flex_none()
+        .child(studio_tools::scope::menu(
+            "light-look",
+            Look::ALL
+                .map(|look| {
+                    match look {
+                        Look::Adaptive => l.t("自适应布光", "Adaptive lighting"),
+                        Look::Amber => l.t("暖色街景", "Warm streets"),
+                        Look::Glass => l.t("冷白玻璃幕墙", "Cool glass"),
+                        Look::Accent => l.t("撞色夜景", "Contrasting accents"),
+                        Look::Classic => l.t("经典雨棚与凹槽", "Classic canopies and recesses"),
+                    }
+                    .to_owned()
+                })
+                .to_vec(),
+            Look::ALL.iter().position(|v| *v == style),
+            l.t("布光风格", "Lighting style"),
+            cx,
+            |s, i, _, cx| {
+                s.edit_behavior(cx, |b, _| {
+                    if let Some(&look) = Look::ALL.get(i) {
+                        b.assets.parts.mode.lighting = look;
+                        b.assets.parts.mode.status = None;
+                    }
+                })
+            },
+        ))
+        .child(muted(
+            p,
+            if matches!(style, Look::Adaptive | Look::Classic) {
+                l.t("调光保留现有灯色。", "Tuning preserves existing colors.")
+            } else {
+                l.t(
+                    "调光会同步应用所选配色。",
+                    "Tuning also applies the selected palette.",
+                )
+            },
+        ));
     let mut bar = row().flex_wrap().child(
         ctl(
             "auto-place",
@@ -622,7 +720,7 @@ pub(super) fn controls(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
 mod tests {
     use super::{Action, Status, Tri, Vec3, json, service, workflow};
     fn plan(mesh: Vec<Tri>, data: &mut super::Value, action: Action) -> Option<Status> {
-        super::plan_in_lot(mesh, data, action, super::Vec2::ZERO)
+        super::plan_in_lot(mesh, data, action, super::Vec2::ZERO, super::Look::Classic)
     }
     fn box_(a: Vec3, b: Vec3) -> Vec<Tri> {
         let mut v = vec![];
@@ -640,6 +738,63 @@ mod tests {
             }
         }
         v
+    }
+    #[test]
+    fn studio_structure_lights_adaptive_and_palette_tuning() {
+        use super::{Look, Vec2, plan_in_lot};
+        let rot = glam::Quat::from_rotation_z(0.54);
+        let center = Vec2::new(75., -19.);
+        let mut mesh = box_(Vec3::new(-24., -10., 0.), Vec3::new(24., 10., 48.));
+        for v in mesh.iter_mut().flatten() {
+            *v = rot * *v + center.extend(0.);
+        }
+        let solve = |data: &mut super::Value, action, look| {
+            plan_in_lot(mesh.clone(), data, action, center, look).unwrap()
+        };
+        let mut data = json!({"lotSize":[84,70]});
+        let Status::Added([a, b, c]) = solve(&mut data, Action::Add, Look::Adaptive) else {
+            panic!()
+        };
+        assert!(a > 0 && b > 0 && c > 0, "{a} {b} {c}");
+        let saved = data.clone();
+        assert!(matches!(
+            solve(&mut data, Action::Add, Look::Adaptive),
+            Status::Added([0, 0, 0])
+        ));
+        assert_eq!(saved, data);
+        for lamp in super::scene_lamps(&data) {
+            let (p, dir, mid) = super::pose(lamp).unwrap();
+            assert!((dir.length() - 1.).abs() < 1e-5);
+            for point in [p, 2. * mid - p] {
+                assert!(
+                    (point.truncate() - center)
+                        .abs()
+                        .cmple(Vec2::new(42., 35.))
+                        .all()
+                );
+            }
+            assert!(lamp["outerRadius"].as_f64().unwrap() > lamp["innerRadius"].as_f64().unwrap());
+        }
+        let manual = json!([0.3, 0.7, 0.2]);
+        data["pendingScene"]["units"][0]["color"] = manual.clone();
+        solve(&mut data, Action::Tune, Look::Adaptive);
+        assert_eq!(data["pendingScene"]["units"][0]["color"], manual);
+        assert!(matches!(
+            solve(&mut data, Action::Tune, Look::Adaptive),
+            Status::Changed(0)
+        ));
+        let before = data["pendingScene"]["units"][1].clone();
+        assert!(matches!(
+            solve(&mut data, Action::Selected(0), Look::Glass),
+            Status::Changed(1)
+        ));
+        assert_ne!(data["pendingScene"]["units"][0]["color"], manual);
+        assert_eq!(data["pendingScene"]["units"][1], before);
+        let mut small = json!({"lotSize":[2,2]});
+        assert!(matches!(
+            solve(&mut small, Action::Add, Look::Accent),
+            Status::Added([0, 0, 0])
+        ));
     }
     #[test]
     fn studio_structure_lights_cover_recesses_and_tune_once() {
@@ -752,10 +907,18 @@ mod tests {
             }
         }
         let mut data = json!({"lotSize":[512,512],"pendingScene":{"units":[{"kind":"light","lightType":"Point","transform":{"matrix":[1,0,0,0,1,0,0,0,1,0,0,3]}}]}});
-        let Some(Status::Added(counts)) = plan(tris.clone(), &mut data, Action::Add) else {
+        let Some(Status::Added(counts)) = super::plan_in_lot(
+            tris.clone(),
+            &mut data,
+            Action::Add,
+            super::Vec2::ZERO,
+            super::Look::Adaptive,
+        ) else {
             panic!("invalid mesh")
         };
         eprintln!("{} triangles -> {counts:?}", tris.len());
-        assert!(matches!(plan(tris,&mut data,Action::Tune),Some(Status::Changed(n)) if n>=1));
+        assert!(
+            matches!(super::plan_in_lot(tris,&mut data,Action::Tune,super::Vec2::ZERO,super::Look::Adaptive),Some(Status::Changed(n)) if n>=1)
+        );
     }
 }
