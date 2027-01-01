@@ -2,6 +2,7 @@
 //! authorized writer can publish it, to an exact host-owned, create-only target.
 use super::super::{ToolEffect, ToolSpec, route_bytes, route_input, tool_spec};
 use super::*;
+mod regions;
 use crate::{
     package::{memory::MemoryPackage, write_uncompressed_overlay},
     properties::region_authoring::{self, CoastalRegionSpec, RegionLocale, RetailSources},
@@ -15,7 +16,7 @@ use std::{
     sync::{Mutex, RwLock, RwLockReadGuard},
 };
 
-/// Host-owned source packages for the existing standalone coastal recipe.
+/// Host-owned retail inputs for coastal, custom region and registry builds.
 /// Keep the mapped files unchanged for the lifetime of this registration.
 pub struct CoastalSources {
     pub terrain: Package,
@@ -61,6 +62,8 @@ impl CoastalSources {
 pub struct BuildBindings {
     pub revision: Arc<RwLock<String>>,
     pub coastal: Option<CoastalSources>,
+    /// Complete set of independent region packages for a shared UI build.
+    pub regions: Vec<Package>,
     pub output: Option<PathBuf>,
     /// Local diagnostic sink for native errors. Never forwarded to a provider.
     pub diagnostic: Option<fn(&str, &str)>,
@@ -70,6 +73,7 @@ impl BuildBindings {
         Self {
             revision: Arc::new(RwLock::new(revision.into())),
             coastal: None,
+            regions: Vec::new(),
             output: None,
             diagnostic: None,
         }
@@ -91,6 +95,8 @@ struct Artifact {
 #[derive(Clone, Copy)]
 enum Kind {
     Map(CoastalRegionSpec),
+    Region(regions::Check),
+    Registry,
     Routes,
     Property,
     Cells,
@@ -99,6 +105,8 @@ impl Kind {
     fn label(self) -> &'static str {
         match self {
             Self::Map(_) => "coastal-package",
+            Self::Region(_) => "region-package",
+            Self::Registry => "region-registry",
             Self::Routes => "eco-path-set",
             Self::Property => "property-overlay",
             Self::Cells => "city-save",
@@ -372,6 +380,11 @@ fn publish(
             "cityGroup":report.city_environment,"cityUid":report.city_uid,"sideMeters":report.region_side_meters,
             "packageEntries":report.package_entries,"seed":seed.seed});
     }
+    if let Kind::Region(expected) = artifact.kind {
+        let package = Package::open(tmp.path()).map_err(|_| fail("map.package_readback"))?;
+        regions::verify(&package, expected)
+            .map_err(|e| session.native_error("map.region_readback", e))?;
+    }
     let result = artifact.receipt(data, spec)?;
     let _revision = session.guard(ctx)?;
     tmp.persist_noclobber(target).map_err(|e| {
@@ -406,6 +419,7 @@ pub(super) fn bind(t: &mut ToolRegistry, bound: Bound, mut config: BuildBindings
         output.is_none_or(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)))
     };
     if accepts("package") && session.config.coastal.is_some() {
+        regions::register(t, &session)?;
         builder(
             t,
             &session,

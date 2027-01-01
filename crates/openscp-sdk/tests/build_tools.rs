@@ -178,6 +178,88 @@ fn cancelled_or_revoked_calls_cannot_export() {
     assert!(!path.exists());
 }
 #[test]
+fn custom_region_inputs_are_closed_and_validated_before_compilation() {
+    use openscp_sdk::{extension_host::CoastalSources, properties::region_authoring::RegionLocale};
+    let d = dir();
+    let src = d.path().join("empty.package");
+    fs::write(
+        &src,
+        package::write_uncompressed_overlay(&[package::OverlayEntry::new(
+            ResourceId {
+                type_id: 1,
+                group: 2,
+                instance: 3,
+            },
+            vec![0],
+        )])
+        .unwrap(),
+    )
+    .unwrap();
+    let open = || package::Package::open(&src).unwrap();
+    let target = d.path().join("map.package");
+    let mut b = bindings(&target);
+    b.coastal = Some(CoastalSources {
+        terrain: open(),
+        ep1: open(),
+        app: open(),
+        game: open(),
+        locale: open(),
+        language: RegionLocale::EnUs,
+    });
+    let r = sdk_tools_with_builds(OWNER, OfflineInputs::default(), b).unwrap();
+    let tool = "openscp.map.build-region";
+    let mut ctx = r.context(OWNER, Some(REV), deadline());
+    assert!(
+        ctx.grant("openscp.map.build-registry", 1, ToolEffect::Build)
+            .is_err()
+    );
+    let mut a = json!({"name":"West","terrain":{"baseMeters":20,"reliefMeters":0,"frequency":2,"brushes":[]},
+        "seed":73,"cities":[{"name":"A","x":0,"y":0}],"resources":[]});
+    assert_eq!(
+        run(&ctx, tool, a.clone()).unwrap_err(),
+        ToolError::Unauthorized
+    );
+    ctx.grant(tool, 1, ToolEffect::Build).unwrap();
+    for (field, value, reason) in [
+        ("name", json!("  "), "map.invalid_label"),
+        ("mapKey", json!("../map"), "map.invalid_key"),
+        ("sideMeters", json!(5000), "map.invalid_side"),
+        (
+            "cities",
+            json!([{"name":"A","x":0,"y":0},{"name":"B","x":1500,"y":500}]),
+            "map.city_overlap",
+        ),
+        (
+            "cities",
+            json!([{"name":"A","x":3073,"y":0}]),
+            "map.city_out_of_bounds",
+        ),
+        (
+            "resources",
+            json!([{"kind":"oil","x":2000,"y":0,"radius":64,"value":5}]),
+            "map.resource_outside_cities",
+        ),
+        (
+            "terrain",
+            json!({"baseMeters":20,"reliefMeters":0,"frequency":2,"brushes":[{"x":5000,"y":0,"radius":100,"deltaMeters":30}]}),
+            "map.invalid_terrain_brush",
+        ),
+    ] {
+        let mut invalid = a.clone();
+        invalid[field] = value;
+        assert_eq!(
+            run(&ctx, tool, invalid).unwrap_err(),
+            ToolError::Failed {
+                reason: reason.into()
+            }
+        );
+    }
+    a["path"] = json!("elsewhere.package");
+    assert!(run(&ctx, tool, a).is_err());
+    assert!(!target.exists());
+}
+
+#[test]
 fn overlay_and_save_are_separate_copies() {
     let d = dir();
     let id = ResourceId {

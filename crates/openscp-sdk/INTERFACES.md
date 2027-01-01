@@ -14,7 +14,7 @@
 | `properties` | properties | 属性、地图状态和编解码 | `openscp.properties.inspect`、`openscp.properties.locale`、`openscp.properties.references`、`openscp.properties.semantic`、`openscp.properties.value` |
 | `rw4` | rw4 | 模型和材质 | `openscp.rw4.material`、`openscp.rw4.mesh`、`openscp.rw4.sections`、`openscp.rw4.texture` |
 | `argscript` | argscript | 脚本解析 | `openscp.argscript.analyze`、`openscp.argscript.split`、`openscp.argscript.symbol` |
-| `map` | map，原生地区读取另加 properties | 交通路径与离线地图 | `openscp.map.camera`、`openscp.map.city-plots`、`openscp.map.city-zoom-key`、`openscp.map.coastal-preview`、`openscp.map.decode-routes`、`openscp.map.height-summary`、`openscp.map.list-regions`、`openscp.map.plan-expansion`、`openscp.map.region`、`openscp.map.resource-brushes`、`openscp.map.resources`、`openscp.map.transport-entry`、`openscp.map.validate-routes`、`openscp.map.water`、`openscp.map.build-coastal` (build)、`openscp.map.build-routes` (build) |
+| `map` | map，原生地区读取另加 properties | 交通路径与离线地图 | `openscp.map.camera`、`openscp.map.city-plots`、`openscp.map.city-zoom-key`、`openscp.map.coastal-preview`、`openscp.map.decode-routes`、`openscp.map.height-summary`、`openscp.map.list-regions`、`openscp.map.plan-expansion`、`openscp.map.region`、`openscp.map.resource-brushes`、`openscp.map.resources`、`openscp.map.transport-entry`、`openscp.map.validate-routes`、`openscp.map.water`、`openscp.map.build-coastal` (build)、`openscp.map.build-region` (build)、`openscp.map.build-registry` (build)、`openscp.map.build-routes` (build) |
 | `building` | package + properties | 建筑身份及父链 | `openscp.building.core`、`openscp.building.menu-anchor` |
 | `save` | save | 存档读取与交换 | `openscp.save.clock`、`openscp.save.grids`、`openscp.save.inspect`、`openscp.save.metadata`、`openscp.save.population`、`openscp.save.resources`、`openscp.save.sample`、`openscp.save.snapshot-name`、`openscp.save.wind` |
 | `save_editor` | save-editor | 有限存档修改 | `openscp.save-editor.brush`、`openscp.save-editor.preview-cells`、`openscp.save-editor.build-cells` (build) |
@@ -67,7 +67,7 @@ assert_eq!(result.outcome.unwrap().data["format"], "Dbpf");
 
 ## 离线工具与输入范围
 
-`llm` 保留轻量入口，提供文件头识别，并按原有 feature 开放 TGI 和交通校验。启用 `llm-offline` 后，`sdk_tools()` 提供 29 项无文件依赖的只读工具。宿主通过 `sdk_tools_for` 为指定范围绑定输入后，最多再注册 36 项只读工具。另有 4 项构建工具和 1 项写入工具需要使用下文的构建入口。所有入口都默认零授权。更换输入或范围时重建注册表和上下文。
+`llm` 保留轻量入口，提供文件头识别，并按原有 feature 开放 TGI 和交通校验。启用 `llm-offline` 后，`sdk_tools()` 提供 29 项无文件依赖的只读工具。宿主通过 `sdk_tools_for` 为指定范围绑定输入后，最多再注册 36 项只读工具。另有 6 项构建工具和 1 项写入工具需要使用下文的构建入口。所有入口都默认零授权。更换输入或范围时重建注册表和上下文。
 
 ```rust
 use openscp_sdk::{extension_host::{OfflineInputs, sdk_tools_for}, extensions::ToolEffect};
@@ -124,7 +124,9 @@ assert_eq!(receipt.data["verified"], true);
 
 - 一个注册表对应一个输入快照和一个内存产物槽，最多 128 MiB。输入映射在使用期间必须保持不变。每次获准开始构建时丢弃旧候选，构建失败不回退。并发构建或写入返回 `artifact.busy`。成功写入后清空候选。ID 是内容摘要，只有本注册表当前持有的字节可以被写入。
 - 宿主选择不重复的修订号并维护 `BuildBindings::revision`。构建开始、登记候选和发布前均检查范围与修订号，最终发布期间持有版本读锁。授权写入指允许导出当前候选。要对单件产物确认，请由宿主核对摘要，在独立上下文中只授权写入，并停止该注册表上的其他构建。
-- `output` 指向可信且已存在的导出目录中的新文件。写入器在同目录创建临时文件，同步、回读并核对 SHA-256。地图还要通过 `verify_coastal_region` 的原生检查。发布时不替换已有目标。模组安装、部署、覆盖存档和游戏运行不在授权范围。取消或超时若与最终发布同时发生，先核对目标和摘要。
+- `output` 指向可信且已存在的导出目录中的新文件。写入器在同目录创建临时文件，同步、回读并核对 SHA-256。固定半海湾包通过 `verify_coastal_region` 回读。独立地区包核对模板、地块、启动数据、缩放图和从落盘数据重建的卡片。发布时不替换已有目标。模组安装、部署、覆盖存档和游戏运行不在授权范围。取消或超时若与最终发布同时发生，先核对目标和摘要。
+- 使用 `openscp.map.build-region` 时同样设置 `bindings.coastal`，按返回的 `mapKey` 管理每张地图的资源身份。可把其他地图的 `Package` 放入 `bindings.regions` 预查冲突。第三方代码通过 `sc_map::multi_city::build_with_artwork` 和 `sc_map::identity::isolate` 直接编译、分配独立身份。
+- 生成共享注册包时另建一个 `BuildBindings`，绑定相同的原版来源，将所有需要共同显示的独立包逐个放入 `bindings.regions`（1 至 32 个）。授权 `openscp.map.build-registry`，传入 `{}`，再单独授权导出。宿主维护完整包集合，工具不会扫描安装目录。见[多图示例](../openscp-mcp/README.md#自定义地区和多图共存)。
 - [MCP 配置和工具参数](../openscp-mcp/README.md#构建并保存一张新地图) 说明各类输入、扩展名和半海湾模板的限制。
 
 ## 注册自己的工具

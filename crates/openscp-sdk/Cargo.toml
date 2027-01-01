@@ -44,9 +44,11 @@ save-context = ["save", "launch", "distribution", "dep:serde_json"]
 extensions = ["dep:openscp-extension", "sc-launch?/native-profile"]
 extension-host = ["extensions", "dep:openscp-extension-host"]
 llm = ["extension-host", "dep:serde_json"]
-llm-offline = ["llm", "map", "argscript", "protocol", "save-editor", "save-context", "save-visualization", "hdpack", "dep:base64", "dep:tempfile"]
+llm-offline = ["llm", "map", "argscript", "protocol", "save-editor", "save-context", "save-visualization", "hdpack", "dep:base64", "dep:tempfile", "dep:sc-map", "dep:getrandom"]
 
 [dependencies]
+sc-map = { path = "../sc-map", version = "=0.12.0", optional = true }
+getrandom = { version = "0.4", optional = true }
 tempfile = { version = "3", optional = true }
 serde = { workspace = true, optional = true }
 base64 = {version="0.22",optional=true}
