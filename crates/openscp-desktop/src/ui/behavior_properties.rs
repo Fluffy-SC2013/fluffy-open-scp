@@ -3,6 +3,8 @@ use super::*;
 use sc_store::{EffectAnnotation, EffectAnnotationInput};
 use service::effect_annotations::*;
 use std::collections::BTreeSet;
+#[path = "effect_detail.rs"]
+mod particle;
 
 fn number(v: &Value) -> Option<u32> {
     v.as_u64().and_then(|n| n.try_into().ok()).or_else(|| {
@@ -197,9 +199,14 @@ pub(super) fn view(b: &Behaviors, u: &Value, p: Palette, cx: &Context<Studio>) -
         d = d.child(line(p, l.t("坐标", "Position"), vector(&matrix[9..12])));
     }
     if kind == "effect" {
-        d = d.child(heading(l.t("效果语义标签", "Effect tags")));
         d = if let Some(key) = tgi(&u["effectId"]) {
-            d.child(tags(b, key, p, cx))
+            d.child(tags(
+                b.assets.inspector.notes.as_ref(),
+                Host::Editor,
+                key,
+                p,
+                cx,
+            ))
         } else {
             d.child(muted(
                 p,
@@ -244,16 +251,36 @@ struct Data {
     known: Vec<String>,
     all: Vec<EffectAnnotation>,
 }
-pub(super) struct Notes {
+// A project and a package can be open at the same time. They share the
+// effect vocabulary but must never share a selection or an input draft.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::ui::shell) enum Host {
+    Editor,
+    Viewer { package: u64, source: [u32; 3] },
+}
+impl Host {
+    fn slot(self, s: &mut Studio) -> Option<&mut Option<Notes>> {
+        match self {
+            Self::Editor => Some(&mut s.shell.flow.behavior.as_mut()?.assets.inspector.notes),
+            Self::Viewer { package, source } => s.package_effect_notes(package, source),
+        }
+    }
+    fn current(self, s: &mut Studio, key: [u32; 3]) -> Option<&mut Notes> {
+        self.slot(s)?
+            .as_mut()
+            .filter(|n| n.key == key && n.host == self)
+    }
+}
+pub(in crate::ui::shell) struct Notes {
+    host: Host,
     key: [u32; 3],
     tag: Entity<InputState>,
     tag_open: bool,
     note: Entity<InputState>,
     values: Option<Result<Data, String>>,
-    detail: Option<Result<Value, String>>,
-    atlas: Option<Arc<gpui::Image>>,
+    detail: Option<Result<particle::Detail, String>>,
 }
-fn read(a: &Services, [type_id, group_id, instance]: [u32; 3]) -> Result<Data, CommandError> {
+fn read_panel(a: &Services, [type_id, group_id, instance]: [u32; 3]) -> Result<Data, CommandError> {
     let items = a.block_on(effect_annotations_for_effect(
         &a.state,
         EffectAnnotationTgiRequest {
@@ -267,38 +294,33 @@ fn read(a: &Services, [type_id, group_id, instance]: [u32; 3]) -> Result<Data, C
         .into_iter()
         .map(|v| v.tag)
         .collect();
-    let all = a.block_on(effect_annotations_list(&a.state, None))?;
-    Ok(Data { items, known, all })
-}
-fn detail(a: &Services, dir: String, effect: u32) -> Result<Value, CommandError> {
-    studio_tools::scope::acquire(a, dir, false, |scope| {
-        let Some(pkg) = scope.packages.first() else {
-            return Ok(Value::Null);
-        };
-        let request = serde_json::from_value(json!({"packageId":pkg.package_id,"effectId":effect}))
-            .map_err(support::invalid)?;
-        serde_json::to_value(a.block_on(service::effect_service::read_effect_detail(
-            &a.state, request,
-        ))?)
-        .map_err(support::invalid)
+    Ok(Data {
+        items,
+        known,
+        all: Vec::new(),
     })
 }
-fn init(s: &mut Studio, key: [u32; 3], w: &mut Window, cx: &mut Context<Studio>) {
+// Only a write needs to refresh the building editor's entire search index.
+fn read(a: &Services, key: [u32; 3]) -> Result<Data, CommandError> {
+    let mut data = read_panel(a, key)?;
+    data.all = a.block_on(effect_annotations_list(&a.state, None))?;
+    Ok(data)
+}
+fn init(s: &mut Studio, host: Host, key: [u32; 3], w: &mut Window, cx: &mut Context<Studio>) {
     let Some(app) = s.shell.services.clone() else {
         return;
     };
-    let dir = s.editor_directory().unwrap_or_default();
-    let Some(b) = s.shell.flow.behavior.as_mut() else {
-        return;
-    };
-    if b.assets
-        .inspector
-        .notes
-        .as_ref()
-        .is_some_and(|v| v.key == key)
-    {
+    if host.current(s, key).is_some() {
         return;
     }
+    let directory = if host == Host::Editor {
+        s.editor_directory().unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let Some(slot) = host.slot(s) else {
+        return;
+    };
     let tag = parts::translated_input(w, cx, "输入或选择标签", "Type or pick a tag", 1);
     let note = parts::translated_input(
         w,
@@ -307,17 +329,11 @@ fn init(s: &mut Studio, key: [u32; 3], w: &mut Window, cx: &mut Context<Studio>)
         "What this effect does, parameter remarks… (optional)",
         2,
     );
+    let token = tag.entity_id();
     cx.subscribe(
         &tag,
         move |s, _, event: &gpui_component::input::InputEvent, cx| {
-            if let Some(n) = s
-                .shell
-                .flow
-                .behavior
-                .as_mut()
-                .and_then(|b| b.assets.inspector.notes.as_mut())
-                .filter(|n| n.key == key)
-            {
+            if let Some(n) = host.current(s, key).filter(|n| n.tag.entity_id() == token) {
                 if matches!(event, gpui_component::input::InputEvent::PressEnter { .. }) {
                     n.tag_open = false;
                 }
@@ -326,88 +342,75 @@ fn init(s: &mut Studio, key: [u32; 3], w: &mut Window, cx: &mut Context<Studio>)
         },
     )
     .detach();
-    b.assets.inspector.notes = Some(Notes {
+    *slot = Some(Notes {
+        host,
         key,
         tag,
         tag_open: false,
         note,
         values: None,
         detail: None,
-        atlas: None,
     });
     cx.notify();
     let service = app.clone();
     let task = cx
         .background_executor()
-        .spawn(async move { read(&service, key).map_err(error_text) });
+        .spawn(async move { read_panel(&service, key).map_err(error_text) });
     cx.spawn(async move |this, cx| {
         let result = task.await;
         let _ = this.update(cx, |s, cx| {
-            if let Some(notes) = s
-                .shell
-                .flow
-                .behavior
-                .as_mut()
-                .and_then(|b| b.assets.inspector.notes.as_mut())
-                .filter(|v| v.key == key)
-            {
-                notes.values = Some(result);
-                cx.notify();
+            if let Some(n) = host.current(s, key).filter(|n| n.tag.entity_id() == token) {
+                n.values = Some(result);
+                cx.notify()
             }
         });
     })
     .detach();
-    if !dir.is_empty() {
-        let task = cx.background_executor().spawn(async move {
-            use base64::{Engine, engine::general_purpose::STANDARD};
-            let result = detail(&app, dir, key[2]).map_err(error_text);
-            let icon = result.as_ref().ok().and_then(|v| {
-                array(&v["emitters"]).iter().find_map(|e| {
-                    STANDARD
-                        .decode(e["texturePngBase64"].as_str()?)
-                        .ok()
-                        .and_then(variant::image)
-                })
-            });
-            (result, icon)
+    // Loading the Swarm collection never enables playback or rebuilds a scene.
+    let task = cx
+        .background_executor()
+        .spawn(async move { particle::load(&app, host, directory, key[2]).map_err(error_text) });
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        let _ = this.update(cx, |s, cx| {
+            if let Some(n) = host.current(s, key).filter(|n| n.tag.entity_id() == token) {
+                n.detail = Some(result);
+                cx.notify()
+            }
         });
-        cx.spawn(async move |this, cx| {
-            let (result, icon) = task.await;
-            let _ = this.update(cx, |s, cx| {
-                if let Some(notes) = s
-                    .shell
-                    .flow
-                    .behavior
-                    .as_mut()
-                    .and_then(|b| b.assets.inspector.notes.as_mut())
-                    .filter(|v| v.key == key)
-                {
-                    notes.detail = Some(result);
-                    notes.atlas = icon;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    } else if let Some(v) = b.assets.inspector.notes.as_mut() {
-        v.detail = Some(Ok(Value::Null));
-    }
+    })
+    .detach();
 }
-fn update(s: &mut Studio, key: [u32; 3], delete: Option<i64>, cx: &mut Context<Studio>) {
-    let Some(b) = s.shell.flow.behavior.as_ref() else {
-        return;
-    };
-    let Some(notes) = b.assets.inspector.notes.as_ref().filter(|v| v.key == key) else {
+fn update(
+    s: &mut Studio,
+    host: Host,
+    key: [u32; 3],
+    delete: Option<i64>,
+    w: &mut Window,
+    cx: &mut Context<Studio>,
+) {
+    let Some(notes) = host.current(s, key) else {
         return;
     };
     let tag = val(&notes.tag, cx);
+    let note = val(&notes.note, cx);
+    let window = w.window_handle();
+    let submitted = (notes.tag.entity_id(), tag.clone(), note.clone());
     if delete.is_none() && tag.trim().is_empty() {
         s.failed = Some(s.language.t("标签不能为空。", "A tag is required.").into());
         cx.notify();
         return;
     }
-    let note = val(&notes.note, cx);
-    let source = b.assets.native.as_ref().map(|x| x.1);
+    let source = match host {
+        Host::Editor => s
+            .shell
+            .flow
+            .behavior
+            .as_ref()
+            .and_then(|b| b.assets.native.as_ref())
+            .map(|x| x.1),
+        Host::Viewer { source, .. } => Some(source),
+    };
     s.service(
         cx,
         move |a| {
@@ -431,28 +434,44 @@ fn update(s: &mut Studio, key: [u32; 3], delete: Option<i64>, cx: &mut Context<S
             }
             read(a, key)
         },
-        move |s, data, cx| {
+        move |s, mut data, cx| {
             if let Some(b) = s.shell.flow.behavior.as_mut() {
-                b.assets.parts.effects = data.all;
-                if b.assets
-                    .inspector
-                    .notes
-                    .as_ref()
-                    .is_some_and(|v| v.key == key)
+                b.assets.parts.effects = std::mem::take(&mut data.all);
+                if host != Host::Editor
+                    && let Some(n) = b.assets.inspector.notes.as_mut().filter(|n| n.key == key)
                 {
-                    b.assets.inspector.notes = None;
+                    n.values = Some(Ok(Data {
+                        items: data.items.clone(),
+                        known: data.known.clone(),
+                        all: vec![],
+                    }));
                 }
-                cx.notify();
             }
+            if let Some(n) = host.current(s, key) {
+                n.values = Some(Ok(data));
+                if delete.is_none()
+                    && n.tag.entity_id() == submitted.0
+                    && val(&n.tag, cx) == submitted.1
+                    && val(&n.note, cx) == submitted.2
+                {
+                    let _ = window.update(cx, |_, w, cx| {
+                        n.tag.update(cx, |v, cx| v.set_value("", w, cx));
+                        n.note.update(cx, |v, cx| v.set_value("", w, cx));
+                    });
+                }
+            }
+            cx.notify();
         },
     );
 }
+
 // EffectTagSection.vue:149–188. One controlled dropdown owns the edit
 // field and the existing vocabulary. Closing retains unsubmitted text.
 fn tag_picker(notes: &Notes, known: &[String], p: Palette, cx: &Context<Studio>) -> Div {
     use gpui::Focusable;
     use gpui_component::popover::Popover;
     let key = notes.key;
+    let host = notes.host;
     let l = p.language;
     let value = val(&notes.tag, cx);
     let title = if value.is_empty() {
@@ -488,7 +507,8 @@ fn tag_picker(notes: &Notes, known: &[String], p: Palette, cx: &Context<Studio>)
             row()
                 .id(("asset-tag-option", i))
                 .debug_selector(move || format!("asset-tag-option-{i}"))
-                .cursor_pointer().map(crate::ui::pressable)
+                .cursor_pointer()
+                .map(crate::ui::pressable)
                 .gap_2()
                 .px_2()
                 .h(px(27.))
@@ -509,14 +529,7 @@ fn tag_picker(notes: &Notes, known: &[String], p: Palette, cx: &Context<Studio>)
                         .child(item.clone()),
                 )
                 .on_click(cx.listener(move |s, _: &ClickEvent, w, cx| {
-                    if let Some(n) = s
-                        .shell
-                        .flow
-                        .behavior
-                        .as_mut()
-                        .and_then(|b| b.assets.inspector.notes.as_mut())
-                        .filter(|n| n.key == key)
-                    {
+                    if let Some(n) = host.current(s, key) {
                         n.tag_open = false;
                         n.tag.update(cx, |v, cx| v.set_value(text.clone(), w, cx));
                         cx.notify();
@@ -524,7 +537,8 @@ fn tag_picker(notes: &Notes, known: &[String], p: Palette, cx: &Context<Studio>)
                 })),
         );
     }
-    let trigger = Button::new("asset-tags").map(crate::ui::pressable)
+    let trigger = Button::new("asset-tags")
+        .map(crate::ui::pressable)
         .small()
         .outline()
         .w_full()
@@ -545,14 +559,7 @@ fn tag_picker(notes: &Notes, known: &[String], p: Palette, cx: &Context<Studio>)
         .p_2()
         .track_focus(&notes.tag.read(cx).focus_handle(cx))
         .on_open_change(cx.listener(move |s, open: &bool, _, cx| {
-            if let Some(n) = s
-                .shell
-                .flow
-                .behavior
-                .as_mut()
-                .and_then(|b| b.assets.inspector.notes.as_mut())
-                .filter(|n| n.key == key)
-            {
+            if let Some(n) = host.current(s, key) {
                 n.tag_open = *open;
                 cx.notify();
             }
@@ -583,28 +590,42 @@ fn tag_picker(notes: &Notes, known: &[String], p: Palette, cx: &Context<Studio>)
                 .child(picker),
         )
 }
-fn tags(b: &Behaviors, key: [u32; 3], p: Palette, cx: &Context<Studio>) -> Div {
+pub(in crate::ui::shell) fn tags(
+    notes: Option<&Notes>,
+    host: Host,
+    key: [u32; 3],
+    p: Palette,
+    cx: &Context<Studio>,
+) -> Div {
     let l = p.language;
     let owner = cx.weak_entity();
     let mut d = stack().flex_none().gap_1();
-    let Some(notes) = b.assets.inspector.notes.as_ref().filter(|v| v.key == key) else {
+    let Some(notes) = notes.filter(|n| n.host == host && n.key == key) else {
         return d.child(muted(p, l.t("加载中…", "Loading…"))).child(
             canvas(
                 |_, _, _| (),
                 move |_, _, w, cx| {
                     w.defer(cx, move |w, cx| {
-                        let _ = owner.update(cx, |s, cx| init(s, key, w, cx));
+                        let _ = owner.update(cx, |s, cx| init(s, host, key, w, cx));
                     });
                 },
             )
             .size(px(1.)),
         );
     };
+    if let Some(Err(e)) = &notes.values {
+        d = d.child(crate::ui::feedback::banner(p, e));
+    }
+    d = d.child(particle::overview(notes, p));
+    d = d.child(heading(l.t("效果语义标签", "Effect tags")));
     if let Some(Ok(data)) = &notes.values {
         if data.items.is_empty() {
             d = d.child(muted(
                 p,
-                l.t("这个效果还没有语义标签——先选或建一个，方便在资产编辑器里按语义筛选","No tags on this effect yet — add one to filter it semantically in the asset editor"),
+                l.t(
+                    "可新建或复用标签，在建筑编辑器中按标签查找效果。",
+                    "Create or reuse a tag to find this effect in the building editor.",
+                ),
             ));
         }
         for n in &data.items {
@@ -620,7 +641,7 @@ fn tags(b: &Behaviors, key: [u32; 3], p: Palette, cx: &Context<Studio>) -> Div {
                             l.t("删除", "Delete"),
                             false,
                             cx,
-                            move |s, _, cx| update(s, key, Some(id), cx),
+                            move |s, w, cx| update(s, host, key, Some(id), w, cx),
                         )
                         .debug_selector(move || format!("asset-tag-delete-{id}")),
                     ),
@@ -639,10 +660,11 @@ fn tags(b: &Behaviors, key: [u32; 3], p: Palette, cx: &Context<Studio>) -> Div {
                 .rounded(crate::ui::control_radius())
                 .child(tag_picker(notes, &data.known, p, cx))
                 .child(
-                    stack()
-                        .gap_1()
-                        .child(muted(p, l.t("批注", "Note")))
-                        .child(Input::new(&notes.note)),
+                    stack().gap_1().child(muted(p, l.t("批注", "Note"))).child(
+                        div()
+                            .debug_selector(|| "asset-tag-note".into())
+                            .child(Input::new(&notes.note)),
+                    ),
                 )
                 .child(
                     row()
@@ -655,123 +677,20 @@ fn tags(b: &Behaviors, key: [u32; 3], p: Palette, cx: &Context<Studio>) -> Div {
                         .rounded(px(4.))
                         .border_1()
                         .border_color(rgb(p.line))
-                        .cursor_pointer().map(crate::ui::pressable)
+                        .cursor_pointer()
+                        .map(crate::ui::pressable)
                         .hover(move |d| d.bg(rgb(p.hover)))
                         .child(Icon::new(IconName::Plus).size(px(13.)))
                         .child(div().text_size(px(12.)).child(l.t("添加标签", "Add tag")))
-                        .on_click(
-                            cx.listener(move |s, _: &ClickEvent, _, cx| update(s, key, None, cx)),
-                        ),
+                        .on_click(cx.listener(move |s, _: &ClickEvent, w, cx| {
+                            update(s, host, key, None, w, cx)
+                        })),
                 ),
         );
-    } else if let Some(Err(e)) = &notes.values {
-        d = d.child(crate::ui::feedback::banner(p, &e));
+    } else if notes.values.is_none() {
+        d = d.child(muted(p, l.t("正在读取标签…", "Loading tags…")));
     }
-    d = d.child(heading(l.t("效果详情", "Effect details")));
-    match &notes.detail {
-        None => d.child(muted(p, l.t("加载中…", "Loading…"))),
-        Some(Err(e)) => d.child(crate::ui::feedback::banner(p, &e)),
-        Some(Ok(v)) if v.is_null() => d.child(muted(
-            p,
-            l.t("暂无可解析的效果数据。", "No effect detail available."),
-        )),
-        Some(Ok(v)) => {
-            d = d
-                .child(line(
-                    p,
-                    l.t("效果集合", "Collection"),
-                    format!(
-                        "{:08X}",
-                        number(&v["collectionInstance"]).unwrap_or_default()
-                    ),
-                ))
-                .child(line(
-                    p,
-                    l.t("视觉效果", "Visual effect"),
-                    format!(
-                        "#{} · {} blocks",
-                        v["visualIndex"],
-                        array(&v["blocks"]).len()
-                    ),
-                ))
-                .child(line(
-                    p,
-                    l.t("未支持的效果块", "Unsupported blocks"),
-                    value(&v["unsupportedBlocks"], l),
-                ));
-            let names = [
-                "VisualEffect",
-                "Particles",
-                "MetaParticles",
-                "Decal",
-                "Sequence",
-                "Sound",
-                "Shake",
-                "Camera",
-                "Model",
-                "Screen",
-                "Light",
-                "Game",
-                "FastParticles",
-                "Distribute",
-                "Ribbon",
-                "Animate",
-                "Beam",
-            ];
-            for block in array(&v["blocks"]) {
-                let name = names
-                    .get(block["blockType"].as_u64().unwrap_or(255) as usize)
-                    .copied()
-                    .unwrap_or("External");
-                d = d.child(line(
-                    p,
-                    name,
-                    format!(
-                        "#{} · {} · ×{:.2}",
-                        block["componentIndex"],
-                        value(&block["offset"], l),
-                        block["scale"].as_f64().unwrap_or(1.)
-                    ),
-                ));
-            }
-            if let Some(icon) = notes.atlas.clone() {
-                d = d.child(
-                    img(icon)
-                        .w_full()
-                        .h(px(110.))
-                        .object_fit(ObjectFit::Contain),
-                );
-            }
-            for e in array(&v["emitters"]) {
-                let particle = &e["particle"];
-                d = d.child(heading(format!(
-                    "{} #{}",
-                    l.t("粒子", "Particle"),
-                    particle["index"]
-                )));
-                for (k, zh, en) in [
-                    ("life", "寿命", "Life"),
-                    ("rate", "发射率", "Rate"),
-                    ("size", "尺寸", "Size"),
-                    ("alpha", "透明度", "Alpha"),
-                    ("tileCount", "图集分格", "Atlas tiles"),
-                    ("frameStart", "起始帧", "First frame"),
-                    ("frameCount", "帧数", "Frame count"),
-                ] {
-                    let a = array(&particle[k]);
-                    let display = if matches!(k, "size" | "alpha") && a.len() > 1 {
-                        format!("{} → {}", a[0], a[a.len() - 1])
-                    } else if k == "rate" {
-                        vector(&a[..a.len().min(4)])
-                    } else {
-                        value(&particle[k], l)
-                    };
-                    d = d.child(line(p, l.t(zh, en), display));
-                }
-            }
-            d
-        }
-    }
+    d.child(particle::parameters(notes, p))
 }
 
 #[cfg(test)]

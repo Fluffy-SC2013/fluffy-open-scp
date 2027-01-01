@@ -1092,7 +1092,8 @@ impl Render for Studio {
                 }
             }));
         let frame = if self.asset_viewer_open() {
-            if !self.modal && !self.focus.is_focused(w) {
+            // Keep keyboard focus in the viewer’s tag picker and note field across paints.
+            if !self.modal && w.focused(cx).is_none() {
                 self.focus.focus(w)
             }
             frame.child(self.package_model(p, cx))

@@ -8,7 +8,7 @@ use gpui_component::{
 };
 use std::collections::HashSet;
 #[path = "behavior_properties.rs"]
-mod properties;
+pub(in crate::ui::shell) mod properties;
 #[path = "behavior_telemetry.rs"]
 pub(super) mod telemetry;
 

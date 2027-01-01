@@ -1,9 +1,33 @@
 //! Asset viewer inspector. All values are sourced from the same decoded
-//! document and LotEditorSession as the viewport. No writes or game access.
+//! document and LotEditorSession as the viewport. Only local annotations are editable.
 use super::*;
 use asset::{LAYERS, Viewer, project};
 use deck::{pair, title};
+use flow::behavior::effect_panel::{self, Host, Notes};
 use serde_json::Value;
+
+fn source(v: &Viewer) -> Option<[u32; 3]> {
+    let t = &v.session.as_ref()?.tgi;
+    Some([t.type_id, t.group, t.instance])
+}
+impl Studio {
+    pub(in crate::ui::shell) fn package_effect_notes(
+        &mut self,
+        package: u64,
+        owner: [u32; 3],
+    ) -> Option<&mut Option<Notes>> {
+        let b = &mut self.shell.browser;
+        if b.selected()?.0 != package {
+            return None;
+        }
+        let v = &mut b.deck.model.as_mut()?.viewer;
+        if source(v)? != owner {
+            return None;
+        }
+        Some(&mut v.effect_notes)
+    }
+}
+
 fn fmt_id(data: &Tgi) -> String {
     format!(
         "{:08X}:{:08X}:{:08X}",
@@ -201,12 +225,40 @@ fn times(m: &Panel, p: Palette) -> Div {
     }
     d
 }
-fn properties(m: &Panel, p: Palette, cx: &Context<Studio>) -> Div {
+fn properties(s: &Studio, m: &Panel, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
     let v = &m.viewer;
     let mut d = stack().flex_none().gap_1();
     if let Some(i) = v.selected {
-        d = d.child(title(p, group(v, i, l)));
+        if let Some(sc_properties::LotUnit::Effect { effect_id, .. }) = v
+            .session
+            .as_ref()
+            .and_then(|session| session.units.get(v.units[i].index))
+        {
+            if let (Some(id), Some((package, _)), Some(source)) =
+                (effect_id, s.shell.browser.selected(), source(v))
+            {
+                let key = [id.type_id, id.group, id.instance];
+                d = d.child(effect_panel::tags(
+                    v.effect_notes.as_ref(),
+                    Host::Viewer { package, source },
+                    key,
+                    p,
+                    cx,
+                ));
+            } else {
+                d = d.child(muted(
+                    p,
+                    l.t(
+                        "缺少效果资源编号，无法读取或标注。",
+                        "Missing effect ID. Details and tags are unavailable.",
+                    ),
+                ));
+            }
+            d = d.child(title(p, l.t("属性行", "Property rows")));
+        } else {
+            d = d.child(title(p, group(v, i, l)));
+        }
         if let Some(data) = datum(v)
             && let Some(fields) = data["fields"].as_array().filter(|a| !a.is_empty())
         {
@@ -295,13 +347,14 @@ fn properties(m: &Panel, p: Palette, cx: &Context<Studio>) -> Div {
                 .h(px(29.))
                 .justify_between()
                 .rounded(px(4.))
-                .cursor_pointer().map(crate::ui::pressable)
+                .cursor_pointer()
+                .map(crate::ui::pressable)
                 .hover(move |d| d.bg(rgb(p.hover)))
                 .child(layer.label(l))
                 .child(muted(p, format!("{}   ›", v.counts[layer as usize])))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if let Some(m) = &mut s.shell.browser.deck.model {
-                        m.viewer.selected = Some(i);
+                        m.viewer.select(Some(i));
                         cx.notify()
                     }
                 })),
@@ -316,13 +369,14 @@ fn cycle(s: &mut Studio, step: isize, cx: &mut Context<Studio>) {
     let v = &mut m.viewer;
     if let Some(i) = v.selected {
         let n = v.units.len();
-        v.selected = (1..=n)
+        let selected = (1..=n)
             .map(|delta| (i as isize + step * delta as isize).rem_euclid(n as isize) as usize)
             .find(|&j| v.on(v.units[j].layer));
+        v.select(selected);
         cx.notify()
     }
 }
-pub(super) fn panel(m: &Panel, p: Palette, cx: &Context<Studio>) -> Div {
+pub(super) fn panel(s: &Studio, m: &Panel, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
     let v = &m.viewer;
     let mut panel = stack()
@@ -351,7 +405,8 @@ pub(super) fn panel(m: &Panel, p: Palette, cx: &Context<Studio>) -> Div {
                     .map(|(n, label)| {
                         row()
                             .id(("asset-tab", n))
-                            .cursor_pointer().map(crate::ui::pressable)
+                            .cursor_pointer()
+                            .map(crate::ui::pressable)
                             .h(px(40.))
                             .px_2()
                             .justify_center()
@@ -404,14 +459,14 @@ pub(super) fn panel(m: &Panel, p: Palette, cx: &Context<Studio>) -> Div {
         );
     }
     let content = match v.tab {
-        0 => properties(m, p, cx),
+        0 => properties(s, m, p, cx),
         1 => coordinate(v, p),
         2 => metadata(m, p),
         _ => times(m, p),
     };
     panel.child(
         scroll("asset-inspect")
-            .id(("asset-inspect", v.tab))
+            .id(("asset-inspect", v.tab + 4 * v.selected.map_or(0, |i| i + 1)))
             .p_3()
             .child(content),
     )

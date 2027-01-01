@@ -13,7 +13,7 @@ mod headless;
 #[path = "behavior_import.rs"]
 mod imports;
 #[path = "behavior_inspector.rs"]
-mod inspector;
+pub(super) mod inspector;
 #[path = "behavior_issues.rs"]
 pub(super) mod issues;
 #[path = "behavior_lod.rs"]

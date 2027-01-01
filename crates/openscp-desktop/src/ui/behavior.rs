@@ -7,6 +7,7 @@ use serde_json::Value;
 use workflow::{BehaviorReport, BehaviorSource};
 #[path = "behavior_assets.rs"]
 mod assets;
+pub(in crate::ui::shell) use assets::inspector::properties as effect_panel;
 pub(in crate::ui::shell) use assets::parts::performance;
 #[path = "behavior_graph.rs"]
 mod graph;

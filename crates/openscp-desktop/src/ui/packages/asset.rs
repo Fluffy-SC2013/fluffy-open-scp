@@ -103,6 +103,7 @@ pub(super) struct Viewer {
     pub(super) facades: usize,
     pub(super) selected: Option<usize>,
     pub(super) tab: usize,
+    pub(super) effect_notes: Option<flow::behavior::effect_panel::Notes>,
     pub(super) load_ms: f64,
     pub(super) frames: u64,
     pub(super) frame_error: Option<String>,
@@ -268,7 +269,7 @@ impl Viewer {
             return;
         };
         let at = Vec2::new((pos.x - origin.x).into(), (pos.y - origin.y).into());
-        self.selected = self
+        let picked = self
             .units
             .iter()
             .enumerate()
@@ -280,6 +281,16 @@ impl Viewer {
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i);
+        self.select(picked);
+    }
+    pub(super) fn select(&mut self, picked: Option<usize>) {
+        self.selected = picked;
+        if picked
+            .and_then(|i| self.units.get(i))
+            .is_some_and(|u| u.layer == Layer::Effects)
+        {
+            self.tab = 0;
+        }
     }
 }
 pub(super) fn project(camera: Camera, view: Vec2, point: Vec3) -> Option<Vec2> {
@@ -1223,7 +1234,7 @@ pub(super) fn screen(
                 .flex_1()
                 .min_h_0()
                 .child(viewport)
-                .child(inspector::panel(model, p, cx)),
+                .child(inspector::panel(s, model, p, cx)),
         )
         .child(footer)
 }

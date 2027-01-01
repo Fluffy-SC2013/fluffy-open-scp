@@ -869,3 +869,119 @@ fn source_lot_render_audit() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires DX12 and the original Graphics and EP1 packages"]
+fn package_selected_effect_atlas_and_annotations() {
+    use super::{Locale, Page, Palette, Studio, apply_controls};
+    use gpui::{AppContext, TestAppContext, VisualTestContext, px, size};
+    fn click(cx: &mut VisualTestContext, selector: &'static str) {
+        let b = cx.debug_bounds(selector).expect(selector);
+        cx.simulate_click(b.center(), Default::default());
+        cx.run_until_parked();
+    }
+    let app = services();
+    let file = PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap())
+        .with_file_name("SimCityDataEP1.package");
+    let source = app
+        .block_on(package::open_package(
+            &app.state,
+            package::OpenPackageRequest {
+                path: file.display().to_string(),
+            },
+        ))
+        .unwrap();
+    let tgi = Tgi {
+        type_id: sc_properties::PROPERTY_RESOURCE_TYPE,
+        group: 0x61F0_C000,
+        instance: 0xDB69_F21C,
+    };
+    let mut test = TestAppContext::single();
+    test.update(|cx| {
+        gpui_component::init(cx);
+        apply_controls(Palette::new(Locale(false), true), cx);
+    });
+    let mut handle = None;
+    let (_, cx) = test.add_window_view(|w, cx| {
+        let root = cx.new(|cx| {
+            let mut s = Studio::new(w, cx);
+            s.smoke = true;
+            s.shell.startup.dismiss();
+            s.shell.services = Some(app.clone());
+            s.shell.page = Page::Packages;
+            s.shell.browser.workspace.remember(source.clone());
+            s.shell.browser.current = Some(source);
+            s
+        });
+        handle = Some(root.clone());
+        gpui_component::Root::new(root, w, cx)
+    });
+    let view = handle.unwrap();
+    cx.simulate_resize(size(px(1480.), px(900.)));
+    cx.update(|_, cx| view.update(cx, |s, cx| s.inspect(tgi.clone(), 0, true, cx)));
+    cx.run_until_parked();
+    click(cx, "property-viewer");
+    let select = |cx: &mut VisualTestContext, index: Option<usize>| {
+        cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                let m = s.shell.browser.deck.model.as_mut().unwrap();
+                m.viewer.tab = 2;
+                m.viewer.select(index);
+                if index.is_some() {
+                    assert_eq!(m.viewer.tab, 0);
+                }
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    };
+    select(cx, Some(63));
+    assert!(cx.debug_bounds("particle-atlas").is_some());
+    click(cx, "asset-tag-trigger");
+    click(cx, "asset-tag-input");
+    cx.simulate_keystrokes("g l o w enter");
+    cx.run_until_parked();
+    click(cx, "asset-tag-note");
+    cx.simulate_keystrokes("p u l s e");
+    cx.run_until_parked();
+    click(cx, "asset-tag-create");
+    let annotations = || {
+        use openscp_app::effect_annotations::{
+            EffectAnnotationTgiRequest, effect_annotations_for_effect,
+        };
+        app.block_on(effect_annotations_for_effect(
+            &app.state,
+            EffectAnnotationTgiRequest {
+                type_id: 0,
+                group_id: 0,
+                instance: 0xC123_81AC,
+            },
+        ))
+        .unwrap()
+    };
+    cx.update(|_, cx| assert!(view.read(cx).failed.is_none()));
+    let items = annotations();
+    assert_eq!(items.len(), 1);
+    let note = &items[0];
+    assert_eq!(note.tag, "glow");
+    assert_eq!(note.note, "pulse");
+    assert_eq!(note.source_type_id, Some(tgi.type_id));
+    assert_eq!(note.source_group_id, Some(tgi.group));
+    assert_eq!(note.source_instance, Some(tgi.instance));
+    select(cx, None);
+    cx.update(|_, cx| {
+        let viewer = &view.read(cx).shell.browser.deck.model.as_ref().unwrap().viewer;
+        assert!(viewer.selected.is_none());
+        assert_eq!(viewer.tab, 2);
+    });
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            s.language = Locale(true);
+            cx.notify();
+        })
+    });
+    select(cx, Some(63));
+    assert!(cx.debug_bounds("particle-atlas").is_some());
+    click(cx, format!("asset-tag-delete-{}", note.id).leak());
+    assert!(annotations().is_empty());
+}
