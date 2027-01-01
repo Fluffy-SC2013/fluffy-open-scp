@@ -7,6 +7,8 @@ use std::{
 };
 
 const PROBE: &str = "openscp_format_probe_v1";
+#[path = "stdio/regions.rs"]
+mod regions;
 
 fn run(args: &[&str], lines: &[String]) -> Vec<Value> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_openscp-mcp"))

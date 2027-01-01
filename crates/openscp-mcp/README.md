@@ -40,6 +40,7 @@ cargo build --locked -p openscp-mcp --release
 | `--allow-write openscp.artifact.write@1` | 允许将当前候选保存为新文件，须同时指定 `--output` 和至少一个构建授权。 |
 | `--output PATH` | 宿主指定唯一输出文件。父目录需已存在且可信，拒绝写入 SimCityData 和 SimCityUserData。已有文件不覆盖。 |
 | `--map-source-dir DIR` | 原版 SimCityData 源目录，读取 SimCity_RegionTerrain0.package、SimCityDataEP1.package、SimCity_App.package 和 SimCity_Game.package。 |
+| `--region-package PATH` | 每个参数绑定一张由 build-region 生成的独立地图，最多 32 张，需提供原版源目录。供构建时查重或汇总注册。 |
 | `--map-language en-US`、`zh-CN` 或 `zh-TW` | 地图内文字的语言，默认 en-US，与 MCP 工具描述语言独立。 |
 | `--map-locale-package PATH` | 显式提供本地化资源表，默认使用源目录下的 `Locale/<小写语言>/Data.package`。 |
 | `--locale zh-CN` 或 `--locale en-US` | 切换 SDK 工具描述，默认英文。 |
@@ -84,6 +85,8 @@ cargo build --locked -p openscp-mcp --release
 
 | 构建授权 ID | 输入参数 | 宿主绑定及目标扩展名 |
 |---|---|---|
+| `openscp.map.build-region@1` | 见下方自定义示例 | `--map-source-dir`，新地区数据包 `.package` |
+| `openscp.map.build-registry@1` | `{}` | `--map-source-dir` 和所有 `--region-package`，新共享注册包 `.package` |
 | `openscp.map.build-coastal@1` | `{"seed":523}` | `--map-source-dir`，新 `.package` |
 | `openscp.map.build-routes@1` | 与 `openscp.map.validate-routes` 相同 | 独立 EcoPathSet，新 `.bin` |
 | `openscp.resource.build-property-overlay@1` | `{"tgi":"00B1B104:00000001:00000002","hash":1,"operation":"add","operand":4}` | `--package`，仅包含修改后的同 TGI 属性资源，新 `.package` |
@@ -91,9 +94,62 @@ cargo build --locked -p openscp-mcp --release
 
 每次获准开始构建会清除前一个内存候选，进程退出后也不保留。单件最多 128 MiB。写入成功后不能重放。并发冲突返回 `artifact.busy`，未知或过期候选返回 `artifact.unknown`，已有文件返回 `artifact.exists`。取消或超时可能与最终发布重合，请先核对输出。地图构建与回读的原始错误仅写入宿主标准错误。
 
+## 自定义地区和多图共存
+
+一组地图由 **每张图一个独立数据包和全组一份共享注册包** 组成。单张自定义图也需要注册包。先为第一张图配置以下进程参数。对输出文件的授权仅限一个新文件。
+
+```json
+["--map-source-dir","D:/input/SimCityData","--revision","region-a",
+ "--allow-build","openscp.map.build-region@1","--timeout-ms","120000",
+ "--allow-write","openscp.artifact.write@1","--output","D:/exports/a.package"]
+```
+
+调用 `openscp_map_build-region_v1`。以下示例在西城放煤矿，在东城放地下水，向南挖出海湾，向北抬高山地。
+
+```json
+{
+  "name": "松涛双港",
+  "description": "南湾北岭，双城相连",
+  "sideMeters": 8192,
+  "seed": 523,
+  "biome": "coastal",
+  "terrain": {
+    "baseMeters": 36, "reliefMeters": 22, "frequency": 6,
+    "brushes": [
+      {"x": 0, "y": -3000, "radius": 2000, "deltaMeters": -110},
+      {"x": 0, "y": 2500, "radius": 2000, "deltaMeters": 240}
+    ]
+  },
+  "resources": [
+    {"kind": "coal", "x": -2048, "y": 0, "radius": 580, "value": 50000},
+    {"kind": "water", "x": 2048, "y": 0, "radius": 760, "value": 45000},
+    {"kind": "forest", "x": 1800, "y": 800, "radius": 1200, "value": 30000}
+  ],
+  "cities": [{"name": "西港", "x": -2048, "y": 0}, {"name": "东港", "x": 2048, "y": 0}]
+}
+```
+
+- 新图省略 `mapKey`。保留返回的 `mapKey`，下次传回相同值可改名、调整地形并保留资源标识。也可自定 1 至 96 位英文字母、数字或 `._-`。相同名称和种子不会自动复用身份。旧存档依赖城市顺序和布局，复用身份不保证存档兼容。
+- 坐标原点在地区中心，向东、向北为正，单位为米。边长支持 4096、8192（默认）、16384。城市按数组顺序分配地区内 UID，从 1026 开始，每座占 2048 × 2048 米，1 至 16 座，不能重叠或越界。构建器按城市所在行自动连接高速路。
+- `biome` 支持 temperate（默认）、coastal、tropical、desert、delta。地形基准高度相对海面。起伏幅度为 0 时生成平地，频率越高，起伏越密。最多 32 个地形笔刷依次加减高度，越靠边缘变化越小。
+- 最多 64 个资源圆斑，按顺序覆盖同种资源。数值 0 至 65534，0 可擦除。森林 `forest` 覆盖地区和城市，煤 `coal`、矿石 `ore`、石油 `oil` 和地下水 `water` 写入城市网格，圆斑须覆盖至少一个城市网格点。两组笔刷均可传空数组。
+
+在同一进程用返回的 `artifactId` 调用 `openscp_artifact_write_v1`。生成第二张图时另开进程，将修订号和目标改成 `region-b` 和 `D:/exports/b.package`，可附加 `--region-package D:/exports/a.package` 预查冲突。新图不要沿用第一张图的 `mapKey`。
+
+最后用下列参数启动进程，调用 `openscp_map_build-registry_v1` 并传入 `{}`，核对返回的 `templates` 后调用同一写入工具。
+
+```json
+["--map-source-dir","D:/input/SimCityData","--revision","registry-ab",
+ "--region-package","D:/exports/a.package","--region-package","D:/exports/b.package",
+ "--allow-build","openscp.map.build-registry@1","--timeout-ms","120000",
+ "--allow-write","openscp.artifact.write@1","--output","D:/exports/registry-ab.package"]
+```
+
+注册工具拒绝重复身份、冲突 TGI 和内含脚本的地区包。它从原版启动器及游戏脚本生成两份共享注册表，城市评分从数据包重新计算。安装集合为 `a.package`、`b.package` 和 `registry-ab.package`。增删或重建地图后按完整集合重建注册包，只保留一份生效。此流程不合并旧版 `build-coastal` 或第三方脚本覆盖包。MCP 只导出文件，游戏内加载需另行验证。
+
 ## 只读工具
 
-[SDK 接口索引](../openscp-sdk/INTERFACES.md) 列出 65 个只读工具及上述 5 个可选构建和写入工具。无文件输入时可授权 29 项，另外 36 项按已绑定输入注册。以 `tools/list` 返回的名称、描述及 Schema 为准。下表列出典型调用。
+[SDK 接口索引](../openscp-sdk/INTERFACES.md) 列出 65 个只读工具及 6 个可选构建工具和 1 个写入工具。无文件输入时可授权 29 项，另外 36 项按已绑定输入注册。以 `tools/list` 返回的名称、描述及 Schema 为准。下表列出典型调用。
 
 | 授权项 | MCP 名称 | 参数示例 |
 |---|---|---|

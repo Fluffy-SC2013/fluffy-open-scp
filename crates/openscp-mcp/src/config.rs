@@ -22,6 +22,7 @@ openscp-mcp [--allow ID@MAJOR ... | --allow-read] [--package PATH]
             [--scmod PATH] [--hdpack PATH]
             [--revision TOKEN --allow-build ID@MAJOR ...]
             [--map-source-dir DIR [--map-locale-package PATH] [--map-language en-US|zh-CN|zh-TW]]
+            [--region-package PATH ...]
             [--allow-write openscp.artifact.write@1 --output NEW_FILE]
             [--locale zh-CN|en-US] [--timeout-ms 1..300000]
 Default: no tools granted. --allow-read grants all registered read-only tools.
@@ -76,6 +77,7 @@ impl Host {
         let mut revision = None;
         let mut output = None;
         let mut map_dir = None;
+        let mut regions = Vec::new();
         let mut map_locale = None;
         let mut map_language = None;
         let mut all_read = false;
@@ -119,6 +121,9 @@ impl Host {
                 Some("--output") if output.is_none() => output = Some(PathBuf::from(next()?)),
                 Some("--map-source-dir") if map_dir.is_none() => {
                     map_dir = Some(PathBuf::from(next()?))
+                }
+                Some("--region-package") if regions.len() < 32 => {
+                    regions.push(open_package(next()?.into())?)
                 }
                 Some("--map-locale-package") if map_locale.is_none() => {
                     map_locale = Some(PathBuf::from(next()?))
@@ -178,6 +183,7 @@ impl Host {
             || (write && !build)
             || build != revision.is_some()
             || (map_dir.is_some() && !build)
+            || (!regions.is_empty() && map_dir.is_none())
             || (map_dir.is_none() && (map_locale.is_some() || map_language.is_some()))
         {
             return Err(INVALID);
@@ -187,6 +193,7 @@ impl Host {
         }
         let registry = if let Some(token) = &revision {
             let mut bindings = BuildBindings::new(token);
+            bindings.regions = regions;
             bindings.output = output;
             bindings.diagnostic = Some(|code, detail| eprintln!("openscp-mcp {code} {detail:?}"));
             if let Some(root) = map_dir {
