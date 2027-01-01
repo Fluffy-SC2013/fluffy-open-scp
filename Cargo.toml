@@ -5,6 +5,7 @@ members = [
     "crates/sc-map",
     "crates/openscp-extension",
     "crates/openscp-extension-host",
+    "crates/openscp-mcp",
     "crates/scmod-install",
     "crates/sc-launch",
     "crates/sc-save",

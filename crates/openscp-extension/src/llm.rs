@@ -47,12 +47,18 @@ pub enum ToolError {
     Failed { reason: String },
 }
 
-fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, ToolError> {
+/// Parse an outer tool transport message before extracting arguments. Retain the
+/// same byte bound and recursive duplicate-key rejection as the typed envelopes.
+pub fn parse_tool_message(bytes: &[u8]) -> Result<Value, ToolError> {
     if bytes.len() > MAX_TOOL_BYTES {
         return Err(ToolError::LimitExceeded);
     }
     let Unique(value) = serde_json::from_slice(bytes).map_err(|_| ToolError::InvalidMessage)?;
-    serde_json::from_value(value).map_err(|_| ToolError::InvalidMessage)
+    Ok(value)
+}
+
+fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, ToolError> {
+    serde_json::from_value(parse_tool_message(bytes)?).map_err(|_| ToolError::InvalidMessage)
 }
 
 pub(crate) fn bounded(value: &impl Serialize) -> Result<(), ToolError> {

@@ -2,12 +2,13 @@
 
 **[第三方 Rust 调用与 LLM 工具对照表](INTERFACES.md)** 覆盖所有顶层模块，附原生调用、模型调用和自定义工具注册示例。
 当前开发源码可选 `llm` feature。模型调用只开放宿主明确授权的工具，默认不联网、不连接模型、不启动 MCP 服务。
+外部客户端可独立启动 [openscp-mcp 本地 stdio 服务端](../openscp-mcp/README.md)，复用相同的注册表和执行器。
 
 [社区基础设施架构与模块边界](ARCHITECTURE.md)
 
 可选 `extensions` feature 导出 `openscp_sdk::extensions`，提供社区扩展清单、
 能力兼容判断和无副作用 CLI 执行计划。另启用 `extension-host` 可通过
-`openscp_sdk::extension_host` 授权并监督原生 CLI，验证日志、结果及产物；MCP/RPC 尚未实现。
+`openscp_sdk::extension_host` 授权并监督原生 CLI，验证日志、结果及产物。扩展清单调用外部 MCP/RPC 的客户端适配器尚未实现。
 扩展接口随 0.3.3 提供；完整边界见 openscp-extension 和 openscp-extension-host 的包内 README。
 
 [0.1.0 发布范围与闸门](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/sdk-v0.1.0/docs/native-sdk-0.1.0-release.md) 定义首发交付与验收。

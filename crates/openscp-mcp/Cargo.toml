@@ -1,0 +1,11 @@
+[package]
+name = "openscp-mcp"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Local stdio MCP server for OpenSCP SDK tools"
+
+[dependencies]
+openscp-sdk = { path = "../openscp-sdk", default-features = false, features = ["llm", "map", "package", "properties"] }
+serde_json = "1"

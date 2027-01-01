@@ -1,0 +1,273 @@
+//! Black-box subprocess checks: every stdout line must be a complete JSON-RPC response.
+use openscp_sdk::{extension_host::sdk_tools, extensions::MAX_TOOL_BYTES};
+use serde_json::{Value, json};
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+};
+
+const PROBE: &str = "openscp_format_probe_v1";
+
+fn run(args: &[&str], lines: &[String]) -> Vec<Value> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_openscp-mcp"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let bytes = lines.join("\r\n");
+    let input = std::thread::spawn(move || stdin.write_all(bytes.as_bytes()).unwrap());
+    let output = child.wait_with_output().unwrap();
+    input.join().unwrap();
+    assert!(
+        output.status.success(),
+        "{:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|s| {
+            let response: Value = serde_json::from_str(s).unwrap();
+            assert_eq!(response["jsonrpc"], "2.0");
+            response
+        })
+        .collect()
+}
+
+fn request(id: i32, method: &str, mut params: Value) -> String {
+    params["_meta"] = json!({"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}});
+    json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}).to_string()
+}
+
+fn reply(all: &[Value], id: i32) -> &Value {
+    let mut found = all.iter().filter(|item| item["id"] == id);
+    let response = found.next().unwrap();
+    assert!(found.next().is_none());
+    response
+}
+
+fn init(version: &str) -> String {
+    json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":version,
+        "capabilities":{},"clientInfo":{"name":"test","version":"1"}}})
+    .to_string()
+}
+
+#[test]
+fn modern_discovery_tools_and_typed_failures_use_the_sdk() {
+    let responses = run(
+        &["--allow-read", "--locale", "zh-CN"],
+        &[
+            request(1, "server/discover", json!({})),
+            request(2, "tools/list", json!({})),
+            request(
+                3,
+                "tools/call",
+                json!({"name":PROBE,"arguments":{"prefix":[68,66,80,70]}}),
+            ),
+            request(
+                4,
+                "tools/call",
+                json!({"name":PROBE,"arguments":{"prefix":[256]}}),
+            ),
+            request(
+                5,
+                "tools/call",
+                json!({"name":"openscp_map_list-regions_v1"}),
+            ),
+            request(
+                6,
+                "tools/call",
+                json!({"name":"openscp_map_validate-routes_v1","arguments":{
+                    "smooth":false,"routes":[{"entryId":0,"vertices":[[0,0,0],[3,0,0]]}]
+                }}),
+            ),
+        ],
+    );
+    assert_eq!(responses.len(), 6);
+    assert_eq!(
+        reply(&responses, 1)["result"]["supportedVersions"][0],
+        "2026-07-28"
+    );
+    assert_eq!(
+        reply(&responses, 1)["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+        "openscp-mcp"
+    );
+    let tools = reply(&responses, 2)["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 3);
+    for (tool, spec) in tools.iter().zip(sdk_tools().unwrap().inventory()) {
+        let expected = spec.descriptor("zh-CN");
+        for field in ["name", "description", "inputSchema", "outputSchema"] {
+            assert_eq!(tool[field], expected[field]);
+        }
+    }
+    let result = &reply(&responses, 3)["result"];
+    assert_eq!(result["resultType"], "complete");
+    assert_eq!(result["structuredContent"]["format"], "Dbpf");
+    assert_eq!(
+        result["content"][0]["text"],
+        result["structuredContent"].to_string()
+    );
+    let invalid = &reply(&responses, 4)["result"];
+    assert_eq!(invalid["isError"], true);
+    assert!(
+        invalid["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("$.prefix[0]")
+    );
+    assert_eq!(reply(&responses, 5)["error"]["code"], -32602);
+    assert!(
+        reply(&responses, 6)["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("map.routes.invalidRoute")
+    );
+}
+
+#[test]
+fn legacy_handshake_limits_visibility_and_keeps_rpc_ids_opaque() {
+    for version in ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"] {
+        let responses=run(&["--allow","openscp.format.probe@1"],&[
+            init(version),
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#.into(),
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.into(),
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#.into(),
+            r#"{"jsonrpc":"2.0","id":"call / 甲","method":"tools/call","params":{"name":"openscp_format_probe_v1","arguments":{"prefix":[68,68,83,32]}}}"#.into(),
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"openscp_resource_identity_v1","arguments":{},"authorized":true}}"#.into(),
+            r#"{"jsonrpc":"2.0","id":5,"method":"ping"}"#.into()
+        ]);
+        assert_eq!(responses.len(), 6);
+        assert_eq!(reply(&responses, 1)["result"]["protocolVersion"], version);
+        assert!(reply(&responses, 2)["error"].is_object());
+        assert_eq!(
+            reply(&responses, 3)["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(reply(&responses, 4)["error"]["code"], -32602);
+        assert_eq!(reply(&responses, 5)["result"], json!({}));
+        let out = &responses
+            .iter()
+            .find(|reply| reply["id"] == "call / 甲")
+            .unwrap()["result"];
+        assert_eq!(out["isError"], false);
+        assert_eq!(
+            out["structuredContent"].is_object(),
+            version >= "2025-06-18"
+        );
+        assert_eq!(out["content"][0]["text"], r#"{"format":"Dds"}"#);
+    }
+}
+
+#[test]
+fn deny_by_default_bad_frames_and_version_recovery() {
+    let responses=run(&[],&[
+        "x".repeat(MAX_TOOL_BYTES+80),
+        "{".to_owned(),
+        r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"arguments":{"x":1,"x":2}}}"#.into(),
+        r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"x"}}"#.into(),
+        request(1,"tools/list",json!({})),
+        request(2,"tools/call",json!({"name":PROBE,"arguments":{"prefix":[1]}})),
+        request(3,"server/discover",json!({})).replace("2026-07-28","2099-01-01"),
+        request(4,"not/a/method",json!({})),
+        r#"{"jsonrpc":"2.0","id":5,"method":"server/discover","params":{}}"#.into(),
+        request(6,"ping",json!({})),
+    ]);
+    assert_eq!(responses.len(), 9);
+    for (index, code) in [-32600, -32700, -32700].into_iter().enumerate() {
+        assert_eq!(responses[index]["error"]["code"], code);
+    }
+    assert_eq!(reply(&responses, 1)["result"]["tools"], json!([]));
+    assert_eq!(reply(&responses, 2)["error"]["code"], -32602);
+    assert_eq!(reply(&responses, 3)["error"]["code"], -32022);
+    assert_eq!(
+        reply(&responses, 3)["error"]["data"]["requested"],
+        "2099-01-01"
+    );
+    assert_eq!(reply(&responses, 4)["error"]["code"], -32601);
+    assert_eq!(reply(&responses, 5)["error"]["code"], -32602);
+    assert_eq!(reply(&responses, 6)["result"]["resultType"], "complete");
+}
+
+#[test]
+fn invalid_startup_never_serves_or_prints_diagnostics_on_stdout() {
+    for args in [
+        vec!["--allow", "openscp.map.list-regions@1"],
+        vec!["--allow", "openscp.format.probe@2"],
+        vec!["--allow-read", "--allow", "openscp.format.probe@1"],
+        vec!["--map-package", "missing.package"],
+        vec!["--timeout-ms", "0"],
+        vec!["--allow", "openscp.launch.game@1"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_openscp-mcp"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        assert!(!out.stderr.is_empty());
+    }
+}
+
+#[test]
+fn bound_map_has_no_model_selected_paths() {
+    use openscp_sdk::{ResourceId, package};
+    let entries = (0..341)
+        .map(|instance| {
+            package::OverlayEntry::new(
+                ResourceId {
+                    type_id: 0x03e421f0,
+                    group: 42,
+                    instance,
+                },
+                [1],
+            )
+        })
+        .collect::<Vec<_>>();
+    let dir = std::env::var_os("TMP")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/sdk-mcp-tests")
+        });
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("mcp-map-{}.package", std::process::id()));
+    std::fs::write(
+        &file,
+        package::write_uncompressed_overlay(&entries).unwrap(),
+    )
+    .unwrap();
+    let name = "openscp_map_list-regions_v1";
+    let args = [
+        "--allow",
+        "openscp.map.list-regions@1",
+        "--map-package",
+        file.to_str().unwrap(),
+    ];
+    let responses = run(
+        &args,
+        &[
+            request(1, "tools/list", json!({})),
+            request(2, "tools/call", json!({"name":name})),
+            request(
+                3,
+                "tools/call",
+                json!({"name":name,"arguments":{"path":"other.package"}}),
+            ),
+        ],
+    );
+    std::fs::remove_file(file).unwrap();
+    let tools = reply(&responses, 1)["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["name"], name);
+    assert_eq!(
+        reply(&responses, 2)["result"]["structuredContent"]["regions"][0]["group"],
+        42
+    );
+    assert_eq!(reply(&responses, 3)["result"]["isError"], true);
+    assert!(!json!(responses).to_string().contains("other.package"));
+}

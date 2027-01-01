@@ -46,6 +46,7 @@ def main():
     for package in ("scmod", "sc-protocol", "sc-save", "sc-launch", "scmod-install", "openscp-extension"):
         cargo("test", "--locked", "--manifest-path", str(ROOT / "crates" / package / "Cargo.toml"))
     cargo("test", "--locked", "-p", "openscp-extension-host", "--features", "test-fixtures")
+    cargo("test", "--locked", "-p", "openscp-mcp")
     cargo("run", "--manifest-path", str(ROOT / "crates/scmod/tests/consumer/Cargo.toml"))
     cargo("test", "--manifest-path", str(CONSUMER))
     cargo("test", "--manifest-path", str(CONSUMER), "--features", "extensions,extension-api,extension-host,llm")
