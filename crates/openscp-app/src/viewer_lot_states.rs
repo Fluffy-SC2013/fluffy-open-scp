@@ -10,8 +10,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 const STATES: u32 = 0x0CA5_CF4A;
-type Matrix = [f32; 12];
-type Index = HashMap<ResourceId, Option<Matrix>>;
+#[path = "viewer_lot_check.rs"]
+mod check;
+pub use check::{Check, Frame, Local, Overflow, Owner, anchors, inspect};
+pub type Matrix = [f32; 12];
+pub type Index = HashMap<ResourceId, Option<Owner>>;
 
 #[derive(Debug, Default)]
 pub(super) struct Cache(Mutex<Option<Snapshot>>);
@@ -24,12 +27,12 @@ struct Snapshot {
 }
 
 impl Cache {
-    pub(super) fn placement(
+    pub(super) fn owner(
         &self,
         manager: &PackageManager,
         current: &Package,
         id: ResourceId,
-    ) -> Option<Matrix> {
+    ) -> Option<Owner> {
         let mut opened = manager.all_packages().ok()?;
         opened.retain(|p| {
             p.path().parent() == current.path().parent()
@@ -67,7 +70,7 @@ impl Cache {
     }
 }
 
-fn build(packages: &[Arc<Package>]) -> Index {
+pub fn build(packages: &[Arc<Package>]) -> Index {
     // Decode property lists once per set of source files on the existing worker
     // pool. Keep the merge deterministic even if two lists name the same state.
     let entries: Vec<_> = packages
@@ -88,14 +91,24 @@ fn build(packages: &[Arc<Package>]) -> Index {
         .filter_map(|(package, entry)| {
             let props = PropertyFile::parse(&package.read(entry).ok()?).ok()?;
             props.get(STATES)?;
-            props.get(sc_properties::LOT_PLACEMENT_HASH)?;
             let owner = LotEditorDocument::from_property_file(props);
-            let matrix: Matrix = owner.placement?.matrix.try_into().ok()?;
-            if !matrix.iter().all(|x| x.is_finite())
-                || (matrix[0] * matrix[4] - matrix[1] * matrix[3]).abs() < f32::EPSILON
-            {
-                return None;
-            }
+            let placement = owner
+                .placement
+                .as_ref()
+                .and_then(|t| Matrix::try_from(t.matrix.as_slice()).ok())
+                .filter(|m| {
+                    m.iter().all(|x| x.is_finite())
+                        && (m[0] * m[4] - m[1] * m[3]).abs() >= f32::EPSILON
+                });
+            let frame = Owner {
+                parcel: check::parcel(&owner.properties),
+                placement,
+                size: owner
+                    .lot_size
+                    .filter(|v| v.iter().all(|x| x.is_finite() && *x > 0.)),
+                offset: owner.lot_offset.filter(|v| v.iter().all(|x| x.is_finite())),
+                mask: owner.lot_mask.map(|k| k.instance),
+            };
             let states = owner
                 .properties
                 .get(STATES)?
@@ -111,21 +124,21 @@ fn build(packages: &[Arc<Package>]) -> Index {
                     instance: key.instance,
                 })
                 .collect::<Vec<_>>();
-            Some((states, matrix))
+            Some((states, frame))
         })
         .collect();
     let mut states = Index::new();
-    for (targets, matrix) in owners {
+    for (targets, frame) in owners {
         for state in targets {
             // Conflicting owners have no single correct placement.
             states
                 .entry(state)
                 .and_modify(|value| {
-                    if *value != Some(matrix) {
+                    if *value != Some(frame) {
                         *value = None;
                     }
                 })
-                .or_insert(Some(matrix));
+                .or_insert(Some(frame));
         }
     }
     states

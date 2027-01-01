@@ -69,8 +69,11 @@ fn altitude(p:vec2<i32>)->f32{
     if cut {cell=cut_cell(row-n,idx/2u,n);}
     let uv=vec2f(cell)/f32(n);
     if c.settings.x==5. {
-        let world=c.lot_frame[2].xyz+c.lot_frame[0].xyz*(uv.x-0.5)+c.lot_frame[1].xyz*(uv.y-0.5);
-        return Vary(c.vp*vec4f(world/c.dims.w,1.),uv,vec3f(0.),0,world/c.dims.w);
+        // The scene pass uses the brush slot for ground margins. Extrapolate
+        // both position and UV so parking lines never move or stretch.
+        let ground_uv=uv*(vec2f(1.)+c.brush.xy+c.brush.zw)-c.brush.xy;
+        let world=c.lot_frame[2].xyz+c.lot_frame[0].xyz*(ground_uv.x-0.5)+c.lot_frame[1].xyz*(ground_uv.y-0.5);
+        return Vary(c.vp*vec4f(world/c.dims.w,1.),ground_uv,vec3f(0.),0,world/c.dims.w);
     }
     let p=(uv-0.5)*c.dims.xy/max(c.dims.x,c.dims.y);
     var z=0.;
@@ -323,6 +326,16 @@ fn lot_package_fallback(v:Vary,dx:vec2f,dy:vec2f)->vec4f{
 fn lot_scene(v:Vary,dx:vec2f,dy:vec2f)->vec3f{
     let pt=v.uv*c.dims.xy;
     let surface_size=vec2i(vec2f(c.lot_frame[0].w,c.lot_frame[1].w));
+    let outside=any(v.uv<vec2f(0.)) || any(v.uv>vec2f(1.));
+    if outside {
+        var base=vec3f(92.,113.,100.)/255.;
+        if surface_size.x>0 {
+            let repeat=vec2f(v.uv.x-0.5,0.5-v.uv.y)*c.period.xy;
+            base=lot_filtered(vec2i(0),surface_size/4,i32(c.period.z),repeat,dx,dy)/255.;
+        }
+        if c.visibility.z>0. {return lot_linear(base);}
+        return lot_phong(lot_linear(base),vec3f(0.,0.,1.),v.world);
+    }
     if c.visibility.z>0. && c.lot[0].a==2. {
         return lot_source_white(pt,surface_size/4);
     }
@@ -434,7 +447,7 @@ fn lot_scene(v:Vary,dx:vec2f,dy:vec2f)->vec3f{
         let lines=abs(fract(v.uv*32.-0.5)-0.5);
         color=mix(vec3f(0.035,0.052,0.068),vec3f(0.11,0.15,0.17),1.-smoothstep(0.,0.05,min(lines.x,lines.y)));
     }
-    if c.brush.z>0. && abs(distance(pt,c.brush.xy)-c.brush.z)<c.brush.w {
+    if c.settings.x!=5. && c.brush.z>0. && abs(distance(pt,c.brush.xy)-c.brush.z)<c.brush.w {
         color=vec3f(1.,0.85,0.4);
     }
     return vec4f(color,1.);

@@ -15,6 +15,8 @@ pub struct Floor {
     pub palette: [[f32; 4]; 4],
     pub material: [f32; 36],
     pub axes: [[f32; 4]; 3],
+    /// Additional source-viewer terrain outside the measured Lot, in UV units.
+    pub preview_margin: [f32; 4],
 }
 
 fn key(scene: &Value) -> Option<dbpf::ResourceId> {
@@ -203,6 +205,7 @@ impl Floor {
                 axes,
                 palette,
                 material: [0.; 36],
+                preview_margin: [0.; 4],
             },
             dims,
         )
@@ -313,6 +316,7 @@ pub fn attach(
         mask,
         palette,
         material: [0.; 36],
+        preview_margin: [0.; 4],
         axes,
     };
     surface.configure(&meta, dims, doc.lot_atlas.as_deref());
@@ -351,6 +355,7 @@ mod tests {
             mask: Vec::new(),
             palette: [[0.; 4]; 4],
             material: [0.; 36],
+            preview_margin: [0.; 4],
             axes: placement(&lot, None).unwrap(),
         };
         let meta = json!({"size":[96.,48.],"borderPatternIndices":[7,6,5,4],"borderHeights":[0.,0.1,0.,0.]});

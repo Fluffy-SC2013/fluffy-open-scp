@@ -3,7 +3,7 @@
 pub mod native_render;
 #[cfg(not(tauri_host))]
 #[path = "../../crates/openscp-app/src/viewer_lot_states.rs"]
-mod viewer_lot_states;
+pub mod viewer_lot_states;
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -681,6 +681,10 @@ pub struct LotEditorSession {
     /// LotOverlayBoxOffset（0x0CCB7FC9）：地面 quad 中心覆盖值；
     /// None = 引擎回退到 lot 单元锚点包围盒中心。
     pub lot_overlay_box_offset: Option<[f32; 2]>,
+    /// Source and candidate frames, checked against the mesh after loading the LOD.
+    #[cfg(not(tauri_host))]
+    #[serde(skip)]
+    pub viewer_lot_check: Option<viewer_lot_states::Check>,
     /// Model Bounding Box（0x00F9EFBA）的 xy 中心（模型空间）——地面 quad
     /// 中心 = placement 变换后的该点（引擎 FUN_008ba1c0/FUN_007e2260）；
     /// None = 无属性，回退原点。
@@ -2598,6 +2602,8 @@ fn assemble_lot_editor_session(
     // Parent(0x00B2CCCB) 继承展平：78% 的 property 带继承链，lot 变体常把
     // LotColors / Lot Textures / LotSize 挂在父级，本级只覆盖 LotMask 与 LOD。
     // 不展平会读到"空壳"地表授权（四通道全落格 0 → 整块砖纹）。
+    #[cfg(not(tauri_host))]
+    let local_lot = viewer_lot_states::Local::read(&raw_properties);
     let properties = resolve_lot_properties(raw_properties, package, manager, store);
     // 精细渲染贴花纹理：decal ID → atlas 条目 → 四色解码 PNG；
     // 附带 materialData 三元组存在性与 material/shader-def 引用
@@ -2624,12 +2630,6 @@ fn assemble_lot_editor_session(
     let document = sc_properties::LotEditorDocument::from_property_file(properties);
     let lot_placement = document.placement.as_ref()
         .and_then(|t| <[f32; 12]>::try_from(t.matrix.as_slice()).ok());
-    #[cfg(not(tauri_host))]
-    let lot_placement = if !full_editor && document.placement.is_none() && document.lot_mask.is_some() {
-        manager.viewer_lots.placement(manager, package, tgi.clone().into())
-    } else {
-        lot_placement
-    };
     let lot_units = document.assemble_units();
     let mut diagnostics = lot_units.diagnostics;
     diagnostics.extend(decal_diag);
@@ -2778,6 +2778,25 @@ fn assemble_lot_editor_session(
         size
     })
 });
+    let lot_overlay_box_offset = document.lot_offset;
+    #[cfg(not(tauri_host))]
+    let viewer_lot_check = {
+        lot_size.filter(|size| {
+            !full_editor && document.lot_mask.is_some() && model_available
+                && size.iter().all(|v| v.is_finite() && *v > 0.)
+        }).map(|size| {
+            let owner = manager.viewer_lots.owner(manager, package, tgi.clone().into());
+            viewer_lot_states::inspect(&document, local_lot, &lot_units.units, size, owner)
+        })
+    };
+    #[cfg(not(tauri_host))]
+    let (lot_size, lot_placement, lot_overlay_box_offset) = match viewer_lot_check {
+        Some(check) if check.after != check.before => {
+            (Some(check.after.size), check.after.placement, Some(check.after.offset))
+        }
+        Some(check) => (lot_size, check.before.placement, lot_overlay_box_offset),
+        None => (lot_size, lot_placement, lot_overlay_box_offset),
+    };
     // 地面贴图周期 0x0CCB7FD0（米/格）；缺失走引擎默认 8.0，并做引擎的
     // 除数保护（落在 (-0.1, 0.1) 的值一律置 0.1，避免除以近零）。
     let lot_tile_period = document
@@ -2837,7 +2856,9 @@ fn assemble_lot_editor_session(
         lot_border_heights: lot_height_vector(&document.properties, 0x0D02_D58B),
         lot_border_pattern_indices,
         lot_base_tile: lot_base_tile as u8,
-        lot_overlay_box_offset: document.lot_offset,
+        lot_overlay_box_offset,
+        #[cfg(not(tauri_host))]
+        viewer_lot_check,
         lot_model_bbox_center: document
             .properties
             .get(0x00F9_EFBA)

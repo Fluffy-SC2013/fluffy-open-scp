@@ -98,6 +98,7 @@ impl Snapshot {
             axes,
             palette,
             material: [0.; 36],
+            preview_margin: [0.; 4],
             mask,
         };
         if self.refined {

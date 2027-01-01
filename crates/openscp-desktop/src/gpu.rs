@@ -1551,6 +1551,8 @@ fn uniform(ed: &Editor, size: [u32; 2]) -> [f32; FLOATS] {
             params[28..44].copy_from_slice(floor.palette.as_flattened());
             params[44..80].copy_from_slice(&floor.material);
             params[100..112].copy_from_slice(floor.axes.as_flattened());
+            // Scene-only ground pass. A 2D painting brush is never active here.
+            params[24..28].copy_from_slice(&floor.preview_margin);
         }
         // Visibility changes should request a frame without a mesh upload.
         params[112] = u8::from(ed.show_building) as f32;

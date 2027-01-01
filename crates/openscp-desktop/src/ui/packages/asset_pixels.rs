@@ -787,3 +787,85 @@ fn source_lot_first_load_and_reopen_use_graphics_parents_and_state_placement() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires DX12 and the original Graphics, Game and EP1 packages"]
+fn source_lot_render_audit() {
+    let path = PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap());
+    let app = services();
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    for (name, group, instance) in [
+        ("SimCityDataEP1", 0x42E1_C000, 0xB2A1_A9D7),
+        ("SimCity_Game", 0x40E1_C000, 0x1EEB_1BAF),
+        ("SimCity_Game", 0x40E1_C000, 0xBCDE_1903),
+        ("SimCity_Game", 0x40E1_C000, 0xBCE4_D544),
+        ("SimCity_Graphics", 0x43E1_C000, 0x3810_3017),
+        ("SimCity_Graphics", 0x43E1_C000, 0xA491_D541),
+    ] {
+        let id = app
+            .block_on(package::open_package(
+                &app.state,
+                package::OpenPackageRequest {
+                    path: path
+                        .with_file_name(format!("{name}.package"))
+                        .display()
+                        .to_string(),
+                },
+            ))
+            .unwrap()
+            .package
+            .package_id;
+        let tgi = Tgi {
+            type_id: sc_properties::PROPERTY_RESOURCE_TYPE,
+            group,
+            instance,
+        };
+        let prepared = asset_scene::read(app.clone(), id, tgi, &[]).unwrap();
+        let s = &prepared.session;
+        let doc = asset_scene::load(&app, id, s, asset_scene::first_lod(s)).unwrap();
+        let crate::document::Content::Scene {
+            floor: Some(floor), ..
+        } = &doc.content
+        else {
+            panic!("Missing floor for {instance:08X}")
+        };
+        let [x, y, center] = floor.axes;
+        let margin = floor.preview_margin;
+        match instance {
+            0xB2A1_A9D7 => {
+                // A generic inherited matrix exists. Preserve the parsed source.
+                assert_eq!(
+                    &s.document.placement.as_ref().unwrap().matrix[9..11],
+                    &[0., 4.]
+                );
+                assert_eq!(&center[..2], &[-1., -26.]);
+                assert_eq!(margin, [0.; 4]);
+            }
+            0x1EEB_1BAF => assert_eq!(&center[..2], &[-8., 0.]),
+            0xBCDE_1903 | 0xBCE4_D544 => {
+                assert_eq!([x[0], y[1]], [96., 96.]);
+                assert!((center[1] - 8.829).abs() < 0.01, "{instance:08X} {center:?}");
+                assert!((margin[1] * 96. - 21.5).abs() < 0.01);
+            }
+            0x3810_3017 => {
+                assert_eq!([x[0], s.viewer_lot_check.unwrap().parcel[0]], [24., 48.]);
+                assert_eq!(center[0], -10.);
+                assert!(margin[2] > 0.8);
+            }
+            _ => {
+                assert_eq!(s.document.lot_size, Some([8., 48.]));
+                assert_eq!(x[0], 48.);
+            }
+        }
+        let mut panel = Panel::from_doc(Some(gpu.clone()), doc, format!("{instance:08X}")).unwrap();
+        let scene = panel.engine.as_mut().unwrap();
+        scene.editor.camera = crate::edit::Camera::default();
+        scene.editor.camera.zoom = 1.;
+        scene.editor.asset_preview = true;
+        scene.editor.show_decals = false;
+        for white in [true, false] {
+            scene.editor.white_model = white;
+            render(scene, instance, if white { "white" } else { "full" });
+        }
+    }
+}

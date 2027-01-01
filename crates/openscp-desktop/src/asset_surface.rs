@@ -33,12 +33,41 @@ pub struct Decal {
 fn decode(input: &Option<String>) -> Option<Vec<u8>> {
     STANDARD.decode(input.as_ref()?).ok()
 }
+#[path = "lot_contact.rs"]
+mod contact;
+
 fn ground(session: &LotEditorSession, doc: &mut Document) -> Option<()> {
-    let Content::Scene { floor, .. } = &mut doc.content else {
+    use openscp_app::package_service::viewer_lot_states::Frame;
+    let Content::Scene {
+        floor, building, ..
+    } = &mut doc.content
+    else {
         return None;
     };
     let size = session.lot_size?;
-    let lot = json!({"size":size,"placement":session.lot_placement,"overlayBoxOffset":session.lot_overlay_box_offset,
+    let mut frame = Frame {
+        size,
+        placement: session.lot_placement,
+        offset: session
+            .lot_overlay_box_offset
+            .or(session.lot_model_bbox_center)
+            .unwrap_or_default(),
+    };
+    let mut preview_margin = [0.; 4];
+    if let (Some(mesh), Some(check)) = (building, session.viewer_lot_check) {
+        let anchors = contact::anchors(&session.units).collect::<Vec<_>>();
+        let mut points = Vec::new();
+        for tri in mesh.vertices.chunks_exact(3) {
+            let p = std::array::from_fn(|i| tri[i].pos.map(|v| v * doc.extent));
+            if p.iter().all(|v| v[2] > 0.001) || p.iter().all(|v| v[2] < -0.001) {
+                continue;
+            }
+            contact::intersect(p, &mut points);
+        }
+        frame = contact::resolve(check, &anchors, &points);
+        preview_margin = contact::margins(frame, check.parcel, &anchors, &points);
+    }
+    let lot = json!({"size":frame.size,"placement":frame.placement,"overlayBoxOffset":frame.offset,
        "modelBBoxCenter":session.lot_model_bbox_center,"baseTile":session.lot_base_tile,
        "tilePeriod":session.lot_tile_period,"colors":session.lot_colors,"borderPatternIndices":session.lot_border_pattern_indices,
        "borderColors":session.lot_border_colors,"borderWidths":session.lot_border_widths,
@@ -87,6 +116,7 @@ fn ground(session: &LotEditorSession, doc: &mut Document) -> Option<()> {
         palette,
         axes,
         material: [0.; 36],
+        preview_margin,
     };
     surface.configure(&lot, dims, doc.lot_atlas.as_deref());
     doc.size = dims;
