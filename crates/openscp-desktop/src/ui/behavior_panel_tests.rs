@@ -53,7 +53,7 @@ fn studio_panel_native_render() {
 
 #[cfg(all(windows, feature = "overview-tests"))]
 #[test]
-#[ignore = "requires exported local panel sources and WebView2"]
+#[ignore = "requires OPENSCP_GAME_DATA and WebView2"]
 fn studio_panel_canvas_interactions() {
     use super::{
         Arc, Locale, Page, Palette, Studio, apply_controls, json, mod_project_list, update,
@@ -64,14 +64,15 @@ fn studio_panel_canvas_interactions() {
         cx.simulate_click(bounds.center(), Default::default());
         cx.run_until_parked();
     }
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tmp/studio-panel-parity-20261230");
-    let lib: Value =
-        serde_json::from_slice(&std::fs::read(dir.join("library.json")).unwrap()).unwrap();
-    let mut schema = lib["schema"].clone();
-    schema["click"] = json!(["maintenance", "profit"]);
-    schema["hover"] = json!(["feedback"]);
     let (_, services, project) = super::super::super::tests::isolated();
+    services
+        .block_on(service::settings::settings_set_game_directory(
+            &services.state,
+            service::settings::GameDirectoryRequest {
+                path: std::env::var("OPENSCP_GAME_DATA").unwrap(),
+            },
+        ))
+        .unwrap();
     let selected = services
         .block_on(mod_project_list(&services.state))
         .unwrap()
@@ -119,11 +120,23 @@ fn studio_panel_canvas_interactions() {
 
     click(cx, "asset-package");
     click(cx, "asset-panels");
+    let start = std::time::Instant::now();
+    click(cx, "panel-custom");
+    eprintln!("panel custom click {:?}", start.elapsed());
     cx.update(|_, cx| {
         view.update(cx, |s, cx| {
+            assert!(s.failed.is_none(), "{:?}", s.failed);
             update(s, cx, |c| {
-                c.library = Some(Arc::new(lib));
-                c.mutate(|v| *v = schema);
+                assert!(
+                    c.schema.is_object(),
+                    "custom mode did not open: {:?}",
+                    c.load_error
+                );
+                assert!(c.library.is_some());
+                c.mutate(|v| {
+                    v["click"] = json!(["maintenance", "profit"]);
+                    v["hover"] = json!(["feedback"]);
+                });
             })
         })
     });
@@ -144,19 +157,19 @@ fn studio_panel_canvas_interactions() {
             (c.schema.clone(), c.mode, c.zoom, c.selected.clone())
         })
     };
-    let hit = cx
-        .debug_bounds("panel-hit-maintenance")
-        .expect("actual SCRUI maintenance control");
     let before = read(cx).2;
     click(cx, "panel-zoom-0");
     assert!(read(cx).2 < before);
     click(cx, "panel-zoom-2");
     assert_eq!(before, read(cx).2);
+    // Fit recenters the new layout. Use the post-zoom hit target.
+    let hit = cx.debug_bounds("panel-hit-maintenance").unwrap();
     let start = hit.center();
     let end = cx.debug_bounds("panel-hit-profit").unwrap().center() + point(px(0.), px(28.));
     let button = MouseButton::Left;
     cx.simulate_mouse_down(start, button, Default::default());
     cx.simulate_mouse_move(start + point(px(8.), px(2.)), button, Default::default());
+    assert!(cx.update(|_, cx| cx.has_active_drag()));
     cx.simulate_mouse_move(end, button, Default::default());
     cx.simulate_mouse_up(end, button, Default::default());
     cx.run_until_parked();
@@ -209,4 +222,104 @@ fn studio_panel_canvas_interactions() {
     cx.update(|_, cx| view.update(cx, |s, cx| s.change_language(cx)));
     cx.run_until_parked();
     check_surface(cx, false, &["maintenance", "profit"]);
+}
+
+#[test]
+fn studio_panel_maps_only_installed_text_and_keeps_custom_control_language() {
+    use super::native;
+    use serde_json::json;
+    for (detected, expected, single) in [
+        (json!({"zh-CN":"zh-tw"}), ["zh-tw", "zh-tw"], Some("zh-CN")),
+        (json!({"en-US":"en-us"}), ["en-us", "en-us"], Some("en-US")),
+        (json!({"zh-CN":"en-us"}), ["en-us", "en-us"], Some("zh-CN")),
+        (json!({"en-US":"zh-cn"}), ["zh-cn", "zh-cn"], Some("en-US")),
+        (
+            json!({"en-US":"zh-tw","zh-CN":"en-us"}),
+            ["zh-tw", "en-us"],
+            None,
+        ),
+        (
+            json!({"en-US":"en-us","zh-CN":"zh-cn"}),
+            ["en-us", "zh-cn"],
+            None,
+        ),
+    ] {
+        let mut lib = json!({"nativeLocales":detected});
+        native::localize_resources(&mut lib);
+        assert_eq!(lib["tableLocales"]["en-us"], expected[0]);
+        assert_eq!(lib["tableLocales"]["zh-cn"], expected[1]);
+        assert_eq!(lib["singleLocale"].as_str(), single);
+        assert_eq!(lib["nativeLocales"], detected);
+    }
+    let mut empty = json!({"nativeLocales": {}});
+    native::localize_resources(&mut empty);
+    assert!(empty.get("tableLocales").is_none());
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires OPENSCP_GAME_DATA and WebView2"]
+fn studio_panel_installed_languages_and_save_roundtrip() {
+    use super::{
+        Config, load_library,
+        native::{Request, Session},
+    };
+    let (root, a, project) = super::super::super::tests::isolated();
+    a.block_on(service::settings::settings_set_game_directory(
+        &a.state,
+        service::settings::GameDirectoryRequest {
+            path: std::env::var("OPENSCP_GAME_DATA").unwrap(),
+        },
+    ))
+    .unwrap();
+    let mut c = Config::read(&a, &project).unwrap();
+    let lib = load_library(&a, project.clone()).unwrap();
+    let mut schema = lib["schema"].clone();
+    c.mutate(|v| *v = schema.clone());
+    c.library = Some(lib.clone());
+    let saved = Config::commit(&a, &project, c.request().unwrap()).unwrap();
+    c.accept(saved);
+    assert!(!c.dirty());
+    let reopened = Config::read(&a, &project).unwrap();
+    assert_eq!(reopened.schema, schema);
+    // manifest::save commits an immutable path derived from the actual schema bytes.
+    let mut expected = lib["dependency"].clone();
+    expected["schema"] = serde_json::json!(format!(
+        "schemas/panel/{}.json",
+        reopened.saved["schemaRevision"].as_str().unwrap()
+    ));
+    assert_eq!(reopened.saved["dependency"], expected);
+    eprintln!(
+        "installed languages {:?}, single {}",
+        lib["tableLocales"], lib["singleLocale"]
+    );
+    let session = Session::start(lib.clone(), root.join("panel-preview-webview"));
+    schema["click"] = serde_json::json!(["maintenance", "profit-index"]);
+    for (locale, caption, other) in [
+        ("zh-CN", "利润指标", "Profit index"),
+        ("en-US", "Profit index", "利润指标"),
+        ("zh-CN", "利润指标", "Profit index"),
+    ] {
+        let frame = session
+            .render(Request {
+                schema: schema.clone(),
+                title: "Studio".into(),
+                hover: false,
+                stage: 0,
+                closed: false,
+                annexes: false,
+                controlnet: true,
+                locale,
+            })
+            .unwrap();
+        let text = frame.report["text"].as_str().unwrap();
+        eprintln!("{locale} {text:?}");
+        assert!(
+            text.contains(caption) && !text.contains(other),
+            "{locale}: {text}"
+        );
+        let native = text.lines().next().unwrap();
+        let chinese = lib["singleLocale"].as_str().unwrap_or(locale) == "zh-CN";
+        assert_eq!(native.contains("Expenses"), !chinese, "{locale}: {native}");
+    }
 }

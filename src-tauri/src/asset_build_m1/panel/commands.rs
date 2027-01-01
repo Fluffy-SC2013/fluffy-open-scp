@@ -287,7 +287,9 @@ pub(crate) fn prepare(
             contexts.insert(kind.into(), flat);
         }
     }
-    let mut native_locales = json!({"en-US":"en-us","zh-CN":"zh-cn"});
+    // Only advertise tables that exist. A missing translation must stay
+    // distinguishable from a real table in a non-matching language folder.
+    let mut native_locales = json!({});
     // Some installations swap locale package contents. Inspect labels rather
     // than assuming the directory name identifies the actual language.
     for code in ["en-us", "zh-tw", "zh-cn"] {

@@ -392,6 +392,14 @@ impl Studio {
             cx.notify();
             return;
         }
+        if save && b.assets.panel.as_ref().is_some_and(|c| c.loading()) {
+            self.failed = Some(l.t(
+                "自定义面板正在加载。请稍后保存，或切回继承建筑配方。",
+                "Wait for the custom panel to load before saving, or switch back to the inherited recipe.",
+            ).into());
+            cx.notify();
+            return;
+        }
         // PackageProjectForm.save writes package.json first with its original
         // revision. A rejected write leaves the entire draft untouched.
         if save {
@@ -615,7 +623,7 @@ impl Studio {
                                         "场景已保存，建筑面板保存失败。",
                                         "Scene saved. The building panel could not be saved."
                                     ),
-                                    error_text(error)
+                                    crate::ui::feedback::message(&error_text(error), s.language)
                                 ));
                             }
                         }

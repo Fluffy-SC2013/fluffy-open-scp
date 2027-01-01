@@ -31,6 +31,25 @@ const SCRIPT_FILES: [&str; 7] = [
     panel_src!("native/preview.js"),
 ];
 
+// The game may ship just one locale, or put translated tables in a different
+// language folder. SCRUI uses the locale both for looking up those tables and
+// for choosing custom labels. Keep its locale logical and remap the lookup only.
+pub(super) fn localize_resources(lib: &mut Value) {
+    let mapping = &lib["nativeLocales"];
+    let en = mapping["en-US"].as_str();
+    let zh = mapping["zh-CN"].as_str();
+    let (Some(english), Some(chinese)) = (en.or(zh), zh.or(en)) else {
+        return;
+    };
+    let lookup = json!({"en-us": english, "zh-cn": chinese});
+    lib["singleLocale"] = match (en, zh) {
+        (None, Some(_)) => json!("zh-CN"),
+        (Some(_), None) => json!("en-US"),
+        _ => Value::Null,
+    };
+    lib["tableLocales"] = lookup;
+}
+
 pub(super) struct Document {
     pub html: String,
     pub assets: Vec<PathBuf>,
@@ -68,6 +87,27 @@ impl Document {
             assets.push(PathBuf::from(path.as_str().ok_or("PANEL_ASSET_PATH")?));
             entry["url"] = json!(format!("/res/{i}"));
             rows.push(entry);
+        }
+        // Register the same local table under both lookup codes when it is the
+        // only translation installed. Neither game files nor dependency paths change.
+        if let Some(lookup) = lib["tableLocales"].as_object() {
+            rows = rows
+                .into_iter()
+                .flat_map(|row| {
+                    if row["locale"].as_str().is_none_or(str::is_empty) {
+                        return vec![row];
+                    }
+                    lookup
+                        .iter()
+                        .filter(|(_, physical)| **physical == row["locale"])
+                        .map(|(code, _)| {
+                            let mut entry = row.clone();
+                            entry["locale"] = json!(code);
+                            entry
+                        })
+                        .collect()
+                })
+                .collect();
         }
         let transport = template("const transport=\x60")?.replace(
             "\x24{JSON.stringify(rows).replaceAll('<','\\u003c')}",
@@ -240,14 +280,18 @@ impl Request {
         } else {
             "normal"
         };
-        let locale =
+        let logical = if self.locale == "en-US" {
+            "en-us"
+        } else {
+            "zh-cn"
+        };
+        let locale = if lib["tableLocales"].is_object() {
+            logical
+        } else {
             lib["nativeLocales"][self.locale]
                 .as_str()
-                .unwrap_or(if self.locale == "en-US" {
-                    "en-us"
-                } else {
-                    "zh-cn"
-                });
+                .unwrap_or(logical)
+        };
         let mut panel = json!({"layout":{"type_id":t,"group":g,"instance":i},"key":"panel-preview","names":[self.title],
             "base":native["base"],"extended":native["extended"],"popup":popup,
             "flat":lib["contexts"].get(context).filter(|v|v.is_object()).cloned().unwrap_or_else(||json!({}))});

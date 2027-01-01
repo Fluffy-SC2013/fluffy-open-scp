@@ -62,6 +62,11 @@ opt-level = 3
 [profile.dev.package.openscp-project]
 opt-level = 3
 
+# The dev installer disables the wildcard optimization. Keep full-file
+# verification of the panel's game packages fast in that build too.
+[profile.dev.package."sha2@0.10"]
+opt-level = 3
+
 # libsqlite3-sys builds the bundled sqlite3.c through cc-rs.  With any Rust
 # debug level enabled cc-rs adds MSVC /Z7, which can fail with D8050 when the
 # compiler cannot create its C debug record (often mistaken for an ACL error).

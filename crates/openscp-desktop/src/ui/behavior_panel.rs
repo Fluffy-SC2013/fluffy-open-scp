@@ -35,13 +35,11 @@ fn label(id: &str, l: Locale) -> String {
         "shoppers" => l.t("购物者", "Shoppers"),
         "hotel-guests" => l.t("酒店住客", "Hotel guests"),
         "hotel-occupancy" => l.t("客房入住", "Room occupancy"),
-        "controlnet-workers" => l.t("ControlNet 到岗", "ControlNet workers"),
-        "controlnet-production" => {
-            l.t("ControlNet 传输与出售", "ControlNet transmission and sales")
-        }
+        "controlnet-workers" => l.t("控制网到岗人数", "ControlNet workers"),
+        "controlnet-production" => l.t("控制网传输与出售", "ControlNet transmission and sales"),
         "fusion-generation" => l.t("当前发电量", "Current power production"),
         "fusion-charge" => l.t("反应炉启动与售电", "Reactor startup and power sales"),
-        "fusion-controlnet" => l.t("ControlNet 连接", "ControlNet connection"),
+        "fusion-controlnet" => l.t("控制网连接", "ControlNet connection"),
         "casino-gamblers" => l.t("赌客人数", "Gambling visitors"),
         "casino-revenue" => l.t("博彩收入", "Gambling revenue"),
         "tourism-profit" => l.t("每日利润", "Daily profit"),
@@ -140,6 +138,8 @@ pub(in crate::ui::shell::flow::behavior) struct Config {
     saved: Value,
     schema: Value,
     library: Option<Arc<Value>>,
+    loading: Option<uuid::Uuid>,
+    load_error: Option<String>,
     canvas: native_canvas::Canvas,
     collapsed: std::collections::HashSet<String>,
     mode: &'static str,
@@ -158,6 +158,8 @@ impl Config {
             saved,
             schema,
             library: None,
+            loading: None,
+            load_error: None,
             canvas: Default::default(),
             collapsed: Default::default(),
             mode: "click",
@@ -171,6 +173,15 @@ impl Config {
     }
     pub(in crate::ui::shell::flow::behavior) fn dirty(&self) -> bool {
         self.schema != self.saved["schema"]
+    }
+    pub(in crate::ui::shell::flow::behavior) fn loading(&self) -> bool {
+        self.loading.is_some()
+    }
+    fn inherit(&mut self) {
+        self.loading = None;
+        self.load_error = None;
+        self.selected = None;
+        self.mutate(|v| *v = Value::Null);
     }
     fn mutate(&mut self, op: impl FnOnce(&mut Value)) {
         let before = self.schema.clone();
@@ -235,44 +246,89 @@ fn update(s: &mut Studio, cx: &mut Context<Studio>, op: impl FnOnce(&mut Config)
         }
     })
 }
-fn custom(s: &mut Studio, cx: &mut Context<Studio>) {
+pub(super) fn custom(s: &mut Studio, cx: &mut Context<Studio>) {
+    if s.shell.working {
+        s.failed = Some(s.language.t(
+            "项目正在处理其他操作，请稍后再打开自定义面板。",
+            "Wait for the current project operation to finish before opening the custom panel.",
+        ).into());
+        cx.notify();
+        return;
+    }
+    let Some(app) = s.shell.services.clone() else {
+        return;
+    };
     let Some(project) = s.asset_project().map(str::to_owned) else {
         return;
     };
-    let Some(c) = s
-        .shell
-        .flow
-        .behavior
-        .as_ref()
-        .and_then(|b| b.assets.panel.as_ref())
-    else {
-        return;
-    };
-    if !c.schema.is_null() {
+    let ticket = uuid::Uuid::new_v4();
+    let mut start = false;
+    update(s, cx, |c| {
+        if !c.schema.is_null() || c.loading() {
+            return;
+        }
+        c.load_error = None;
+        // Like usePanelProject.enable, prefer the authored layout after toggling back.
+        if let Some(schema) = c
+            .saved
+            .get("schema")
+            .filter(|v| !v.is_null())
+            .cloned()
+            .or_else(|| c.library.as_ref().map(|lib| lib["schema"].clone()))
+        {
+            c.mutate(|v| *v = schema);
+        } else {
+            c.loading = Some(ticket);
+            start = true;
+        }
+    });
+    if !start {
         return;
     }
-    if let Some(schema) = c
-        .library
-        .as_ref()
-        .map(|lib| lib["schema"].clone())
-        .or_else(|| c.saved.get("schema").filter(|v| !v.is_null()).cloned())
-    {
-        return update(s, cx, |c| c.mutate(|v| *v = schema));
-    }
-    s.read_service(
-        cx,
-        move |a| {
-            let source = a.block_on(commands::panel_library(&a.state, project))?;
-            Ok(Arc::new(source))
-        },
-        |s, lib, cx| {
-            update(s, cx, |c| {
-                c.mutate(|v| *v = lib["schema"].clone());
-                c.library = Some(lib)
-            })
-        },
-    )
+
+    // A library read can hash several GB. Do not lock Studio, and never apply a
+    // late response to a reopened project, another annex, or a cancelled choice.
+    let task = cx
+        .background_executor()
+        .spawn(async move { load_library(&app, project) });
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        let _ = this.update(cx, |s, cx| {
+            let Some(c) = s
+                .shell
+                .flow
+                .behavior
+                .as_mut()
+                .and_then(|b| b.assets.panel.as_mut())
+                .filter(|c| c.loading == Some(ticket))
+            else {
+                return;
+            };
+            c.loading = None;
+            match result {
+                Ok(lib) => {
+                    c.mutate(|v| *v = lib["schema"].clone());
+                    c.library = Some(lib);
+                }
+                Err(error) => c.load_error = Some(error),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
 }
+
+fn load_library(app: &Services, project: String) -> Result<Arc<Value>, String> {
+    let mut lib = app
+        .block_on(commands::panel_library(&app.state, project))
+        .map_err(error_text)?;
+    if !lib["schema"]["shell"].is_string() {
+        return Err("PANEL_SHELL_INVALID".into());
+    }
+    native::localize_resources(&mut lib);
+    Ok(Arc::new(lib))
+}
+
 // PanelCanvas.vue moves a component to a gap in the pre-removal list.
 // Power belongs to the header and is never an insertable row.
 impl Config {
@@ -343,7 +399,7 @@ fn group_name(key: &str, l: Locale) -> &str {
         "residence" => l.t("住宅", "Residence"),
         "commercial" => l.t("商业", "Commercial"),
         "hotel" => l.t("酒店", "Hotel"),
-        "controlnet" => "ControlNet",
+        "controlnet" => l.t("控制网", "ControlNet"),
         "fusion-power" => l.t("融合发电", "Fusion power"),
         "casino" => l.t("博彩", "Gambling"),
         "tourism" => l.t("观光", "Tourism"),
@@ -358,18 +414,15 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
     let mut card = panel(p).flex_none();
     let Some(c) = &b.assets.panel else {
-        return card.child(
-            muted(
-                p,
-                b.assets.panel_error.clone().unwrap_or_else(|| {
-                    l.t("无法读取建筑面板。", "Could not read building panels.")
-                        .into()
-                }),
-            )
-            .text_color(rgb(p.danger)),
-        );
+        return card.child(crate::ui::feedback::banner(
+            p,
+            b.assets
+                .panel_error
+                .as_deref()
+                .unwrap_or("panel_project_failed"),
+        ));
     };
-    let on = !c.schema.is_null();
+    let on = !c.schema.is_null() || c.loading();
     let mut tools = row()
         .flex_wrap()
         .child(ctl(
@@ -377,7 +430,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             l.t("继承建筑配方", "Inherit building recipe"),
             !on,
             cx,
-            |s, _, cx| update(s, cx, |c| c.mutate(|v| *v = Value::Null)),
+            |s, _, cx| update(s, cx, Config::inherit),
         ))
         .child(
             ctl(
@@ -389,6 +442,30 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             )
             .debug_selector(|| "panel-custom".into()),
         );
+    if c.loading() {
+        return card.child(tools).child(
+            muted(
+                p,
+                l.t(
+                    "正在加载原版控件和语言包，首次打开需要一些时间。",
+                    "Loading game controls and language files. The first load may take a moment.",
+                ),
+            )
+            .debug_selector(|| "panel-loading".into()),
+        );
+    }
+    if let Some(error) = &c.load_error {
+        return card
+            .child(tools)
+            .child(crate::ui::feedback::banner(p, error))
+            .child(row().child(ctl(
+                "panel-load-retry",
+                l.t("重新加载", "Retry"),
+                false,
+                cx,
+                |s, _, cx| custom(s, cx),
+            )));
+    }
     if !c.undo.is_empty() {
         tools = tools.child(
             ctl(
@@ -454,6 +531,17 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                     .on_click(cx.listener(|s, on: &bool, _, cx| update(s, cx, |c| c.closed = *on))),
             ),
     );
+    if let Some(lang) = c
+        .library
+        .as_ref()
+        .and_then(|lib| lib["singleLocale"].as_str())
+        && lang != l.t("zh-CN", "en-US")
+    {
+        card = card.child(muted(p, l.t(
+            "当前游戏只提供英文文本。原版控件保留英文，自定义控件使用中文。",
+            "This installation only provides Chinese game text. Built-in controls use Chinese and custom controls use English.",
+        )));
+    }
     if let Some(path) = c.saved["schemaPath"].as_str() {
         card = card.child(
             row()
@@ -624,7 +712,8 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 .debug_selector(move || format!("panel-component-{index}"))
                 .focusable()
                 .focus(|d| p.focused_control(d))
-                .cursor_pointer().map(crate::ui::pressable)
+                .cursor_pointer()
+                .map(crate::ui::pressable)
                 .flex_none()
                 .min_h(px(36. * c.zoom))
                 .text_size(px((14. * c.zoom).clamp(9., 32.)))

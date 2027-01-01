@@ -70,6 +70,7 @@ impl Studio {
                     "material" => Section::Material,
                     "library" | "performance" => Section::Parts,
                     "schema" => Section::Schema,
+                    "panel" => Section::Panels,
                     "menu" => Section::Menu,
                     _ => Section::Scene,
                 };
@@ -98,6 +99,9 @@ impl Studio {
                         .into();
                 }
                 b.assets = assets;
+                if page == "panel" {
+                    panels::custom(s, cx);
+                }
                 if page == "render" {
                     inspector::telemetry::load(s, cx);
                 }

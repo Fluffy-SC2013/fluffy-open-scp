@@ -57,6 +57,24 @@ pub(super) fn message(raw: &str, l: Locale) -> String {
     if let Some(text) = behavior::issue(raw, l).or_else(|| (body != raw).then(|| behavior::issue(body, l)).flatten()) {
         return text;
     }
+    if matches!(raw.split(" · ").next(), Some("panel_library_failed" | "panel_preview_failed" | "panel_project_failed")) || matches!(body, "PANEL_REVISION_CONFLICT" | "PANEL_SHELL_INVALID") {
+        let text = if body.contains("PANEL_GAME_DATA_REQUIRED") {
+            l.t("请先在设置中选择游戏数据目录，再重新加载建筑面板。", "Select the game data folder in Settings, then reload the building panel.")
+        } else if body.contains("PANEL_SOURCE_MISSING") || body.contains("PANEL_SOURCES_REQUIRED") {
+            l.t("缺少建筑面板所需的资源包。请检查游戏数据目录和项目依赖。", "A required panel package is missing. Check the game data folder and project dependencies.")
+        } else if body.contains("PANEL_SOURCE_CHANGED") {
+            l.t("面板依赖的游戏包已变更，请核对项目依赖。", "A game package has changed. Check the panel dependencies.")
+        } else if body.contains("PANEL_REVISION_CONFLICT") {
+            l.t("建筑面板已在其他位置修改，请重新打开项目后再保存。", "The building panel changed externally. Reopen the project before saving.")
+        } else if raw.starts_with("panel_preview_failed") {
+            l.t("无法预览建筑面板，请检查游戏资源和网页运行环境后重试。", "Panel preview failed. Check the game packages and WebView2, then retry.")
+        } else if raw.starts_with("panel_library_failed") || body.contains("PANEL_SHELL_INVALID") {
+            l.t("无法加载原版面板控件。请检查游戏数据目录和资源包是否完整。", "Could not load the game controls. Check the game data folder and its packages.")
+        } else {
+            l.t("无法读写建筑面板配置，请检查项目文件。", "Could not read or write the building panel configuration. Check the project files.")
+        };
+        return text.to_owned();
+    }
     let annex = body.contains("ANNEX ");
     if let Some((_, tail)) = body.split_once("enlarge the Lot to at least ")
         && let Some(size) = tail.split_whitespace().next()
@@ -324,6 +342,9 @@ mod tests {
             "lot.changed",
             "READ_FAILED · Access is denied. (os error 5)",
             "unrecognized exception",
+            "panel_library_failed · PANEL_GAME_DATA_REQUIRED",
+            "panel_project_failed · PANEL_REVISION_CONFLICT",
+            "panel_preview_failed · PANEL_SHELL_INVALID",
         ] {
             let localized = message(code, Locale(false));
             assert!(

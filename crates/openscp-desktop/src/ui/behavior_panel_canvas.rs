@@ -182,10 +182,7 @@ fn schedule(
     let task = cx.background_executor().spawn(async move {
         let library = match library {
             Some(lib) => lib,
-            None => Arc::new(
-                app.block_on(commands::panel_library(&app.state, path))
-                    .map_err(error_text)?,
-            ),
+            None => load_library(&app, path)?,
         };
         let session = session.unwrap_or_else(|| {
             native::Session::start(
@@ -471,10 +468,7 @@ pub(super) fn draw(
             div()
                 .p_3()
                 .text_color(rgb(p.danger))
-                .child(format!(
-                    "{} · {error}",
-                    l.t("面板预览失败", "Panel preview failed")
-                ))
+                .child(crate::ui::feedback::banner(p, &format!("panel_preview_failed · {error}")))
                 .child(ctl(
                     "panel-retry",
                     l.t("重试", "Retry"),
