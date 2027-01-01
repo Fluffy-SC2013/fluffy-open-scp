@@ -45,6 +45,7 @@ pub struct Camera {
     pub perspective: bool,
     pub pivot: Vec3,
     orbit_distance: f32,
+    near_clip: f32,
     pub pitch: f32,
     pub yaw: f32,
 }
@@ -56,6 +57,7 @@ impl Default for Camera {
             perspective: false,
             pivot: Vec3::ZERO,
             orbit_distance: projection::distance(),
+            near_clip: 0.01,
             pitch: 0.,
             yaw: 0.,
         }

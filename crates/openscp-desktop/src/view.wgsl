@@ -103,7 +103,11 @@ fn altitude(p:vec2<i32>)->f32{
     }
     let p=place(instance,pos,normal);
     let key=select(normalize(vec3f(-0.48,0.32,0.82)),vec3f(c.sun.x,-c.sun.z,c.sun.y),c.preview.z>0.);
-    let light=0.36+0.64*max(0.,dot(normalize(p.normal),key));
+    // White previews draw both sides, including imported coplanar shells
+    // with opposite normals. Light the visible side consistently.
+    let toward_eye=c.eye.xyz-p.pos*c.eye.w;
+    let n=select(p.normal,-p.normal,c.settings.x==4. && dot(p.normal,toward_eye)<0.);
+    let light=0.36+0.64*max(0.,dot(normalize(n),key));
     let albedo=select(color, vec3f(0.76,0.78,0.8), c.settings.x==4.);
     let intensity=select(1.,mix(0.22,1.,c.sun.w),c.zenith.w>0.);
     return Vary(c.vp*vec4f(p.pos,1.),vec2f(-1.),albedo*light*intensity,0,p.pos);

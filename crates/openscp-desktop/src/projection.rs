@@ -16,6 +16,7 @@ impl Camera {
         self.pivot = Vec3::Z * (24. / span);
         self.perspective = true;
         self.orbit_distance = eye.length() / span;
+        self.near_clip = 0.01;
         self.yaw = -eye.x.atan2(-eye.y);
         self.pitch = (eye.z / eye.length()).acos();
         self.zoom = BASE_ZOOM;
@@ -65,6 +66,10 @@ impl Camera {
         self.pivot = (max + min) * 0.5;
         self.perspective = true;
         self.orbit_distance = (1.5 * (max - min).length()).max(0.03);
+        // The asset sphere is at most one third of the orbit distance. Zoom
+        // changes the lens, not the eye. Keep precision for close roof layers
+        // without cutting the framed asset at any pitch, zoom or yaw.
+        self.near_clip = (self.orbit_distance * 0.25).min(16.);
         self.pan = Vec2::ZERO;
         self.zoom = BASE_ZOOM;
     }
@@ -97,7 +102,7 @@ impl Camera {
         let shift = Mat4::from_translation(self.pan.extend(0.));
         let fov = 2. * (1. / (2. * d * scale.y)).atan();
         shift
-            * Mat4::perspective_rh(fov, view.x / view.y, 0.01, 64.)
+            * Mat4::perspective_rh(fov, view.x / view.y, self.near_clip, 64.)
             * Mat4::from_translation(-Vec3::Z * self.orbit_distance)
             * to_camera
     }
@@ -117,7 +122,7 @@ impl Camera {
             .transpose()
             .transform_vector3(local.extend(-1.));
         let eye = self.eye().truncate();
-        (eye + ray * 0.01, eye + ray * 64.)
+        (eye + ray * self.near_clip, eye + ray * 64.)
     }
 
     pub(crate) fn drag_map(&mut self, pixels: Vec2, view: Vec2, pan: bool) {
@@ -216,6 +221,23 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn asset_orbit_resolves_thin_layers_and_agrees_with_picking() {
+        let mut camera = Camera::default();
+        camera.frame_asset([Vec3::splat(-0.5), Vec3::splat(0.5)]);
+        let view = Vec2::new(1536., 1024.);
+        for yaw in [0., 0.7, 1.2, 3.9] {
+            camera.yaw = yaw;
+            let matrix = camera.matrix(view);
+            let along = camera.eye().truncate().normalize();
+            let front = matrix.project_point3(along * 0.00001);
+            let back = matrix.project_point3(Vec3::ZERO);
+            assert!(front.z < back.z);
+            let (near, _) = camera.map_ray(Vec2::ZERO, view);
+            assert!(matrix.project_point3(near).z.abs() < 1e-5);
+        }
+    }
+
     #[test]
     fn fitted_corners_remain_visible_through_an_orbit() {
         let mut camera = Camera {
