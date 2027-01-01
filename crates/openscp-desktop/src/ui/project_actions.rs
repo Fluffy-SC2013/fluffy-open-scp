@@ -462,12 +462,20 @@ impl Studio {
         } else {
             &project.jobs
         };
+        // A new build clears the previous outputs before it can fail.
+        // Pick the newest submission first, even when it has no result.
+        let latest = jobs
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, job)| job.submitted_at_ms)
+            .map(|(i, _)| i);
         let ui = project.build_ui(home);
         let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
         let mut list = stack().flex_none().gap_2();
         for (i, job) in jobs.iter().enumerate() {
             let (caption, path, color) = status(job, p);
             let selected = ui.selected.as_ref() == Some(&job.id);
+            let can_reveal = latest == Some(i) && job.status == BuildJobStatus::Finished;
             let id = job.id.clone();
             let title = job
                 .label
@@ -544,8 +552,11 @@ impl Studio {
                                 .flex_none(),
                         ),
                 )
-                .when(job.status == BuildJobStatus::Finished, |v| {
+                .when(can_reveal, |v| {
                     let outputs = output_paths(job);
+                    if outputs.is_empty() {
+                        return v;
+                    }
                     let root = pr.rel_path.clone();
                     v.child(
                         row()

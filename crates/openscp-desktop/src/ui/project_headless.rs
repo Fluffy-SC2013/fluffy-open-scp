@@ -435,9 +435,37 @@ fn exercise(index: usize) {
             assert!(output.metadata().unwrap().len() > 0);
             assert!(cx.debug_bounds("panel-runtime-path").is_some());
         }
+        // A superseded result can still name a path reused by the new build.
+        // Check hidden selectors first, as TestPlatform retains old bounds.
+        let history = |cx: &mut VisualTestContext, status, path: &str| {
+            cx.update(|_, cx| {
+                view.update(cx, |s, cx| {
+                    let mut previous = s.shell.project.jobs[0].clone();
+                    previous.result = Some(serde_json::json!({"path":".build/out.package"}));
+                    let mut latest = previous.clone();
+                    latest.id = "next".into();
+                    latest.submitted_at_ms += 1;
+                    latest.status = status;
+                    latest.result = Some(serde_json::json!({"distribution":{"path":path}}));
+                    s.shell.project.jobs = vec![previous, latest];
+                    cx.notify()
+                })
+            });
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("studio-artifact-0").is_none());
+        };
+        use super::BuildJobStatus as Status;
+        for status in [Status::Queued, Status::Running, Status::Failed] {
+            history(cx, status, ".build/out.package");
+            assert!(cx.debug_bounds("studio-artifact-1").is_none());
+        }
+        history(cx, Status::Finished, "");
+        assert!(cx.debug_bounds("studio-artifact-1").is_none());
+        history(cx, Status::Finished, ".build/out.package");
+        assert!(cx.debug_bounds("studio-artifact-1").is_some());
         cx.update(|_, cx| {
             view.update(cx, |s, cx| {
-                s.shell.project.jobs[0] = failed;
+                s.shell.project.jobs = vec![failed];
                 cx.notify()
             })
         });
