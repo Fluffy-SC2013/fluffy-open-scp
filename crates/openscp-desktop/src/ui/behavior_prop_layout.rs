@@ -692,6 +692,10 @@ impl Studio {
         if b.assets.stage.building_triangles().is_none() {
             return false;
         }
+        if b.assets.stage.camera_busy() {
+            return false;
+        }
+        assert_eq!(b.assets.stage.loads(), 1);
         if step == 3 {
             assert!(!b.assets.parts.props.is_empty());
             run(self, cx);
@@ -1067,8 +1071,10 @@ mod tests {
             .filter(|u| u["kind"] == "prop")
         {
             assert!(
-                super::array(&after["editor"]["workbench"]["writes"])
-                    .contains(&json!(format!("props:{}", row["bin"])))
+                super::array(&after["editor"]["workbench"]["writes"]).contains(&json!(format!(
+                    "props:{}",
+                    row["bin"].as_u64().unwrap_or_default()
+                )))
             );
         }
     }

@@ -20,6 +20,16 @@ pub(in super::super) fn read(a: &Services, project: &str) -> Option<Vec<CodeTree
     .map(|v| v.entries)
 }
 impl Tree {
+    pub(in super::super) fn saved_scene(&mut self, bytes: usize) {
+        if let Some(scene) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.relative_path == "asset.lot.json")
+        {
+            scene.size = Some(bytes as _);
+        }
+    }
+
     pub(in super::super) fn replace(&mut self, entries: Option<Vec<CodeTreeNode>>) {
         let Some(mut entries) = entries else { return };
         fn sort(list: &mut [CodeTreeNode]) {

@@ -178,6 +178,15 @@ enum Kind {
     Light,
     Line,
 }
+const KINDS: [Kind; 7] = [
+    Kind::Prop,
+    Kind::ResolvedProp,
+    Kind::Spawner,
+    Kind::Effect,
+    Kind::PathPoint,
+    Kind::Light,
+    Kind::Line,
+];
 impl Kind {
     fn visible(self, ed: &Editor) -> bool {
         match self {
@@ -202,6 +211,36 @@ type Instance = [[f32; 4]; 4];
 type Beam = [[f32; 4]; 5];
 type LineVertex = [[f32; 3]; 2];
 
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(crate) struct OverlayChanges {
+    pub grid: bool,
+    pub paths: bool,
+    pub decals: bool,
+    pub props: bool,
+    pub lights: bool,
+    pub effects: bool,
+    pub spawners: bool,
+}
+impl OverlayChanges {
+    const ALL: Self = Self {
+        grid: true,
+        paths: true,
+        decals: true,
+        props: true,
+        lights: true,
+        effects: true,
+        spawners: true,
+    };
+    fn includes(self, kind: Kind) -> bool {
+        match kind {
+            Kind::Light | Kind::Line => self.lights,
+            Kind::Prop | Kind::ResolvedProp => self.props,
+            Kind::PathPoint => self.paths,
+            Kind::Effect => self.effects,
+            Kind::Spawner => self.spawners,
+        }
+    }
+}
 #[derive(Default)]
 struct Plan {
     lines: Vec<LineVertex>,
@@ -216,32 +255,33 @@ impl Plan {
     fn segment(&mut self, a: Vec3, b: Vec3, color: [f32; 3]) {
         self.lines.extend([a, b].map(|v| [v.to_array(), color]));
     }
-    fn build(doc: &Document, bounds: Option<[Vec3; 2]>) -> Self {
-        Self::with_symbols(doc, bounds, |_, _, _, _| {})
-    }
     fn with_symbols(
         doc: &Document,
+        changes: OverlayChanges,
         bounds: Option<[Vec3; 2]>,
         mut emit: impl FnMut(usize, u32, bool, Mat4),
     ) -> Self {
         let mut plan = Self::default();
-        let [lo, hi] = preview_bounds(doc, bounds).unwrap_or([Vec3::splat(-0.3), Vec3::splat(0.3)]);
-        let radius = ((hi - lo).length() * 0.5).max(0.001);
-        let center = ((lo + hi) * 0.5).truncate().extend(lo.z - 0.002 * radius);
-        let half = 6. * radius;
-        for i in -24..=24 {
-            // Precompose the grid's 32% opacity over the fixed viewport background.
-            let color = if i == 0 {
-                [0.088, 0.106, 0.156]
-            } else {
-                [0.0365, 0.0485, 0.0835]
-            };
-            for (u, v) in [(Vec3::X, Vec3::Y), (Vec3::Y, Vec3::X)] {
-                let p = center + v * (i as f32 * half / 24.);
-                plan.segment(p - u * half, p + u * half, color);
+        if changes.grid {
+            let [lo, hi] =
+                preview_bounds(doc, bounds).unwrap_or([Vec3::splat(-0.3), Vec3::splat(0.3)]);
+            let radius = ((hi - lo).length() * 0.5).max(0.001);
+            let center = ((lo + hi) * 0.5).truncate().extend(lo.z - 0.002 * radius);
+            let half = 6. * radius;
+            for i in -24..=24 {
+                // Precompose the grid's 32% opacity over the fixed viewport background.
+                let color = if i == 0 {
+                    [0.088, 0.106, 0.156]
+                } else {
+                    [0.0365, 0.0485, 0.0835]
+                };
+                for (u, v) in [(Vec3::X, Vec3::Y), (Vec3::Y, Vec3::X)] {
+                    let p = center + v * (i as f32 * half / 24.);
+                    plan.segment(p - u * half, p + u * half, color);
+                }
             }
+            plan.grid_end = plan.lines.len() as u32;
         }
-        plan.grid_end = plan.lines.len() as u32;
         let Content::Scene {
             units,
             props,
@@ -254,14 +294,27 @@ impl Plan {
         };
         const CYAN: [f32; 3] = [0., 0.57758, 0.57758];
         let inv = doc.extent.recip();
-        for &[a, b] in paths {
-            if let (Some(start), Some(end)) = (units.get(a), units.get(b)) {
-                plan.segment(start.position * inv, end.position * inv, CYAN);
+        if changes.paths {
+            for &[a, b] in paths {
+                if let (Some(start), Some(end)) = (units.get(a), units.get(b)) {
+                    plan.segment(start.position * inv, end.position * inv, CYAN);
+                }
             }
         }
         plan.paths_end = plan.lines.len() as u32;
         let mut buckets: [Vec<Instance>; 7] = Default::default();
         for (i, u) in units.iter().enumerate() {
+            if !match u.family.as_str() {
+                "lights" => changes.lights,
+                "spawners" => changes.spawners,
+                "effects" => changes.effects,
+                "paths" => changes.paths,
+                "decals" => false,
+                _ => changes.props,
+            } {
+                continue;
+            }
+
             let p = u.position * inv;
             let mut basis = Mat3::from_cols_array(&u.basis) * inv;
             let (kind, color) = match u.family.as_str() {
@@ -340,37 +393,32 @@ impl Plan {
         }
         // overlays.ts buildDecal. The untextured mode shows the authored
         // placement plane, independent of whether an atlas could be resolved.
-        for u in units.iter().filter(|unit| unit.family == "decals") {
-            let size = (json["units"][u.index]["scale"].as_f64().unwrap_or(1.) as f32).max(0.025);
-            let basis = Mat3::from_cols_array(&u.basis) * (size * inv);
-            emit(
-                u.index,
-                4,
-                true,
-                Mat4::from_mat3_translation(basis, u.position * inv),
-            );
-            for [a, b] in [
-                [-1., -1.],
-                [1., -1.],
-                [1., 1.],
-                [-1., -1.],
-                [1., 1.],
-                [-1., 1.],
-            ] {
-                let point: Vec3 = u.position * inv + a * basis.x_axis + b * basis.y_axis;
-                plan.lines
-                    .push([point.to_array(), [0.033105, 0.60383, 0.033105]]);
+        if changes.decals {
+            for u in units.iter().filter(|unit| unit.family == "decals") {
+                let size =
+                    (json["units"][u.index]["scale"].as_f64().unwrap_or(1.) as f32).max(0.025);
+                let basis = Mat3::from_cols_array(&u.basis) * (size * inv);
+                emit(
+                    u.index,
+                    4,
+                    true,
+                    Mat4::from_mat3_translation(basis, u.position * inv),
+                );
+                for [a, b] in [
+                    [-1., -1.],
+                    [1., -1.],
+                    [1., 1.],
+                    [-1., -1.],
+                    [1., 1.],
+                    [-1., 1.],
+                ] {
+                    let point: Vec3 = u.position * inv + a * basis.x_axis + b * basis.y_axis;
+                    plan.lines
+                        .push([point.to_array(), [0.033105, 0.60383, 0.033105]]);
+                }
             }
         }
-        for kind in [
-            Kind::Prop,
-            Kind::ResolvedProp,
-            Kind::Spawner,
-            Kind::Effect,
-            Kind::PathPoint,
-            Kind::Light,
-            Kind::Line,
-        ] {
+        for kind in KINDS {
             let bucket = &mut buckets[kind as usize];
             if !bucket.is_empty() {
                 let start = plan.instances.len() as u32;
@@ -385,17 +433,16 @@ impl Plan {
 
 /// Return the actual symbol transforms before GPU batching drops row ownership.
 pub(crate) fn preview_symbols(doc: &Document, emit: impl FnMut(usize, u32, bool, Mat4)) {
-    Plan::with_symbols(doc, None, emit);
+    Plan::with_symbols(doc, OverlayChanges::ALL, None, emit);
 }
+type Batch = Option<(w::Buffer, u32)>;
 pub(super) struct Layers {
     pipes: Arc<Pipelines>,
-    lines: w::Buffer,
-    grid_end: u32,
-    paths_end: u32,
+    grid: Batch,
+    paths: Batch,
+    planes: Batch,
     beams: Option<(w::Buffer, u32, u32)>,
-    end: u32,
-    symbols: Option<w::Buffer>,
-    batches: Vec<(Kind, Range<u32>)>,
+    symbols: [Batch; 7],
 }
 impl Layers {
     pub(super) fn new(
@@ -405,8 +452,27 @@ impl Layers {
         bounds: Option<[Vec3; 2]>,
         uploaded: &mut u64,
     ) -> Result<Self> {
-        let mut plan = Plan::build(doc, bounds);
         p.overlays.get_or_init(|| OverlayPipelines::new(gpu, p));
+        let mut out = Self {
+            pipes: p.clone(),
+            grid: None,
+            paths: None,
+            planes: None,
+            beams: None,
+            symbols: Default::default(),
+        };
+        out.refresh(gpu, doc, bounds, OverlayChanges::ALL, uploaded)?;
+        Ok(out)
+    }
+    pub(super) fn refresh(
+        &mut self,
+        gpu: &Gpu,
+        doc: &Document,
+        bounds: Option<[Vec3; 2]>,
+        changes: OverlayChanges,
+        uploaded: &mut u64,
+    ) -> Result<()> {
+        let mut plan = Plan::with_symbols(doc, changes, bounds, |_, _, _, _| {});
         let mut upload = |data: &[u8]| -> Result<w::Buffer> {
             ensure!(
                 data.len() as u64 <= gpu.device.limits().max_buffer_size,
@@ -421,36 +487,55 @@ impl Layers {
                     usage: w::BufferUsages::VERTEX,
                 }))
         };
-        Ok(Self {
-            pipes: p.clone(),
-            lines: upload(bytemuck::cast_slice(&plan.lines))?,
-            grid_end: plan.grid_end,
-            paths_end: plan.paths_end,
-            beams: {
-                let count = plan.volumes.len() as u32;
-                plan.volumes.append(&mut plan.shells);
-                if plan.volumes.is_empty() {
-                    None
-                } else {
-                    Some((
-                        upload(bytemuck::cast_slice(&plan.volumes))?,
-                        count,
-                        plan.volumes.len() as u32,
-                    ))
-                }
-            },
-            end: plan.lines.len() as u32,
-            symbols: (!plan.instances.is_empty())
-                .then(|| upload(bytemuck::cast_slice(&plan.instances)))
-                .transpose()?,
-            batches: plan.batches,
-        })
+        let mut lines = |v: &[LineVertex]| -> Result<Batch> {
+            if v.is_empty() {
+                return Ok(None);
+            }
+            Ok(Some((upload(bytemuck::cast_slice(v))?, v.len() as u32)))
+        };
+        let (grid, paths) = (plan.grid_end as usize, plan.paths_end as usize);
+        if changes.grid {
+            self.grid = lines(&plan.lines[..grid])?;
+        }
+        if changes.paths {
+            self.paths = lines(&plan.lines[grid..paths])?;
+        }
+        if changes.decals {
+            self.planes = lines(&plan.lines[paths..])?;
+        }
+        if changes.lights {
+            let count = plan.volumes.len() as u32;
+            plan.volumes.append(&mut plan.shells);
+            self.beams = if plan.volumes.is_empty() {
+                None
+            } else {
+                Some((
+                    upload(bytemuck::cast_slice(&plan.volumes))?,
+                    count,
+                    plan.volumes.len() as u32,
+                ))
+            };
+        }
+        for kind in KINDS {
+            if changes.includes(kind) {
+                self.symbols[kind as usize] = None;
+            }
+        }
+        for (kind, range) in plan.batches {
+            let batch = &plan.instances[range.start as usize..range.end as usize];
+            self.symbols[kind as usize] =
+                Some((upload(bytemuck::cast_slice(batch))?, batch.len() as u32));
+        }
+        Ok(())
     }
     pub(super) fn grid(&self, pass: &mut w::RenderPass<'_>, stats: &mut FrameStats) {
+        let Some((buffer, count)) = &self.grid else {
+            return;
+        };
         stats.geometries += 1;
         pass.set_pipeline(&self.pipes.overlays.get().unwrap().lines);
-        pass.set_vertex_buffer(0, self.lines.slice(..));
-        stats.draw(pass, Program::Guide, 0..self.grid_end, 0..1);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        stats.draw(pass, Program::Guide, 0..*count, 0..1);
     }
     pub(super) fn draw(
         &self,
@@ -460,25 +545,33 @@ impl Layers {
         stats: &mut FrameStats,
     ) {
         let pipes = self.pipes.overlays.get().unwrap();
-        if self.end > self.grid_end {
+        if ed.show_paths
+            && let Some((buffer, count)) = &self.paths
+        {
             pass.set_pipeline(&pipes.lines);
-            pass.set_vertex_buffer(0, self.lines.slice(..));
-            if ed.show_paths {
-                stats.draw(pass, Program::Guide, self.grid_end..self.paths_end, 0..1);
-            }
-            if ed.show_decals && ed.white_model && self.end > self.paths_end {
-                pass.set_pipeline(&pipes.planes);
-                stats.draw(pass, Program::Plane, self.paths_end..self.end, 0..1);
-            }
-        }
-        if let Some(buffer) = &self.symbols {
-            let before = stats.calls;
-            pass.set_pipeline(&pipes.symbols);
             pass.set_vertex_buffer(0, buffer.slice(..));
-            for (kind, range) in &self.batches {
+            stats.draw(pass, Program::Guide, 0..*count, 0..1);
+        }
+        if ed.show_decals
+            && ed.white_model
+            && let Some((buffer, count)) = &self.planes
+        {
+            pass.set_pipeline(&pipes.planes);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            stats.draw(pass, Program::Plane, 0..*count, 0..1);
+        }
+        {
+            let before = stats.calls;
+            for kind in KINDS {
                 if !kind.visible(ed) {
                     continue;
                 }
+                let Some((buffer, count)) = &self.symbols[kind as usize] else {
+                    continue;
+                };
+                pass.set_pipeline(&pipes.symbols);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                let range = 0..*count;
                 if matches!(kind, Kind::Effect)
                     && let Some(resolved) = resolved
                 {

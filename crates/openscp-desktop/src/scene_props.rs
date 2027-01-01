@@ -28,6 +28,47 @@ impl Props {
         self.placements.len()
     }
 
+    /// A lamp insertion or a path edit can shift Unit ordinals without
+    /// changing any prop instances. Keep template ranges and GPU slots intact.
+    pub(crate) fn remap_units(&mut self, previous: &[Unit], next: &[Unit]) -> bool {
+        if previous.len() == next.len()
+            && previous
+                .iter()
+                .zip(next)
+                .all(|(a, b)| a.family.starts_with("props:") == b.family.starts_with("props:"))
+        {
+            return true;
+        }
+        let mut slots = vec![None; next.len()];
+        let mut mapping = vec![None; previous.len()];
+        let mut props = next
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.family.starts_with("props:"));
+        for (i, _) in previous
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.family.starts_with("props:"))
+        {
+            let Some((j, _)) = props.next() else {
+                return false;
+            };
+            mapping[i] = Some(j);
+            slots[j] = self.slots[i];
+        }
+        if props.next().is_some() {
+            return false;
+        }
+        for placement in &mut self.placements {
+            let Some(j) = mapping[placement.unit] else {
+                return false;
+            };
+            placement.unit = j;
+        }
+        self.slots = slots;
+        true
+    }
+
     /// Slot zero belongs to the static building and the untransformed markers.
     pub fn matrix(&self, slot: u32, units: &[Unit], extent: f32) -> [[f32; 4]; 4] {
         let p = &self.placements[(slot - 1) as usize];

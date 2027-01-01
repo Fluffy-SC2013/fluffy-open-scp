@@ -15,6 +15,8 @@ mod draft;
 mod effects;
 #[path = "studio_hit.rs"]
 mod hit;
+#[path = "studio_updates.rs"]
+mod updates;
 pub use asset_export::AssetExport;
 #[cfg(all(
     test,
@@ -72,8 +74,8 @@ struct State {
     elapsed_ms: f64,
     native_schema: Option<Arc<Value>>,
     camera: Option<(Mat4, f32)>,
-    animated_mesh: Option<Vec<[Vec3; 3]>>,
-    picks: Option<hit::Picking>,
+    animated_mesh: Option<Arc<Vec<[Vec3; 3]>>>,
+    picks: Option<Arc<hit::Picking>>,
     painted_white: bool,
     painted_effects: Vec<bool>,
     samples: std::collections::VecDeque<(f64, f64)>,
@@ -101,6 +103,10 @@ impl Stage {
         state.frame.as_ref().unwrap().as_bytes(0).unwrap().to_vec()
     }
     /// Actual target dimensions and completion state for the building inspector.
+    #[cfg(all(feature = "shell-smoke", debug_assertions))]
+    pub fn loads(&self) -> usize {
+        self.0.lock().unwrap().load_times.len()
+    }
     pub fn model_span(&self) -> Option<[f64; 2]> {
         self.0.lock().ok()?.span
     }
@@ -292,11 +298,14 @@ impl Stage {
                         {
                             state.playback = building::Playback::Loading;
                         }
-                        let scene = state
-                            .scene
-                            .take()
-                            .filter(|_| state.last.as_ref().is_some_and(|r| r.0 == request.0));
-                        if scene.is_none() {
+                        // The old renderer owns the model, GPU buffers and atlas.
+                        // Transfer it to the worker even for a full reload. Dropping
+                        // it inside this UI lock can stall input for several seconds.
+                        let prior = state.scene.take();
+                        let unchanged = state.error.is_none() && state.last.as_ref().is_some_and(|r| r.0 == request.0);
+                        let patch = !unchanged && state.last.as_ref().is_some_and(|r| r.0.same_workbench(&request.0));
+                        let workbench = matches!(&request.0, Source::Building(..));
+                        if prior.is_none() || !(unchanged || patch) {
                             state.native_schema = None;
                             state.camera = None;
                             state.dimensions = None;
@@ -317,8 +326,22 @@ impl Stage {
                         state.last = Some(request.clone());
                         state.error = None;
                         let mut native = state.native.take();
+                        let prior_picks = state.picks.clone();
                         let task = cx.background_executor().spawn(async move {
-                            let start = scene.is_none().then(std::time::Instant::now);
+                            let started = std::time::Instant::now();
+                            let mut scene = prior;
+                            let patched = if patch && let Some(v) = scene.as_mut() {
+                                match v.refresh_units(&app, &request.0) {
+                                    Ok(changes) => changes,
+                                    Err(error) => return Ok(Err((scene, error))),
+                                }
+                            } else {
+                                updates::Changes::default()
+                            };
+                            if !unchanged && !patch {
+                                drop(scene.take());
+                            }
+                            let start = scene.is_none().then_some(started);
                             let mut scene = match scene {
                                 Some(v) => v,
                                 None => {
@@ -337,14 +360,21 @@ impl Stage {
                             if let Some(display) = request.3 {
                                 scene.apply_display(&app, display);
                             }
-                            let picks = start
-                                .filter(|_| scene.scene.editor.asset_preview)
-                                .and_then(|_| hit::Picking::collect(&scene.scene.editor.doc));
+                            let picks = (start.is_some() || patched.guides || patched.model || patched.props)
+                                .then(|| {
+                                    if !scene.scene.editor.asset_preview { return None; }
+                                    hit::Picking::updated(&scene.scene.editor.doc, prior_picks.as_deref(), &patched).map(Arc::new)
+                                });
+                            let mesh = (workbench && (start.is_some() || patched.model)).then(|| scene.pick_mesh());
                             let load_ms = start.map(|start| start.elapsed().as_secs_f64() * 1000.);
                             let started = std::time::Instant::now();
-                            let rendered = scene.paint(request.1, request.2)?;
+                            let rendered = match scene.paint(request.1, request.2) {
+                                Ok(image) => image,
+                                Err(error) if workbench => return Ok(Err((Some(scene),error))),
+                                Err(error) => return Err(error),
+                            };
                             let ms = started.elapsed().as_secs_f64() * 1000.;
-                            Ok::<_, anyhow::Error>((scene, rendered, native, ms, load_ms, picks))
+                            Ok::<_, anyhow::Error>(Ok((scene, rendered, native, ms, load_ms, picks, mesh)))
                         });
                         cx.spawn(async move |this, cx| {
                             let result = task.await;
@@ -353,9 +383,21 @@ impl Stage {
                                 let mut state = slot.lock().unwrap();
                                 state.running = false;
                                 match result {
-                                    Ok((scene, image, native, ms, load_ms, picks)) => {
-                                        if load_ms.is_some() {
+                                    Ok(Err((scene, error))) => {
+                                        // A malformed draft must not evict the last good scene.
+                                        state.scene = scene;
+                                        state.error = Some(error.to_string());
+                                    }
+                                    Ok(Ok((scene, image, native, ms, load_ms, picks, mesh))) => {
+                                        #[cfg(feature="shell-smoke")]
+                                        if std::env::var_os("OPENSCP_LIGHT_SMOKE").is_some() {
+                                            eprintln!("Studio frame: reload {load_ms:?} ms, draw {ms:.1} ms");
+                                        }
+                                        if let Some(picks) = picks {
                                             state.picks = picks;
+                                        }
+                                        if let Some(mesh) = &mesh {
+                                            state.animated_mesh = mesh.clone();
                                         }
                                         state.painted_white = scene.scene.editor.white_model;
                                         state.painted_effects.clear();
@@ -366,14 +408,6 @@ impl Stage {
                                         }
                                         state.animated = scene.scene.editor.neon_anim
                                             || scene.scene.editor.effect_playback;
-                                        if state.animated_mesh.is_none()
-                                            && matches!(
-                                                &state.last,
-                                                Some(Request(Source::Building(..), _, _, _))
-                                            )
-                                        {
-                                            state.animated_mesh = scene.pick_mesh();
-                                        }
                                         state.playback = scene.playback;
                                         state.frames += 1;
                                         state.elapsed_ms = ms;
@@ -394,6 +428,8 @@ impl Stage {
                                             state.load_times.push_back(load);
                                             state.gpu_name =
                                                 scene.scene.gpu.adapter.get_info().name;
+                                        }
+                                        if load_ms.is_some() || mesh.is_some() {
                                             let doc = &scene.scene.editor.doc;
                                             if let Content::Scene {
                                                 building: Some(model),
@@ -445,6 +481,10 @@ impl Stage {
                                             resource_preview::release_image(old, cx);
                                         }
                                         state.playback = building::Playback::Unavailable;
+                                        state.camera = None;
+                                        state.animated_mesh = None;
+                                        state.picks = None;
+                                        state.dimensions = None;
                                         state.error = Some(e.to_string());
                                     }
                                 }
@@ -471,7 +511,7 @@ impl Stage {
             .when_some(state.frame.clone(), |d, frame| {
                 d.child(img(frame).size_full().object_fit(ObjectFit::Contain))
             })
-            .when(state.frame.is_none(), |d| {
+            .when(state.frame.is_none() || state.error.is_some(), |d| {
                 if let Some(reason) = &state.error {
                     d.child(
                         muted(
@@ -519,7 +559,24 @@ mod dimension_tests {
         assert!(super::draft_lot_axes(&serde_json::Value::Null).is_none());
     }
 }
+fn fit_workbench(c: &mut Camera, bounds: [Vec3; 2], view: Vec2) {
+    let m = c.matrix(view.max(Vec2::ONE));
+    let mut peak = 0f32;
+    for i in 0..8 {
+        let p = Vec3::new(
+            bounds[i & 1].x,
+            bounds[(i >> 1) & 1].y,
+            bounds[(i >> 2) & 1].z,
+        );
+        peak = peak.max(m.project_point3(p).truncate().abs().max_element());
+    }
+    if peak.is_finite() && peak > 0.0001 {
+        c.zoom *= (0.83 / peak).clamp(0.5, 3.);
+    }
+}
 struct Renderer {
+    workbench: bool,
+    ground_revision: u64,
     scene: Scene,
     building_bounds: Option<[Vec3; 2]>,
     center: Vec3,
@@ -549,6 +606,13 @@ impl Renderer {
             &source,
             Source::Building(_, _, _, true) | Source::Property(_, _, true)
         );
+        let workbench = matches!(&source, Source::Building(..));
+        let ground_revision = match &source {
+            Source::Building(_, _, fields, _) => {
+                fields["groundRevision"].as_u64().unwrap_or_default()
+            }
+            _ => 0,
+        };
         let hidden = match &source {
             Source::Building(_, _, fields, _) => (
                 fields["previewHideModel"] == true,
@@ -731,6 +795,8 @@ impl Renderer {
         scene.editor.time_of_day = if night { 22. } else { 12. };
         scene.editor.relief = !ground_white;
         Ok(Self {
+            workbench,
+            ground_revision,
             scene,
             building_bounds,
             center,
@@ -755,6 +821,11 @@ impl Renderer {
                 // ThreeViewer.frameContent uses the model and the Lot, not the
                 // world origin. Reuse the package viewer's asset framing.
                 c.frame_asset(bounds);
+                if self.workbench {
+                    // Fit once in the reset orientation. Orbit must not change
+                    // the user's zoom when a different wall comes into view.
+                    fit_workbench(c, bounds, Vec2::new(size[0] as f32, size[1] as f32));
+                }
             }
             c.yaw += v.yaw;
             c.pitch = (c.pitch + v.pitch).clamp(0., 1.55);

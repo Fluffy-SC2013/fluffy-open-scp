@@ -306,6 +306,8 @@ impl Studio {
         {
             b.draft.data["lotSize"] = next.authored["lotSize"].clone();
         }
+        b.assets.ground_revision = b.assets.ground_revision.wrapping_add(1);
+        b.assets.inspector.scene = serde_json::from_slice(&next.revision).unwrap_or_default();
         b.base = next;
         b.invalidate();
         cx.notify();
@@ -432,7 +434,9 @@ pub(in super::super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) ->
         .gap_2()
         .flex_none()
         .child(heading(l.t("地块素材库", "Lot library")))
-        .when_some(shelf.error.as_deref(), |d,e| d.child(crate::ui::feedback::banner(p,e)))
+        .when_some(shelf.error.as_deref(), |d, e| {
+            d.child(crate::ui::feedback::banner(p, e))
+        })
         .child(
             stack()
                 .id("asset-lot-open")
@@ -604,7 +608,7 @@ mod tests {
         cx.update(|_, cx| {
             view.update(cx, |s, cx| {
                 use glam::Vec3;
-                s.project_lot_model(vec![[Vec3::ZERO, Vec3::X, Vec3::Y]], [0.; 2], cx);
+                s.project_lot_model(vec![[Vec3::ZERO, Vec3::X, Vec3::Y]].into(), [0.; 2], cx);
             })
         });
         cx.run_until_parked();

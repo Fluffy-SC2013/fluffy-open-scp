@@ -194,6 +194,8 @@ fn tune(
                 len = Some(l);
                 mid = start + dir * (l / 1.1) as f32;
                 (l / 8.0668).clamp(0.45, 2.)
+            } else if look != Look::Classic {
+                1.
             } else {
                 f64::from(tree.near(rot * mid) / if line { OFFSET } else { 2.8 }).clamp(0.65, 2.)
             };
@@ -273,22 +275,54 @@ fn scene_lamps(data: &Value) -> impl Iterator<Item = &Value> {
         .chain(array(&data["pendingScene"]["units"]))
         .filter(|v| v["kind"] == "light")
 }
+pub(super) struct Prepared {
+    mesh: std::sync::Weak<Vec<Tri>>,
+    rot: glam::Quat,
+    tree: Tree,
+}
+impl Prepared {
+    fn new(mesh: &Arc<Vec<Tri>>) -> Option<Self> {
+        let tris = mesh.as_ref();
+        if tris.is_empty()
+            || tris.len() > 1_000_000
+            || tris.iter().flatten().any(|p| !p.is_finite())
+        {
+            return None;
+        }
+        let rot = glam::Quat::from_rotation_z(-frame(tris));
+        let mut tris = tris.clone();
+        for p in tris.iter_mut().flatten() {
+            *p = rot * *p
+        }
+        let tree = Tree::new(tris);
+        Some(Self {
+            mesh: Arc::downgrade(mesh),
+            rot,
+            tree,
+        })
+    }
+}
+
+#[cfg(test)]
 fn plan_in_lot(
-    mut tris: Vec<Tri>,
+    tris: Vec<Tri>,
+    data: &mut Value,
+    action: Action,
+    center: Vec2,
+    look: Look,
+) -> Option<Status> {
+    plan_prepared(&Prepared::new(&Arc::new(tris))?, data, action, center, look)
+}
+fn plan_prepared(
+    prepared: &Prepared,
     data: &mut Value,
     action: Action,
     center: Vec2,
     look: Look,
 ) -> Option<Status> {
     let started = std::time::Instant::now();
-    if tris.is_empty() || tris.len() > 1_000_000 || tris.iter().flatten().any(|p| !p.is_finite()) {
-        return None;
-    }
-    let rot = glam::Quat::from_rotation_z(-frame(&tris));
-    for p in tris.iter_mut().flatten() {
-        *p = rot * *p
-    }
-    let tree = Tree::new(tris);
+    let tree = &prepared.tree;
+    let rot = prepared.rot;
     let (lo, hi) = (tree.lo, tree.hi);
     let size = hi - lo;
     if (size.x + size.y) * (1. + size.z / 4.) * 2. > 300000. {
@@ -301,7 +335,7 @@ fn plan_in_lot(
             None
         };
         let mut values: Vec<_> = scene_lamps(data).cloned().collect();
-        let count = tune(&tree, rot, &mut values, target, look);
+        let count = tune(tree, rot, &mut values, target, look);
         let mut values = values.into_iter();
         for path in ["/lightUnits", "/pendingScene/units"] {
             if let Some(rows) = data.pointer_mut(path).and_then(Value::as_array_mut) {
@@ -358,7 +392,7 @@ fn plan_in_lot(
         } else {
             profile[0]
         };
-        let h = illumination::height(&tree, a);
+        let h = illumination::height(tree, a);
         let profile = if look == Look::Classic {
             profile
         } else {
@@ -518,7 +552,7 @@ fn plan_in_lot(
             }
             if look != Look::Classic {
                 illumination::exposed(
-                    &tree,
+                    tree,
                     inward,
                     look,
                     skin,
@@ -544,6 +578,8 @@ fn run(s: &mut Studio, action: Action, cx: &mut Context<Studio>) {
         cx.notify();
         return;
     }
+    #[cfg(feature = "shell-smoke")]
+    let clicked = std::time::Instant::now();
     let Some(tris) = b.assets.stage.building_triangles() else {
         s.failed = Some(
             l.t(
@@ -556,7 +592,6 @@ fn run(s: &mut Studio, action: Action, cx: &mut Context<Studio>) {
         return;
     };
     let before = b.draft.data.clone();
-    let mut next = before.clone();
     let project = b.project.clone();
     let revision = b.base.revision.clone();
     if matches!(action, Action::Add) && array(&before["lotSize"]).len() != 2 {
@@ -565,39 +600,119 @@ fn run(s: &mut Studio, action: Action, cx: &mut Context<Studio>) {
         return;
     }
     let look = b.assets.parts.mode.lighting;
+    let cached = b.assets.parts.mode.lighting_geometry.take();
     b.assets.parts.mode.status = None;
+    #[cfg(feature = "shell-smoke")]
+    eprintln!("Light UI preparation {:?}", clicked.elapsed());
     s.read_service(
         cx,
         move |_| {
+            let mut next = before.clone();
             let scene: Value = serde_json::from_slice(&revision).unwrap_or_default();
             let offset = next["pendingScene"]["lot"]
                 .get("offset")
                 .unwrap_or(&scene["lot"]["overlayBoxOffset"]);
             let center =
                 Vec2::from(serde_json::from_value::<[f32; 2]>(offset.clone()).unwrap_or_default());
-            let status = plan_in_lot(tris, &mut next, action, center, look).ok_or_else(|| {
-                support::invalid(l.t(
-                    "自动布光失败，请检查模型或地块尺寸。",
-                    "Lighting failed. Check the model and lot dimensions.",
-                ))
-            })?;
-            Ok((next, status))
+            // The mesh identity changes only when the building geometry changes.
+            // Drop an obsolete tree here on the worker, never during a paint.
+            let prepared = cached
+                .filter(|c| c.mesh.ptr_eq(&Arc::downgrade(&tris)))
+                .or_else(|| Prepared::new(&tris).map(Arc::new));
+            let status = prepared
+                .as_ref()
+                .and_then(|geometry| plan_prepared(geometry, &mut next, action, center, look))
+                .ok_or_else(|| {
+                    support::invalid(l.t(
+                        "自动布光失败，请检查模型或地块尺寸。",
+                        "Lighting failed. Check the model and lot dimensions.",
+                    ))
+                })?;
+            #[cfg(feature = "shell-smoke")]
+            eprintln!("Light plan ready {:?}", clicked.elapsed());
+            Ok((before, next, status, prepared))
         },
-        move |s, (next, status), cx| {
+        move |s, (before, next, status, prepared), cx| {
             s.edit_behavior(cx, |b, _| {
                 if b.project != project
+                    || !b.assets.stage.building_triangles().is_some_and(|mesh| {
+                        prepared
+                            .as_ref()
+                            .is_some_and(|c| c.mesh.ptr_eq(&Arc::downgrade(&mesh)))
+                    })
                     || b.draft.data != before
                     || b.assets.section != Section::Parts
                 {
                     b.assets.parts.mode.status = Some(Status::Stale);
                     return;
                 }
+                b.assets.parts.mode.lighting_geometry = prepared;
                 b.mutate(|d| d.data = next);
                 b.assets.parts.mode.status = Some(status)
             });
         },
     );
 }
+#[cfg(all(feature = "shell-smoke", debug_assertions))]
+impl Studio {
+    pub(in crate::ui::shell) fn smoke_lighting(
+        &mut self,
+        step: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        assert!(self.smoke && self.shell_test);
+        let b = self.shell.flow.behavior.as_mut().unwrap();
+        if step == 2 {
+            b.assets.editing_primary = true;
+            b.assets.render.refined = true;
+            super::super::activate(self, w, cx, 0);
+            return true;
+        }
+        if b.assets.stage.camera_busy() || !b.assets.stage.frame_metrics().1 {
+            return false;
+        }
+        let lamps = scene_lamps(&b.draft.data).count();
+        eprintln!("Light step {step}, {lamps} lamps");
+        match step {
+            3 => run(self, Action::Add, cx),
+            4 => {
+                assert!(lamps > 0);
+                b.assets.parts.mode.lighting = Look::Glass;
+                run(self, Action::Tune, cx);
+            }
+            5 => {
+                b.assets.parts.mode.lighting = Look::Amber;
+                run(self, Action::Selected(0), cx);
+            }
+            6 => b.history(false),
+            7 => b.history(true),
+            8 => {
+                b.assets.section = Section::Paths;
+                b.assets.drawing_path = true;
+                let mut path = 0;
+                b.mutate(|d| path = paths::create(&mut d.data, "pedestrian"));
+                b.assets.path = path;
+                for x in [-0.1, 0.1] {
+                    viewport::click(b, Vec2::new(x, -0.4), Vec2::new(900., 650.), false);
+                }
+                assert_eq!(array(&b.draft.data["paths"][path]["pointIds"]).len(), 2);
+                b.assets.drawing_path = false;
+            }
+            9 => self.save_behavior(cx),
+            _ => {
+                assert!(self.saved, "{:?}", self.failed);
+                assert_eq!(b.assets.stage.loads(), 1);
+                assert_eq!(b.draft.data, b.base.authored);
+                eprintln!(
+                    "Studio retained the original scene through light edits, path drawing and save"
+                );
+            }
+        }
+        true
+    }
+}
+
 pub(super) fn controls(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
     let lamps: Vec<_> = scene_lamps(&b.draft.data).enumerate().collect();

@@ -130,6 +130,7 @@ impl Behaviors {
         }
     }
     fn invalidate(&mut self) {
+        self.assets.invalidate_projection();
         self.report = None;
         self.conflicts.clear()
     }
@@ -444,11 +445,17 @@ impl Studio {
         self.service(
             cx,
             move |a| {
+                #[cfg(feature = "shell-smoke")]
+                let start = std::time::Instant::now();
                 let concerns = bins(&data);
                 let ground = data["pendingScene"]
                     .get("lot")
                     .filter(|v| v.is_object())
                     .cloned();
+                let tree_changed = source.revision.is_empty()
+                    || removed
+                    || ground.is_some()
+                    || panel_request.is_some();
                 let (mut next, mut report) =
                     workflow::check_behavior(a, &project, &source, data, save)
                         .map_err(|e| support::invalid(message(e, l)))?;
@@ -481,26 +488,22 @@ impl Studio {
                         )),
                     }
                 }
-                // A Blender or lamp placement may contain non-integral f64
-                // transforms. Continue from the decoded bytes after persistence
-                // so the next edit sees exactly what reopening the scene sees.
-                if save && !next.revision.is_empty() {
-                    let (disk, _) = workflow::load_behavior(a, &project)
-                        .map_err(|e| support::invalid(message(e, l)))?;
-                    if disk.revision == next.revision {
-                        next = disk;
-                    }
-                }
+                // check_behavior returns the authored projection parsed from
+                // the exact bytes already verified against disk.
                 let panel = panel_request
                     .map(|request| assets::panels::Config::commit(a, &project, request));
                 let metadata = if save {
                     Some((
                         assets::manifest::read(a, &project).ok(),
-                        assets::source::read(a, &project),
+                        tree_changed
+                            .then(|| assets::source::read(a, &project))
+                            .flatten(),
                     ))
                 } else {
                     None
                 };
+                #[cfg(feature = "shell-smoke")]
+                eprintln!("Studio validate/write/readback {:?}", start.elapsed());
                 Ok((project, next, report, concerns, panel, metadata))
             },
             move |s, (project, next, report, conflicts, panel, metadata), cx| {
@@ -571,6 +574,7 @@ impl Studio {
                     }
                     if let Some((doc, entries)) = metadata {
                         b.assets.tree.replace(entries);
+                        b.assets.tree.saved_scene(next.revision.len());
                         if let Some(doc) = doc {
                             let value = b.assets.manifest.saved(doc, cx);
                             if !b.assets.child

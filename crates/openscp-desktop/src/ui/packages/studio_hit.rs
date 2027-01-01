@@ -4,22 +4,12 @@ use super::*;
 
 impl Stage {
     /// Authored world-space positions, using the same LOD and transforms as picking.
-    pub fn building_triangles(&self) -> Option<Vec<[Vec3; 3]>> {
+    pub fn building_triangles(&self) -> Option<Arc<Vec<[Vec3; 3]>>> {
         let state = self.0.lock().ok()?;
         let Request(Source::Building(..), _, _, _) = state.last.as_ref()? else {
             return None;
         };
-        let (_, extent) = state.camera?;
-        let snapshot = state.animated_mesh.as_ref();
-        let mesh = match snapshot {
-            Some(v) => v.clone(),
-            None => state.scene.as_ref()?.pick_mesh()?,
-        };
-        Some(
-            mesh.into_iter()
-                .map(|tri| tri.map(|v| v * extent))
-                .collect(),
-        )
+        state.animated_mesh.clone()
     }
 
     pub fn building_hit(&self, pointer: Vec2) -> Option<[Vec3; 2]> {
@@ -31,7 +21,12 @@ impl Stage {
         // Hit-test its last displayed pose, never the new in-flight camera.
         if let Some(mesh) = &state.animated_mesh {
             let (camera, extent) = state.camera?;
-            return hit(mesh.iter().copied(), camera, extent, pointer);
+            return hit(
+                mesh.iter().copied(),
+                camera * Mat4::from_scale(Vec3::splat(extent.recip())),
+                1.,
+                pointer,
+            );
         }
         state
             .scene
@@ -40,7 +35,7 @@ impl Stage {
     }
 }
 impl Renderer {
-    pub(super) fn pick_mesh(&self) -> Option<Vec<[Vec3; 3]>> {
+    pub(super) fn pick_mesh(&self) -> Option<Arc<Vec<[Vec3; 3]>>> {
         let Content::Scene {
             building: Some(model),
             ..
@@ -48,13 +43,14 @@ impl Renderer {
         else {
             return None;
         };
-        Some(
+        let extent = self.scene.editor.doc.extent;
+        Some(Arc::new(
             model
                 .vertices
                 .chunks_exact(3)
-                .map(|tri| std::array::from_fn(|i| Vec3::from(tri[i].pos)))
+                .map(|tri| std::array::from_fn(|i| Vec3::from(tri[i].pos) * extent))
                 .collect(),
-        )
+        ))
     }
     pub(super) fn building_hit(&self, pointer: Vec2, viewport: Vec2) -> Option<[Vec3; 2]> {
         let editor = &self.scene.editor;
@@ -134,11 +130,20 @@ struct Instance {
 }
 #[derive(Default)]
 pub(super) struct Picking {
-    templates: Vec<Vec<[Vec3; 3]>>,
+    templates: Vec<Arc<Vec<[Vec3; 3]>>>,
+    prop_count: usize,
     instances: Vec<Instance>,
 }
 impl Picking {
+    #[cfg(test)]
     pub(super) fn collect(doc: &crate::document::Document) -> Option<Self> {
+        Self::updated(doc, None, &Default::default())
+    }
+    pub(super) fn updated(
+        doc: &crate::document::Document,
+        previous: Option<&Self>,
+        delta: &super::updates::Changes,
+    ) -> Option<Self> {
         let Content::Scene {
             json,
             units,
@@ -163,14 +168,21 @@ impl Picking {
             })
             .collect();
         if let Some(props) = props {
-            for t in &props.templates {
-                picks.templates.push(
+            for (i, t) in props.templates.iter().enumerate() {
+                if let Some(prior) = previous
+                    .filter(|_| !delta.props)
+                    .and_then(|p| p.templates.get(i))
+                {
+                    picks.templates.push(prior.clone());
+                    continue;
+                }
+                picks.templates.push(Arc::new(
                     t.model
                         .vertices
                         .chunks_exact(3)
                         .map(|tri| std::array::from_fn(|i| Vec3::from(tri[i].pos)))
                         .collect(),
-                );
+                ));
             }
             for (i, &slot) in props.slots.iter().enumerate() {
                 let Some(slot) = slot else { continue };
@@ -190,14 +202,22 @@ impl Picking {
                 });
             }
         }
-        for d in decals {
+        picks.prop_count = picks.templates.len();
+        for (i, d) in decals.iter().enumerate() {
             let template = picks.templates.len();
-            picks.templates.push(
-                d.vertices
-                    .chunks_exact(3)
-                    .map(|tri| std::array::from_fn(|i| Vec3::from(tri[i].position) / doc.extent))
-                    .collect(),
-            );
+            let prior = previous
+                .filter(|_| !delta.decals)
+                .and_then(|p| p.templates.get(p.prop_count + i));
+            picks.templates.push(prior.cloned().unwrap_or_else(|| {
+                Arc::new(
+                    d.vertices
+                        .chunks_exact(3)
+                        .map(|tri| {
+                            std::array::from_fn(|i| Vec3::from(tri[i].position) / doc.extent)
+                        })
+                        .collect(),
+                )
+            }));
             picks.instances.push(Instance {
                 key: ("decal".into(), d.index as usize),
                 template,
@@ -208,7 +228,7 @@ impl Picking {
         let mut symbols = [None; 5];
         crate::gpu::preview_symbols(doc, |row, shape, white, matrix| {
             let template = *symbols[shape as usize].get_or_insert_with(|| {
-                picks.templates.push(symbol(shape));
+                picks.templates.push(Arc::new(symbol(shape)));
                 picks.templates.len() - 1
             });
             picks.instances.push(Instance {
@@ -250,17 +270,22 @@ impl Stage {
         let Request(Source::Building(..), _, _, _) = state.last.as_ref()? else {
             return None;
         };
-        let (camera, _) = state.camera?;
+        let (camera, extent) = state.camera?;
         let unit = state
             .picks
             .as_ref()
             .and_then(|p| p.nearest(camera, pointer, state.painted_white, &state.painted_effects));
         if model_selectable
             && let Some(mesh) = state.animated_mesh.as_ref()
-            && let Some([point, _]) = hit(mesh.iter().copied(), camera, 1., pointer)
+            && let Some([point, _]) = hit(
+                mesh.iter().copied(),
+                camera * Mat4::from_scale(Vec3::splat(extent.recip())),
+                1.,
+                pointer,
+            )
             && unit
                 .as_ref()
-                .is_none_or(|(_, depth)| camera.project_point3(point).z < *depth)
+                .is_none_or(|(_, depth)| camera.project_point3(point / extent).z < *depth)
         {
             return Some(("model".into(), 0));
         }
@@ -322,11 +347,14 @@ mod tests {
                 None,
             ));
             s.camera = Some((Mat4::IDENTITY, 32.));
-            s.animated_mesh = Some(vec![[
-                Vec3::new(-1., -1., 0.5),
-                Vec3::new(1., -1., 0.5),
-                Vec3::new(0., 1., 0.5),
-            ]]);
+            s.animated_mesh = Some(Arc::new(vec![
+                [
+                    Vec3::new(-1., -1., 0.5),
+                    Vec3::new(1., -1., 0.5),
+                    Vec3::new(0., 1., 0.5),
+                ]
+                .map(|v| v * 32.),
+            ]));
         }
         assert_eq!(
             stage.building_hit(Vec2::ZERO).unwrap()[0],
@@ -358,12 +386,15 @@ mod tests {
             ));
             s.camera = Some((Mat4::IDENTITY, extent));
             s.painted_white = true;
-            s.picks = Picking::collect(&doc);
-            s.animated_mesh = Some(vec![[
-                Vec3::new(-1., -1., 0.01),
-                Vec3::new(1., -1., 0.01),
-                Vec3::new(0., 1., 0.01),
-            ]]);
+            s.picks = Picking::collect(&doc).map(Arc::new);
+            s.animated_mesh = Some(Arc::new(vec![
+                [
+                    Vec3::new(-1., -1., 0.01),
+                    Vec3::new(1., -1., 0.01),
+                    Vec3::new(0., 1., 0.01),
+                ]
+                .map(|v| v * extent),
+            ]));
         }
         // Several anchors overlap. The click is >14 px from all of them.
         assert_eq!(

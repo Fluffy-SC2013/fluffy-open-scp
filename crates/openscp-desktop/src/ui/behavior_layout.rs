@@ -9,6 +9,7 @@ pub(super) struct Placement {
     status: Option<lights::Status>,
     lamp: usize,
     lighting: lights::Look,
+    lighting_geometry: Option<Arc<lights::Prepared>>,
     surface: bool,
     axis: usize,
     spacing: u32,

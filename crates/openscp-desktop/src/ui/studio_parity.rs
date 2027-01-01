@@ -439,7 +439,12 @@ impl Studio {
                         }
                         1 => s.develop_project(w, cx),
                         2..=10 if layout => {
-                            if !s.smoke_prop_replacement(step,w,cx) {
+                            let ready = if std::env::var_os("OPENSCP_LIGHT_SMOKE").is_some() {
+                                s.smoke_lighting(step,w,cx)
+                            } else {
+                                s.smoke_prop_replacement(step,w,cx)
+                            };
+                            if !ready {
                                 return false;
                             }
                             hold = 2;

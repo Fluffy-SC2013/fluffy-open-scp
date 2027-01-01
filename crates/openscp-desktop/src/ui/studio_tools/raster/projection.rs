@@ -48,7 +48,7 @@ impl Studio {
     }
     pub(in crate::ui::shell) fn project_lot_model(
         &mut self,
-        triangles: Vec<[Vec3; 3]>,
+        triangles: std::sync::Arc<Vec<[Vec3; 3]>>,
         center: [f32; 2],
         cx: &mut Context<Self>,
     ) {

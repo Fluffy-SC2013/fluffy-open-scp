@@ -95,6 +95,8 @@ pub(super) struct Panel {
     pub(super) ground: bool,
     path: usize,
     stage: Stage,
+    native_preview: Stage,
+    ground_revision: u64,
     camera: View,
     tools: viewport::Tools,
     split: workspace::Split,
@@ -713,6 +715,7 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
     } else if !snapshot["assetPath"].is_string() {
         snapshot["assetPath"] = data["nativeLotm"].clone();
     }
+    snapshot["groundRevision"] = json!(a.ground_revision);
     let source = if let Some((path, tgi)) = &a.native {
         StageSource::Property(path.clone(), *tgi, false)
     } else {
@@ -723,9 +726,12 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
             false,
         )
     };
-    let mut stage = a
-        .stage
-        .show_with_display(source, a.camera, Some(a.render), p, cx);
+    let preview = if a.native.is_some() {
+        &a.native_preview
+    } else {
+        &a.stage
+    };
+    let mut stage = preview.show_with_display(source, a.camera, Some(a.render), p, cx);
     if (a.child || a.editing_primary) && a.native.is_none() && !a.inspector.hide_dimensions {
         stage = a.stage.building_dimensions(stage, p, b.lot_facing());
     }

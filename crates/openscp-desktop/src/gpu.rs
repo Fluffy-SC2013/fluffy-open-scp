@@ -93,7 +93,7 @@ impl Gpu {
         self.prepare_document(doc, false)
     }
     fn prepare_document(&self, doc: &Document, preview: bool) -> Result<Painter> {
-        let mut painter = Painter::from_doc(self, w::TextureFormat::Bgra8UnormSrgb, doc)?;
+        let mut painter = Painter::from_doc(self, w::TextureFormat::Bgra8UnormSrgb, doc, preview)?;
         match &doc.content {
             Content::Mesh(model) => painter.set_geometry(self, doc, &model.vertices)?,
             Content::Scene { .. } if preview => {
@@ -195,7 +195,7 @@ pub(crate) use particles::ParticleDraw;
 mod preview;
 #[path = "refine.rs"]
 mod refine;
-pub(crate) use preview::{preview_bounds, preview_symbols};
+pub(crate) use preview::{OverlayChanges, preview_bounds, preview_symbols};
 struct Pipelines {
     overlays: OnceLock<preview::OverlayPipelines>,
     resolve: OnceLock<w::RenderPipeline>,
@@ -434,6 +434,7 @@ struct SceneModels {
     uniform: w::Buffer,
     bindings: w::BindGroup,
     transforms: w::Buffer,
+    light_data: w::Buffer,
     // Consecutive runs of markers for units with no corresponding mesh.
     markers: Vec<std::ops::Range<u32>>,
 }
@@ -500,11 +501,120 @@ pub struct Painter {
 }
 impl Painter {
     pub fn new(gpu: &Gpu, format: w::TextureFormat, ed: &Editor) -> Result<Self> {
-        Self::from_doc(gpu, format, &ed.doc)
+        Self::from_doc(gpu, format, &ed.doc, false)
+    }
+    #[cfg(test)]
+    pub(crate) fn studio_resources(&self) -> (Vec<w::Buffer>, w::Texture, w::Texture) {
+        let draws = self
+            .scene
+            .as_ref()
+            .unwrap()
+            .draws
+            .iter()
+            .map(|d| d.vertices.clone())
+            .collect();
+        (draws, self.input.clone(), self.ecology.clone())
     }
     #[cfg(test)]
     pub fn shadow_updates(&self) -> u32 {
         self.shadow.updates
+    }
+    fn scene_object(
+        gpu: &Gpu,
+        pipelines: &Arc<Pipelines>,
+        bindings: &w::BindGroup,
+        model: &crate::document::Model,
+        instances: std::ops::Range<u32>,
+        uploaded: &mut u64,
+    ) -> Result<SceneObject> {
+        let bytes = bytemuck::cast_slice(&model.vertices);
+        ensure!(
+            bytes.len() as u64 <= gpu.device.limits().max_buffer_size,
+            "input.size"
+        );
+        let vertices = gpu
+            .device
+            .create_buffer_init(&w::util::BufferInitDescriptor {
+                label: Some("Lot mesh"),
+                contents: bytes,
+                usage: w::BufferUsages::VERTEX
+                    | if instances.start == 0 {
+                        w::BufferUsages::COPY_DST
+                    } else {
+                        w::BufferUsages::empty()
+                    },
+            });
+        *uploaded += bytes.len() as u64;
+        let mut animated_uv = None;
+        let materials = materials::record(
+            gpu,
+            pipelines,
+            model,
+            &vertices,
+            bindings,
+            instances.clone(),
+            uploaded,
+            (instances.start == 0).then_some(&mut animated_uv),
+        );
+        Ok(SceneObject {
+            animated_uv,
+            vertices,
+            count: model.vertices.len() as u32,
+            instances,
+            materials,
+        })
+    }
+
+    pub(crate) fn refresh_props(&mut self, gpu: &Gpu, doc: &Document) -> Result<()> {
+        let Content::Scene { props, units, .. } = &doc.content else {
+            return Ok(());
+        };
+        let Some(scene) = &mut self.scene else {
+            return Ok(());
+        };
+        // Slot zero, the building's vertex buffer and its material bundles
+        // survive the update. Remove only the previous prop draws.
+        scene.draws.retain(|mesh| mesh.instances.start == 0);
+        if let Some(props) = props {
+            let matrices: Vec<_> = (1..=props.count() as u32)
+                .map(|i| props.matrix(i, units, doc.extent))
+                .collect();
+            let bytes = bytemuck::cast_slice(&matrices);
+            ensure!(
+                64 + bytes.len() as u64 <= scene.transforms.size(),
+                "input.size"
+            );
+            gpu.queue.write_buffer(&scene.transforms, 64, bytes);
+            self.uploaded += bytes.len() as u64;
+            for t in &props.templates {
+                scene.draws.push(Self::scene_object(
+                    gpu,
+                    &self.pipelines,
+                    &scene.bindings,
+                    &t.model,
+                    t.instances.clone(),
+                    &mut self.uploaded,
+                )?);
+            }
+        }
+        self.shadow.last = None;
+        Ok(())
+    }
+
+    /// The authored Studio scene renders lamps and paths with the overlay
+    /// pass. Package previews with clustered lighting use the full loader.
+    pub(crate) fn refresh_overlays(
+        &mut self,
+        gpu: &Gpu,
+        doc: &Document,
+        bounds: Option<[Vec3; 2]>,
+        changes: OverlayChanges,
+    ) -> Result<()> {
+        if let Some(layers) = &mut self.preview {
+            layers.refresh(gpu, doc, bounds, changes, &mut self.uploaded)?;
+            self.last_uniform = None;
+        }
+        Ok(())
     }
     pub(crate) fn workbench_depth(&self) -> Option<&w::TextureView> {
         self.targets.as_ref().map(|a| &a.depth)
@@ -515,33 +625,8 @@ impl Painter {
     pub fn format(&self) -> w::TextureFormat {
         self.pipelines.format
     }
-    fn from_doc(gpu: &Gpu, format: w::TextureFormat, doc: &Document) -> Result<Self> {
+    fn ground_textures(gpu: &Gpu, doc: &Document) -> Result<(w::Texture, w::Texture, u64)> {
         let d = &gpu.device;
-        let pipelines = gpu.for_format(format, doc.has_models());
-        // Project maps always paint their ground through the shared region scene.
-        // Prepare the standalone canvas only for documents that can draw it.
-        if !matches!(
-            doc.content,
-            Content::Height {
-                project: Some(_),
-                ..
-            } | Content::Mesh(_)
-        ) {
-            pipelines.prepare_grid(d);
-        }
-        if doc.has_models() {
-            pipelines
-                .resolve
-                .get_or_init(|| refine::pipeline(d, format));
-        }
-        let make_uniform = || {
-            d.create_buffer(&w::BufferDescriptor {
-                label: None,
-                size: (FLOATS * std::mem::size_of::<f32>()) as u64,
-                usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
         let fmt = if matches!(
             doc.content,
             Content::Texture(_) | Content::Scene { floor: Some(_), .. }
@@ -599,6 +684,166 @@ impl Painter {
                 ground.size(),
             );
         }
+        Ok((input, ground, bytes.map_or(0, |v| v.len() as u64)))
+    }
+    fn bind_layers(
+        d: &w::Device,
+        pipelines: &Pipelines,
+        uniform: &w::Buffer,
+        input: &w::Texture,
+        ground: &w::Texture,
+        transforms: &w::Buffer,
+        shadow: &shadow::Shadow,
+        light_data: &w::Buffer,
+    ) -> w::BindGroup {
+        d.create_bind_group(&w::BindGroupDescriptor {
+            label: None,
+            layout: &pipelines.layout,
+            entries: &[
+                w::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                w::BindGroupEntry {
+                    binding: 1,
+                    resource: w::BindingResource::TextureView(
+                        &input.create_view(&Default::default()),
+                    ),
+                },
+                w::BindGroupEntry {
+                    binding: 2,
+                    resource: w::BindingResource::TextureView(
+                        &ground.create_view(&Default::default()),
+                    ),
+                },
+                w::BindGroupEntry {
+                    binding: 3,
+                    resource: transforms.as_entire_binding(),
+                },
+                w::BindGroupEntry {
+                    binding: 4,
+                    resource: w::BindingResource::TextureView(&shadow.depth),
+                },
+                w::BindGroupEntry {
+                    binding: 5,
+                    resource: w::BindingResource::Sampler(&shadow.sampler),
+                },
+                w::BindGroupEntry {
+                    binding: 6,
+                    resource: shadow.transform.as_entire_binding(),
+                },
+                w::BindGroupEntry {
+                    binding: 7,
+                    resource: light_data.as_entire_binding(),
+                },
+            ],
+        })
+    }
+    fn scene_decals(
+        gpu: &Gpu,
+        pipelines: &Pipelines,
+        doc: &Document,
+    ) -> Option<crate::asset_surface::gpu::Decals> {
+        let format = pipelines.format;
+        match &doc.content {
+            Content::Scene { decals, .. } if !decals.is_empty() => {
+                Some(crate::asset_surface::gpu::Decals::new(
+                    gpu,
+                    format,
+                    pipelines.samples,
+                    &pipelines.layout,
+                    decals,
+                ))
+            }
+            _ => None,
+        }
+    }
+    pub(crate) fn refresh_decals(&mut self, gpu: &Gpu, doc: &Document) {
+        self.decals = Self::scene_decals(gpu, &self.pipelines, doc);
+        self.last_uniform = None;
+    }
+    pub(crate) fn refresh_ground(&mut self, gpu: &Gpu, doc: &Document) -> Result<()> {
+        let Some(scene) = &self.scene else {
+            return Ok(());
+        };
+        // The Lot pass alone samples these two textures. Existing material
+        // bundles keep their own bindings and the same transform storage.
+        let (input, ground, uploaded) = Self::ground_textures(gpu, doc)?;
+        self.bindings = Self::bind_layers(
+            &gpu.device,
+            &self.pipelines,
+            &self.uniform,
+            &input,
+            &ground,
+            &scene.transforms,
+            &self.shadow,
+            &scene.light_data,
+        );
+        self.input = input;
+        self.ecology = ground;
+        self.uploaded += uploaded;
+        self.upload(gpu, doc, Rect::full(doc.size));
+        self.last_uniform = None;
+        Ok(())
+    }
+    pub(crate) fn refresh_model(&mut self, gpu: &Gpu, doc: &Document) -> Result<()> {
+        let Content::Scene {
+            building: Some(model),
+            ..
+        } = &doc.content
+        else {
+            return Ok(());
+        };
+        let Some(scene) = &mut self.scene else {
+            return Ok(());
+        };
+        let model = Self::scene_object(
+            gpu,
+            &self.pipelines,
+            &scene.bindings,
+            model,
+            0..1,
+            &mut self.uploaded,
+        )?;
+        scene.draws.retain(|d| d.instances.start != 0);
+        scene.draws.insert(0, model);
+        self.shadow.last = None;
+        self.last_uniform = None;
+        Ok(())
+    }
+    fn from_doc(
+        gpu: &Gpu,
+        format: w::TextureFormat,
+        doc: &Document,
+        preview: bool,
+    ) -> Result<Self> {
+        let d = &gpu.device;
+        let pipelines = gpu.for_format(format, doc.has_models());
+        // Project maps always paint their ground through the shared region scene.
+        // Prepare the standalone canvas only for documents that can draw it.
+        if !matches!(
+            doc.content,
+            Content::Height {
+                project: Some(_),
+                ..
+            } | Content::Mesh(_)
+        ) {
+            pipelines.prepare_grid(d);
+        }
+        if doc.has_models() {
+            pipelines
+                .resolve
+                .get_or_init(|| refine::pipeline(d, format));
+        }
+        let make_uniform = || {
+            d.create_buffer(&w::BufferDescriptor {
+                label: None,
+                size: (FLOATS * std::mem::size_of::<f32>()) as u64,
+                usage: w::BufferUsages::UNIFORM | w::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let (input, ground, mut uploaded) = Self::ground_textures(gpu, doc)?;
         let mut matrices = vec![glam::Mat4::IDENTITY.to_cols_array_2d()];
         if let Content::Scene {
             props: Some(props),
@@ -608,60 +853,47 @@ impl Painter {
         {
             matrices.extend((1..=props.count() as u32).map(|i| props.matrix(i, units, doc.extent)));
         }
-        let transforms = d.create_buffer_init(&w::util::BufferInitDescriptor {
-            label: Some("Lot transforms"),
-            contents: bytemuck::cast_slice(&matrices),
-            usage: w::BufferUsages::STORAGE | w::BufferUsages::COPY_DST,
-        });
+        // Building material bundles and the shadow pass both bind this buffer.
+        // Keep their binding stable across prop insertions and removals. Reserve
+        // the scene parser's maximum slot count only for a live Studio building.
+        let usage = w::BufferUsages::STORAGE | w::BufferUsages::COPY_DST;
+        let transforms = if preview
+            && matches!(&doc.content, Content::Scene {
+            building: Some(_), json, ..
+        } if json["packagePreview"] != true)
+        {
+            let buffer = d.create_buffer(&w::BufferDescriptor {
+                label: Some("Studio instance slots"),
+                size: (crate::document::MAX_SCENE_UNITS as u64 + 1) * 64,
+                usage,
+                mapped_at_creation: false,
+            });
+            gpu.queue
+                .write_buffer(&buffer, 0, bytemuck::cast_slice(&matrices));
+            buffer
+        } else {
+            d.create_buffer_init(&w::util::BufferInitDescriptor {
+                label: Some("Lot transforms"),
+                contents: bytemuck::cast_slice(&matrices),
+                usage,
+            })
+        };
         let shadow = shadow::Shadow::new(gpu, &pipelines, doc, &transforms);
         let light_data = asset_lights::upload(d, doc)?;
         let bind = |uniform: &w::Buffer| {
-            d.create_bind_group(&w::BindGroupDescriptor {
-                label: None,
-                layout: &pipelines.layout,
-                entries: &[
-                    w::BindGroupEntry {
-                        binding: 0,
-                        resource: uniform.as_entire_binding(),
-                    },
-                    w::BindGroupEntry {
-                        binding: 1,
-                        resource: w::BindingResource::TextureView(
-                            &input.create_view(&Default::default()),
-                        ),
-                    },
-                    w::BindGroupEntry {
-                        binding: 2,
-                        resource: w::BindingResource::TextureView(
-                            &ground.create_view(&Default::default()),
-                        ),
-                    },
-                    w::BindGroupEntry {
-                        binding: 3,
-                        resource: transforms.as_entire_binding(),
-                    },
-                    w::BindGroupEntry {
-                        binding: 4,
-                        resource: w::BindingResource::TextureView(&shadow.depth),
-                    },
-                    w::BindGroupEntry {
-                        binding: 5,
-                        resource: w::BindingResource::Sampler(&shadow.sampler),
-                    },
-                    w::BindGroupEntry {
-                        binding: 6,
-                        resource: shadow.transform.as_entire_binding(),
-                    },
-                    w::BindGroupEntry {
-                        binding: 7,
-                        resource: light_data.as_entire_binding(),
-                    },
-                ],
-            })
+            Self::bind_layers(
+                d,
+                &pipelines,
+                uniform,
+                &input,
+                &ground,
+                &transforms,
+                &shadow,
+                &light_data,
+            )
         };
         let uniform = make_uniform();
         let bindings = bind(&uniform);
-        let mut uploaded = bytes.map_or(0, |v| v.len() as u64);
         let scene = if let Content::Scene {
             building, props, ..
         } = &doc.content
@@ -670,44 +902,17 @@ impl Painter {
             let uniform = make_uniform();
             let bindings = bind(&uniform);
             let mut draws = Vec::new();
-            let mut append =
-                |model: &crate::document::Model, instances: std::ops::Range<u32>| -> Result<()> {
-                    let bytes = bytemuck::cast_slice(&model.vertices);
-                    ensure!(
-                        bytes.len() as u64 <= d.limits().max_buffer_size,
-                        "input.size"
-                    );
-                    let vertices = d.create_buffer_init(&w::util::BufferInitDescriptor {
-                        label: Some("Lot mesh"),
-                        contents: bytes,
-                        usage: w::BufferUsages::VERTEX
-                            | if instances.start == 0 {
-                                w::BufferUsages::COPY_DST
-                            } else {
-                                w::BufferUsages::empty()
-                            },
-                    });
-                    uploaded += bytes.len() as u64;
-                    let mut animated_uv = None;
-                    let materials = materials::record(
-                        gpu,
-                        &pipelines,
-                        model,
-                        &vertices,
-                        &bindings,
-                        instances.clone(),
-                        &mut uploaded,
-                        (instances.start == 0).then_some(&mut animated_uv),
-                    );
-                    draws.push(SceneObject {
-                        animated_uv,
-                        vertices,
-                        count: model.vertices.len() as u32,
-                        instances,
-                        materials,
-                    });
-                    Ok(())
-                };
+            let mut append = |model: &crate::document::Model, instances| -> Result<()> {
+                draws.push(Self::scene_object(
+                    gpu,
+                    &pipelines,
+                    &bindings,
+                    model,
+                    instances,
+                    &mut uploaded,
+                )?);
+                Ok(())
+            };
             if let Some(model) = building {
                 append(model, 0..1)?;
             }
@@ -737,6 +942,7 @@ impl Painter {
                 uniform,
                 bindings,
                 transforms,
+                light_data,
                 markers,
             })
         } else {
@@ -751,18 +957,7 @@ impl Painter {
             scene,
             preview: None,
             particles: None,
-            decals: match &doc.content {
-                Content::Scene { decals, .. } if !decals.is_empty() => {
-                    Some(crate::asset_surface::gpu::Decals::new(
-                        gpu,
-                        format,
-                        pipelines.samples,
-                        &pipelines.layout,
-                        decals,
-                    ))
-                }
-                _ => None,
-            },
+            decals: Self::scene_decals(gpu, &pipelines, doc),
             map_ground: if let Content::Height {
                 project: Some(map), ..
             } = &doc.content

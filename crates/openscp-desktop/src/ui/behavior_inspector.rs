@@ -19,13 +19,21 @@ pub(super) enum Unit {
     Pending(usize),
     Saved(usize),
 }
+struct Projection {
+    revision: Arc<Vec<u8>>,
+    groups: [bool; 7],
+    hidden: HashSet<Unit>,
+    bytes: Arc<Vec<u8>>,
+    points: Value,
+}
 #[derive(Default)]
 pub(super) struct Inspector {
+    projection: std::cell::RefCell<Option<Projection>>,
     pub(super) tab: usize,
     notes: Option<properties::Notes>,
     pub(super) summary: Option<Result<sc_store::RenderTelemetrySummary, String>>,
     pub(super) selected: Option<Unit>,
-    scene: Value,
+    pub(super) scene: Value,
     hidden: HashSet<Unit>,
     groups: [bool; 7],
     hide_model: bool,
@@ -33,7 +41,19 @@ pub(super) struct Inspector {
     collapsed_light: [bool; 4],
     collapsed: [bool; 7],
 }
+impl Inspector {
+    pub(super) fn show_paths(&mut self) {
+        self.groups[6] = false;
+    }
+    pub(super) fn paths_hidden(&self) -> bool {
+        self.groups[6]
+    }
+}
 impl Panel {
+    pub(in super::super) fn invalidate_projection(&mut self) {
+        self.inspector.projection.get_mut().take();
+    }
+
     pub(in super::super) fn reset_unit_indices(&mut self) {
         let state = &mut self.inspector;
         if matches!(state.selected, Some(Unit::Saved(_) | Unit::Pending(_))) {
@@ -100,6 +120,16 @@ pub(super) fn projection(b: &Behaviors, fields: &mut Value) -> Arc<Vec<u8>> {
     if state.groups[0] {
         fields["previewHideLot"] = json!(true);
     }
+    // The viewport also requests projections for orbit, pointer motion,
+    // animation and resize. Serialize an edited scene only once per draft.
+    if let Some(cache) = state.projection.borrow().as_ref()
+        && Arc::ptr_eq(&cache.revision, &b.base.revision)
+        && cache.groups == state.groups
+        && cache.hidden == state.hidden
+    {
+        fields["pathPointUnits"] = cache.points.clone();
+        return cache.bytes.clone();
+    }
     if state.groups[1..].iter().all(|off| !*off)
         && state.hidden.is_empty()
         && array(&b.draft.data["pendingScene"]["units"]).is_empty()
@@ -133,7 +163,15 @@ pub(super) fn projection(b: &Behaviors, fields: &mut Value) -> Arc<Vec<u8>> {
     }
     fields["pathPointUnits"] = Value::Array(points);
     scene["units"] = Value::Array(rows);
-    Arc::new(serde_json::to_vec(&scene).unwrap_or_default())
+    let bytes = Arc::new(serde_json::to_vec(&scene).unwrap_or_default());
+    state.projection.replace(Some(Projection {
+        revision: b.base.revision.clone(),
+        groups: state.groups,
+        hidden: state.hidden.clone(),
+        bytes: bytes.clone(),
+        points: fields["pathPointUnits"].clone(),
+    }));
+    bytes
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Property {

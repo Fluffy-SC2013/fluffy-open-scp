@@ -16,6 +16,8 @@ use std::{
     sync::Arc,
 };
 
+pub(crate) const MAX_SCENE_UNITS: usize = 100_000;
+
 /// A revision belongs to the document, not to the currently selected project.
 /// Switching workbench tabs must never redirect an in-flight save.
 pub struct SceneFile {
@@ -534,6 +536,48 @@ impl Document {
         fields: &Value,
         game: Option<&Path>,
     ) -> Result<Self> {
+        let mut doc = Self::workbench_scene(revision, fields)?;
+        if let Content::Scene {
+            json,
+            building,
+            props,
+            units,
+            ..
+        } = &mut doc.content
+        {
+            let (model, extent) = scene_authored::load(json, root, doc.extent)
+                .or_else(|| game.and_then(|dir| scene_asset::load(json, dir, doc.extent)))
+                .ok_or_else(|| anyhow!("mesh.missing"))?;
+            *building = Some(model);
+            doc.extent = extent;
+            if let Some(dir) = game {
+                *props = scene_props::load(json, units, dir);
+            }
+        }
+        Ok(doc)
+    }
+    /// Normalize replacement geometry into the live viewport's coordinate
+    /// system. Prop matrices, camera pivot and overlays keep their world scale.
+    pub(crate) fn replacement_model(
+        json: &Value,
+        root: &Path,
+        game: Option<&Path>,
+        extent: f32,
+    ) -> Result<Box<Model>> {
+        let (mut model, scale) = scene_authored::load(json, root, extent)
+            .or_else(|| game.and_then(|dir| scene_asset::load(json, dir, extent)))
+            .ok_or_else(|| anyhow!("mesh.missing"))?;
+        if scale != extent {
+            for vertex in &mut model.vertices {
+                vertex.pos = (Vec3::from(vertex.pos) * (scale / extent)).into();
+            }
+            model.radius *= scale / extent;
+        }
+        Ok(model)
+    }
+    /// Parse the workbench's transient unit projection without reading model,
+    /// texture or package files. Shared by first load and overlay updates.
+    pub(crate) fn workbench_scene(revision: &[u8], fields: &Value) -> Result<Self> {
         let mut json: Value = if revision.is_empty() {
             serde_json::json!({"$schema":"openscp.lot-asset/1","units":[]})
         } else {
@@ -564,25 +608,7 @@ impl Document {
                     .cloned(),
             );
         }
-        let mut doc = Self::scene("asset.lot.json".into(), json)?;
-        if let Content::Scene {
-            json,
-            building,
-            props,
-            units,
-            ..
-        } = &mut doc.content
-        {
-            let (model, extent) = scene_authored::load(json, root, doc.extent)
-                .or_else(|| game.and_then(|dir| scene_asset::load(json, dir, doc.extent)))
-                .ok_or_else(|| anyhow!("mesh.missing"))?;
-            *building = Some(model);
-            doc.extent = extent;
-            if let Some(dir) = game {
-                *props = scene_props::load(json, units, dir);
-            }
-        }
-        Ok(doc)
+        Self::scene("asset.lot.json".into(), json)
     }
     pub fn scene(name: String, json: Value) -> Result<Self> {
         let model = json
@@ -598,7 +624,7 @@ impl Document {
             None if has_surface => &[],
             _ => bail!("scene.units"),
         };
-        ensure!(rows.len() <= 100_000, "input.size");
+        ensure!(rows.len() <= MAX_SCENE_UNITS, "input.size");
         ensure!(
             json["editor"].is_null() || json["editor"].is_object(),
             "scene.writes"
