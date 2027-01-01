@@ -9,7 +9,9 @@ use serde_json::json;
 #[path = "tools/offline/mod.rs"]
 mod offline;
 #[cfg(feature = "llm-offline")]
-pub use offline::{OfflineInputs, sdk_tools_for};
+pub use offline::{
+    BuildBindings, CoastalSources, OfflineInputs, sdk_tools_for, sdk_tools_with_builds,
+};
 
 fn object<const N: usize>(fields: [(&str, ToolSchema); N]) -> ToolSchema {
     Object {
@@ -26,10 +28,21 @@ fn read(
     input_schema: ToolSchema,
     output_schema: ToolSchema,
 ) -> ToolSpec {
+    tool_spec(id, ToolEffect::Read, zh, en, input_schema, output_schema)
+}
+
+fn tool_spec(
+    id: &str,
+    effect: ToolEffect,
+    zh: &str,
+    en: &str,
+    input_schema: ToolSchema,
+    output_schema: ToolSchema,
+) -> ToolSpec {
     ToolSpec {
         id: id.into(),
         major: 1,
-        effect: ToolEffect::Read,
+        effect,
         description: Text::Localized(
             [("zh-CN".into(), zh.into()), ("en-US".into(), en.into())].into(),
         ),
@@ -116,8 +129,7 @@ pub fn sdk_tools() -> Result<ToolRegistry, ToolError> {
 }
 
 #[cfg(feature = "map")]
-fn register_routes(tools: &mut ToolRegistry) -> Result<(), ToolError> {
-    use crate::map::transport::{Route, Tangents, decode_paths, encode};
+fn route_input() -> ToolSchema {
     let xyz = Array {
         items: Box::new(Number {
             minimum: -1e6,
@@ -137,45 +149,61 @@ fn register_routes(tools: &mut ToolRegistry) -> Result<(), ToolError> {
             },
         ),
     ]);
+    object([
+        (
+            "routes",
+            Array {
+                items: Box::new(route),
+                min_items: 1,
+                max_items: 4096,
+            },
+        ),
+        ("smooth", Boolean {}),
+    ])
+}
+
+#[cfg(feature = "map")]
+fn route_bytes(
+    ctx: &ToolContext<'_>,
+    arguments: &serde_json::Value,
+) -> Result<(usize, Vec<u8>), ToolError> {
+    use crate::map::transport::{Route, Tangents, decode_paths, encode};
+    let routes: Vec<Route> = serde_json::from_value(arguments["routes"].clone()).map_err(|_| {
+        ToolError::InvalidInput {
+            path: "$.routes".into(),
+        }
+    })?;
+    let mode = if arguments["smooth"] == true {
+        Tangents::Smooth
+    } else {
+        Tangents::Chord
+    };
+    let bytes = encode(&routes, mode).map_err(|e| ToolError::Failed {
+        reason: e.to_string(),
+    })?;
+    ctx.checkpoint()?;
+    if decode_paths(&bytes).ok().as_ref() != Some(&routes) {
+        return Err(ToolError::Failed {
+            reason: "map.routes.readback".into(),
+        });
+    }
+    Ok((routes.len(), bytes))
+}
+
+#[cfg(feature = "map")]
+fn register_routes(tools: &mut ToolRegistry) -> Result<(), ToolError> {
     tools.register(
         read(
             "openscp.map.validate-routes",
             "离线校验地图交通路径的编码和回读。每个顶点按 X、Y、Z 排列，单位为米。",
             "Check offline transport encoding and readback. Supply XYZ vertices in metres.",
-            object([
-                (
-                    "routes",
-                    Array {
-                        items: Box::new(route),
-                        min_items: 1,
-                        max_items: 4096,
-                    },
-                ),
-                ("smooth", Boolean {}),
-            ]),
+            route_input(),
             object([("routeCount", word()), ("encodedBytes", word())]),
         ),
         |ctx: &ToolContext<'_>, call: &ToolCall| {
-            let routes: Vec<Route> = serde_json::from_value(call.arguments["routes"].clone())
-                .map_err(|_| ToolError::InvalidInput {
-                    path: "$.routes".into(),
-                })?;
-            let mode = if call.arguments["smooth"] == true {
-                Tangents::Smooth
-            } else {
-                Tangents::Chord
-            };
-            let bytes = encode(&routes, mode).map_err(|e| ToolError::Failed {
-                reason: e.to_string(),
-            })?;
-            ctx.checkpoint()?;
-            if decode_paths(&bytes).ok().as_ref() != Some(&routes) {
-                return Err(ToolError::Failed {
-                    reason: "map.routes.readback".into(),
-                });
-            }
+            let (count, bytes) = route_bytes(ctx, &call.arguments)?;
             Ok(ToolOutput::new(
-                json!({"routeCount":routes.len(), "encodedBytes":bytes.len()}),
+                json!({"routeCount":count, "encodedBytes":bytes.len()}),
             ))
         },
     )

@@ -4,20 +4,20 @@
 
 ## 选择调用入口
 
-每行覆盖该顶层模块的全部子接口。LLM 列只列出 SDK 实际提供的工具，未列出的函数全部保留给代码调用。表中工具均为第 1 主版本、只读、默认未授权。根类型 `Error`、`Result`、`ResourceId` 由 Rust 调用方使用。
+每行覆盖该顶层模块的全部子接口。LLM 列只列出 SDK 实际提供的工具，未列出的函数全部保留给代码调用。表中工具均为第 1 主版本，默认未授权。未标明效果的工具为只读。根类型 `Error`、`Result`、`ResourceId` 由 Rust 调用方使用。
 
 | 模块 | 第三方代码使用的 Cargo feature | 原生用途 | LLM 工具或宿主职责 |
 |---|---|---|---|
 | `format` | 始终可用 | 文件签名识别 | `openscp.format.probe` |
 | `package` | package | DBPF 包读写 | `openscp.package.search`、`openscp.package.summary` |
-| `resource` | package | TGI 校验、资源与可选材质配置 | `openscp.resource.identity`、`openscp.resource.inspect`、`openscp.resource.instance-lod`、`openscp.resource.preview-property` |
+| `resource` | package | TGI 校验、资源与可选材质配置 | `openscp.resource.identity`、`openscp.resource.inspect`、`openscp.resource.instance-lod`、`openscp.resource.preview-property`、`openscp.resource.build-property-overlay` (build) |
 | `properties` | properties | 属性、地图状态和编解码 | `openscp.properties.inspect`、`openscp.properties.locale`、`openscp.properties.references`、`openscp.properties.semantic`、`openscp.properties.value` |
 | `rw4` | rw4 | 模型和材质 | `openscp.rw4.material`、`openscp.rw4.mesh`、`openscp.rw4.sections`、`openscp.rw4.texture` |
 | `argscript` | argscript | 脚本解析 | `openscp.argscript.analyze`、`openscp.argscript.split`、`openscp.argscript.symbol` |
-| `map` | map，原生地区读取另加 properties | 交通路径与离线地图 | `openscp.map.camera`、`openscp.map.city-plots`、`openscp.map.city-zoom-key`、`openscp.map.coastal-preview`、`openscp.map.decode-routes`、`openscp.map.height-summary`、`openscp.map.list-regions`、`openscp.map.plan-expansion`、`openscp.map.region`、`openscp.map.resource-brushes`、`openscp.map.resources`、`openscp.map.transport-entry`、`openscp.map.validate-routes`、`openscp.map.water` |
+| `map` | map，原生地区读取另加 properties | 交通路径与离线地图 | `openscp.map.camera`、`openscp.map.city-plots`、`openscp.map.city-zoom-key`、`openscp.map.coastal-preview`、`openscp.map.decode-routes`、`openscp.map.height-summary`、`openscp.map.list-regions`、`openscp.map.plan-expansion`、`openscp.map.region`、`openscp.map.resource-brushes`、`openscp.map.resources`、`openscp.map.transport-entry`、`openscp.map.validate-routes`、`openscp.map.water`、`openscp.map.build-coastal` (build)、`openscp.map.build-routes` (build) |
 | `building` | package + properties | 建筑身份及父链 | `openscp.building.core`、`openscp.building.menu-anchor` |
 | `save` | save | 存档读取与交换 | `openscp.save.clock`、`openscp.save.grids`、`openscp.save.inspect`、`openscp.save.metadata`、`openscp.save.population`、`openscp.save.resources`、`openscp.save.sample`、`openscp.save.snapshot-name`、`openscp.save.wind` |
-| `save_editor` | save-editor | 有限存档修改 | `openscp.save-editor.brush`、`openscp.save-editor.preview-cells` |
+| `save_editor` | save-editor | 有限存档修改 | `openscp.save-editor.brush`、`openscp.save-editor.preview-cells`、`openscp.save-editor.build-cells` (build) |
 | `save_context` | save-context | 安装、身份、地区绑定 | `openscp.save-context.group` |
 | `protocol` | protocol | 消息编解码 | `openscp.protocol.inspect-frame` |
 | `replay` | protocol | 离线消息回放 | `openscp.replay.inspect` |
@@ -30,7 +30,7 @@
 | `display` | 始终可用 | 显示与帧统计 | `openscp.display.analyze` |
 | `launch` | launch | 启动计划、进程启动 | `openscp.launch.check-traces` |
 | `extensions` | extensions | 扩展清单、能力匹配 | `openscp.extensions.inspect-manifest`、`openscp.extensions.inspect-result`、`openscp.extensions.validate-tool` |
-| `extension_host` | extension-host，内置工具另加 llm | 原生 CLI、授权执行 | 宿主注册、发现及执行工具 |
+| `extension_host` | extension-host，内置工具另加 llm | 原生 CLI、授权执行 | 宿主注册、发现及执行工具，`openscp.artifact.write` (write) |
 
 ### 第三方代码直接调用
 
@@ -67,7 +67,7 @@ assert_eq!(result.outcome.unwrap().data["format"], "Dbpf");
 
 ## 离线工具与输入范围
 
-`llm` 保留轻量入口，提供文件头识别，并按原有 feature 开放 TGI 和交通校验。`llm-offline` 启用上表的完整离线工具集，包含 29 项无文件依赖的工具。宿主通过 `sdk_tools_for` 为指定范围绑定输入后，最多再注册 36 项。两种入口都默认零授权。更换输入或范围时重建注册表和上下文。
+`llm` 保留轻量入口，提供文件头识别，并按原有 feature 开放 TGI 和交通校验。启用 `llm-offline` 后，`sdk_tools()` 提供 29 项无文件依赖的只读工具。宿主通过 `sdk_tools_for` 为指定范围绑定输入后，最多再注册 36 项只读工具。另有 4 项构建工具和 1 项写入工具需要使用下文的构建入口。所有入口都默认零授权。更换输入或范围时重建注册表和上下文。
 
 ```rust
 use openscp_sdk::{extension_host::{OfflineInputs, sdk_tools_for}, extensions::ToolEffect};
@@ -84,7 +84,48 @@ assert_eq!(session.execute(&call).outcome.unwrap().data["bytes"], 4);
 - `package` 绑定单个 DBPF，供包搜索、建筑、模型、PROP 和地区工具使用。`asset` 绑定单个资源的字节，也可用于独立交通路径解码。资源选择器 `resource` 接受 `asset` 或完整的十六进制 TGI，例如 `00B1B104:00000001:00000002`。参数中的数字 ID 使用十进制。模型无法提供本机路径。
 - `save` 绑定已解析的 EGB。场景还原和 PNG 缩略图还需要 `package` 中的地图，`sources` 按宿主给定顺序提供额外模型来源。`scmod` 和 `hdpack` 分别绑定 SCMOD 和 OpenSCP 高清纹理档案的字节。
 - 分页工具的 `offset` 默认从 0 开始，每页至多 64 行，根据 `total` 和已返回的行数继续取数。PROP 的 `valueJson` 保留原生值的序列化结构。包属性和存档单元格修改只在内存副本上试算，返回差异后丢弃副本。
-- `openscp.map.coastal-preview` 接受无符号 32 位种子，生成 8192 米海岸地形并返回水域占比及 16×16 高度采样。离线工具不创建项目、不写文件、不安装模组、不启动游戏或外部进程、不访问运行中的程序。GPU 窗口与进程控制保留给原生宿主。
+- `openscp.map.coastal-preview` 接受无符号 32 位种子，生成 8192 米海岸地形并返回水域占比及 16×16 高度采样。上述只读工具不创建项目、不写文件、不安装模组、不启动游戏或外部进程、不访问运行中的程序。GPU 窗口与进程控制保留给原生宿主。
+
+## 宿主授权构建与另存
+
+启用 `llm-offline`。原有 `sdk_tools()` 和 `sdk_tools_for()` 仍然只注册读工具。`sdk_tools_with_builds` 在相同读工具之外按绑定和目标类型注册构建器。构建只在内存生成候选产物，写入需要单独授权。宿主可以只提供构建能力。
+
+```rust
+use openscp_sdk::{
+    extension_host::{BuildBindings, CoastalSources, OfflineInputs, sdk_tools_with_builds},
+    extensions::ToolEffect,
+    properties::region_authoring::RegionLocale,
+};
+use std::{path::Path, time::{Duration, Instant}};
+
+let root = Path::new("D:/input/SimCityData");
+let mut bindings = BuildBindings::new("draft-7");
+bindings.coastal = Some(CoastalSources::open(
+    root, &root.join("Locale/en-us/Data.package"), RegionLocale::EnUs,
+).unwrap());
+bindings.output = Some("D:/exports/coast.package".into());
+let live_revision = bindings.revision.clone();
+let tools = sdk_tools_with_builds("project", OfflineInputs::default(), bindings).unwrap();
+let mut ctx = tools.context("project", Some("draft-7"), Instant::now() + Duration::from_secs(120));
+ctx.grant("openscp.map.build-coastal", 1, ToolEffect::Build).unwrap();
+let build = ctx.bind("openscp_map_build-coastal_v1", "c1", br#"{"seed":523}"#).unwrap();
+let artifact = ctx.execute(&build).outcome.unwrap();
+
+// 宿主核准候选产物后再授权写入，模型不能指定文件名。
+ctx.grant("openscp.artifact.write", 1, ToolEffect::Write).unwrap();
+let args = serde_json::json!({"artifactId":artifact.artifacts[0]});
+let write = ctx.bind("openscp_artifact_write_v1", "c2", args.to_string().as_bytes()).unwrap();
+let receipt = ctx.execute(&write).outcome.unwrap();
+assert_eq!(receipt.data["verified"], true);
+
+// 宿主更新修订号时，在同一个写锁中置换版本。新版本需要重新绑定。
+*live_revision.write().unwrap() = "draft-8".into();
+```
+
+- 一个注册表对应一个输入快照和一个内存产物槽，最多 128 MiB。输入映射在使用期间必须保持不变。每次获准开始构建时丢弃旧候选，构建失败不回退。并发构建或写入返回 `artifact.busy`。成功写入后清空候选。ID 是内容摘要，只有本注册表当前持有的字节可以被写入。
+- 宿主选择不重复的修订号并维护 `BuildBindings::revision`。构建开始、登记候选和发布前均检查范围与修订号，最终发布期间持有版本读锁。授权写入指允许导出当前候选。要对单件产物确认，请由宿主核对摘要，在独立上下文中只授权写入，并停止该注册表上的其他构建。
+- `output` 指向可信且已存在的导出目录中的新文件。写入器在同目录创建临时文件，同步、回读并核对 SHA-256。地图还要通过 `verify_coastal_region` 的原生检查。发布时不替换已有目标。模组安装、部署、覆盖存档和游戏运行不在授权范围。取消或超时若与最终发布同时发生，先核对目标和摘要。
+- [MCP 配置和工具参数](../openscp-mcp/README.md#构建并保存一张新地图) 说明各类输入、扩展名和半海湾模板的限制。
 
 ## 注册自己的工具
 

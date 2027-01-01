@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 mod analysis;
 mod archives;
+mod builds;
+pub use builds::{BuildBindings, CoastalSources};
 mod maps;
 mod resources;
 mod saves;
@@ -32,6 +34,24 @@ pub struct OfflineInputs {
 /// Register stateless tools plus the readers supported by a single host scope.
 /// This grants no authority. Callers still grant individual read tools per request.
 pub fn sdk_tools_for(scope: &str, inputs: OfflineInputs) -> Result<ToolRegistry, ToolError> {
+    registry(scope, inputs, None)
+}
+
+/// Register the optional artifact pipeline alongside the same offline readers.
+/// Building and publishing require separate grants for this exact scope and revision.
+pub fn sdk_tools_with_builds(
+    scope: &str,
+    inputs: OfflineInputs,
+    builds: BuildBindings,
+) -> Result<ToolRegistry, ToolError> {
+    registry(scope, inputs, Some(builds))
+}
+
+fn registry(
+    scope: &str,
+    inputs: OfflineInputs,
+    builds: Option<BuildBindings>,
+) -> Result<ToolRegistry, ToolError> {
     if !ToolCall::valid_context(scope, None) {
         return Err(ToolError::InvalidMessage);
     }
@@ -50,6 +70,9 @@ pub fn sdk_tools_for(scope: &str, inputs: OfflineInputs) -> Result<ToolRegistry,
     maps::bind(&mut tools, &bound)?;
     saves::bind(&mut tools, &bound)?;
     archives::bind(&mut tools, &bound)?;
+    if let Some(config) = builds {
+        builds::bind(&mut tools, bound, config)?;
+    }
     Ok(tools)
 }
 

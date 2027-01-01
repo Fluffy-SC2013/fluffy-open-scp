@@ -48,7 +48,8 @@ def main():
     cargo("test", "--locked", "-p", "openscp-extension-host", "--features", "test-fixtures")
     cargo("test", "--locked", "-p", "openscp-mcp")
     cargo("test", "--locked", "-p", "openscp-sdk", "--no-default-features",
-          "--features", "llm-offline", "--test", "llm", "--test", "offline_tools", "--test", "visual")
+          "--features", "llm-offline", "--test", "llm", "--test", "offline_tools", "--test", "visual",
+          "--test", "build_tools")
     cargo("run", "--manifest-path", str(ROOT / "crates/scmod/tests/consumer/Cargo.toml"))
     cargo("test", "--manifest-path", str(CONSUMER))
     cargo("test", "--manifest-path", str(CONSUMER), "--features", "extensions,extension-api,extension-host,llm")

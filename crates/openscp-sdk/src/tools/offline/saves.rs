@@ -123,6 +123,36 @@ fn snapshot(s: &OfflineInputs) -> Result<save::Snapshot<'_>, ToolError> {
 fn city(s: &OfflineInputs) -> Result<City, ToolError> {
     City::read(s.save.as_ref().unwrap(), 100000, 200000).map_err(|e| fail(e.code()))
 }
+pub(super) fn cells_input() -> ToolSchema {
+    object([
+        ("mapId", word()),
+        (
+            "edits",
+            array(
+                object([
+                    ("x", word()),
+                    ("y", word()),
+                    ("value", int(i32::MIN.into(), i32::MAX.into())),
+                ]),
+                1,
+                1024,
+            ),
+        ),
+    ])
+}
+pub(super) fn cell_edits(a: &Value) -> Vec<save_editor::CellEdit> {
+    a["edits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| save_editor::CellEdit {
+            x: uint(e, "x") as usize,
+            y: uint(e, "y") as usize,
+            value: e["value"].as_i64().unwrap() as i32,
+        })
+        .collect()
+}
+
 pub(super) fn bind(t: &mut ToolRegistry, b: &Bound) -> Registry {
     if b.inputs.save.is_none() {
         return Ok(());
@@ -248,22 +278,13 @@ pub(super) fn bind(t: &mut ToolRegistry, b: &Bound) -> Registry {
         "save-editor.preview-cells",
         "在内存副本试算修改并回读校验，不保存、不写盘。",
         "Simulate cell edits on a private copy, validate readback and discard the result.",
-        object([("mapId", word()), ("edits", array(object([("x", word()), ("y", word()), ("value", int(i32::MIN.into(), i32::MAX.into()))]), 1, 1024))]),
+        cells_input(),
         object([("changedCells", size()), ("tailUnchanged", boolean())]),
         |ctx, s, a| {
             let view = snapshot(s)?;
             let id = uint(a, "mapId");
             let before = view.maps.iter().find(|g| g.id == id).ok_or_else(|| fail("save.missing_map"))?;
-            let edits = a["edits"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|e| save_editor::CellEdit {
-                    x: uint(e, "x") as usize,
-                    y: uint(e, "y") as usize,
-                    value: e["value"].as_i64().unwrap() as i32,
-                })
-                .collect();
+            let edits=cell_edits(a);
             ctx.checkpoint()?;
             let data = save_editor::patch_maps(s.save.as_ref().unwrap().decoded_bytes(), view.header.environment, &[(id, edits)].into(), Default::default()).map_err(|e| fail(e.code()))?;
             let after = save::Snapshot::parse(&data, Default::default()).map_err(|e| fail(e.code()))?;

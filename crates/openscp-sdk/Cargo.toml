@@ -44,9 +44,10 @@ save-context = ["save", "launch", "distribution", "dep:serde_json"]
 extensions = ["dep:openscp-extension", "sc-launch?/native-profile"]
 extension-host = ["extensions", "dep:openscp-extension-host"]
 llm = ["extension-host", "dep:serde_json"]
-llm-offline = ["llm", "map", "argscript", "protocol", "save-editor", "save-context", "save-visualization", "hdpack", "dep:base64"]
+llm-offline = ["llm", "map", "argscript", "protocol", "save-editor", "save-context", "save-visualization", "hdpack", "dep:base64", "dep:tempfile"]
 
 [dependencies]
+tempfile = { version = "3", optional = true }
 serde = { workspace = true, optional = true }
 base64 = {version="0.22",optional=true}
 wgpu = {version="29", default-features=false, features=["std","dx12","vulkan","wgsl"], optional=true}

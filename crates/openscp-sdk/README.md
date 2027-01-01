@@ -2,6 +2,7 @@
 
 **[第三方 Rust 调用与 LLM 工具对照表](INTERFACES.md)** 覆盖所有顶层模块，附原生调用、模型调用和自定义工具注册示例。
 当前开发源码可选轻量的 `llm`，或启用 `llm-offline` 并用 `sdk_tools_for` 绑定离线输入。模型调用只开放宿主明确授权的工具，默认不联网、不连接模型、不启动 MCP 服务。
+使用 `sdk_tools_with_builds` 可按修订号分别授权内存构建和新文件导出。
 外部客户端可独立启动 [openscp-mcp 本地 stdio 服务端](../openscp-mcp/README.md)，复用相同的注册表和执行器。
 
 [社区基础设施架构与模块边界](ARCHITECTURE.md)

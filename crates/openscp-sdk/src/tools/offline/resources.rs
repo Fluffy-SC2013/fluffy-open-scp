@@ -280,6 +280,68 @@ pub(super) fn register(t: &mut ToolRegistry, b: &Bound) -> Registry {
     )
 }
 
+pub(super) fn property_input() -> ToolSchema {
+    object([
+        ("tgi", string(26)),
+        ("hash", word()),
+        ("operation", choice(&["set", "add", "multiply"])),
+        ("operand", num()),
+    ])
+}
+pub(super) fn compose_property(
+    s: &OfflineInputs,
+    a: &Value,
+) -> Result<(crate::package::OverlayEntry, Value), ToolError> {
+    use crate::resource::{Edit, ResourceChange, ScalarEdit, compose_resource};
+    use properties::Value as Scalar;
+    let id = tgi(str_at(a, "tgi"))?;
+    if id.type_id != building::PROPERTY_TYPE {
+        return Err(fail("properties.invalid_type"));
+    }
+    let hash = uint(a, "hash");
+    let base = crate::package::OverlayEntry::new(id, entry_bytes(s.package.as_ref().unwrap(), id)?);
+    let scalar = |bytes: &[u8]| {
+        props(bytes)?
+            .get(hash)
+            .and_then(|p| p.scalar().cloned())
+            .ok_or_else(|| fail("properties.missing_scalar"))
+    };
+    let before = scalar(&base.data)?;
+    let x = a["operand"].as_f64().unwrap();
+    let operand = match before {
+        Scalar::Int32(_) if x.fract() == 0. && (i32::MIN as f64..=i32::MAX as f64).contains(&x) => {
+            Scalar::Int32(x as i32)
+        }
+        Scalar::UInt32(_) if x.fract() == 0. && (0.0..=u32::MAX as f64).contains(&x) => {
+            Scalar::UInt32(x as u32)
+        }
+        Scalar::Float(_) => Scalar::Float(x as f32),
+        _ => return Err(fail("properties.invalid_operand")),
+    };
+    let edit = match str_at(a, "operation") {
+        "set" => ScalarEdit::Set(operand),
+        "add" => ScalarEdit::Add(operand),
+        _ => ScalarEdit::Multiply(operand),
+    };
+    let result = compose_resource(
+        &base,
+        &[ResourceChange {
+            owner: "sdk.preview".into(),
+            order: 0,
+            edit: Edit::Property { hash, edit },
+        }],
+    )
+    .map_err(|_| fail("resource.composition_failed"))?;
+    let number = |v: Scalar| match v {
+        Scalar::Int32(n) => json!(n),
+        Scalar::UInt32(n) => json!(n),
+        Scalar::Float(n) => json!(n),
+        _ => Value::Null,
+    };
+    let summary = json!({"before":number(before),"after":number(scalar(&result.entry.data)?)});
+    Ok((result.entry, summary))
+}
+
 fn add_package(t: &mut ToolRegistry, b: &Bound) -> Registry {
     if b.inputs.package.is_none() {
         return Ok(());
@@ -289,67 +351,9 @@ fn add_package(t: &mut ToolRegistry, b: &Bound) -> Registry {
         "resource.preview-property",
         "在副本试算 PROP 数值变化，返回前后值，不写包。",
         "Simulate a numeric PROP change on an in-memory copy. No package is written.",
-        object([
-            ("tgi", string(26)),
-            ("hash", word()),
-            ("operation", choice(&["set", "add", "multiply"])),
-            ("operand", num()),
-        ]),
+        property_input(),
         object([("before", num()), ("after", num())]),
-        |_, s, a| {
-            use crate::resource::{Edit, ResourceChange, ScalarEdit, compose_resource};
-            use properties::Value as Scalar;
-            let id = tgi(str_at(a, "tgi"))?;
-            if id.type_id != building::PROPERTY_TYPE {
-                return Err(fail("properties.invalid_type"));
-            }
-            let hash = uint(a, "hash");
-            let base = crate::package::OverlayEntry::new(
-                id,
-                entry_bytes(s.package.as_ref().unwrap(), id)?,
-            );
-            let scalar = |bytes: &[u8]| {
-                props(bytes)?
-                    .get(hash)
-                    .and_then(|p| p.scalar().cloned())
-                    .ok_or_else(|| fail("properties.missing_scalar"))
-            };
-            let before = scalar(&base.data)?;
-            let x = a["operand"].as_f64().unwrap();
-            let operand = match before {
-                Scalar::Int32(_)
-                    if x.fract() == 0. && (i32::MIN as f64..=i32::MAX as f64).contains(&x) =>
-                {
-                    Scalar::Int32(x as i32)
-                }
-                Scalar::UInt32(_) if x.fract() == 0. && (0.0..=u32::MAX as f64).contains(&x) => {
-                    Scalar::UInt32(x as u32)
-                }
-                Scalar::Float(_) => Scalar::Float(x as f32),
-                _ => return Err(fail("properties.invalid_operand")),
-            };
-            let edit = match str_at(a, "operation") {
-                "set" => ScalarEdit::Set(operand),
-                "add" => ScalarEdit::Add(operand),
-                _ => ScalarEdit::Multiply(operand),
-            };
-            let result = compose_resource(
-                &base,
-                &[ResourceChange {
-                    owner: "sdk.preview".into(),
-                    order: 0,
-                    edit: Edit::Property { hash, edit },
-                }],
-            )
-            .map_err(|_| fail("resource.composition_failed"))?;
-            let number = |v: Scalar| match v {
-                Scalar::Int32(n) => json!(n),
-                Scalar::UInt32(n) => json!(n),
-                Scalar::Float(n) => json!(n),
-                _ => Value::Null,
-            };
-            Ok(json!({"before":number(before),"after":number(scalar(&result.entry.data)?)}))
-        },
+        |_, s, a| compose_property(s, a).map(|(_, summary)| summary),
     )?;
     b.add(
         t,
