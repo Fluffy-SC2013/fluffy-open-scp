@@ -179,7 +179,7 @@ impl Studio {
                 page == Page::Overview
                     || current && page == self.shell.page
                     || self.changed_tab(page, cx)
-                    || protect_text && matches!(page, Page::Docs | Page::Notes | Page::Files)
+                    || protect_text && matches!(page, Page::Docs | Page::Notes)
             })
             .collect();
         if let Some(i) = self.shell.tabs.iter().position(|v| *v == self.shell.page) {
@@ -190,7 +190,7 @@ impl Studio {
     pub(super) fn close_tab(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
         if page == Page::Overview
             || self.changed_tab(page, cx)
-            || (matches!(page, Page::Docs | Page::Notes | Page::Files)
+            || (matches!(page, Page::Docs | Page::Notes)
                 && self.shell.text_changed(cx))
         {
             return;
@@ -230,7 +230,7 @@ impl Studio {
         let closable = |page: Page| {
             page != Page::Overview
                 && !self.changed_tab(page, cx)
-                && !(matches!(page, Page::Docs | Page::Notes | Page::Files)
+                && !(matches!(page, Page::Docs | Page::Notes)
                     && self.shell.text_changed(cx))
         };
         for (idx, &page) in self.shell.tabs.iter().enumerate() {
