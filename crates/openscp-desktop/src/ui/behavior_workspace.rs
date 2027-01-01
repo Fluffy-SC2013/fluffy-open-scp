@@ -349,6 +349,8 @@ fn library(_s: &Studio, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div 
 pub(in super::super) fn scene(s: &Studio, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let body = if let Some(sheet) = b.assets.tgi.as_ref() {
         tgi::view(sheet, p, cx)
+    } else if b.assets.section == Section::Paths && !b.assets.render_available(b) {
+        paths::board(b, p, cx)
     } else if !b.assets.render_available(b) {
         empty(p, cx)
     } else {
@@ -526,7 +528,11 @@ fn divider(i: usize, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Statefu
                     p.line
                 })),
         )
-        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).rounded(crate::ui::control_radius()).build(w, cx))
+        .tooltip(move |w, cx| {
+            gpui_component::tooltip::Tooltip::new(tip)
+                .rounded(crate::ui::control_radius())
+                .build(w, cx)
+        })
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |s, e: &MouseDownEvent, _, cx| {

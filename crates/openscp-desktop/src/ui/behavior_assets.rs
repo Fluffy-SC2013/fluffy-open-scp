@@ -105,6 +105,7 @@ pub(super) struct Panel {
     pub(super) to_remove: Vec<String>,
     panning: Option<Point<Pixels>>,
     drawing_path: bool,
+    path_kind: usize,
     render: packages::studio_scene::BuildingDisplay,
     lod: usize,
     drag: Option<Point<Pixels>>,
@@ -738,7 +739,7 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
     let change = |s: &mut Studio, cx: &mut Context<Studio>, k: f32| {
         if let Some(b) = s.shell.flow.behavior.as_mut() {
             let v = &mut b.assets.camera;
-            v.zoom = (v.zoom + k).clamp(-2.5, 3.);
+            v.zoom = (v.zoom + k).clamp(-0.45, 3.);
             cx.notify();
         }
     };
@@ -765,10 +766,17 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
         .overflow_hidden()
         .child(stage)
         .child(measure)
+        .when(a.section == Section::Paths && a.native.is_none(), |v| {
+            v.child(paths::overlay(b, p))
+        })
+        .when(paths::drawing(b), |v| v.cursor_crosshair())
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(|s, e: &MouseDownEvent, _, cx| {
+            cx.listener(|s, e: &MouseDownEvent, w, cx| {
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
+                    if paths::drawing(b) {
+                        s.focus.focus(w);
+                    }
                     if b.assets.tools.mode != 0
                         && let Err(message) = b.flush(cx, s.language)
                     {
@@ -824,11 +832,20 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
                 return;
             }
             if !e.dragging() {
+                if paths::drawing(b) {
+                    cx.notify();
+                }
                 b.assets.drag = None;
                 return;
             }
             if let Some(start) = b.assets.drag {
                 let delta = e.position - start;
+                if paths::drawing(b) && b.assets.tap.is_some() {
+                    if Vec2::new(delta.x.into(), delta.y.into()).length() <= 6. {
+                        return;
+                    }
+                    b.assets.tap = None;
+                }
                 match viewport::transform(b, Vec2::new(delta.x.into(), delta.y.into()), s.language)
                 {
                     Ok(true) => {
@@ -883,7 +900,7 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
         )
         .on_scroll_wheel(cx.listener(move |s, e: &ScrollWheelEvent, _, cx| {
             cx.stop_propagation();
-            change(s, cx, f32::from(e.delta.pixel_delta(px(26.)).y) * 0.005);
+            change(s, cx, viewport::wheel_step(e.delta));
         }));
     if !a.child && !a.editing_primary && level > 0 {
         return stack().flex_1().child(canvas.flex_1().min_h_0());

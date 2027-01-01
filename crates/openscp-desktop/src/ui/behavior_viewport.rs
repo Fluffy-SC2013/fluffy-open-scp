@@ -62,7 +62,8 @@ fn icon(
         .debug_selector(move || format!("studio-viewport-icon-{i}"))
         .size(px(if i >= 4 { 30. } else { 26. }))
         .justify_center()
-        .cursor_pointer().map(crate::ui::pressable)
+        .cursor_pointer()
+        .map(crate::ui::pressable)
         .rounded(px(4.))
         .bg(rgb(if active { p.active } else { p.surface }))
         .text_color(rgb(if active { p.ink } else { p.muted }))
@@ -70,7 +71,11 @@ fn icon(
         .border_color(rgb(p.line))
         .hover(|d| d.bg(rgb(p.active)).text_color(rgb(p.ink)))
         .child(asset_icon(name, if i >= 4 { 14. } else { 13. }))
-        .tooltip(move |w, cx| Tooltip::new(label).rounded(crate::ui::control_radius()).build(w, cx))
+        .tooltip(move |w, cx| {
+            Tooltip::new(label)
+                .rounded(crate::ui::control_radius())
+                .build(w, cx)
+        })
         .on_click(cx.listener(move |s, _, _, cx| {
             s.edit_behavior(cx, |b, _| {
                 let a = &mut b.assets;
@@ -158,11 +163,16 @@ pub(super) fn controls(
                     .child(
                         row()
                             .id("studio-close-tools")
-                            .cursor_pointer().map(crate::ui::pressable)
+                            .cursor_pointer()
+                            .map(crate::ui::pressable)
                             .size(px(22.))
                             .justify_center()
                             .child(asset_icon("X", 14.))
-                            .tooltip(move |w, cx| Tooltip::new(l.t("关闭", "Close")).rounded(crate::ui::control_radius()).build(w, cx))
+                            .tooltip(move |w, cx| {
+                                Tooltip::new(l.t("关闭", "Close"))
+                                    .rounded(crate::ui::control_radius())
+                                    .build(w, cx)
+                            })
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.edit_behavior(cx, |b, _| b.assets.tools.panel = None)
                             })),
@@ -189,7 +199,8 @@ pub(super) fn controls(
                         r = if exists {
                             r.child(
                                 tile.id(("preview-lod", i))
-                                    .cursor_pointer().map(crate::ui::pressable)
+                                    .cursor_pointer()
+                                    .map(crate::ui::pressable)
                                     .hover(|d| d.bg(rgb(p.active)))
                                     .on_click(cx.listener(move |s, _, _, cx| {
                                         s.edit_behavior(cx, |b, _| {
@@ -292,7 +303,7 @@ impl Tools {
 /// draft once for Undo, irrespective of the number of mouse-move events.
 pub(super) fn transform(b: &mut Behaviors, delta: Vec2, l: Locale) -> Result<bool, String> {
     let mode = b.assets.tools.mode;
-    if mode == 0 || b.assets.native.is_some() || b.assets.locked {
+    if mode == 0 || paths::drawing(b) || b.assets.native.is_some() || b.assets.locked {
         return Ok(false);
     }
     let selected = b.assets.inspector.selected;
@@ -385,18 +396,26 @@ fn intersect_ground(camera: glam::Mat4, extent: f32, ndc: Vec2) -> Option<glam::
     let point = (a + d * t) * extent;
     (t >= 0. && t <= 1. && point.is_finite()).then_some(point)
 }
+// View.zoom is logarithmic. Keep precision scrolling proportional while
+// bounding even a large Windows wheel event to about six percent.
+pub(super) fn wheel_step(delta: gpui::ScrollDelta) -> f32 {
+    let step = match delta {
+        gpui::ScrollDelta::Lines(v) => v.y * 0.02,
+        gpui::ScrollDelta::Pixels(v) => f32::from(v.y) * 0.0015,
+    };
+    if step.is_finite() {
+        step.clamp(-0.06, 0.06)
+    } else {
+        0.
+    }
+}
 pub(super) fn click(b: &mut Behaviors, ndc: Vec2, wh: Vec2, shift: bool) {
     if b.assets.native.is_some() {
         return;
     }
-    if !b.assets.locked
-        && b.assets.section == Section::Paths
-        && b.assets.drawing_path
-        && let Some(at) = ground(&b.assets.stage, ndc)
-    {
-        let index = b.assets.path;
-        if index < array(&b.draft.data["paths"]).len() {
-            b.mutate(|d| paths::append(&mut d.data, index, at.to_array()));
+    if paths::drawing(b) {
+        if let Some(at) = ground(&b.assets.stage, ndc) {
+            paths::place(b, at.to_array());
         }
         return;
     }
@@ -412,6 +431,16 @@ pub(super) fn click(b: &mut Behaviors, ndc: Vec2, wh: Vec2, shift: bool) {
 #[cfg(test)]
 mod tests {
     use glam::{Mat4, Vec2, Vec3};
+    #[test]
+    fn studio_ground_unprojection_wheel_is_bounded_and_reversible() {
+        use gpui::{ScrollDelta::*, point, px};
+        for lines in [1., 3., 12., 60.] {
+            let step = super::wheel_step(Lines(point(0., lines)));
+            assert!(step > 0. && step <= 0.06);
+            assert_eq!(step, -super::wheel_step(Lines(point(0., -lines))));
+        }
+        assert!(super::wheel_step(Pixels(point(px(0.), px(2.)))) < 0.005);
+    }
     #[test]
     fn studio_ground_unprojection_respects_camera_pose() {
         let camera = Mat4::perspective_rh(0.9, 1.3, 0.1, 200.)

@@ -1066,6 +1066,12 @@ impl Render for Studio {
                     return;
                 }
                 let command = e.keystroke.modifiers.control || e.keystroke.modifiers.platform;
+                if s.shell.page == Page::Develop && matches!(e.keystroke.key.as_str(),"enter"|"escape")
+                    && !gpui_component::WindowExt::has_focused_input(w,cx) && s.finish_path_draw(cx) {
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    return;
+                }
                 if e.keystroke.key == "f11" || (e.keystroke.key == "escape" && w.is_fullscreen()) {
                     w.toggle_fullscreen();
                     cx.stop_propagation();

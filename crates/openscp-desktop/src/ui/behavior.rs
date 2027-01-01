@@ -172,6 +172,7 @@ impl Behaviors {
                 self.assets.reset_unit_indices();
             }
             to.push(std::mem::replace(&mut self.draft, previous));
+            self.assets.sync_drawing(&self.draft.data);
             self.invalidate()
         }
     }
@@ -295,7 +296,8 @@ impl Studio {
         if let Err(e) = b.flush(cx, self.language) {
             self.failed = Some(e)
         } else {
-            op(b, self.language)
+            op(b, self.language);
+            b.assets.sync_drawing(&b.draft.data);
         }
         cx.notify()
     }

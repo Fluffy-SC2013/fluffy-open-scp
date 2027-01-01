@@ -176,6 +176,7 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     cx.run_until_parked();
     click(cx, "asset-parts");
     click(cx, "asset-paths");
+    click(cx, "asset-new-path-type-1");
     click(cx, "asset-add-path");
     let canvas = cx.debug_bounds("asset-path-board").unwrap();
     for dx in [-70., 0., 70.] {
@@ -185,6 +186,37 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
         );
         cx.run_until_parked();
     }
+    click(cx, "asset-path-pop");
+    cx.simulate_click(
+        canvas.center() + gpui::point(px(70.), px(1.)),
+        Default::default(),
+    );
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+        let path = &b.draft.data["paths"][0];
+        assert_eq!(path["type"], "vehicle");
+        assert_eq!(path["pointIds"].as_array().unwrap().len(), 3);
+    });
+    assert!(cx.debug_bounds("asset-add-path").is_some());
+    click(cx, "asset-path-finish");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("asset-add-path").is_some());
+    click(cx, "asset-new-path-type-0");
+    click(cx, "asset-add-path");
+    let canvas = cx.debug_bounds("asset-path-board").unwrap();
+    for y in [-30., 30.] {
+        cx.simulate_click(
+            canvas.center() + gpui::point(px(0.), px(y)),
+            Default::default(),
+        );
+        cx.run_until_parked();
+    }
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
     click(cx, "asset-parts");
     click(cx, "parts-tab-0");
     assert!(cx.debug_bounds("auto-place").is_some());
@@ -560,10 +592,12 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
             .len(),
         3
     );
-    assert_eq!(
-        manifest["dependencies"]["resources"]["pathEntries"],
-        json!(["0x418A18B1"])
-    );
+    let mut entries = manifest["dependencies"]["resources"]["pathEntries"]
+        .as_array()
+        .unwrap()
+        .clone();
+    entries.sort_by_key(|v| v.to_string());
+    assert_eq!(entries, vec![json!("0x03106C2E"), json!("0x418A18B1")]);
     let compiled = service::asset_build_m1::workbench_logic::compile(&scene, &|_| false).unwrap();
     assert_eq!(compiled.menu.unwrap()["title"], "New park");
     assert!(compiled.behaviors.iter().any(|b| b["type"] == "park"));
