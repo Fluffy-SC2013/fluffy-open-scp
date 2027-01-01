@@ -4,6 +4,7 @@
 namespace ocean {
 using Shader=IDirect3DPixelShader9;
 using Device=IDirect3DDevice9;
+extern "C" unsigned sdk_swell_variant(const DWORD*,unsigned,DWORD*,unsigned,bool);
 extern "C" unsigned sdk_ocean_variant(const DWORD*,unsigned,DWORD*,unsigned,bool);
 // c215 is scoped to a single bound water, atmosphere or road program. Reuse the
 // existing save / restore guards for state blocks, device loss and reset.
@@ -36,15 +37,15 @@ struct Phase {
     float saved[4],value[4];
 };
 static thread_local Phase phase;
-// Deep-water dispersion f=sqrt(g*|k|/(2*pi)), k in cycles per metre.
-// Reduce time in double precision before passing cycles to the shader.
+// Travel is reduced in double precision before it reaches the GPU.
+// The integer lattice repeats after 1024 cells, never at a frame boundary.
 static void cycles(double seconds,float* out){
-    constexpr double hz[]={0.19083,0.28032,0.41637};
+    constexpr double hz[]={.186,.312,0.};
     for(int i=0;i<3;++i){
-        const double t=seconds*hz[i];
-        out[i]=float(t-double(UINT64(t)));
+        const double t=seconds*(hz[i]/1024.);
+        out[i]=float(t-std::floor(t));
     }
-    out[3]=0;
+    out[3]=1;
 }
 static void restore(Device* d){
     if(phase.device!=d)return;
@@ -55,7 +56,7 @@ static void restore(Device* d){
        !memcmp(value,phase.value,sizeof(value)))
         d->SetPixelShaderConstantF(215,phase.saved,1);
 }
-static void update(Device* d,Shader* shader){
+static void update(Device* d,Shader* shader,unsigned swellPercent=100){
     const unsigned type=kind(shader);
     if(!type || FAILED(d->GetPixelShaderConstantF(215,phase.saved,1)))return;
     if(type==3){
@@ -75,6 +76,7 @@ static void update(Device* d,Shader* shader){
         if(!QueryPerformanceFrequency(&rate) || !QueryPerformanceCounter(&now))return;
         cycles(double(now.QuadPart)/double(rate.QuadPart),phase.value);
         if(cityWind::active)cityWind::motion.waves(phase.value);
+        phase.value[3]=float(swellPercent)*.01f;
     }
     if(SUCCEEDED(d->SetPixelShaderConstantF(215,phase.value,1)))phase.device=d;
 }

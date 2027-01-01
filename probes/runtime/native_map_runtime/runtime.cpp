@@ -450,6 +450,8 @@ static void releaseCityCaches() {
 }
 static bool sdkReady;
 extern "C" bool sdkMaterialsEnabled(){return sdkReady;}
+extern "C" unsigned sdkSelectedMaterials(){return nativeProfile::materials();}
+extern "C" unsigned sdkSwellPercent(){return nativeProfile::swellPercent();}
 extern "C" bool sdkCityActive(){return sdkReady && inSdkCity();}
 #ifdef OPENSCP_SKYLINE_VULKAN
 extern "C" bool sdkCityFrameReady(){return load42::canResolve();}
@@ -657,7 +659,7 @@ static void reportInstalled(bool deferred) {
 
 static bool needsContour(){
 #ifdef OPENSCP_SDK_PRELOAD
-    return nativeProfile::legacy() || !mapEnvironments.empty();
+    return nativeProfile::legacy() || nativeProfile::materials() || !mapEnvironments.empty();
 #else
     return true;
 #endif

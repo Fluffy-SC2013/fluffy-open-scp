@@ -38,11 +38,11 @@ struct Motion {
         out[2]=x*flutter;out[3]=y*flutter;
     }
     void waves(float* out) const{
-        // Project integrated motion onto the three temporal weights in water.rs.
+        // Project wind drift into the two swell directions and shared crosswind.
         // Changing the wind cannot reset the existing dispersion clock.
-        constexpr double k[][2]={{.020,.012},{.047,-.018},{.039,.104}};
+        constexpr double k[][2]={{.023,.012},{.056,-.025},{-.005,.009}};
         for(unsigned i=0;i<3;++i){
-            const double v=out[i]+driftX*k[i][0]+driftY*k[i][1];
+            const double v=out[i]+(driftX*k[i][0]+driftY*k[i][1])/1024.;
             out[i]=float(v-std::floor(v));
         }
     }

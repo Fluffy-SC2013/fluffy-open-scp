@@ -853,18 +853,23 @@ static int verifyNativeProfile(Byte* data,const wchar_t* mode){
     bool stock=mode[0]==L's';
     if(!stock && mode[0]!=L'm')return 13;
     if(stock)mapEnvironments.clear();
-    if(mode[1]<L'0'||mode[1]>L'3')return 14;
-    const unsigned mask=mode[1]-L'0';
+    unsigned mask=0;
+    if(mode[1]>=L'0' && mode[1]<=L'9')mask=mode[1]-L'0';
+    else if(mode[1]>=L'a' && mode[1]<=L'f')mask=mode[1]-L'a'+10;
+    else return 14;
     const bool routes=(mask&1)!=0,solar=(mask&2)!=0;
     bool damagedSun=false;
     if(mode[2]==L'r')data[0x49f020]^=1; // final route entry
     else if(mode[2]==L'd'){damagedSun=true;data[0x2827ef]^=1;}
-    else if(mode[2])return 15;
+    else if(mode[2] && mode[2]!=L'p')return 15;
+    const unsigned gain=mode[2]==L'p'?unsigned(wcstoul(mode+3,nullptr,10)):100u;
     nativeProfile::configure(L"OpenSCP-map-runtime.ini");
     assert(!nativeProfile::legacy() && !trafficMode::assisted);
     prepare(data);
-    assert(!sdkMaterialsEnabled() && !sdkCityActive() && needsContour()==!stock);
-    assert(nativeProfile::accepted==mask*4);
+    assert(!sdkMaterialsEnabled() && !sdkCityActive() && needsContour()==(!stock || (mask&12)!=0));
+    assert(nativeProfile::accepted==((mask&3)*4+(mask>>2)*64));
+    assert(sdkSelectedMaterials()==(mask>>2));
+    assert(sdkSwellPercent()==((mask&4)?gain:0u));
     assert(!load42::enabled && !city12::road_edit::transport);
 #ifdef OPENSCP_TRAFFIC64
     assert(!traffic37::activeSession && !ReadAcquire(&traffic37::enabled));
@@ -892,8 +897,8 @@ static int verifyNativeProfile(Byte* data,const wchar_t* mode){
         if(i<base)printf("baseline %x %u\n",unsigned(p.site-data),unsigned(p.before.size()));
     }
     if(routes)verify18::check();
-    printf("PASS native profile maps=%u routing=%u solar=%u prepared=%u\n",
-        unsigned(mapEnvironments.size()),matched,unsigned(solar),unsigned(patches.size()));
+    printf("PASS native profile maps=%u routing=%u solar=%u materials=%u swell=%u prepared=%u\n",
+        unsigned(mapEnvironments.size()),matched,unsigned(solar),sdkSelectedMaterials(),sdkSwellPercent(),unsigned(patches.size()));
     return 0;
 }
 

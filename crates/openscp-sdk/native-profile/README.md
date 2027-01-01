@@ -1,8 +1,19 @@
 # Native SDK 声明式能力 API v1
 
-**第一阶段已接入 `traffic.pathfinding` 和 `render.sun-motion`。** 仅适用于本分支构建的 EA V2 适配器。其他表列能力、Dawn 设置和跨语言命令行仍为设计目标。EA96 及更早的二进制不支持此协议。
+**可独立选择寻路、连续日照、水面和玻璃反射。** EA V2 适配器从 100-EA 起支持后两项。旧适配器只登记已验证的能力。Dawn 设置页、跨语言命令行和其余能力仍在规划中。
 
-## 第一阶段接入
+## 当前接入方式
+
+[水面和玻璃示例](water-glass.json) 只要求启用水面，玻璃可选。能力都在下次启动时生效。
+
+| 能力 ID | 参数 | 效果 |
+| --- | --- | --- |
+| `traffic.pathfinding` | 无 | 寻路加速 |
+| `render.sun-motion` | 无 | 连续日照与投影 |
+| `render.water` | `options.swellPercent` 为 0 至 150 的整数，默认 100 | 随机化水面细纹、反射与移动的宽波。0 仅关闭宽波，省略整个能力才保留原版水面 |
+| `render.glass` | 无 | 独立开启玻璃反射 |
+
+宽波改变水面着色，不修改地形、水位或岸线。普通 100-EA 启动入口沿用整包策略，宽波取 100。使用 V2 时，未声明的能力保持关闭。相同的默认值和显式 100 合并，越界、小数或未知参数会产生问题报告。
 
 第三方 Rust 消费者同时启用 `openscp-sdk` 的 `launch` 和 `extensions` feature。无需默认 feature。只做 JSON 解析可以单独启用 `extensions`。下例的 `bytes` 来自使用者，目标和授权必须由宿主独立提供。
 
@@ -25,21 +36,21 @@ fn plan<'a>(
 
 调用方先用已验证的 `RuntimeFacts` 创建 `NativePlanner::new(verified)`。目标证据须包含 Windows x86 的 `NATIVE_BUILD`、接口 `NATIVE_INTERFACE` 版本 2、同名库条目 `NATIVE_ADAPTER`，以及由 `set_adapter_revision(id, NATIVE_ADAPTER)` 登记的实际提供项。只有宿主核验对应构建和组件后才能记录这些证据。常量、用户提供的配置和当前进程自报均不能单独证明适配器可信。
 
-- `planner.catalog_json()` 列出目标已登记能力、双语名称和参数约束。本期两项只接受空参数。宿主按已获授权的具体 ID 调用 `planner.grant("player", id)`。默认没有授权，`planner.deny(id)` 否决所有来源的对应请求。
+- `planner.catalog_json()` 列出目标已登记能力、双语名称和参数约束。宿主按已获授权的具体 ID 调用 `planner.grant("player", id)`。默认没有授权，`planner.deny(id)` 否决所有来源的对应请求。
 - `preview.ready()`、`selected()` 和 `issues()` 支持无副作用检查。调用方确认后才能准备，并在确认启动时消费 `prepared.spawn()`。只允许隔离的新子进程，包括零增强方案。返回的 `LaunchedSession::native_report(None)` 对已选项报告 `Unknown`。若宿主已有可信回执，可传入 `Some((&receipt, &observed_process))` 验证。SDK 不为此增加游戏内探测。
-- 首期沿用启动时生效的约定。V2 子进程显式传递空计划，跳过旧版预读、交通预设、图形增强和外部工作进程。未走 V2 的旧启动入口保持原来的启动策略。不要用旧版 EA 启动器验证四种组合。
+- V2 子进程显式传递空计划，跳过旧版预读、交通预设、图形增强和外部工作进程。未走 V2 的旧启动入口保持原来的启动策略。请用下面的独立测试验证组合。
 - 独立寻路复用原有方向查询、费用松弛、队列和路网重分配处理，不开启交通策略、目的地替换、通勤或 Traffic64。连续日照只改变太阳时间输入。玩家或环境否决、会话冲突和目标变化在启动前阻断。原生端准备期间若有必需项无法匹配则撤回全部可选增强，保留必要地图支持，不重启游戏。
 
-| `capabilities` 中的键 | 普通城市准备项数 | 五张自定义地图共用的准备项数 |
+| `capabilities` 中的键 | 普通城市准备项数 | 自定义地图准备项数 |
 | --- | ---: | ---: |
 | 空对象 | 0 | 21 |
 | `traffic.pathfinding` | 17 | 36 |
 | `render.sun-motion` | 1 | 22 |
 | 两者 | 18 | 37 |
 
-以上为独立进程离线准备检查的预期值。自定义地图的 21 项中已包含两个城市生命周期入口，普通城市单独启用寻路时需要这两个入口。测试同时校验 15 项寻路处理的实际目标、合成路网行为、全天太阳计算以及失败回退。准备项数量不能证明游戏内命中或性能改善。
+水面和玻璃按绘制时匹配的着色器分别生效，均不增加表中的准备项。两项的四种组合与表中四行交叉，共 16 种配置，普通城市和自定义地图分别检查。自定义地图的 21 项中已包含两个城市生命周期入口，普通城市单独启用寻路时需要这两个入口。测试同时校验 15 项寻路处理的实际目标、合成路网行为、全天太阳计算以及失败回退。准备项数量不能证明游戏内命中或性能改善。
 
-运行 [消费者与原生组合测试](../tests/native_profile.rs) 时，在项目专用临时目录下设置 `TMP`、`TEMP` 和 `CARGO_TARGET_DIR`。将 `OPENSCP_NATIVE_TEST_ADAPTER` 指向本分支生成的独立 x86 `sdk-test.exe`，`OPENSCP_NATIVE_TEST_ROOT` 指向具有五张测试地图的 EA 根目录，`OPENSCP_NATIVE_TEST_IMAGE` 指向离线 EA 镜像。适配器以只读数据方式解析游戏文件，不启动游戏。
+运行 [消费者与原生组合测试](../tests/native_profile.rs) 时，在项目专用临时目录下设置 `TMP`、`TEMP` 和 `CARGO_TARGET_DIR`。将 `OPENSCP_NATIVE_TEST_ADAPTER` 指向本分支生成的独立 x86 `sdk-test.exe`，`OPENSCP_NATIVE_TEST_ROOT` 指向包含测试地图的 EA 根目录，`OPENSCP_NATIVE_TEST_IMAGE` 指向离线 EA 镜像。适配器以只读数据方式解析游戏文件，不启动游戏。
 
 ```text
 cargo test --locked -p openscp-sdk --no-default-features --features extensions,launch --test native_profile -- --include-ignored
@@ -47,7 +58,7 @@ cargo test --locked -p openscp-sdk --no-default-features --features extensions,l
 
 ## 完整设计与后续迁移
 
-设计基线为 `dev/native-sdk@76612148`（Dawn 96-EA）。以下描述完整目标，以本页第一阶段接入范围为准。示例目录只能用于设计验证。
+设计基线为 `dev/native-sdk@76612148`（Dawn 96-EA）。以下描述完整目标，以本页当前接入范围为准。示例目录只能用于设计验证。
 
 
 ## 一份选择，三类使用者

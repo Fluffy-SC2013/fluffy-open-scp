@@ -68,7 +68,10 @@ static void checkDynamicUpload(IDirect3DDevice9* dev){
 }
 
 static bool city;
-extern "C" bool sdkMaterialsEnabled(){return true;}
+static unsigned selectedMaterials,selectedSwell;
+extern "C" bool sdkMaterialsEnabled(){return !selectedMaterials;}
+extern "C" unsigned sdkSelectedMaterials(){return selectedMaterials;}
+extern "C" unsigned sdkSwellPercent(){return selectedSwell;}
 // Only the two known WaterNormalMap programs replace their five fixed
 // sampling instructions. All other retail instructions, including alpha, light,
 // interior, sampler declarations and output writes must survive in order. The full
@@ -758,7 +761,7 @@ static void checkWeatherPrograms(IDirect3DDevice9* dev){
     wind.step(east,1);wind.step(east,1.25);
     float bend[4],waves[4]={};
     wind.trees(bend);wind.waves(waves);
-    assert(bend[0]>0 && !bend[1] && waves[0]>0 && waves[2]>waves[0]);
+    assert(bend[0]>0 && !bend[1] && waves[0]>0 && waves[1]>waves[0] && waves[2]>.99f);
     east.moving=false;wind.step(east,1.5);
     assert(wind.clock==.25);
     cityWind::motion=wind;
@@ -958,6 +961,57 @@ static void checkSectionReadback(IDirect3DDevice9* dev){
 #include "sdk_batch_animation_test.h"
 #endif
 #ifdef OPENSCP_OCEAN_PHASE
+// Run before the legacy render stack is installed. Exercise the actual
+// selective adapter on a plain device, including restoration of c215.
+static void checkSelectedMaterials(IDirect3DDevice9* dev){
+    wchar_t path[MAX_PATH]{};
+    if(!GetEnvironmentVariableW(L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
+    FILE* f=nullptr;
+    assert(!_wfopen_s(&f,path,L"rb") && f);
+    DWORD code[65536],bytes=0,rewrite[2048];
+    unsigned matched=0;
+    float sentinel[4]={3,4,5,6},prior[4],value[4];
+    assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,prior,1)));
+    assert(SUCCEEDED(dev->SetPixelShaderConstantF(215,sentinel,1)));
+    while(fread(&bytes,4,1,f)==1){
+        assert(bytes<=sizeof(code) && fread(code,1,bytes,f)==bytes);
+        const DWORD* body=code+1;
+        while((*body&65535)==65534)body+=1+((*body>>16)&32767);
+        const unsigned n=unsigned(code+bytes/4-body);
+        const bool water=n==688 || n==353,glass=n==653;
+        for(unsigned mask:{1u,2u,3u}){
+            selectedMaterials=mask;
+            const bool enabled=(water && (mask&1)) || (glass && (mask&2));
+            contour::Alternatives alt{};
+            const unsigned size=contour::tryMaterial(code,rewrite,false,512,&alt);
+            assert(bool(size)==enabled);
+            if(!enabled)continue;
+            assert((alt.ocean[0]==0xffff0300)==water);
+            if(water)assert(!contour::ocean::sdk_swell_variant(body,n,rewrite,64,false));
+            IDirect3DPixelShader9* shader=nullptr;
+            assert(SUCCEEDED(dev->CreatePixelShader(code,&shader)) && shader);
+            assert(contour::ocean::matches(shader)==water);
+            for(unsigned gain:{0u,100u,150u}){
+                selectedSwell=gain;
+                assert(SUCCEEDED(dev->SetPixelShader(shader)));
+                assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,value,1)));
+                if(water)assert(std::abs(value[3]-gain*.01f)<.0001f);
+                else assert(!memcmp(value,sentinel,16));
+                assert(SUCCEEDED(dev->SetPixelShader(nullptr)));
+                assert(SUCCEEDED(dev->GetPixelShaderConstantF(215,value,1)) && !memcmp(value,sentinel,16));
+            }
+            shader->Release();
+            code[bytes/4-2]^=1;
+            assert(!contour::tryMaterial(code,rewrite));
+            code[bytes/4-2]^=1;
+            matched|=n==688?1:n==353?2:4;
+        }
+    }
+    fclose(f);
+    selectedMaterials=selectedSwell=0;
+    assert(matched==7 && SUCCEEDED(dev->SetPixelShaderConstantF(215,prior,1)));
+    puts("PASS V2 water and glass alone/together, unrelated passes untouched, gain and phase isolation");
+}
 static void checkOcean(IDirect3DDevice9* dev){
     wchar_t path[MAX_PATH]{};
     if(!GetEnvironmentVariableW(L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
@@ -1051,6 +1105,9 @@ int main(){
     checkMaterials(dev,true);
     contour::bind(dev,106,contour::createShader,contour::originalShader);
     contour::bind(dev,107,contour::setShader,contour::originalSet);
+#ifdef OPENSCP_OCEAN_PHASE
+    checkSelectedMaterials(dev);
+#endif
     // Match the launcher for the entire device lifetime, including Reset.
     g::cubeLodBiasOverride=1;
     g::cubeLodBiasOverrideBits=0xc0000000u;

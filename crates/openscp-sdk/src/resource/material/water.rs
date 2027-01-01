@@ -57,7 +57,36 @@ fn waves(p: &mut Patch) -> Option<()> {
     )
 }
 
+/// Extended host contract. c215.xy are normalized translations in the
+/// two along-wave directions, z is crosswind, w is amplitude (0..1.5).
+/// Keep ocean_variant for consumers of the original three phase clocks.
+#[cfg(feature = "skyline-photo")]
+pub fn swell_variant(body: &[u32], out: &mut [u32], compact: bool) -> usize {
+    let mut p = Patch::new(body, out);
+    let assemble = |p: &mut Patch| -> Option<()> {
+        p.put(&[0xffff0300])?;
+        super::swell::constants(p)?;
+        match super::identify(body)? {
+            super::Pass::Water => build(p, compact, true, true)?,
+            super::Pass::Shallow => {
+                p.def(220, [0.58, 0.94, 1.07, 0.76])?;
+                super::water_normals::sample(p, super::water_normals::Path::Direct)?;
+                p.at(90)?;
+                super::swell::apply(p, true)?;
+                super::shallow_finish(p)?;
+            }
+            _ => return None,
+        }
+        p.at(body.len())
+    };
+    if assemble(&mut p).is_some() { p.len } else { 0 }
+}
+
 fn profile(p: &mut Patch, compact: bool, animated: bool) -> Option<()> {
+    build(p, compact, animated, false)
+}
+
+fn build(p: &mut Patch, compact: bool, animated: bool, _swell: bool) -> Option<()> {
     // This exact 688-word body uses r0..7 and c0..31. Reserve r8.x
     // across the native sky calculation and c216..217 for this pass only.
     #[cfg(feature = "skyline-photo")]
@@ -99,7 +128,10 @@ fn profile(p: &mut Patch, compact: bool, animated: bool) -> Option<()> {
          exp r8.x r8.x",
     )?;
     #[cfg(feature = "skyline-photo")]
-    if animated {
+    if _swell {
+        p.at(227)?;
+        super::swell::apply(p, false)?;
+    } else if animated {
         waves(p)?;
     }
     // Save physical Schlick Fresnel from abs(N.V) into r27.w before the
@@ -227,6 +259,20 @@ fn profile(p: &mut Patch, compact: bool, animated: bool) -> Option<()> {
     p.asm("lrp r29.xyz r28 r2 r30")?;
     #[cfg(not(feature = "skyline-photo"))]
     p.asm("lrp r29.xyz r28 r2 -c31")?;
+    // A glint alone vanishes away from the sun. Let the same wave slope
+    // modulate transmitted light on the sun-facing side, before foam and
+    // reflections. Bound both extremes, including a 150% swell request.
+    #[cfg(feature = "skyline-photo")]
+    if _swell {
+        p.asm(
+            "mul r9.xy r20 c11
+             add r9.x r9.x r9.y
+             mad r9.x r20.z c209.z -r9.x
+             add_sat r9.x r9.x c209.w
+             add r9.x r9.x -c209.w
+             mad r29.xyz r29 r9.x r29",
+        )?;
+    }
     p.asm(
         "lrp r28.xyz c220.z r29 r3
         mov r3.xyz r28

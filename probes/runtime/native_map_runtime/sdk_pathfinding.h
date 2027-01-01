@@ -79,7 +79,13 @@ static void prepareSelected(const IMAGE_NT_HEADERS32* nt){
         sunMotion::prepare(image);
         accepted|=sun;
     }
-    if(((flags&requirePath) && !(accepted&path)) || ((flags&requireSun) && !(accepted&sun))){
+#if defined(OPENSCP_SCENE84) && defined(OPENSCP_SKYLINE_PHOTO)
+    // Shader selection reuses the existing device adapter. No city hooks,
+    // worker, legacy graphics profile, or traffic preset is required.
+    accepted|=flags&(water|glass);
+#endif
+    if(((flags&requirePath) && !(accepted&path)) || ((flags&requireSun) && !(accepted&sun)) ||
+       ((flags&requireWater) && !(accepted&water)) || ((flags&requireGlass) && !(accepted&glass))){
         patches.resize(count);
         codeUsed=bytes;
         accepted=0;

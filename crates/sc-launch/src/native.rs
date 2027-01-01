@@ -14,6 +14,10 @@ pub const NATIVE_SESSION_KEY: &str = "OPENSCP_NATIVE_SESSION_V2";
 pub const NATIVE_INTERFACE: &str = "openscp.native.session";
 pub const NATIVE_BUILD: &str = "ea-69ebfe4d-c6e000";
 pub const NATIVE_ADAPTER: &str = "openscp.native.ea.1";
+pub const WATER: &str = "render.water";
+pub const GLASS: &str = "render.glass";
+const DEFAULT_SWELL: u8 = 100;
+const MAX_SWELL: u8 = 150;
 pub const PATHFINDING: &str = "traffic.pathfinding";
 pub const SUN_MOTION: &str = "render.sun-motion";
 
@@ -37,7 +41,7 @@ fn labels<S: serde::Serializer>(
     serializer.collect_map(labels.iter().copied())
 }
 
-const CATALOG: [NativeCapability; 2] = [
+const CATALOG: [NativeCapability; 4] = [
     NativeCapability {
         id: SUN_MOTION,
         major: 1,
@@ -46,6 +50,27 @@ const CATALOG: [NativeCapability; 2] = [
             ("zh-CN", "连续日照与投影"),
             ("en-US", "Continuous sunlight and shadows"),
         ],
+        apply: "nextLaunch",
+        requires: &[],
+        conflicts: &[],
+    },
+    NativeCapability {
+        id: WATER,
+        major: 1,
+        impact: "visual",
+        label: [
+            ("zh-CN", "水面波浪与反射"),
+            ("en-US", "Water waves and reflections"),
+        ],
+        apply: "nextLaunch",
+        requires: &[],
+        conflicts: &[],
+    },
+    NativeCapability {
+        id: GLASS,
+        major: 1,
+        impact: "visual",
+        label: [("zh-CN", "玻璃反射"), ("en-US", "Glass reflections")],
         apply: "nextLaunch",
         requires: &[],
         conflicts: &[],
@@ -78,6 +103,8 @@ pub struct NativePreview<'a> {
     apply: &'static str,
     #[serde(skip)]
     planner: &'a NativePlanner,
+    #[serde(skip)]
+    swell: Option<u8>,
     #[serde(skip)]
     required: BTreeSet<String>,
 }
@@ -161,7 +188,6 @@ impl NativePlanner {
     }
 
     /// Bilingual, data-only catalog for settings and non-Rust clients.
-    /// Neither phase-one capability takes parameters.
     pub fn catalog_json(&self) -> serde_json::Value {
         let entries = self
             .catalog()
@@ -169,6 +195,15 @@ impl NativePlanner {
                 let mut entry = serde_json::json!(item);
                 entry["optionsSchema"] =
                     serde_json::json!({"type":"object","additionalProperties":false});
+                if item.id == WATER {
+                    entry["optionsSchema"]["properties"] = serde_json::json!({
+                        "swellPercent": {
+                            "type":"integer","minimum":0,"maximum":MAX_SWELL,"default":DEFAULT_SWELL,
+                            "title":"Swell amplitude (%)",
+                            "x-label":{"zh-CN":"宽波振幅（%）","en-US":"Swell amplitude (%)"}
+                        }
+                    });
+                }
                 entry
             })
             .collect::<Vec<_>>();
@@ -179,6 +214,7 @@ impl NativePlanner {
     /// preferences collapse into one exclusive host binding.
     pub fn preview(&self, sources: &[(&str, &NativeProfile)]) -> NativePreview<'_> {
         let mut issues = vec![];
+        let mut water = Vec::new();
         let mut requests = BTreeMap::<String, CapabilityRequest>::new();
         for &(source, profile) in sources {
             for (id, r) in profile.capabilities() {
@@ -194,6 +230,17 @@ impl NativePlanner {
                     Some("unverified_target")
                 } else if r.major != 1 {
                     Some("unsupported_major")
+                } else if id == WATER {
+                    match r.options.get("swellPercent") {
+                        None if r.options.is_empty() => None,
+                        Some(v)
+                            if r.options.len() == 1
+                                && v.as_u64().is_some_and(|p| p <= u64::from(MAX_SWELL)) =>
+                        {
+                            None
+                        }
+                        _ => Some("invalid_option"),
+                    }
                 } else if !r.options.is_empty() {
                     Some("invalid_option")
                 } else {
@@ -208,6 +255,14 @@ impl NativePlanner {
                     });
                     continue;
                 }
+                if id == WATER {
+                    let gain = r
+                        .options
+                        .get("swellPercent")
+                        .and_then(serde_json::Value::as_u64)
+                        .map_or(DEFAULT_SWELL, |p| p as u8);
+                    water.push((source, r.required, gain));
+                }
                 requests
                     .entry(id.clone())
                     .and_modify(|req| req.required |= r.required)
@@ -221,6 +276,36 @@ impl NativePlanner {
                         scope: String::new(),
                         order: 0,
                     });
+            }
+        }
+        // Authenticated player choices outrank suggestions. Among peers a
+        // required request wins; equal-priority disagreements have no winner.
+        let rank = |source: &str, required: bool| (source == "player", required);
+        let best = water
+            .iter()
+            .map(|&(source, req, _)| rank(source, req))
+            .max();
+        let gains: BTreeSet<_> = water
+            .iter()
+            .filter(|&&(source, req, _)| Some(rank(source, req)) == best)
+            .map(|&(_, _, gain)| gain)
+            .collect();
+        let swell = if gains.len() == 1 {
+            gains.first().copied()
+        } else {
+            None
+        };
+        if swell.is_none() {
+            requests.remove(WATER);
+        }
+        for (source, required, gain) in water {
+            if Some(gain) != swell {
+                issues.push(NativeIssue {
+                    source: source.into(),
+                    id: WATER.into(),
+                    code: "conflict",
+                    required,
+                });
             }
         }
         let providers = self
@@ -259,7 +344,14 @@ impl NativePlanner {
             resolved
                 .selected
                 .into_iter()
-                .map(|(id, b)| (id, serde_json::json!({"major":b.major,"options":{}})))
+                .map(|(id, b)| {
+                    let opts = if id == WATER {
+                        serde_json::json!({"swellPercent":swell})
+                    } else {
+                        serde_json::json!({})
+                    };
+                    (id, serde_json::json!({"major":b.major,"options":opts}))
+                })
                 .collect()
         } else {
             BTreeMap::new()
@@ -272,6 +364,7 @@ impl NativePlanner {
             required,
             apply: "nextLaunch",
             planner: self,
+            swell,
         }
     }
 
@@ -316,6 +409,7 @@ impl NativePlanner {
             _authority: self,
             plan,
             required: preview.required.clone(),
+            swell: preview.swell,
         };
         result.check()?;
         Ok(result)
@@ -330,6 +424,12 @@ struct Wire {
     adapter: String,
     selected: BTreeMap<String, u32>,
     required: BTreeSet<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "swellPercent"
+    )]
+    swell: Option<u8>,
 }
 
 /// The V2 adapter accepts only the canonical wire representation produced by
@@ -340,6 +440,11 @@ pub struct NativeSelection {
     pub sun_motion: bool,
     pub require_pathfinding: bool,
     pub require_sun: bool,
+    /// None means stock water. Zero retains the other water enhancements.
+    pub swell_percent: Option<u8>,
+    pub glass: bool,
+    pub require_water: bool,
+    pub require_glass: bool,
 }
 impl NativeSelection {
     pub fn decode(raw: &str) -> Option<Self> {
@@ -350,6 +455,8 @@ impl NativeSelection {
         if w.build != NATIVE_BUILD
             || w.adapter != NATIVE_ADAPTER
             || w.session.is_empty()
+            || w.selected.contains_key(WATER) != w.swell.is_some()
+            || w.swell.is_some_and(|p| p > MAX_SWELL)
             || w.selected
                 .iter()
                 .any(|(id, v)| !CATALOG.iter().any(|c| c.id == id && c.major == *v))
@@ -363,6 +470,10 @@ impl NativeSelection {
             sun_motion: w.selected.contains_key(SUN_MOTION),
             require_pathfinding: w.required.contains(PATHFINDING),
             require_sun: w.required.contains(SUN_MOTION),
+            swell_percent: w.swell,
+            glass: w.selected.contains_key(GLASS),
+            require_water: w.required.contains(WATER),
+            require_glass: w.required.contains(GLASS),
         })
     }
 }
@@ -373,6 +484,7 @@ pub struct PreparedLaunch<'a> {
     // Keep grants and vetoes immutable until the single-use plan is consumed.
     _authority: &'a NativePlanner,
     plan: SessionPlan,
+    swell: Option<u8>,
     required: BTreeSet<String>,
 }
 impl PreparedLaunch<'_> {
@@ -420,6 +532,7 @@ impl PreparedLaunch<'_> {
             adapter: NATIVE_ADAPTER.into(),
             selected: self.plan.decisions.keys().map(|k| (k.clone(), 1)).collect(),
             required: self.required.clone(),
+            swell: self.swell,
         };
         let value = serde_json::to_string(&msg).map_err(|_| NativeLaunchError::Preparation)?;
         if NativeSelection::decode(&value).is_none() {

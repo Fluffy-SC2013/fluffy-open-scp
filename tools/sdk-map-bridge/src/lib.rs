@@ -138,6 +138,11 @@ pub extern "C" fn openscp_native_selection() -> u32 {
             | ((plan.sun_motion as u32) << 3)
             | ((plan.require_pathfinding as u32) << 4)
             | ((plan.require_sun as u32) << 5)
+            | ((plan.swell_percent.is_some() as u32) << 6)
+            | ((plan.glass as u32) << 7)
+            | ((plan.require_water as u32) << 8)
+            | ((plan.require_glass as u32) << 9)
+            | (u32::from(plan.swell_percent.unwrap_or(0)) << 10)
     })
     .unwrap_or(2)
 }

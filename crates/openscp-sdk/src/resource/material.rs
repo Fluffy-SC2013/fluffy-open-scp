@@ -29,7 +29,20 @@ mod water;
 #[cfg(feature = "skyline-photo")]
 mod water_normals;
 #[cfg(feature = "skyline-photo")]
-pub use water::ocean_variant;
+mod swell;
+#[cfg(feature = "skyline-photo")]
+pub use water::{ocean_variant, swell_variant};
+
+/// Narrow material dispatch for explicit native sessions. Match complete
+/// retail bodies, including the two 190-word programs with different roles.
+#[cfg(feature = "skyline-photo")]
+pub fn selected_material(body: &[u32], water: bool, glass: bool) -> bool {
+    match identify(body) {
+        Some(Pass::Water | Pass::WaterNormals | Pass::Shallow) => water,
+        Some(Pass::Glass) => glass,
+        _ => false,
+    }
+}
 use patch::Patch;
 type Site = (usize, &'static str);
 const NONE: Site = (0, "");
@@ -190,6 +203,13 @@ fn fresnel(p: &mut Patch, dot: &str) -> Option<()> {
 fn apply(p: &mut Patch, pass: Pass, n: usize) -> Option<()> {
     apply_profile(p, pass, n, false)
 }
+fn shallow_finish(p: &mut Patch) -> Option<()> {
+    p.at(314)?;
+    p.asm("mul r0.x r0.x c220.w")?;
+    p.at(328)?;
+    p.asm("mul r0.xyz r0 c220")
+}
+
 fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<()> {
     use Pass::*;
     p.put(&[0xffff0300])?;
@@ -388,10 +408,7 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
             p.def(220, [0.75, 0.91, 0.97, 0.76])?;
             #[cfg(feature = "skyline-photo")]
             water_normals::sample(p, water_normals::Path::Direct)?;
-            p.at(314)?;
-            p.asm("mul r0.x r0.x c220.w")?;
-            p.at(328)?;
-            p.asm("mul r0.xyz r0 c220")?;
+            shallow_finish(p)?;
         }
         Shadow => {
             // Preserve the existing receiver correction for both filters.

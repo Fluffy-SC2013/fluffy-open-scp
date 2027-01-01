@@ -309,6 +309,34 @@ unsafe extern "C" fn sdk_ocean_variant(
 
 #[cfg(feature = "skyline-photo")]
 #[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_swell_variant(
+    body: *const u32, n: u32, out: *mut u32, capacity: u32, compact: bool,
+) -> u32 {
+    if !matches!(n, 353 | 688) || body.is_null() || out.is_null() || capacity > 2048 {
+        return 0;
+    }
+    unsafe {
+        openscp_sdk::resource::material::swell_variant(
+            slice::from_raw_parts(body, n as usize),
+            slice::from_raw_parts_mut(out, capacity as usize),
+            compact,
+        ) as u32
+    }
+}
+
+#[cfg(feature = "skyline-photo")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_selected_material(body: *const u32, n: u32, mask: u32) -> bool {
+    if body.is_null() || !matches!(n, 190 | 353 | 653 | 688) {
+        return false;
+    }
+    openscp_sdk::resource::material::selected_material(
+        unsafe { slice::from_raw_parts(body, n as usize) }, mask & 1 != 0, mask & 2 != 0,
+    )
+}
+
+#[cfg(feature = "skyline-photo")]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn sdk_tree_depth(body: *mut u32, n: u32) -> bool {
     if body.is_null() || n == 0 || n > 440 {
         return false;

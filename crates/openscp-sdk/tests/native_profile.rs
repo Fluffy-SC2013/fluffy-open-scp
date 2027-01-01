@@ -4,7 +4,7 @@ use openscp_sdk::{extensions::NativeProfile, launch::*};
 use std::{ffi::OsString, path::PathBuf};
 
 fn profile(mask: u8, required: bool) -> NativeProfile {
-    let items = [PATHFINDING, SUN_MOTION]
+    let items = [PATHFINDING, SUN_MOTION, WATER, GLASS]
         .into_iter()
         .enumerate()
         .filter(|(i, _)| mask & (1 << i) != 0)
@@ -31,11 +31,11 @@ fn fixture(exe: PathBuf, args: Vec<OsString>) -> (LaunchIntent, RuntimeEvidence,
     facts
         .libraries
         .insert(NATIVE_INTERFACE.into(), NATIVE_ADAPTER.into());
-    for id in [PATHFINDING, SUN_MOTION] {
+    for id in [PATHFINDING, SUN_MOTION, WATER, GLASS] {
         facts.set_adapter_revision(id, NATIVE_ADAPTER);
     }
     let mut planner = NativePlanner::new(intent.inspect(facts.clone())).unwrap();
-    for id in [PATHFINDING, SUN_MOTION] {
+    for id in [PATHFINDING, SUN_MOTION, WATER, GLASS] {
         planner.grant("player", id);
     }
     (intent, facts, planner)
@@ -44,13 +44,13 @@ fn fixture(exe: PathBuf, args: Vec<OsString>) -> (LaunchIntent, RuntimeEvidence,
 #[test]
 fn native_profiles() {
     let (intent, facts, mut planner) = fixture(std::env::current_exe().unwrap(), vec![]);
-    assert_eq!(planner.catalog().count(), 2);
+    assert_eq!(planner.catalog().count(), 4);
     let catalog = planner.catalog_json();
     let entry = &catalog["entries"][0];
     assert_eq!(entry["label"]["zh-CN"], "连续日照与投影");
     assert_eq!(entry["label"]["en-US"], "Continuous sunlight and shadows");
     assert_eq!(entry["optionsSchema"]["additionalProperties"], false);
-    for mask in 0..4 {
+    for mask in 0..16 {
         let p = profile(mask, true);
         let preview = planner.preview(&[("player", &p)]);
         assert!(preview.ready() && preview.issues().is_empty());
@@ -60,6 +60,8 @@ fn native_profiles() {
             mask & 1 != 0
         );
         assert_eq!(preview.selected().any(|id| id == SUN_MOTION), mask & 2 != 0);
+        assert_eq!(preview.selected().any(|id| id == WATER), mask & 4 != 0);
+        assert_eq!(preview.selected().any(|id| id == GLASS), mask & 8 != 0);
         let prepare = |route| planner.prepare(intent.clone(), route, facts.clone(), &preview);
         assert!(prepare(Route::IsolatedChild).is_ok());
         assert!(matches!(
@@ -161,7 +163,10 @@ fn native_adapter_matrix() {
             format!("native-{map}{expected}").into(),
         ];
         let (intent, facts, planner) = fixture(exe.clone(), args);
-        let req = profile(mask, required);
+        let req = match expected.split_once('p') {
+            Some((_, gain)) => wave(&format!(r#"{{"swellPercent":{gain}}}"#), required),
+            None => profile(mask, required),
+        };
         let preview = planner.preview(&[("player", &req)]);
         let ready = planner
             .prepare(
@@ -182,9 +187,15 @@ fn native_adapter_matrix() {
         );
     };
     for map in ["s", "m"] {
-        for mask in 0..4 {
-            run(map, mask, true, &mask.to_string());
+        for mask in 0..16 {
+            run(map, mask, true, &format!("{mask:x}"));
         }
+        run(map, 4, true, "4p0");
+        run(map, 4, false, "4p150");
+        run(map, 15, false, "er");
+        run(map, 15, false, "dd");
+        run(map, 15, true, "0d");
+        run(map, 15, true, "0r");
         run(map, 3, false, "2r");
         run(map, 3, false, "1d");
         run(map, 3, true, "0r");
@@ -214,5 +225,94 @@ fn native_adapter_matrix() {
                 .unwrap();
             assert!(status.success());
         }
+    }
+}
+
+fn wave(options: &str, required: bool) -> NativeProfile {
+    NativeProfile::parse(format!(r#"{{"format":"openscp.native/1","capabilities":{{"render.water":{{"major":1,"required":{required},"options":{options}}}}}}}"#).as_bytes()).unwrap()
+}
+
+#[test]
+fn water_options_are_bounded_and_conflicts_are_order_independent() {
+    let (intent, mut facts, mut planner) = fixture(std::env::current_exe().unwrap(), vec![]);
+    let example =
+        NativeProfile::parse(include_bytes!("../native-profile/water-glass.json")).unwrap();
+    let plan = planner.preview(&[("player", &example)]);
+    assert!(plan.ready() && plan.issues().is_empty());
+    assert_eq!(plan.selected().collect::<Vec<_>>(), [GLASS, WATER]);
+    facts.libraries.remove("openscp.adapter:render.water");
+    let mut older = NativePlanner::new(intent.inspect(facts)).unwrap();
+    older.grant("player", WATER);
+    assert_eq!(
+        older.preview(&[("player", &wave("{}", true))]).issues()[0].code,
+        "unverified_target"
+    );
+    let catalog = planner.catalog_json();
+    let water = catalog["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == WATER)
+        .unwrap();
+    let opt = &water["optionsSchema"]["properties"]["swellPercent"];
+    assert_eq!(opt["maximum"], 150);
+    assert_eq!(opt["default"], 100);
+    for options in [
+        r#"{"swellPercent":-1}"#,
+        r#"{"swellPercent":151}"#,
+        r#"{"swellPercent":2.1}"#,
+        r#"{"swellPercent":"50"}"#,
+        r#"{"swellPercent":50,"extra":0}"#,
+    ] {
+        let p = planner.preview(&[("player", &wave(options, true))]);
+        assert!(!p.ready() && p.issues()[0].code == "invalid_option");
+    }
+    for who in ["a", "b"] {
+        planner.grant(who, WATER);
+    }
+    let default = wave("{}", false);
+    let same = wave(r#"{"swellPercent":100}"#, false);
+    let calm = wave(r#"{"swellPercent":0}"#, false);
+    let strong = wave(r#"{"swellPercent":150}"#, true);
+    assert_eq!(
+        planner
+            .preview(&[("a", &default), ("b", &same)])
+            .selected()
+            .count(),
+        1
+    );
+    for pair in [
+        [("a", &default), ("b", &calm)],
+        [("b", &calm), ("a", &default)],
+    ] {
+        let p = planner.preview(&pair);
+        assert!(p.ready() && p.issues().len() == 2 && p.selected().count() == 0);
+    }
+    let p = planner.preview(&[("player", &calm), ("a", &default)]);
+    assert_eq!(
+        serde_json::to_value(p).unwrap()["selected"][WATER]["options"]["swellPercent"],
+        0
+    );
+    assert!(
+        !planner
+            .preview(&[("player", &calm), ("a", &strong)])
+            .ready()
+    );
+    assert!(
+        !planner
+            .preview(&[("a", &strong), ("b", &wave("{}", true))])
+            .ready()
+    );
+    planner.deny(WATER);
+    assert!(!planner.preview(&[("a", &strong)]).ready());
+    for (selected, tail) in [
+        (r#"{"render.water":1}"#, ""),
+        ("{}", r#","swellPercent":0"#),
+        (r#"{"render.water":1}"#, r#","swellPercent":151"#),
+    ] {
+        let raw = format!(
+            r#"{{"session":"t","build":"{NATIVE_BUILD}","adapter":"{NATIVE_ADAPTER}","selected":{selected},"required":[]{tail}}}"#
+        );
+        assert!(NativeSelection::decode(&raw).is_none());
     }
 }

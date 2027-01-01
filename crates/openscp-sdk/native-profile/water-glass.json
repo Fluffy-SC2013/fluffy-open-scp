@@ -1,0 +1,11 @@
+{
+  "format": "openscp.native/1",
+  "capabilities": {
+    "render.water": {
+      "major": 1,
+      "required": true,
+      "options": { "swellPercent": 100 }
+    },
+    "render.glass": { "major": 1 }
+  }
+}

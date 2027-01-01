@@ -224,6 +224,9 @@ static void publishVariants(bool changed=true){
 #define OPENSCP_OCEAN_PHASE 1
 namespace draw {static bool weatherPass(IDirect3DDevice9*);}
 #include "sdk_ocean.h"
+extern "C" unsigned sdkSelectedMaterials();
+extern "C" unsigned sdkSwellPercent();
+extern "C" bool sdk_selected_material(const DWORD*,unsigned,unsigned);
 #include "sdk_weather_material.h"
 #endif
 static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
@@ -399,7 +402,7 @@ static bool compactWater(){
 #endif
 struct Alternatives {
 #ifdef OPENSCP_OCEAN_PHASE
-    DWORD ocean[1600];
+    DWORD ocean[2048];
     bool road,fog;
 #endif
     DWORD light[SHADER_WORDS];
@@ -422,6 +425,20 @@ static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,u
     depth=alt && (n+1==84 || n+1==257);
 #endif
     if(n>=1496)return 0;
+#ifdef OPENSCP_OCEAN_PHASE
+    // Explicit sessions may only enter the exact selected material passes.
+    // Never run the legacy weather, atlas, focus or postprocessing profile.
+    if(const unsigned mask=sdkSelectedMaterials()){
+        if(n+1!=190 && n+1!=353 && n+1!=653 && n+1!=688)return 0;
+        DWORD selected[688];
+        memcpy(selected,body,(n+1)*sizeof(DWORD));
+        if(!sdk_selected_material(selected,n+1,mask))return 0;
+        const unsigned count=sdk_material_cached(selected,n+1,out,compact,available);
+        if(count && alt && (n+1==688 || n+1==353) &&
+           !ocean::sdk_swell_variant(selected,n+1,alt->ocean,2048,compact))alt->ocean[0]=0;
+        return count;
+    }
+#endif
 #ifdef OPENSCP_SCENE74
     if(auto words=lotAtlas::protect(body,n+1,out))return words;
 #endif
@@ -450,8 +467,8 @@ static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,u
 #endif
     const unsigned count=sdk_material_cached(input,n+1,out,compact,available);
 #ifdef OPENSCP_OCEAN_PHASE
-    if(count && alt && n+1==688 &&
-       !ocean::sdk_ocean_variant(input,n+1,alt->ocean,1600,compact))alt->ocean[0]=0;
+    if(count && alt && (n+1==688 || n+1==353) &&
+       !ocean::sdk_swell_variant(input,n+1,alt->ocean,2048,compact))alt->ocean[0]=0;
 #endif
 #ifdef OPENSCP_SKYLINE_COMPARE
     if(count && alt && (n+1==40 || n+1==184)){
@@ -510,15 +527,20 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
     constexpr Alternatives* alt=nullptr;
 #endif
     unsigned count=0,headroom=0;
-    if(result && sdkMaterialsEnabled()){
+#ifdef OPENSCP_OCEAN_PHASE
+    const bool selective=sdkSelectedMaterials()!=0;
+#else
+    constexpr bool selective=false;
+#endif
+    if(result && (selective || sdkMaterialsEnabled())){
         headroom=availableMB();
         count=tryMaterial(code,material,compactWater(),headroom,alt);
 #ifdef OPENSCP_SCENE74
-        count=treeRelief::protect(code,material,count);
+        if(!selective)count=treeRelief::protect(code,material,count);
 #endif
     }
     if(count && count<=2048){
-        if(auto warm=resident::lookup(device,material,count,headroom)){
+        if(!selective)if(auto warm=resident::lookup(device,material,count,headroom)){
             *result=warm;
             return D3D_OK;
         }
@@ -531,7 +553,7 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
                 if((*reinterpret_cast<void***>(moving))[2]==reinterpret_cast<void*>(releaseShader) &&
                    ocean::track(moving,alt->road,alt->fog)){
                     remember(moving,nullptr);
-                    resident::keep(device,moving,material,count,headroom);
+                    if(!selective)resident::keep(device,moving,material,count,headroom);
                     *result=moving;
                     return D3D_OK;
                 }
@@ -548,7 +570,7 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
         const DWORD* program=optical?alt->focus:material;
 #ifdef OPENSCP_SCENE74
         DWORD stable[2048];
-        if(!optical && atlas::gradient(material,count,stable))program=stable;
+        if(!selective && !optical && atlas::gradient(material,count,stable))program=stable;
 #endif
         auto created=create(device,program,result);
 #ifdef OPENSCP_SCENE74
@@ -583,7 +605,7 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
             }else
 #endif
             remember(*result,nullptr);
-            if(created==D3D_OK)resident::keep(device,*result,material,count,headroom);
+            if(!selective && created==D3D_OK)resident::keep(device,*result,material,count,headroom);
             return created;
         }
     }
@@ -606,7 +628,7 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
 #endif
     remember(*result, changed ? candidate : nullptr,device,warm);
 #if defined(OPENSCP_SCENE74) && defined(OPENSCP_SDK_PRELOAD)
-    if(!changed && trySimpleQuad(code)){
+    if(!selective && !changed && trySimpleQuad(code)){
         DWORD marker[SHADER_WORDS]={0xffff0300};
         remember(*result,marker,device,nullptr,VariantMode::SimpleQuad);
     }
@@ -766,6 +788,11 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
 static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader) {
 #ifdef OPENSCP_OCEAN_PHASE
     ocean::restore(device);
+    if(sdkSelectedMaterials()){
+        const auto hr=selectShader(device,shader);
+        if(hr==D3D_OK && ocean::matches(shader))ocean::update(device,shader,sdkSwellPercent());
+        return hr;
+    }
 #endif
 #if defined(OPENSCP_SCENE74) && defined(OPENSCP_SDK_PRELOAD)
     composite::beforeShader(device,shader);

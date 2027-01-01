@@ -4,7 +4,10 @@
 extern "C" unsigned openscp_native_selection();
 namespace nativeProfile {
 constexpr unsigned valid=1,invalid=2,path=4,sun=8,requirePath=16,requireSun=32;
+constexpr unsigned water=64,glass=128,requireWater=256,requireGlass=512;
 static unsigned flags,accepted;
+static unsigned materials(){return (accepted&(water|glass))>>6;}
+static unsigned swellPercent(){return accepted&water ? (flags>>10)&255u : 0u;}
 static bool legacy(){return flags==0;}
 static bool routing(){return (accepted&path)!=0;}
 static void configure(const wchar_t* config){
@@ -21,6 +24,13 @@ static void configure(const wchar_t* config){
 }
 static const char* detail(){
     if(flags==invalid)return "native: invalid session, no enhancements";
+    if(materials()){
+        static char message[160];
+        sprintf_s(message,"native: prepared%s%s%s%s",accepted&path?" traffic.pathfinding":"",
+            accepted&sun?" render.sun-motion":"",accepted&water?" render.water":"",
+            accepted&glass?" render.glass":"");
+        return message;
+    }
     if(accepted==(path|sun))return "native: prepared traffic.pathfinding and render.sun-motion";
     if(accepted==path)return "native: prepared traffic.pathfinding";
     if(accepted==sun)return "native: prepared render.sun-motion";
