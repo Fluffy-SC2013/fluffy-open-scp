@@ -16,6 +16,7 @@ fn lot_lines(
     [u, v, origin]: [Vec3; 3],
     size: Option<[f32; 2]>,
     height: f32,
+    facing: usize,
 ) -> Vec<(Vec3, Vec3, Option<f32>)> {
     let [w, d] = size.unwrap_or([u.length(), v.length()]);
     if !(w > 0. && d > 0. && w.is_finite() && d.is_finite()) {
@@ -42,12 +43,21 @@ fn lot_lines(
         ]);
     }
     let size = (w.min(d) * 0.12).clamp(2., 12.);
+    // streetSidePlan in src/render/plan/ground.ts. Rotate just the marker
+    // in local Lot coordinates before applying the existing placement.
+    let edge = if facing % 2 == 1 { w } else { d } * 0.5;
+    let rotate = |(x, y): (f32, f32)| match facing {
+        1 => point(-y, x, 0.22),
+        2 => point(-x, -y, 0.22),
+        3 => point(y, -x, 0.22),
+        _ => point(x, y, 0.22),
+    };
     let (shaft, head, base, shoulder, tip) = (
         size * 0.14,
         size * 0.3,
-        -y - size * 0.55,
-        -y + size * 0.1,
-        -y + size * 0.75,
+        edge - size * 0.55,
+        edge + size * 0.1,
+        edge + size * 0.75,
     );
     let arrow = [
         (-shaft, base),
@@ -60,15 +70,15 @@ fn lot_lines(
         (-shaft, base),
     ];
     for edge in arrow.windows(2) {
-        lines.push((
-            point(edge[0].0, edge[0].1, 0.22),
-            point(edge[1].0, edge[1].1, 0.22),
-            None,
-        ))
+        lines.push((rotate(edge[0]), rotate(edge[1]), None))
     }
     lines
 }
 pub(super) fn projected(m: &Panel, view: Vec2) -> Vec<Measure> {
+    projected_facing(m, view, 0)
+}
+
+fn projected_facing(m: &Panel, view: Vec2, facing: usize) -> Vec<Measure> {
     let v = &m.viewer;
     if !v.on(Layer::Dimensions) {
         return vec![];
@@ -76,7 +86,7 @@ pub(super) fn projected(m: &Panel, view: Vec2) -> Vec<Measure> {
     if let Some(axes) = v.floor_axes {
         let height = v.bounds.map_or(0., |[lo, hi]| (hi.z - lo.z) * v.extent);
         let size = v.session.as_ref().and_then(|s| s.lot_size);
-        return lot_lines(axes, size, height)
+        return lot_lines(axes, size, height, facing)
             .into_iter()
             .filter_map(|(a, b, len)| {
                 let from = project(m.camera, view, a / v.extent)?;
@@ -117,10 +127,17 @@ pub(super) fn projected(m: &Panel, view: Vec2) -> Vec<Measure> {
         .collect()
 }
 pub(super) fn overlay(root: Div, m: &Panel, view: Vec2, p: Palette) -> Div {
-    overlay_style(root, m, view, p, false)
+    overlay_style(root, m, view, p, None)
 }
-pub(super) fn overlay_style(mut root: Div, m: &Panel, view: Vec2, p: Palette, studio: bool) -> Div {
-    let measures = projected(m, view);
+pub(super) fn overlay_style(
+    mut root: Div,
+    m: &Panel,
+    view: Vec2,
+    p: Palette,
+    studio_facing: Option<usize>,
+) -> Div {
+    let studio = studio_facing.is_some();
+    let measures = projected_facing(m, view, studio_facing.unwrap_or_default());
     if measures.is_empty() {
         return root;
     }
@@ -280,7 +297,7 @@ mod tests {
     fn package_asset_lot_axes_follow_rotation_offset_and_model_height() {
         use super::{Vec3, lot_lines};
         let axes = [Vec3::Y * 40., -Vec3::X * 20., Vec3::new(5., 7., 1.)];
-        let lines = lot_lines(axes, Some([40., 20.]), 23.);
+        let lines = lot_lines(axes, Some([40., 20.]), 23., 0);
         assert_eq!(
             lines.iter().filter_map(|q| q.2).collect::<Vec<_>>(),
             [40., 20., 23.]
@@ -289,12 +306,37 @@ mod tests {
         assert!((lines[3].1 - lines[3].0).abs_diff_eq(axes[1], 0.0001));
         assert!((lines[6].1.z - 24.).abs() < 0.0001);
         assert_eq!(
-            lot_lines(axes, None, 0.)
+            lot_lines(axes, None, 0., 0)
                 .iter()
                 .filter(|q| q.2.is_some())
                 .count(),
             2
         );
+    }
+    #[test]
+    fn studio_street_arrow_follows_all_four_edges_without_rotating_dimensions() {
+        use super::{Vec3, lot_lines};
+        for [u, v, origin] in [
+            [Vec3::X, Vec3::Y, Vec3::ZERO],
+            [Vec3::Y, -Vec3::X, Vec3::new(3., 7., 1.)],
+        ] {
+            let axes = [u * 152., v * 95., origin];
+            let original = lot_lines(axes, None, 107.1, 0);
+            let beyond = 95. * 0.12 * 0.75;
+            for (facing, dir, dist) in [
+                (0, v, 47.5),
+                (1, -u, 76.),
+                (2, -v, 47.5),
+                (3, u, 76.),
+                (0, v, 47.5),
+            ] {
+                let lines = lot_lines(axes, None, 107.1, facing);
+                assert_eq!(&lines[..9], &original[..9]);
+                let tip = lines[12].1;
+                assert!(tip.abs_diff_eq(origin + dir * (dist + beyond) + Vec3::Z * 0.22, 0.0001));
+                assert!((lines[9].0 - origin).dot(dir) < dist);
+            }
+        }
     }
     #[test]
     fn package_asset_export_labels_clip_to_image_bounds() {

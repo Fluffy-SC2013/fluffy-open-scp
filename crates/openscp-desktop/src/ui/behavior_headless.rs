@@ -272,6 +272,15 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
             assert_eq!(b.draft.data["pendingScene"], authored);
         });
     }
+    click(cx, "asset-facing-2");
+    for (action, facing) in [("behavior-undo", 0), ("behavior-redo", 2)] {
+        click(cx, action);
+        cx.update(|_, cx| {
+            let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+            assert_eq!(b.lot_facing(), facing);
+            assert_eq!(b.draft.data["pendingScene"], authored);
+        });
+    }
     click(cx, "asset-material");
     cx.update(|_, cx| {
         let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
@@ -302,6 +311,7 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
             super::workflow::load_behavior(s.shell.services.as_ref().unwrap(), &b.project).unwrap();
         assert_eq!(b.base.revision, persisted.revision);
         assert_eq!(b.base.authored, persisted.authored);
+        assert_eq!(persisted.authored["streetFacingDegrees"], 180);
         assert!(
             b.report.as_ref().unwrap().errors.is_empty(),
             "{:?}",

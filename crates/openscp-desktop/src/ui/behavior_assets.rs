@@ -727,7 +727,7 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
         .stage
         .show_with_display(source, a.camera, Some(a.render), p, cx);
     if (a.child || a.editing_primary) && a.native.is_none() && !a.inspector.hide_dimensions {
-        stage = a.stage.building_dimensions(stage, p);
+        stage = a.stage.building_dimensions(stage, p, b.lot_facing());
     }
     let change = |s: &mut Studio, cx: &mut Context<Studio>, k: f32| {
         if let Some(b) = s.shell.flow.behavior.as_mut() {

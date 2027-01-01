@@ -137,7 +137,7 @@ impl Stage {
     }
     /// The viewport and the package inspector share the same projection
     /// and dimensions. Reuse the existing GPU target and model bounds.
-    pub fn building_dimensions(&self, root: Div, p: Palette) -> Div {
+    pub fn building_dimensions(&self, root: Div, p: Palette, facing: usize) -> Div {
         let state = self.0.lock().unwrap();
         let Some(Request(Source::Building(_, _, fields, _), _, [width, height], _)) =
             state.last.as_ref()
@@ -176,7 +176,7 @@ impl Stage {
             &panel,
             Vec2::new(*width as f32, *height as f32),
             p,
-            true,
+            Some(facing),
         )
     }
 
