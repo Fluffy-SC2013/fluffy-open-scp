@@ -115,22 +115,37 @@ pub(super) enum Command {
 
 /// The anchor is measured in the same prepaint pass as the popover. Never
 /// cache window coordinates across scrolling, split-pane drags or DPI changes.
+#[derive(Clone, Copy)]
+struct TargetBounds {
+    bounds: Bounds<Pixels>,
+    placement: Option<Placement>,
+}
+
 #[derive(Clone, Default)]
-pub(super) struct Anchor(Rc<Cell<Option<Bounds<Pixels>>>>);
+pub(super) struct Anchor(Rc<Cell<Option<TargetBounds>>>);
 impl Anchor {
     #[cfg(test)]
     pub fn bounds(&self) -> Option<Bounds<Pixels>> {
-        self.0.get()
+        self.0.get().map(|t| t.bounds)
     }
 
     pub fn mark<E: ParentElement + Styled>(&self, element: E) -> E {
+        self.measure(element, None)
+    }
+
+    // Point from the side of an open menu so the remaining rows stay clickable.
+    pub fn mark_menu_item<E: ParentElement + Styled>(&self, element: E) -> E {
+        self.measure(element, Some(Placement::Left))
+    }
+
+    fn measure<E: ParentElement + Styled>(&self, element: E, placement: Option<Placement>) -> E {
         let slot = self.0.clone();
         element.relative().child(
             canvas(
                 move |bounds, w, _| {
                     let visible = bounds.intersect(&w.content_mask().bounds);
                     if visible.size.width > px(0.) && visible.size.height > px(0.) {
-                        slot.set(Some(visible));
+                        slot.set(Some(TargetBounds { bounds: visible, placement }));
                     }
                 },
                 |_, _, _, _| {},
@@ -291,7 +306,9 @@ impl<T> Tour<T> {
                         w,
                         cx,
                     );
-                    let target = anchor.0.get();
+                    let measured = anchor.0.get();
+                    let placement = measured.and_then(|t| t.placement).unwrap_or(placement);
+                    let target = measured.map(|t| t.bounds);
                     let (origin, arrow) = position(placement, target, size, w.viewport_size());
                     card.prepaint_at(origin, w, cx);
                     (card, target, arrow)

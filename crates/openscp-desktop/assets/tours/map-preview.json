@@ -2,7 +2,7 @@
   "steps": [
     {
       "target": { "kind": "region", "package": "SimCity_RegionTerrain0.package", "group": "C04182E4" },
-      "placement": "left",
+      "placement": "bottom",
       "title": { "zh-CN": "选择泰坦峡谷", "en-US": "Select Titan Gorge" },
       "body": {
         "zh-CN": "打开“选择区域”，点击“泰坦峽谷（16）”。括号里的数字是可建城市的数量。",

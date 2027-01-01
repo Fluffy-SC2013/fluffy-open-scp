@@ -95,6 +95,7 @@ fn map_guide_targets_group_in_reordered_menu_and_reselects() {
             .bounds()
             .unwrap()
     });
+    assert!(cx.debug_bounds("tour-card").unwrap().top() > button.bottom());
     cx.simulate_click(button.center(), Default::default());
     cx.run_until_parked();
     let option = cx.debug_bounds("map-guide-option").unwrap();
@@ -102,7 +103,7 @@ fn map_guide_targets_group_in_reordered_menu_and_reselects() {
     cx.update(|_, cx| {
         let g = view.read(cx).shell.tools.map.guide.as_ref().unwrap();
         assert!(g.anchor.bounds().unwrap().contains(&option.center()));
-        assert!(!card.intersects(&option));
+        assert!(card.right() < option.left());
     });
     click(cx, "map-guide-option");
     let render = cx.debug_bounds("region-render").unwrap();

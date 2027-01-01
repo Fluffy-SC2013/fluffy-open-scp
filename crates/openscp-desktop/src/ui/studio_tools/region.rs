@@ -358,13 +358,20 @@ fn picker(
                 } else {
                     icon
                 };
-                let item = if let Some((_, anchor)) = guided_item.as_ref().filter(|(idx, _)| *idx == i) {
+                let item = if let Some((_, anchor)) = guided_item.as_ref().filter(|(idx, _)| *idx == i)
+                {
                     let anchor = anchor.clone();
                     let label = label.clone();
                     PopupMenuItem::element(move |_, _| {
-                        anchor.mark(
+                        // Include the popup's leading icon and gap in the outline.
+                        anchor.mark_menu_item(
                             div().debug_selector(|| "map-guide-option".into())
-                                .flex_1().h(px(26.)).flex().items_center().px_1()
+                                .flex_1()
+                                .h(px(26.))
+                                .flex()
+                                .items_center()
+                                .ml(-px(20.))
+                                .pl(px(20.))
                                 .child(label.clone()),
                         )
                     })
@@ -372,8 +379,7 @@ fn picker(
                     PopupMenuItem::new(label.clone())
                 };
                 menu = menu.item(
-                    item
-                        .icon(Icon::default().path(mark))
+                    item.icon(Icon::default().path(mark))
                         .on_click(move |_, _, cx| {
                             let _ = owner.update(cx, |s, cx| {
                                 if !s.shell.working {
@@ -435,6 +441,8 @@ impl Studio {
             cx,
             |s, i, cx| s.shell.tools.map.select_group(i, cx),
         );
+        let files = m.mark_picker(guide::Spot::Package, files);
+        let regions = m.mark_picker(guide::Spot::Region, regions);
         let busy = m.loader.busy();
         let ready = m.group.is_some() && !busy && !self.shell.working;
         let top = stack().tab_group().flex_1().min_w_0().gap_3().child(
@@ -456,10 +464,7 @@ impl Studio {
                         .child(heading(Page::Maps.title(l)).text_size(px(16.))),
                 )
                 .child(
-                    row().flex_wrap()
-                        .child(m.mark_picker(guide::Spot::Package, files))
-                        .child(m.mark_picker(guide::Spot::Region, regions))
-                        .child(
+                    row().flex_wrap().child(files).child(regions).child(
                         ctl(
                             "region-render",
                             if busy && m.group.is_some() {
