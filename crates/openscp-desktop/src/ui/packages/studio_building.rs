@@ -476,7 +476,13 @@ mod tests {
             / (3. * ed.doc.extent);
         let pointer = camera.project_point3(centroid).truncate();
         let (found, _) = selection
-            .nearest(camera, pointer, ed.white_model, &[])
+            .nearest(
+                camera,
+                pointer,
+                ed.white_model,
+                &[],
+                glam::Vec2::new(864., 640.),
+            )
             .unwrap();
         assert_eq!(found, ("decal".into(), 0));
         eprintln!("Animated authored sign projection hit {found:?} at {pointer:?}");

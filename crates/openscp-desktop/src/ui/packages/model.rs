@@ -447,6 +447,10 @@ impl Studio {
                 if view.engine.is_some() {
                     return;
                 }
+                if result.is_ok() && view.requested == Some(dimensions) {
+                    let size = Vec2::new(dimensions[0] as f32, dimensions[1] as f32);
+                    view.viewer.record_frame(&scene, size);
+                }
                 view.engine = Some(scene);
                 view.viewer.rendered(started.elapsed());
                 let animated =
@@ -604,7 +608,10 @@ impl Studio {
                 s.package_camera(|v| v.camera.zoom_at(Vec2::ZERO, delta), cx);
             }))
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
-                let Some(start) = s.shell.browser.deck.model.as_ref().and_then(|v| v.drag) else {
+                let Some(view) = s.shell.browser.deck.model.as_ref() else {
+                    return;
+                };
+                let Some(start) = view.drag else {
                     return;
                 };
                 if !matches!(
@@ -615,16 +622,18 @@ impl Studio {
                 }
                 let x = f32::from(e.position.x - start.x);
                 let y = f32::from(e.position.y - start.y);
+                // A small hand movement during a click must not orbit the scene.
+                if view.viewer.expanded()
+                    && view.origin.is_some()
+                    && e.pressed_button == Some(MouseButton::Left)
+                    && x * x + y * y < 16.
+                {
+                    return;
+                }
                 s.package_camera(
                     |v| {
                         v.drag = Some(e.position);
-                        if let Some(origin) = v.origin {
-                            let dx = f32::from(e.position.x - origin.x);
-                            let dy = f32::from(e.position.y - origin.y);
-                            if dx.abs() + dy.abs() >= 4. {
-                                v.origin = None
-                            }
-                        }
+                        v.origin = None;
                         let pan = e.pressed_button != Some(MouseButton::Left) || e.modifiers.shift;
                         drag_camera(&mut v.camera, Vec2::new(x, y), pan, v.viewer.logical);
                     },
@@ -646,11 +655,11 @@ impl Studio {
                     button,
                     cx.listener(|s, e: &MouseUpEvent, _, cx| {
                         if let Some(v) = &mut s.shell.browser.deck.model {
-                            if v.origin.take().is_some()
+                            if let Some(origin) = v.origin.take()
                                 && e.button == MouseButton::Left
                                 && v.viewer.expanded()
                             {
-                                v.viewer.pick(e.position, v.camera);
+                                v.viewer.pick(origin, v.camera);
                                 cx.notify();
                             }
                             v.drag = None

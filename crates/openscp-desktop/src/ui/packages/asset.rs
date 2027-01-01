@@ -70,6 +70,7 @@ pub(super) struct Unit {
     pub(super) layer: Layer,
     pub(super) location: Vec3,
     pub(super) basis: [f32; 9],
+    resolved_prop: bool,
 }
 pub(super) struct Inline {
     visible: [bool; 9],
@@ -79,6 +80,13 @@ pub(super) struct Inline {
     white: bool,
     night: bool,
 }
+#[derive(Clone, Copy)]
+struct Frame {
+    vp: glam::Mat4,
+    size: Vec2,
+    white: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Viewer {
     pub(super) motion: motion::Playback,
@@ -91,6 +99,9 @@ pub(super) struct Viewer {
     pub(super) original_lod: Option<Box<Panel>>,
     pub(super) measurement: Option<(Point<Pixels>, [f32; 2])>,
     pub(super) logical: Vec2,
+    // Use the frame on screen even while the next orbit/zoom is rendering.
+    painted: Option<Frame>,
+    resolved_effects: Vec<bool>,
     pub(super) visible: [bool; 9],
     pub(super) counts: [usize; 9],
     pub(super) bounds: Option<[Vec3; 2]>,
@@ -139,6 +150,7 @@ impl Viewer {
             Content::Scene {
                 building,
                 floor,
+                props,
                 units,
                 decals,
                 ..
@@ -154,13 +166,17 @@ impl Viewer {
                 v.can_animate = decals
                     .iter()
                     .any(|d| matches!(d.material[4][3] as u8, 1 | 4));
-                for unit in units {
+                for (slot, unit) in units.iter().enumerate() {
                     if let Some(layer) = Layer::family(&unit.family) {
                         v.counts[layer as usize] += 1;
                         v.units.push(Unit {
                             index: unit.index,
                             location: unit.position,
                             basis: unit.basis,
+                            resolved_prop: layer == Layer::Props
+                                && props.as_ref().is_some_and(|p| {
+                                    p.slots.get(slot).is_some_and(Option::is_some)
+                                }),
                             layer,
                         });
                     }
@@ -264,23 +280,80 @@ impl Viewer {
         }
         self.history.push_front(self.last_ms);
     }
+    pub(super) fn record_frame(&mut self, scene: &Scene, size: Vec2) {
+        let ed = &scene.editor;
+        self.painted = Some(Frame {
+            vp: ed.camera.matrix(size),
+            size,
+            white: ed.white_model,
+        });
+        self.resolved_effects.clear();
+        if ed.effect_playback
+            && ed.show_effects
+            && !ed.white_model
+            && let Some(fx) = &scene.effects
+        {
+            self.resolved_effects.extend_from_slice(&fx.resolved);
+        }
+    }
+
     pub(super) fn pick(&mut self, pos: Point<Pixels>, camera: Camera) {
         let Some((origin, _)) = self.measurement else {
             return;
         };
         let at = Vec2::new((pos.x - origin.x).into(), (pos.y - origin.y).into());
-        let picked = self
-            .units
-            .iter()
-            .enumerate()
-            .filter(|(_, u)| self.on(u.layer))
-            .filter_map(|(i, u)| {
-                let xy = project(camera, self.logical, u.location / self.extent)?;
-                let d = (xy * self.logical - at).length_squared();
-                (d <= 16. * 16.).then_some((i, d))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i);
+        let Frame {
+            vp,
+            size: frame,
+            white,
+        } = self.painted.unwrap_or_else(|| Frame {
+            vp: camera.matrix(self.logical),
+            size: self.logical,
+            white: true,
+        });
+        // GPUI draws the readback with ObjectFit::Contain, including while resizing.
+        let size = frame * (self.logical / frame).min_element();
+        let pointer = (at - self.logical * 0.5) / size * Vec2::new(2., -2.);
+        if !pointer.is_finite() || pointer.abs().max_element() > 1. {
+            return;
+        }
+        let mut nearest = None;
+        let mut anchor = None;
+        let mut effect = 0;
+        for (i, unit) in self.units.iter().enumerate() {
+            if !self.on(unit.layer) {
+                continue;
+            }
+            let cone = match unit.layer {
+                Layer::Effects => {
+                    let replaced = self.resolved_effects.get(effect) == Some(&true);
+                    effect += 1;
+                    !replaced
+                }
+                Layer::Spawners => true,
+                Layer::Props => white || !unit.resolved_prop,
+                _ => false,
+            };
+            let position = unit.location / self.extent;
+            if cone {
+                let axes = glam::Mat3::from_cols_array(&unit.basis) * self.extent.recip();
+                let matrix = glam::Mat4::from_mat3_translation(axes, position);
+                if let Some(depth) = super::studio_scene::cone_depth(matrix, vp, pointer, frame)
+                    && nearest.is_none_or(|(_, d)| depth < d)
+                {
+                    nearest = Some((i, depth));
+                }
+            }
+            // Only use the old anchor tolerance when no cone surface was hit.
+            let clip = vp.project_point3(position);
+            if nearest.is_none() && (0.0..=1.0).contains(&clip.z) {
+                let d = ((clip.truncate() - pointer) * size * 0.5).length_squared();
+                if d <= 16. * 16. && anchor.is_none_or(|(_, best)| d < best) {
+                    anchor = Some((i, d));
+                }
+            }
+        }
+        let picked = nearest.or(anchor).map(|(i, _)| i);
         self.select(picked);
     }
     pub(super) fn select(&mut self, picked: Option<usize>) {
@@ -351,6 +424,8 @@ impl Panel {
             night: self.night,
         });
         self.viewer.measurement = None;
+        self.viewer.painted = None;
+        self.viewer.resolved_effects.clear();
         self.drag = None;
         self.origin = None;
     }
@@ -369,6 +444,8 @@ impl Panel {
         self.drag = None;
         self.origin = None;
         self.viewer.measurement = None;
+        self.viewer.painted = None;
+        self.viewer.resolved_effects.clear();
         self.viewer.visible = inline.visible;
         self.viewer.selected = None;
         self.viewer.hours = None;
@@ -1262,6 +1339,7 @@ mod tests {
                 layer,
                 location: Vec3::ZERO,
                 basis: [0.; 9],
+                resolved_prop: false,
             });
             v.visible[layer as usize] = true;
         }
@@ -1273,6 +1351,61 @@ mod tests {
             }
         }
         assert!(Layer::family("unrecognized").is_none());
+    }
+    #[test]
+    fn package_viewer_cone_hit_respects_depth_visibility_and_fitted_frame() {
+        use glam::{Mat3, Mat4};
+        let mut v = Viewer::default();
+        let origin = point(px(50.), px(36.));
+        v.logical = Vec2::new(800., 640.);
+        v.measurement = Some((origin, v.logical.to_array()));
+        v.extent = 10.;
+        v.visible = [true; 9];
+        let eye = Vec3::new(0., -12., 7.);
+        let vp = Mat4::orthographic_rh(-5., 5., -3.125, 3.125, 0.1, 50.)
+            * Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Z)
+            * Mat4::from_scale(Vec3::splat(v.extent));
+        let mut frame = super::Frame {
+            vp,
+            size: Vec2::new(1600., 1000.),
+            white: false,
+        };
+        v.painted = Some(frame);
+        // Same projection. The back marker is listed first, the front prop
+        // is a mesh outside white mode, and the effect can become a particle.
+        for (i, layer) in [Layer::Spawners, Layer::Effects, Layer::Props]
+            .into_iter()
+            .enumerate()
+        {
+            v.units.push(Unit {
+                index: i,
+                layer,
+                location: eye * (i as f32 - 1.) * 0.2,
+                basis: Mat3::IDENTITY.to_cols_array(),
+                resolved_prop: layer == Layer::Props,
+            });
+        }
+        for p in [Vec3::new(0.65, 0., 1.9), Vec3::new(0.9, 0., 2.5)] {
+            let q = vp.project_point3(p / v.extent).truncate();
+            let xy = v.logical * 0.5 + q * Vec2::new(400., -250.);
+            let mouse = origin + point(px(xy.x), px(xy.y));
+            v.pick(mouse, Camera::default());
+            assert_eq!(v.selected, Some(1));
+            frame.white = true;
+            v.painted = Some(frame);
+            v.pick(mouse, Camera::default());
+            assert_eq!(v.selected, Some(2));
+            frame.white = false;
+            v.painted = Some(frame);
+            v.resolved_effects.push(true);
+            v.pick(mouse, Camera::default());
+            assert_eq!(v.selected, Some(0));
+            v.visible[Layer::Spawners as usize] = false;
+            v.pick(mouse, Camera::default());
+            assert_eq!(v.selected, None);
+            v.visible[Layer::Spawners as usize] = true;
+            v.resolved_effects.clear();
+        }
     }
     #[test]
     fn package_viewer_capture_preserves_format_and_non_square_size() {
@@ -1313,7 +1446,8 @@ mod headless {
             index: 0,
             layer: Layer::Props,
             location: Vec3::ZERO,
-            basis: [0.; 9],
+            basis: glam::Mat3::IDENTITY.to_cols_array(),
+            resolved_prop: false,
         });
         let mut m = Panel {
             road_status: None,
@@ -1405,6 +1539,21 @@ mod headless {
             assert!(cx.debug_bounds("asset-blend").is_none());
             let layers = cx.debug_bounds("asset-layer-panel").unwrap();
             assert!(layers.size.height >= px(270.), "{layers:?}");
+            let mouse = cx.update(|_, cx| {
+                let m = view.read(cx).shell.browser.deck.model.as_ref().unwrap();
+                let v = &m.viewer;
+                let (origin, _) = v.measurement.unwrap();
+                let at = |p| super::project(m.camera, v.logical, p / v.extent).unwrap() * v.logical;
+                let body = at(Vec3::new(0.3, 0., 2.25));
+                assert!((body - at(Vec3::ZERO)).length() > 16.);
+                origin + gpui::point(px(body.x), px(body.y))
+            });
+            cx.simulate_click(mouse, Default::default());
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let m = view.read(cx).shell.browser.deck.model.as_ref().unwrap();
+                assert_eq!(m.viewer.selected, Some(0));
+            });
             let reset = cx.debug_bounds("asset-reset").unwrap();
             cx.simulate_click(reset.center(), Default::default());
             cx.run_until_parked();

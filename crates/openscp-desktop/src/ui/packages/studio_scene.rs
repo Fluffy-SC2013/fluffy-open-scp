@@ -15,6 +15,7 @@ mod draft;
 mod effects;
 #[path = "studio_hit.rs"]
 mod hit;
+pub(super) use hit::cone_depth;
 #[path = "studio_updates.rs"]
 mod updates;
 pub use asset_export::AssetExport;

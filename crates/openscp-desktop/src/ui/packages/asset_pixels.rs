@@ -494,6 +494,66 @@ fn package_real_property_card_opens_asset_and_returns() {
     });
 }
 
+/// Every rasterized cone pixel must select the marker, even away from its tip.
+/// Use a fractional display scale, a nonzero panel origin and a stale live camera.
+#[test]
+#[ignore = "requires DX12"]
+fn asset_cone_pick_matches_displayed_pixels_across_zoom() {
+    use glam::{Vec2, Vec3};
+    use gpui::{point, px};
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    let mut doc = crate::document::Document::scene(
+        "cone".into(),
+        serde_json::json!({"packagePreview":true, "units":[
+            {"kind":"effect","transform":{"matrix":[1,0,0,0,1,0,0,0,1,0,0,0]}}
+        ]}),
+    )
+    .unwrap();
+    doc.extent = 48.;
+    let mut panel = Panel::from_doc(Some(gpu), doc, "cone".into()).unwrap();
+    let scene = panel.engine.as_mut().unwrap();
+    let v = &mut panel.viewer;
+    let size = Vec2::new(1024., 640.);
+    let origin = point(px(29.), px(37.));
+    v.logical = size / 1.25;
+    v.measurement = Some((origin, v.logical.to_array()));
+    scene.editor.asset_preview = true;
+    scene.editor.white_model = false;
+    for (zoom, pitch, label) in [
+        (0.25, 1.18, "far"),
+        (1., 1.18, "regular"),
+        (4., 1.18, "near"),
+        (5., 0.1, "above"),
+    ] {
+        let camera = &mut scene.editor.camera;
+        camera.pitch = pitch;
+        camera.yaw = 0.1;
+        camera.pivot = Vec3::Z * 1.25 / 48.;
+        camera.perspective = true;
+        camera.zoom = zoom;
+        scene.editor.show_effects = false;
+        let off = render(scene, 0, "off");
+        scene.editor.show_effects = true;
+        let on = render(scene, 0, label);
+        v.record_frame(scene, size);
+        let mut total = 0;
+        let mut missed = 0;
+        for (i, (a, b)) in off.chunks_exact(4).zip(on.chunks_exact(4)).enumerate() {
+            if a == b {
+                continue;
+            }
+            total += 1;
+            let xy = (Vec2::new((i % 1024) as f32, (i / 1024) as f32) + 0.5) / 1.25;
+            v.selected = None;
+            v.pick(origin + point(px(xy.x), px(xy.y)), Default::default());
+            missed += usize::from(v.selected != Some(0));
+        }
+        eprintln!("{label}: {missed} missed of {total} cone pixels");
+        assert!(total > 5);
+        assert_eq!(missed, 0);
+    }
+}
+
 /// Compare a volume, an explicitly flat guide and a line emitter to the
 /// *same* unlit surface, away from the bulb. No package, display or file I/O.
 #[test]

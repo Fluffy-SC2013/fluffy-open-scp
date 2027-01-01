@@ -132,6 +132,7 @@ struct Instance {
 pub(super) struct Picking {
     templates: Vec<Arc<Vec<[Vec3; 3]>>>,
     prop_count: usize,
+    cone_template: Option<usize>,
     instances: Vec<Instance>,
 }
 impl Picking {
@@ -228,7 +229,11 @@ impl Picking {
         let mut symbols = [None; 5];
         crate::gpu::preview_symbols(doc, |row, shape, white, matrix| {
             let template = *symbols[shape as usize].get_or_insert_with(|| {
-                picks.templates.push(Arc::new(symbol(shape)));
+                picks.templates.push(if shape == 0 {
+                    cone_mesh().clone()
+                } else {
+                    Arc::new(symbol(shape))
+                });
                 picks.templates.len() - 1
             });
             picks.instances.push(Instance {
@@ -238,6 +243,7 @@ impl Picking {
                 white: white.then_some(true),
             });
         });
+        picks.cone_template = symbols[0];
         Some(picks)
     }
     pub(super) fn nearest(
@@ -246,6 +252,7 @@ impl Picking {
         pointer: Vec2,
         white: bool,
         effects: &[bool],
+        frame: Vec2,
     ) -> Option<(Key, f32)> {
         self.instances
             .iter()
@@ -255,11 +262,12 @@ impl Picking {
                 {
                     return None;
                 }
-                let mesh = self.templates[v.template]
-                    .iter()
-                    .map(|tri| tri.map(|pt| v.matrix.transform_point3(pt)));
-                let [point, _] = hit(mesh, camera, 1., pointer)?;
-                Some((v.key.clone(), camera.project_point3(point).z))
+                let depth = if Some(v.template) == self.cone_template {
+                    cone_depth(v.matrix, camera, pointer, frame)?
+                } else {
+                    instance_depth(&self.templates[v.template], v.matrix, camera, pointer)?
+                };
+                Some((v.key.clone(), depth))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
@@ -267,14 +275,19 @@ impl Picking {
 impl Stage {
     pub fn scene_hit(&self, pointer: Vec2, model_selectable: bool) -> Option<Key> {
         let state = self.0.lock().ok()?;
-        let Request(Source::Building(..), _, _, _) = state.last.as_ref()? else {
+        let Request(Source::Building(..), _, [w, h], _) = state.last.as_ref()? else {
             return None;
         };
         let (camera, extent) = state.camera?;
-        let unit = state
-            .picks
-            .as_ref()
-            .and_then(|p| p.nearest(camera, pointer, state.painted_white, &state.painted_effects));
+        let unit = state.picks.as_ref().and_then(|p| {
+            p.nearest(
+                camera,
+                pointer,
+                state.painted_white,
+                &state.painted_effects,
+                Vec2::new(*w as f32, *h as f32),
+            )
+        });
         if model_selectable
             && let Some(mesh) = state.animated_mesh.as_ref()
             && let Some([point, _]) = hit(
@@ -292,6 +305,71 @@ impl Stage {
         unit.map(|(k, _)| k)
     }
 }
+fn instance_depth(mesh: &[[Vec3; 3]], matrix: Mat4, camera: Mat4, pointer: Vec2) -> Option<f32> {
+    let triangles = mesh
+        .iter()
+        .map(|tri| tri.map(|pt| matrix.transform_point3(pt)));
+    let [point, _] = hit(triangles, camera, 1., pointer)?;
+    Some(camera.project_point3(point).z)
+}
+
+// Both viewers use the same 24-sided marker. Close the wide rim for picking:
+// a click from above must not pass through the mouth and hit the roof behind it.
+fn cone_mesh() -> &'static Arc<Vec<[Vec3; 3]>> {
+    static MESH: std::sync::OnceLock<Arc<Vec<[Vec3; 3]>>> = std::sync::OnceLock::new();
+    MESH.get_or_init(|| {
+        let mut mesh = symbol(0);
+        for i in (1..mesh.len()).step_by(2) {
+            let [_, a, b] = mesh[i];
+            mesh.push([Vec3::Z * a.z, a, b]);
+        }
+        Arc::new(mesh)
+    })
+}
+
+pub(in crate::ui::shell::packages::model) fn cone_depth(
+    matrix: Mat4,
+    camera: Mat4,
+    pointer: Vec2,
+    frame: Vec2,
+) -> Option<f32> {
+    // Reject distant markers before walking their triangles. A box crossing
+    // the camera plane cannot be bounded by its projected corners.
+    let half_pixel = frame.max(Vec2::ONE).recip();
+    let clip = camera * matrix;
+    let mut lo = Vec2::splat(f32::INFINITY);
+    let mut hi = -lo;
+    for i in 0..8 {
+        let p = clip
+            * Vec3::new(
+                if i & 1 == 0 { -1. } else { 1. },
+                if i & 2 == 0 { -1. } else { 1. },
+                if i & 4 == 0 { 0. } else { 2.5 },
+            )
+            .extend(1.);
+        if p.w <= 0. {
+            lo = Vec2::NEG_INFINITY;
+            hi = Vec2::INFINITY;
+            break;
+        }
+        let xy = p.truncate().truncate() / p.w;
+        lo = lo.min(xy);
+        hi = hi.max(xy);
+    }
+    if pointer.cmplt(lo - half_pixel).any() || pointer.cmpgt(hi + half_pixel).any() {
+        return None;
+    }
+    // Rasterization rounds projected edges to subpixels. Cover the clicked
+    // pixel at the silhouette as well as its exact center.
+    let depth = |p| instance_depth(cone_mesh(), matrix, camera, p);
+    depth(pointer).or_else(|| {
+        let other = Vec2::new(half_pixel.x, -half_pixel.y);
+        [half_pixel, other, -half_pixel, -other]
+            .into_iter()
+            .find_map(|offset| depth(pointer + offset))
+    })
+}
+
 // Vertex indexing from preview_layers.wgsl::symbol, including the +Y light
 // box, 20x14 / 16x12 spheres and 24-sided cone. Shape 4 is Plan's decal plane.
 fn symbol(shape: u32) -> Vec<[Vec3; 3]> {
