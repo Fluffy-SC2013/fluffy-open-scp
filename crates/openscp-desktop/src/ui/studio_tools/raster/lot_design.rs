@@ -1,6 +1,6 @@
 //! Ornaments use the solver's street-relative metres. The grid reserves
 //! clear space, then curves and inlays are sampled at the authored resolution.
-use super::{Input, Site};
+use super::{Input, Prefix, Site, frame::Frame};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Driveway {
@@ -9,6 +9,45 @@ pub enum Driveway {
     Center,
     Right,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tuning {
+    pub driveway: Driveway,
+    pub court: Option<usize>,
+    pub paving: Option<usize>,
+    pub court_percent: u32,
+    pub spacing_percent: u32,
+    pub clearance: u32,
+}
+impl Default for Tuning {
+    fn default() -> Self {
+        Self {
+            driveway: Driveway::Auto,
+            court: None,
+            paving: None,
+            court_percent: 100,
+            spacing_percent: 100,
+            clearance: 1,
+        }
+    }
+}
+impl From<Driveway> for Tuning {
+    fn from(driveway: Driveway) -> Self {
+        Self {
+            driveway,
+            ..Self::default()
+        }
+    }
+}
+
+// Independent deterministic draws. Adding a new planting detail never
+// advances a shared random stream or changes the other layout choices.
+fn draw(seed: usize, stream: u32) -> u32 {
+    let state = (seed as u32).wrapping_add(stream.wrapping_mul(0x9e3779b9));
+    let state = state.wrapping_mul(747796405).wrapping_add(2891336453);
+    let word = ((state >> ((state >> 28) + 4)) ^ state).wrapping_mul(277803737);
+    word ^ (word >> 22)
+}
+
 impl Driveway {
     pub(super) fn resolve(self, seed: usize) -> Self {
         match self {
@@ -74,12 +113,34 @@ enum Area {
     Recess,
     Open,
     Forecourt,
+    Strip,
 }
 
 // Largest clear panel, with ties biased towards the entrance for paving.
 // The histogram includes only complete cells, even at a diagonal facade.
-fn panel(site: &Site, area: Area) -> Option<Rect> {
-    let (w, h) = (site.width, site.height);
+fn panel(site: &Site, area: Area, frame: Option<Frame>) -> Option<Rect> {
+    let [w, h] = frame.map_or([site.width, site.height], |f| f.size);
+    let eligible = |i: usize| {
+        let (x, y) = (i % site.width, i / site.width);
+        if site.land[i] != 0 {
+            return false;
+        }
+        if matches!(area, Area::Forecourt) {
+            return !site.reserved[i] || site.walk[i] == 3;
+        }
+        x > 0
+            && y > 0
+            && x + 1 < site.width
+            && y + 2 < site.height
+            && !site.reserved[i]
+            && site.dist[i] >= 3.
+            && match area {
+                Area::Recess => site.recess[i],
+                Area::Strip => site.dist[i] <= 13.,
+                _ => true,
+            }
+    };
+    let blocked = frame.map(|_| Prefix::new(site.width, site.height, |i| !eligible(i)));
     let mut heights = vec![0; w + 1];
     let mut stack = Vec::<usize>::new();
     let mut best = None;
@@ -87,20 +148,10 @@ fn panel(site: &Site, area: Area) -> Option<Rect> {
     for y in 0..h {
         stack.clear();
         for x in 0..=w {
-            let i = y * w + x;
             heights[x] = if x < w
-                && site.land[i] == 0
-                && match area {
-                    Area::Recess | Area::Open => {
-                        x > 0
-                            && y > 0
-                            && x + 1 < w
-                            && y + 2 < h
-                            && !site.reserved[i]
-                            && site.dist[i] >= 3.
-                            && (!matches!(area, Area::Recess) || site.recess[i])
-                    }
-                    Area::Forecourt => true,
+                && match (frame, &blocked) {
+                    (Some(f), Some(mask)) => f.clear(mask, site, x, y),
+                    _ => eligible(y * w + x),
                 } {
                 heights[x] + 1
             } else {
@@ -112,7 +163,12 @@ fn panel(site: &Site, area: Area) -> Option<Rect> {
                 let width = x - left;
                 let short = width.min(height);
                 let long = width.max(height);
-                let rank = if !matches!(area, Area::Forecourt) {
+                let rank = if matches!(area, Area::Strip) {
+                    if short < 3 || long < 9 {
+                        continue;
+                    }
+                    (short.min(6) * long) as f64
+                } else if !matches!(area, Area::Forecourt) {
                     if short < 5 {
                         continue;
                     }
@@ -156,34 +212,74 @@ enum Motif {
 struct Patch {
     rect: Rect,
     motif: Motif,
+    frame: Option<Frame>,
 }
 
 pub(super) struct Design {
     patches: Vec<Patch>,
     scale: [f64; 2],
-    variant: usize,
+    frame: Option<Frame>,
+    court_style: usize,
+    paving: usize,
+    spacing: f64,
+    court_scale: f64,
+    strip_length: f64,
+    flip_corners: bool,
+    pub(super) bed_side: usize,
     pool: bool,
     line: f64,
 }
 impl Design {
-    pub(super) fn new(input: Input, grid: [usize; 2], size: [usize; 2]) -> Self {
+    pub(super) fn new(
+        input: Input,
+        grid: [usize; 2],
+        size: [usize; 2],
+        frame: Option<Frame>,
+        tuning: Tuning,
+    ) -> Self {
         // The caller passes the dimensions after rotating into street space.
         let scale = std::array::from_fn(|i| grid[i] as f64 / size[i] as f64);
+        let seed = input.seed;
+        let court_style = tuning.court.unwrap_or(seed % 4);
+        let unit = |stream| draw(seed, stream) as f64 / u32::MAX as f64;
         Self {
             patches: vec![],
             scale,
-            variant: input.seed % 4,
-            pool: input.seed % 2 == 1 && (input.parking == 0 || matches!(input.base, 8 | 12..=15)),
+            frame,
+            court_style,
+            paving: tuning.paving.unwrap_or((seed ^ (seed >> 3)) % 4),
+            spacing: (0.8 + 0.4 * unit(2)) * tuning.spacing_percent.clamp(50, 200) as f64 / 100.,
+            court_scale: (0.90 + 0.1 * unit(3)) * tuning.court_percent.clamp(50, 100) as f64 / 100.,
+            strip_length: 12. + unit(4) * 10.,
+            flip_corners: draw(seed, 5) % 2 == 1,
+            bed_side: draw(seed, 6) as usize % 4,
+            pool: court_style % 2 == 1 && (input.parking == 0 || matches!(input.base, 8 | 12..=15)),
             line: (scale[0].max(scale[1]) * 0.9).clamp(0.23, 0.8),
         }
     }
 
-    fn place(&mut self, site: &mut Site, rect: Rect, motif: Motif) -> usize {
+    fn place(&mut self, site: &mut Site, rect: Rect, motif: Motif, frame: Option<Frame>) -> usize {
         // Grid codes 0..=5 are the original solver's cells. Each additional
         // code owns a disjoint patch and is resolved before channel packing.
         let code = 6 + self.patches.len() as u8;
-        site.paint(rect.x, rect.y, rect.w, rect.h, code);
-        let patch = Patch { rect, motif };
+        if let Some(frame) = frame {
+            let radius = frame.radius();
+            for i in 0..site.land.len() {
+                let [u, v] =
+                    frame.local((i % site.width) as f64 + 0.5, (i / site.width) as f64 + 0.5);
+                let dx = (u - rect.x as f64 - rect.w as f64 / 2.).abs() - rect.w as f64 / 2.;
+                let dy = (v - rect.y as f64 - rect.h as f64 / 2.).abs() - rect.h as f64 / 2.;
+                if dx.max(dy) < radius + 1. {
+                    if dx.max(dy) < radius && !site.reserved[i] && site.land[i] == 0 {
+                        site.land[i] = code;
+                    }
+                    site.reserved[i] = true;
+                }
+            }
+        } else {
+            site.paint(rect.x, rect.y, rect.w, rect.h, code);
+        }
+        let patch = Patch { rect, motif, frame };
         if matches!(patch.motif, Motif::Paving) {
             self.patches.push(patch);
             return 0;
@@ -203,8 +299,15 @@ impl Design {
             return 0;
         }
         let area = if recess { Area::Recess } else { Area::Open };
-        let Some(space) = panel(site, area) else {
-            return 0;
+        let (space, frame) = match panel(site, area, self.frame) {
+            Some(space) => (space, self.frame),
+            None if self.frame.is_some() => {
+                let Some(space) = panel(site, area, None) else {
+                    return 0;
+                };
+                (space, None)
+            }
+            None => return 0,
         };
         // Use the pocket before parking. Only use an exterior court after
         // parking, and leave a paved path between it and the next bed.
@@ -224,27 +327,51 @@ impl Design {
         } else {
             space.centered(short, long)
         };
-        for y in rect.y.saturating_sub(1)..(rect.y + rect.h + 1).min(site.height) {
-            for x in rect.x.saturating_sub(1)..(rect.x + rect.w + 1).min(site.width) {
-                let i = y * site.width + x;
-                site.reserved[i] = true;
+        if frame.is_none() {
+            for y in rect.y.saturating_sub(1)..(rect.y + rect.h + 1).min(site.height) {
+                for x in rect.x.saturating_sub(1)..(rect.x + rect.w + 1).min(site.width) {
+                    let i = y * site.width + x;
+                    site.reserved[i] = true;
+                }
             }
         }
         self.place(
             site,
             rect,
             Motif::Court {
-                pool: self.pool && short >= 7,
+                pool: self.pool && rect.w.min(rect.h) as f64 * self.court_scale >= 7.,
             },
+            frame,
         )
     }
 
+    pub(super) fn wall_beds(&mut self, site: &mut Site, mut goal: usize) -> usize {
+        let Some(frame) = self.frame else { return goal };
+        for _ in 0..4 {
+            if goal < 27 {
+                break;
+            }
+            let Some(space) = panel(site, Area::Strip, Some(frame)) else {
+                break;
+            };
+            let short = space.w.min(space.h).min(7).min(goal / 9);
+            let long = space.w.max(space.h).min(goal / short);
+            let rect = if space.w > space.h {
+                space.centered(long, short)
+            } else {
+                space.centered(short, long)
+            };
+            goal = goal.saturating_sub(self.place(site, rect, Motif::Bed, Some(frame)));
+        }
+        goal
+    }
+
     pub(super) fn bed(&mut self, site: &mut Site, x: usize, y: usize, w: usize, h: usize) -> usize {
-        self.place(site, Rect { x, y, w, h }, Motif::Bed)
+        self.place(site, Rect { x, y, w, h }, Motif::Bed, None)
     }
 
     pub(super) fn pave(&mut self, site: &mut Site) {
-        let Some(space) = panel(site, Area::Forecourt) else {
+        let Some(space) = panel(site, Area::Forecourt, None) else {
             return;
         };
         // Narrow threshold strips read better as a centred runner than
@@ -260,15 +387,20 @@ impl Design {
         if space.y + space.h == site.height {
             rect.y = site.height - rect.h;
         }
-        self.place(site, rect, Motif::Paving);
+        self.place(site, rect, Motif::Paving, None);
     }
     pub(super) fn sample(&self, code: u8, x: usize, y: usize) -> u8 {
         let patch = &self.patches[(code - 6) as usize];
-        self.at(
-            patch,
-            (x as f64 + 0.5) * self.scale[0] - patch.rect.x as f64,
-            (y as f64 + 0.5) * self.scale[1] - patch.rect.y as f64,
-        )
+        let (u, v) = (
+            (x as f64 + 0.5) * self.scale[0],
+            (y as f64 + 0.5) * self.scale[1],
+        );
+        let [u, v] = patch.frame.map_or([u, v], |f| f.local(u, v));
+        let (x, y) = (u - patch.rect.x as f64, v - patch.rect.y as f64);
+        if x < 0. || y < 0. || x >= patch.rect.w as f64 || y >= patch.rect.h as f64 {
+            return STONE;
+        }
+        self.at(patch, x, y)
     }
 
     fn at(&self, patch: &Patch, x: f64, y: f64) -> u8 {
@@ -290,9 +422,9 @@ impl Design {
                 if edge < margin + line {
                     return TRIM;
                 }
-                let step = (t * 0.75).clamp(2.2, 4.5);
+                let step = ((t * 0.75).clamp(2.2, 4.5) * self.spacing).max(2.5 * line);
                 let seam = |x: f64| ((x / step).round() * step - x).abs() < line * 0.5;
-                let inlay = match self.variant {
+                let inlay = match self.paving {
                     0 => seam(a + b) || seam(a - b),
                     1 => seam(a) || seam(b),
                     2 => {
@@ -306,7 +438,7 @@ impl Design {
             Motif::Bed => {
                 // Long planting strips are broken up by paths. Alternate
                 // clipped corners with rounded kerbs on larger islands.
-                let sections = (s / [15., 21., 12., 18.][self.variant]).ceil();
+                let sections = (s / self.strip_length).ceil();
                 let period = s * 2. / sections;
                 let local = (s - a) % period;
                 let end = local.min(period - local);
@@ -314,7 +446,7 @@ impl Design {
                 let radius = (t * 0.55).min(3.);
                 let dx = (radius - end + gap).max(0.);
                 let dy = (radius - t + b).max(0.);
-                let cut = if self.variant % 2 == 0 {
+                let cut = if !self.flip_corners {
                     dx * dx + dy * dy > radius * radius
                 } else {
                     dx + dy > radius
@@ -322,9 +454,17 @@ impl Design {
                 if cut { STONE } else { GREEN }
             }
             Motif::Court { pool } => {
+                // Keep the reserved panel fixed so sizing the ornament cannot
+                // move the driveway or stalls. Leave at least a 5 m motif.
+                let scale = self.court_scale.max(2.5 / t);
+                let (s, t) = (s * scale, t * scale);
+                let edge = (s - a).min(t - b);
+                if edge < 0. {
+                    return STONE;
+                }
                 // A formal garden has paired lawns with a round planting
                 // island between them, aligned to the long axis of the site.
-                if self.variant == 2 && t >= 4. {
+                if self.court_style == 2 && t >= 4. {
                     let radius = t * 0.45;
                     let d = a.hypot(b) - radius;
                     if d < 0. {
@@ -346,7 +486,7 @@ impl Design {
                 } else {
                     f64::INFINITY
                 };
-                let d = if self.variant == 1 && pool {
+                let d = if self.court_style == 1 && pool {
                     // A reflecting pool with chamfered corners and a coping.
                     let dx = a - (s - if pair { 1.13 * t } else { 0.48 * t });
                     let dy = b - t * 0.48;
@@ -364,7 +504,7 @@ impl Design {
                 if d.min(ring) < line * 1.35 {
                     return TRIM;
                 }
-                if self.variant != 1 && (d - t * 0.18).abs() < line * 0.5 {
+                if self.court_style != 1 && (d - t * 0.18).abs() < line * 0.5 {
                     return TRIM;
                 }
                 if t >= 4. && a > 1. && b > 1. && d > t * 0.3 && ring > t * 0.16 && edge > 0.35 {

@@ -1,4 +1,4 @@
-use super::{Driveway, Error, Input, Plan, layout, quick};
+use super::{Driveway, Error, Input, Plan, Site, Tuning, frame::Frame, layout, quick};
 
 fn lot(seed: usize) -> Input {
     Input {
@@ -162,4 +162,248 @@ fn paving_only_tiny_and_locked_lots_respect_the_palette() {
     let small = layout(input, 0, None, Driveway::Auto).unwrap();
     assert_eq!(small.stalls, 0);
     assert!(small.pixels.chunks_exact(4).all(|v| v == [255, 0, 0, 0]));
+}
+
+fn mask(input: Input, occupied: impl Fn(usize, usize) -> bool) -> Vec<u8> {
+    let [w, h] = input.size.map(|n| n as usize);
+    let mut data = vec![0; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            if occupied(x, y) {
+                data[((h - 1 - y) * w + x) * 4 + 3] = 255;
+            }
+        }
+    }
+    data
+}
+
+fn check_mask(input: Input, data: &[u8], plan: &Plan) {
+    let [w, h] = input.size.map(|n| n as usize);
+    assert_eq!(plan.pixels.len(), data.len());
+    for i in 0..w * h {
+        let t = tile(plan, i);
+        if data[((h - 1 - i / w) * w + i % w) * 4 + 3] != 0 {
+            assert_eq!(t, 3, "covered building at {} x {}", i % w, i / w);
+        }
+    }
+}
+
+#[test]
+fn diagonal_walls_distinguish_real_courts_from_triangular_setbacks() {
+    let input = Input {
+        size: [84, 128],
+        meters: [84., 128.],
+        ..lot(1)
+    };
+    for angle in [12f64, 27., 45., 68., -27.] {
+        let (s, c) = angle.to_radians().sin_cos();
+        for wing in [false, true] {
+            let local = |x: usize, y: usize| {
+                let (dx, dy) = (x as f64 - 41.5, y as f64 - 59.5);
+                (dx * c + dy * s, dy * c - dx * s)
+            };
+            let data = mask(input, |x, y| {
+                let (u, v) = local(x, y);
+                u.abs() < 23. && v.abs() < 28. && (!wing || v < -8. || u > 4.)
+            });
+            let cells = data
+                .chunks_exact(84 * 4)
+                .rev()
+                .flat_map(|row| row.chunks_exact(4).map(|p| u8::from(p[3] > 0)))
+                .collect();
+            let mut site = Site::new(84, 128, 26, 18, cells);
+            let frame = Frame::detect(&site).expect("strong wall axis");
+            frame.recesses(&mut site);
+            let deep = site
+                .recess
+                .iter()
+                .zip(&site.dist)
+                .filter(|(v, d)| **v && **d >= 5.)
+                .count();
+            if wing {
+                assert!(deep > 400, "{angle} degrees, missed L recess {deep}");
+            } else {
+                assert!(deep < 20, "{angle} degrees, false recess {deep}");
+            }
+            for facing in 0..4 {
+                let p = layout(input, facing, Some(&data), Driveway::Auto).unwrap();
+                check_mask(input, &data, &p);
+                assert!(p.stalls > 0 && p.drive > 0. && p.green > 0.);
+                if wing {
+                    let inside = (0..84 * 128)
+                        .filter(|&i| {
+                            let (u, v) = local(i % 84, i / 84);
+                            (-23.0..4.).contains(&u)
+                                && (-8.0..28.).contains(&v)
+                                && tile(&p, i) == 10
+                        })
+                        .count();
+                    assert!(inside > 8, "{angle} degrees, facing {facing}, no pool in L");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn replay_seed_and_edit_details_without_moving_the_aisle() {
+    let data = footprint(lot(0));
+    let run = |seed, t| layout(lot(seed), 0, Some(&data), t).unwrap();
+    let t = Tuning {
+        driveway: Driveway::Right,
+        court: Some(3),
+        paving: Some(0),
+        ..Tuning::default()
+    };
+    let seed = u32::MAX as usize;
+    let a = run(seed, t);
+    let other = run(seed - 12, t);
+    assert!(a.pixels != other.pixels);
+    let b = run(seed, t);
+    assert!(a.pixels == b.pixels && a.slots == b.slots);
+    let count_water = |p: &Plan| (0..data.len() / 4).filter(|&i| tile(p, i) == 10).count();
+    assert!(count_water(&a) > 500);
+    for settings in [
+        Tuning {
+            court_percent: 55,
+            ..t
+        },
+        Tuning {
+            spacing_percent: 165,
+            ..t
+        },
+        Tuning {
+            paving: Some(1),
+            ..t
+        },
+        Tuning {
+            court: Some(2),
+            ..t
+        },
+    ] {
+        let b = run(seed, settings);
+        assert!(a.pixels != b.pixels, "ignored {settings:?}");
+        assert_eq!(
+            (a.drive, a.stalls, a.parking),
+            (b.drive, b.stalls, b.parking)
+        );
+        for i in 0..data.len() / 4 {
+            let (x, y) = (tile(&a, i), tile(&b, i));
+            assert_eq!(x == 7, y == 7);
+            if settings.court == t.court && settings.court_percent == t.court_percent {
+                assert_eq!(matches!(x, 8 | 10), matches!(y, 8 | 10));
+            }
+        }
+        if settings.court_percent < 100 {
+            assert!(count_water(&b) < count_water(&a) / 2);
+        }
+    }
+}
+
+#[test]
+fn skinny_clipped_disconnected_enclosed_and_coarse_lots() {
+    for [w, h] in [
+        [1, 1],
+        [2, 55],
+        [5, 15],
+        [6, 6],
+        [9, 61],
+        [16, 17],
+        [42, 37],
+        [49, 80],
+        [137, 11],
+    ] {
+        for kind in 0..6 {
+            let input = Input {
+                size: [w, h],
+                meters: [w as f64, h as f64],
+                green: 100,
+                parking: 100,
+                ..lot(kind)
+            };
+            let data = mask(input, |x, y| match kind {
+                0 => true,
+                1 => x == y / 2,
+                2 => x < 8 && y < 12 || x > 22 && y > 16,
+                3 => (x.abs_diff(20)).max(y.abs_diff(18)) == 15,
+                4 => (x + 3 * y) % 19 == 0,
+                _ => false,
+            });
+            for facing in 0..4 {
+                let p = layout(input, facing, Some(&data), Driveway::Auto).unwrap();
+                check_mask(input, &data, &p);
+                if kind == 0 || w.min(h) < 6 {
+                    assert_eq!(p.stalls, 0);
+                }
+                assert!(p.drive + p.green + p.parking <= 100.2);
+            }
+        }
+    }
+    let input = Input {
+        size: [45, 61],
+        meters: [64., 90.],
+        ..lot(7)
+    };
+    let data = mask(input, |_, _| true);
+    let p = layout(input, 0, Some(&data), Driveway::Auto).unwrap();
+    assert_eq!((p.green, p.parking, p.drive, p.stalls), (0., 0., 0., 0));
+    check_mask(input, &data, &p);
+}
+
+#[test]
+fn clearance_and_invalid_inputs_are_bounded() {
+    let input = Input {
+        size: [96, 96],
+        meters: [96., 96.],
+        ..lot(1)
+    };
+    let data = mask(input, |x, y| (30..66).contains(&x) && (30..66).contains(&y));
+    let plan = layout(
+        input,
+        0,
+        Some(&data),
+        Tuning {
+            clearance: 8,
+            ..Tuning::default()
+        },
+    )
+    .unwrap();
+    for y in 22..74 {
+        for x in 22..74 {
+            if (30..66).contains(&x) || (30..66).contains(&y) {
+                assert!(!matches!(tile(&plan, y * 96 + x), 7 | 8 | 10));
+            }
+        }
+    }
+    for invalid in [
+        Input {
+            size: [u32::MAX, 1],
+            ..input
+        },
+        Input {
+            meters: [f64::NAN, 48.],
+            ..input
+        },
+        Input {
+            meters: [0., 512.],
+            ..input
+        },
+        Input {
+            parking: u32::MAX,
+            ..input
+        },
+    ] {
+        assert!(matches!(
+            layout(invalid, 0, None, Driveway::Auto),
+            Err(Error::Size)
+        ));
+    }
+    assert!(matches!(
+        layout(input, 0, Some(&data[4..]), Driveway::Auto),
+        Err(Error::Size)
+    ));
+    assert!(matches!(
+        layout(input, 4, None, Driveway::Auto),
+        Err(Error::Size)
+    ));
 }

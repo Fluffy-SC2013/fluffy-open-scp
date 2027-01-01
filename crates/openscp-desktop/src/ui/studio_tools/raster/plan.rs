@@ -2,7 +2,9 @@
 //! use the same one-metre solve grid. Only the planning coordinates rotate.
 #[path = "lot_design.rs"]
 mod design;
-pub use design::Driveway;
+pub use design::{Driveway, Tuning};
+#[path = "lot_frame.rs"]
+mod frame;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Error {
@@ -78,9 +80,14 @@ struct Site {
 }
 
 fn neighbors(i: usize, w: usize, n: usize) -> impl Iterator<Item = usize> {
-    [i.wrapping_sub(1), i + 1, i.wrapping_sub(w), i + w]
-        .into_iter()
-        .filter(move |&j| j < n && (i % w).abs_diff(j % w) <= 1)
+    [
+        (i % w > 0).then(|| i - 1),
+        (i % w + 1 < w).then_some(i + 1),
+        (i >= w).then(|| i - w),
+        (i + w < n).then_some(i + w),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 impl Site {
@@ -716,27 +723,33 @@ pub fn layout(
     input: Input,
     facing: usize,
     projection: Option<&[u8]>,
-    driveway: Driveway,
+    settings: impl Into<Tuning>,
 ) -> Result<Plan, Error> {
     // Imported masks have a fixed palette. Preserve the original planning
     // and slot matching contract, including errors for missing materials.
     if input.locked.is_some() {
         return quick(input, facing, projection);
     }
-    solve(
-        input,
-        facing,
-        projection,
-        Some(driveway.resolve(input.seed)),
-    )
+    solve(input, facing, projection, Some(settings.into()))
 }
 
 fn solve(
     input: Input,
     facing: usize,
     projection: Option<&[u8]>,
-    driveway: Option<Driveway>,
+    settings: Option<Tuning>,
 ) -> Result<Plan, Error> {
+    if input.size.iter().any(|&n| !(1..=4096).contains(&n))
+        || input
+            .meters
+            .iter()
+            .any(|&m| !m.is_finite() || m <= 0. || m > 512.)
+        || input.parking > 100
+        || input.green > 100
+        || facing > 3
+    {
+        return Err(Error::Size);
+    }
     // quickLot.ts: rotate grid coordinates to put the street on +Y. The
     // north-up display image is flipped once when sampling the footprint.
     let [width, height] = input.size.map(|v| v as usize);
@@ -776,18 +789,44 @@ fn solve(
                 let i = index(x, y);
                 let above = (height - 1 - i / width) * width + i % width;
                 if image[above * 4 + 3] != 0 {
-                    land[row * cols + col] = 1;
+                    if settings.is_some() && (w < cols || h < rows) {
+                        // Below one texel per metre a single source texel
+                        // can cover several cells. Do not punch holes in a wall.
+                        let start = x * cols / w;
+                        let end = ((x + 1) * cols).div_ceil(w);
+                        for j in y * rows / h..((y + 1) * rows).div_ceil(h) {
+                            land[j * cols + start..j * cols + end].fill(1);
+                        }
+                    } else {
+                        land[row * cols + col] = 1;
+                    }
                 }
             }
         }
     }
     let mut site = Site::new(cols, rows, input.green, input.parking, land);
+    let frame = settings.and_then(|_| frame::Frame::detect(&site));
+    if let Some(frame) = frame {
+        frame.recesses(&mut site);
+    }
+    if let Some(options) = settings
+        && site.land.contains(&1)
+    {
+        let clearance = options.clearance.clamp(1, 8) as f32;
+        for (i, blocked) in site.reserved.iter_mut().enumerate() {
+            if !*blocked && site.dist[i] <= clearance {
+                *blocked = true;
+                site.free -= 1;
+            }
+        }
+    }
     let n = (cols * rows) as f64;
     let ratio =
         (site.free as f64 / (n * (input.green + input.parking) as f64 / 100.).max(1.)).min(1.);
     let target = |v: u32| (n * v as f64 * ratio / 100.).round() as usize;
     let mut goal = target(input.green);
-    let mut design = driveway.map(|_| design::Design::new(input, grid, [w, h]));
+    let driveway = settings.map(|o| o.driveway.resolve(input.seed));
+    let mut design = settings.map(|o| design::Design::new(input, grid, [w, h], frame, o));
     if let Some(plan) = &mut design {
         goal = goal.saturating_sub(plan.court(&mut site, goal, true));
     }
@@ -802,8 +841,13 @@ fn solve(
             }
         }
         goal = goal.saturating_sub(plan.court(&mut site, goal, false));
+        goal = plan.wall_beds(&mut site, goal);
     }
-    site.beds(goal, input.seed, design.as_mut());
+    site.beds(
+        goal,
+        design.as_ref().map_or(input.seed, |p| p.bed_side),
+        design.as_mut(),
+    );
     if let Some(plan) = &mut design {
         plan.pave(&mut site);
     } else if input.seed % 3 == 2 && input.green >= 8 && goal >= 600 && cols * rows >= 6400 {
