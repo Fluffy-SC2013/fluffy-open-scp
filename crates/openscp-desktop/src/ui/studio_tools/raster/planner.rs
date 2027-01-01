@@ -5,7 +5,12 @@ use crate::ui::shell::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::Sizable;
 use plan::{Input as PlanInput, Plan};
 
+#[path = "lot_settings.rs"]
+mod settings;
+use settings::{Details, Settings};
+
 struct Draft {
+    settings: Settings,
     plan: Plan,
     image: Bitmap,
     cards: lot_preview::Cards,
@@ -14,8 +19,7 @@ struct Draft {
 pub(super) struct Planner {
     pub enabled: bool,
     density: [Entity<SliderState>; 2],
-    seed: usize,
-    driveway: plan::Driveway,
+    details: Details,
     generation: u64,
     draft: Option<Result<Draft, plan::Error>>,
     margin: Entity<InputState>,
@@ -46,8 +50,7 @@ impl Planner {
         Self {
             enabled: false,
             density,
-            seed: 0,
-            driveway: plan::Driveway::Auto,
+            details: Details::new(w, cx),
             generation: 0,
             draft: None,
             margin: field(w, cx, "8"),
@@ -78,14 +81,31 @@ impl Planner {
     }
     pub fn installed(&mut self, art: Option<&Art>, w: &mut Window, cx: &mut Context<Studio>) {
         self.cancel();
-        self.seed = 0;
-        self.driveway = plan::Driveway::Auto;
+        let settings =
+            Settings::read(art.map_or(&serde_json::Value::Null, |a| &a.style.meta["lot"]));
+        self.restore(settings, w, cx);
         let size = art.map(meters).unwrap_or([48., 48.]);
         for (i, field) in self.dimensions.iter().enumerate() {
             set(field, size[i].to_string(), w, cx)
         }
     }
-    fn request(&self, art: &Art, cx: &App) -> PlanInput {
+    fn restore(&mut self, settings: Settings, w: &mut Window, cx: &mut Context<Studio>) {
+        self.details.restore(settings, w, cx);
+        for (slider, share) in self.density.iter().zip(settings.shares) {
+            slider.update(cx, |s, cx| s.set_value(share as f32, w, cx));
+        }
+    }
+    fn settings(&self, cx: &App) -> Settings {
+        Settings {
+            seed: self.details.value.unwrap_or_default(),
+            shares: self
+                .density
+                .each_ref()
+                .map(|s| s.read(cx).value().start() as u32),
+            tuning: self.details.tuning(cx),
+        }
+    }
+    fn request(&self, art: &Art, settings: Settings) -> PlanInput {
         let lot = &art.style.meta["lot"];
         let locked = lot["target"].is_object().then(|| {
             let mut used = [false; 4];
@@ -113,9 +133,9 @@ impl Planner {
         PlanInput {
             size: art.size,
             meters: meters(art),
-            green: self.density[0].read(cx).value().start() as u32,
-            parking: self.density[1].read(cx).value().start() as u32,
-            seed: self.seed,
+            green: settings.shares[0],
+            parking: settings.shares[1],
+            seed: settings.seed as usize,
             locked,
             base: lot["baseTile"].as_u64().unwrap_or(8) as u8,
         }
@@ -175,14 +195,19 @@ fn preview(
     facing: usize,
     projection: Option<Bitmap>,
     mut style: paint::Style,
-    driveway: plan::Driveway,
+    tuning: plan::Tuning,
 ) -> Result<Draft, plan::Error> {
     let data = plan::layout(
         input,
         facing,
         projection.as_ref().and_then(|image| image.as_bytes(0)),
-        driveway,
+        tuning,
     )?;
+    let settings = Settings {
+        seed: input.seed as u32,
+        shares: [input.green, input.parking],
+        tuning,
+    };
     configure(&mut style, &data);
     let cards = lot_preview::Cards::new(input.size, &style, data.pixels.clone(), north_up);
     let [w, h] = input.size.map(|v| v as usize);
@@ -202,6 +227,7 @@ fn preview(
         1,
     );
     Ok(Draft {
+        settings,
         plan: data,
         image,
         cards,
@@ -235,10 +261,11 @@ fn configure(style: &mut paint::Style, data: &Plan) {
         style.meta["lot"]["slots"] = json!(data.slots.map(|s| s.is_some()));
     }
 }
-fn apply(art: &mut Art, data: &Plan) {
+fn apply(art: &mut Art, data: &Plan, settings: Settings) {
     if !art.style.meta["lot"]["target"].is_object() {
         art.remember_style();
         configure(&mut art.style, data);
+        art.style.meta["lot"]["autoLayout"] = settings.json();
     }
     art.replace_pixels(&data.pixels);
     art.finish();
@@ -257,9 +284,20 @@ impl Studio {
         ui.enabled = true;
         ui.generation += 1;
         let generation = ui.generation;
+        if ui.details.value.is_none() {
+            ui.running = None;
+            cx.notify();
+            return;
+        }
         if !d.projection.ready_for(art) {
             ui.draft = None;
             ui.running = None;
+            cx.notify();
+            return;
+        }
+        // Coalesce rapid seed edits and slider moves. A large mask may
+        // still be rasterizing when the user supplies several more values.
+        if ui.running.is_some() {
             cx.notify();
             return;
         }
@@ -273,27 +311,32 @@ impl Studio {
         } else {
             0
         };
-        let input = ui.request(art, cx);
+        let settings = ui.settings(cx);
+        let input = ui.request(art, settings);
         let north_up = d.tiles.borrow().north_up;
         let style = art.style.clone();
-        let driveway = ui.driveway;
+        let tuning = settings.tuning;
         let job = cx
             .background_executor()
-            .spawn(async move { preview(input, north_up, facing, projection, style, driveway) });
+            .spawn(async move { preview(input, north_up, facing, projection, style, tuning) });
         ui.running = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |s, cx| {
                 let d = &mut s.shell.tools.raster.desk;
                 let ui = &mut d.planner;
-                if ui.generation == generation {
-                    if let Some(cards) = ui.cards() {
-                        d.tiles.borrow_mut().old.extend(cards.diagnostics());
+                ui.running = None;
+                if ui.generation != generation {
+                    if ui.enabled && ui.details.value.is_some() {
+                        s.raster_plan(cx);
                     }
-                    ui.draft = Some(result);
-                    ui.bind(d.sheet.as_ref());
-                    ui.running = None;
-                    cx.notify()
+                    return;
                 }
+                if let Some(cards) = ui.cards() {
+                    d.tiles.borrow_mut().old.extend(cards.diagnostics());
+                }
+                ui.draft = Some(result);
+                ui.bind(d.sheet.as_ref());
+                cx.notify()
             });
         }));
         cx.notify()
@@ -303,7 +346,7 @@ impl Studio {
         let (Some(art), Some(Ok(_))) = (&d.art, &d.planner.draft) else {
             return;
         };
-        if d.planner.running.is_some() {
+        if d.planner.running.is_some() || d.planner.details.value.is_none() {
             return;
         }
         let generation = d.planner.generation;
@@ -314,7 +357,7 @@ impl Studio {
             }
             if let (Some(art), Some(Ok(draft))) = (&mut d.art, &d.planner.draft) {
                 let plan = &draft.plan;
-                apply(art, plan);
+                apply(art, plan, draft.settings);
                 for (i, color) in art.style.colors.into_iter().enumerate() {
                     set(&d.colors[i], format!("#{color:06x}"), w, cx);
                     d.pickers[i].update(cx, |picker, cx| picker.set_value(rgb(color), w, cx));
@@ -417,9 +460,11 @@ impl Studio {
                         if d.counter == key
                             && let Some(art) = &d.art
                         {
+                            let current = d.planner.settings(cx);
                             let resized = resize(art, size, pad);
                             s.raster_install(0, Some(resized), w, cx);
                             if pad {
+                                s.shell.tools.raster.desk.planner.restore(current, w, cx);
                                 s.raster_plan(cx)
                             }
                         }
@@ -517,8 +562,18 @@ impl Studio {
             0
         };
         let edge = ["+Y", "−X", "−Y", "+X"][facing];
-        let mut panel = stack().gap_3().flex_none().child(heading(l.t("快速布局","Quick layout")))
-            .child(muted(p,l.t("临街边为 {edge}。面积占比按整块地计算。换方案可切换铺装和庭院，应用后可手绘或撤销。","Street edge {edge}. Shares use the full lot area. Try another layout for different paving and gardens. Apply to paint or undo.").replace("{edge}",edge)));
+        let mut panel = stack()
+            .gap_3()
+            .flex_none()
+            .child(heading(l.t("快速布局", "Quick layout")))
+            .child(muted(
+                p,
+                l.t(
+                    "临街边为 {edge}。面积占比按整块地计算。应用后可手绘或撤销。",
+                    "Street edge {edge}. Shares use the full lot area. Apply to paint or undo.",
+                )
+                .replace("{edge}", edge),
+            ));
         for (i, slider) in ui.density.iter().enumerate() {
             let v = slider.read(cx).value().start();
             let title = if i == 0 {
@@ -530,11 +585,17 @@ impl Studio {
                 .child(format!("{title} · {v:.0}%"))
                 .child(Slider::new(slider))
         }
-        if d.art
+        let editable = d
+            .art
             .as_ref()
-            .is_some_and(|a| !a.style.meta["lot"]["target"].is_object())
-            && ui.density[1].read(cx).value().start() > 0.
-        {
+            .is_some_and(|a| !a.style.meta["lot"]["target"].is_object());
+        if editable {
+            panel = panel.child(ui.details.editor(p, cx));
+            if ui.details.value.is_none() {
+                return panel;
+            }
+        }
+        if editable && ui.density[1].read(cx).value().start() > 0. {
             use plan::Driveway::*;
             let mut options = row().gap_1().flex_wrap();
             for (i, (choice, caption)) in [
@@ -550,10 +611,10 @@ impl Studio {
                     ctl(
                         ("lot-driveway", i),
                         caption,
-                        ui.driveway == choice,
+                        ui.details.driveway == choice,
                         cx,
                         move |s, _, cx| {
-                            s.shell.tools.raster.desk.planner.driveway = choice;
+                            s.shell.tools.raster.desk.planner.details.driveway = choice;
                             s.raster_plan(cx)
                         },
                     )
@@ -616,9 +677,17 @@ impl Studio {
                             l.t("换个方案", "Next layout"),
                             false,
                             cx,
-                            |s, _, cx| {
-                                s.shell.tools.raster.desk.planner.seed += 1;
-                                s.raster_plan(cx)
+                            |s, w, cx| {
+                                let seed = s
+                                    .shell
+                                    .tools
+                                    .raster
+                                    .desk
+                                    .planner
+                                    .details
+                                    .value
+                                    .unwrap_or_default();
+                                s.lot_seed(seed.wrapping_add(1), w, cx)
                             },
                         )
                         .debug_selector(|| "raster-variant-next".into()),
@@ -656,7 +725,7 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::{Art, Locale, PlanInput, apply, files, plan, preview, resize};
+    use super::{Art, Locale, PlanInput, Settings, apply, files, plan, preview, resize};
 
     #[test]
     fn draft_matches_applied_and_reopened_lot_without_changing_the_original() {
@@ -678,16 +747,24 @@ mod tests {
             0,
             None,
             art.style.clone(),
-            plan::Driveway::Auto,
+            plan::Tuning {
+                driveway: plan::Driveway::Right,
+                court: Some(1),
+                paving: Some(2),
+                court_percent: 75,
+                spacing_percent: 145,
+                clearance: 4,
+            },
         )
         .unwrap();
         assert_eq!(files::schema(&art, true), original);
         assert!(!art.history(false));
-        apply(&mut art, &draft.plan);
+        apply(&mut art, &draft.plan, draft.settings);
         assert!(art.export() == *draft.cards.layers.pixels);
         let saved = files::schema(&art, true);
         let reopened = files::unpack(saved.clone(), Locale(false)).unwrap();
         assert!(reopened.export() == art.export());
+        assert_eq!(Settings::read(&reopened.style.meta["lot"]), draft.settings);
         for field in [
             "colors",
             "slots",
@@ -723,7 +800,7 @@ mod tests {
             None,
         )
         .unwrap();
-        apply(&mut art, &plan);
+        apply(&mut art, &plan, Settings::read(&serde_json::Value::Null));
         assert!(art.pixels == *plan.pixels);
         assert_ne!(art.style.colors, prev);
         art.undo(false);

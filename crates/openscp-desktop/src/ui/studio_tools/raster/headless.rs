@@ -238,12 +238,36 @@ fn raster_standalone_generate_paint_history_and_replace() {
         assert!(d.planner.enabled);
         assert!(d.art.as_ref().unwrap().pixels.iter().all(|&v| v == 0));
     });
+    // Rapid edits must apply the last complete seed, including its metadata.
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            for seed in [76, 38, 1204] {
+                s.lot_seed(seed, w, cx);
+            }
+        })
+    });
+    cx.run_until_parked();
+    let edited = cx.update(|_, cx| {
+        view.read(cx)
+            .shell
+            .tools
+            .raster
+            .desk
+            .planner
+            .cards()
+            .unwrap()
+            .layers
+            .pixels
+            .clone()
+    });
     click(cx, "raster-apply-plan");
     let plan = cx.update(|_, cx| {
         let d = &view.read(cx).shell.tools.raster.desk;
         assert!(!d.planner.enabled);
         let art = d.art.as_ref().unwrap();
         assert!(art.pixels.contains(&255));
+        assert_eq!(art.style.meta["lot"]["autoLayout"]["seed"], 1204);
+        assert!(art.pixels == *edited);
         assert_eq!(art.style.meta["lot"]["colors"][0][3], 3);
         art.pixels.clone()
     });
