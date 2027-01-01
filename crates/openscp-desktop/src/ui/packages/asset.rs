@@ -689,6 +689,9 @@ impl Studio {
                     panel.set_up_clock(cx);
                 }
                 s.shell.browser.deck.model = Some(panel);
+                if expand {
+                    s.shell.browser.guided_viewer_opened();
+                }
                 s.ensure_package_effects(cx);
             },
         )

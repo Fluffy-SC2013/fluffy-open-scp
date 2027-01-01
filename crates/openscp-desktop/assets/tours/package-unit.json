@@ -5,8 +5,8 @@
       "placement": "right",
       "title": { "zh-CN": "打开 App 包", "en-US": "Open the App package" },
       "body": {
-        "zh-CN": "在文件树中点击 SimCity_App.package。它会在中间的页签栏打开。接下来还要用到 Graphics 和 DLC0，请保留这三个包。",
-        "en-US": "Click SimCity_App.package in the file tree. It opens in a new tab. Keep it open alongside Graphics and DLC0 as you go."
+        "zh-CN": "在左侧文件树中点击 SimCity_App.package。它会在中间打开。接下来请保留所有已打开的包。",
+        "en-US": "Click SimCity_App.package in the file tree. It opens in the middle pane. Keep each package open as you go."
       }
     },
     {
@@ -32,17 +32,17 @@
       "placement": "bottom",
       "title": { "zh-CN": "按 Property 筛选", "en-US": "Filter by Property" },
       "body": {
-        "zh-CN": "点击资源类型栏的 Property（00B1B104）页签，只显示当前包中的属性资源。",
-        "en-US": "Click the Property (00B1B104) tab to show only property resources in the current package."
+        "zh-CN": "点击 Property File 页签，只显示 DLC0 中的属性资源。",
+        "en-US": "Click the Property File tab to show only property resources in DLC0."
       }
     },
     {
       "target": { "kind": "propertyRow", "semantic": "unit" },
-      "placement": "top",
+      "placement": "right",
       "title": { "zh-CN": "选择一个资产单元", "en-US": "Select a Unit" },
       "body": {
-        "zh-CN": "看“类型”列的第二行。点击标有“资产单元”的任意一行即可，高亮行只是一个示例。",
-        "en-US": "Look for Unit on the second line of the Type column. Click any Unit row, including the highlighted example."
+        "zh-CN": "在“类型”列中找到“资产单元”（Unit）。点击任意一条资产单元即可查看详情。",
+        "en-US": "Look for Unit in the Type column. Click any Unit row to see its details."
       }
     },
     {
@@ -50,8 +50,26 @@
       "placement": "left",
       "title": { "zh-CN": "查看资产单元详情", "en-US": "Inspect the selected Unit" },
       "body": {
-        "zh-CN": "右侧显示了选中单元的资源标识。切到“预览”可查看属性，切回 Hex 可查看原始字节。",
-        "en-US": "The right pane shows the resource ID of your Unit. Choose Preview to read its properties or Hex to inspect the raw bytes."
+        "zh-CN": "右侧顶部显示所选单元的名称和资源标识。下方的 Hex 页签可以查看原始字节。",
+        "en-US": "The right pane shows the selected Unit’s name and resource ID. The Hex tab shows its raw bytes."
+      }
+    },
+    {
+      "target": { "kind": "preview" },
+      "placement": "bottom",
+      "title": { "zh-CN": "预览单元属性", "en-US": "Preview the Unit’s properties" },
+      "body": {
+        "zh-CN": "点击“预览”，查看这个单元的属性和关联模型。",
+        "en-US": "Click Preview to see the Unit’s properties and linked models."
+      }
+    },
+    {
+      "target": { "kind": "assetViewer" },
+      "placement": "left",
+      "title": { "zh-CN": "打开资产预览器", "en-US": "Open the Asset Viewer" },
+      "body": {
+        "zh-CN": "点击“资产预览器”查看三维模型。可以旋转视角，也可以切到“精细”查看材质。",
+        "en-US": "Click Asset Viewer to view the 3D model. Rotate the view or switch to Refined to inspect its materials."
       }
     }
   ]

@@ -112,7 +112,7 @@ fn icon_ref(v: &Props) -> Option<Tgi> {
         _ => None,
     }
 }
-fn has_viewer(semantic: &str) -> bool {
+pub(super) fn has_viewer(semantic: &str) -> bool {
     matches!(semantic, "unit" | "agent" | "agent-vehicle-model")
 }
 
@@ -164,6 +164,7 @@ impl Studio {
         let icon = icon_ref(&v);
         let parent = v.card.as_ref().and_then(semantic_card::parent).map(key_ref);
         b.props = Some(v);
+        b.guided_previewed();
         b.guided_selected();
         if !viewer && !decal(t.group) && icon.is_none() && parent.is_none() {
             return;
@@ -285,6 +286,7 @@ impl Studio {
                             |s, _, cx| s.property_viewer(None, cx),
                         )
                         .debug_selector(|| "property-viewer".into())
+                        .map(|d| b.mark(guide::Spot::AssetViewer, d))
                         .tab_index(0)
                         .flex_row_reverse()
                         .child(Icon::default().path("lucide/Box.svg").size(px(13.))),

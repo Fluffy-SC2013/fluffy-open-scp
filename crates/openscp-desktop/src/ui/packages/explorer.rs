@@ -185,8 +185,22 @@ impl Studio {
                     cx,
                     |s, _, cx| s.load_package_tree(s.shell.browser.workspace.root.clone(), cx),
                 )
+                .debug_selector(|| "package-refresh".into())
                 .flex_row_reverse()
                 .child(Icon::new(IconName::Redo).size(px(14.))),
+            )
+            .child(
+                ctl(
+                    "package-guide",
+                    l.t("示教", "Tour"),
+                    true,
+                    cx,
+                    Self::start_package_guide,
+                )
+                .debug_selector(|| "package-guide".into())
+                .flex_row_reverse()
+                .gap(px(6.))
+                .child(Icon::default().path("lucide/Lightbulb.svg").size(px(14.))),
             )
     }
     fn package_tree(&self, p: Palette, cx: &Context<Self>) -> Div {
@@ -538,13 +552,7 @@ impl Studio {
                 stack()
                     .flex_none()
                     .gap_1()
-                    .child(row().justify_between()
-                        .child(heading(Page::Packages.title(l)).text_size(px(18.)))
-                        .child(ctl("package-guide", l.t("操作引导", "Start guide"), false, cx, Self::start_package_guide)
-                            .debug_selector(|| "package-guide".into())
-                            .flex_row_reverse()
-                            .gap(px(6.))
-                            .child(Icon::default().path("lucide/Lightbulb.svg").size(px(14.)))))
+                    .child(heading(Page::Packages.title(l)).text_size(px(18.)))
                     .child(muted(
                         p,
                         l.t(

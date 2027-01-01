@@ -93,6 +93,7 @@ impl Studio {
             let t = t.clone();
             row()
                 .id(("pkg-mode", mode as usize))
+                .when(mode, |d| b.mark(guide::Spot::Preview, d))
                 .debug_selector(move || {
                     if mode {
                         "pkg-mode-preview".into()
@@ -117,6 +118,9 @@ impl Studio {
                 })
                 .on_click(cx.listener(move |s, _, w, cx| {
                     if mode == preview {
+                        if mode && s.shell.browser.guide.is_some() {
+                            s.guide_preview(w, cx);
+                        }
                         return;
                     }
                     if mode {

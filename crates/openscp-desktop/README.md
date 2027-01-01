@@ -28,9 +28,9 @@ Windows 开发入口使用 GPUI 0.2.2 与 wgpu 29，三维视口需要支持 Dir
 
 ### 源文件解析操作引导
 
-进入「源文件解析」，点击右上角「操作引导」。跟随高亮依次打开 App、Graphics 和 DLC0，再点击 Property 页签，选择任意一条「资产单元」（Unit）。也可以点「下一步」执行当前操作。上一步只回看，不会关闭已经打开的包。按 Esc 或点 × 退出。
+进入「源文件解析」，点击目录工具栏最右端、「刷新」右边的「示教」。跟随高亮依次打开 App、Graphics 和 DLC0，再点击 Property File 页签，选择任意一条「资产单元」（Unit）。查看右侧详情，切到「预览」，点击「资产预览器」打开三维模型。也可以用卡片上的按钮执行当前操作。上一步只回看，不会关闭已经打开的包。按 Esc 或点 × 退出。
 
-默认步骤见 [package-unit.json](assets/tours/package-unit.json)。要调整当前机器的引导，将该文件复制到 `%LOCALAPPDATA%\com.fluffy.openscp\tours\package-unit.json`，保存为 UTF-8，重新点击「操作引导」即可加载。移除覆盖文件会恢复内置流程。配置错误会显示应用内提示。
+默认步骤见 [package-unit.json](assets/tours/package-unit.json)。要调整当前机器的引导，将该文件复制到 `%LOCALAPPDATA%\com.fluffy.openscp\tours\package-unit.json`，保存为 UTF-8，重新点击「示教」即可加载。移除覆盖文件会恢复内置流程。配置错误会显示应用内提示。
 
 每个 `steps` 条目都需要 `target`、`title` 和 `body`。后两者各含 `zh-CN` 和 `en-US`。可选的 `placement` 为 `top`、`bottom`（默认）、`left` 或 `right`，空间不足时自动换边。可用 `image` 指定与覆盖文件同目录的 PNG 或 JPEG 文件名。
 
@@ -40,6 +40,8 @@ Windows 开发入口使用 GPUI 0.2.2 与 wgpu 29，三维视口需要支持 Dir
 | `propertyTab` | 在最后一个包中按类型 ID `00B1B104` 定位 Property。 |
 | `propertyRow` | 按 `semantic` 定位当前页第一条匹配的属性，例如 `unit`。点击其他相同语义的行也可继续。 |
 | `details` | 指向所选资源的详情面板。 |
+| `preview` | 指向右侧「预览」页签，读取属性后继续。 |
+| `assetViewer` | 指向「资产预览器」按钮，成功打开三维视图后结束。仅用于支持资产预览的属性，须在 `preview` 之后作为最后一步。 |
 
 其他页面接入时复用 [tour.rs](src/ui/tour.rs) 的 `Tour<T>`、`Anchor::mark` 和 `overlay`，按 [guide.rs](src/ui/packages/guide.rs) 的方式实现页面目标与操作回调。JSON 只能选择已接入的目标，不能执行脚本。
 

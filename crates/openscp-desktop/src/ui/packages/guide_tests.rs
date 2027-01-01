@@ -82,6 +82,10 @@ fn target(view: &Entity<Studio>, cx: &mut VisualTestContext, index: usize) -> Bo
 fn package_guide_missing_source_and_dismissal() {
     let mut app = TestAppContext::single();
     let (view, cx) = fixture(&mut app, None);
+    let refresh = cx.debug_bounds("package-refresh").unwrap();
+    let guide = cx.debug_bounds("package-guide").unwrap();
+    assert!(guide.left() > refresh.right());
+    assert_eq!(guide.center().y, refresh.center().y);
     click(cx, "package-guide");
     target(&view, cx, 0);
     cx.update(|_, cx| {
@@ -115,6 +119,8 @@ fn package_guide_config_override_and_constraints() {
         json.replace("Custom.package", "../bad.package"),
         json.replace("propertyTab", "unknown"),
         json.replace("propertyTab", "details"),
+        json.replace("\"preview\"", "\"details\""),
+        json.replace("\"unit\"", "\"menu2\""),
     ] {
         std::fs::write(&file, &bad).unwrap();
         assert!(Guide::load(Some(file.clone())).is_err());
@@ -123,7 +129,7 @@ fn package_guide_config_override_and_constraints() {
 }
 
 #[test]
-#[ignore = "read-only SimCity_App, SimCity_Graphics and SimCity_DLC0 packages"]
+#[ignore = "read-only SimCity_App, SimCity_Graphics and SimCity_DLC0 packages and DX12"]
 fn package_guide_real_clicks_and_arbitrary_unit() {
     let mut app = TestAppContext::single();
     let (view, cx) = fixture(
@@ -185,10 +191,52 @@ fn package_guide_real_clicks_and_arbitrary_unit() {
     cx.run_until_parked();
     target(&view, cx, 5);
     click(cx, "tour-next");
+    let preview = target(&view, cx, 6);
+    assert!(
+        cx.debug_bounds("pkg-mode-preview")
+            .unwrap()
+            .contains(&preview.center())
+    );
     cx.update(|_, cx| {
         let b = &view.read(cx).shell.browser;
-        assert!(b.guide.is_none());
         assert_eq!(b.selected.as_ref(), Some(&expected));
         assert!(b.workspace.unit && b.hex.is_some());
+    });
+    cx.simulate_click(preview.center(), Default::default());
+    cx.run_until_parked();
+    let viewer = target(&view, cx, 7);
+    assert!(
+        cx.debug_bounds("property-viewer")
+            .unwrap()
+            .contains(&viewer.center())
+    );
+    cx.update(|_, cx| {
+        let b = &view.read(cx).shell.browser;
+        assert!(b.workspace.preview_mode && b.props.is_some());
+        assert_eq!(b.selected.as_ref(), Some(&expected));
+    });
+    click(cx, "tour-previous");
+    target(&view, cx, 6);
+    click(cx, "tour-next");
+    let viewer = target(&view, cx, 7);
+    cx.simulate_click(viewer.center(), Default::default());
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        let b = &s.shell.browser;
+        assert!(
+            s.asset_viewer_open() && b.deck.model.is_some(),
+            "{:?}",
+            s.failed
+        );
+        assert!(b.guide.is_none() && b.deck.loading.is_none());
+        assert_eq!(b.selected.as_ref(), Some(&expected));
+    });
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let s = view.read(cx);
+        assert!(!s.asset_viewer_open());
+        assert!(s.shell.browser.guide.is_none());
     });
 }

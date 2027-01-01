@@ -18,6 +18,8 @@ enum Target {
     PropertyTab,
     PropertyRow { semantic: String },
     Details,
+    Preview,
+    AssetViewer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,6 +29,8 @@ pub(super) enum Spot {
     Property(usize),
     Row(usize),
     Details,
+    Preview,
+    AssetViewer,
     Import,
     Search,
     MissingType,
@@ -44,8 +48,9 @@ impl Guide {
         let tour = Tour::<Target>::load(path, DEFAULT)?;
         let mut package = false;
         let mut property = false;
-        let mut selection = false;
-        for step in &tour.steps {
+        let mut selection = None;
+        let mut preview = false;
+        for (i, step) in tour.steps.iter().enumerate() {
             match &step.target {
                 Target::Package { file } => {
                     anyhow::ensure!(
@@ -54,21 +59,34 @@ impl Guide {
                     );
                     package = true;
                     property = false;
-                    selection = false;
+                    selection = None;
+                    preview = false;
                 }
                 Target::PropertyTab => {
                     anyhow::ensure!(package, "missing package");
                     property = true;
-                    selection = false;
+                    selection = None;
+                    preview = false;
                 }
                 Target::PropertyRow { semantic } => {
                     anyhow::ensure!(
                         property && !semantic.trim().is_empty(),
                         "invalid property target"
                     );
-                    selection = true;
+                    selection = Some(semantic.as_str());
+                    preview = false;
                 }
-                Target::Details => anyhow::ensure!(selection, "missing selection"),
+                Target::Details => anyhow::ensure!(selection.is_some(), "missing selection"),
+                Target::Preview => {
+                    anyhow::ensure!(selection.is_some(), "missing selection");
+                    preview = true;
+                }
+                Target::AssetViewer => anyhow::ensure!(
+                    preview
+                        && selection.is_some_and(properties::has_viewer)
+                        && i + 1 == tour.steps.len(),
+                    "the asset viewer must finish a supported property preview"
+                ),
             }
         }
         Ok(Self {
@@ -150,6 +168,36 @@ impl Browser {
         }
     }
 
+    pub(super) fn guided_previewed(&mut self) {
+        let Some(g) = &self.guide else { return };
+        // The preview tab is already clickable while the details pane is highlighted.
+        if matches!(g.tour.current(), Target::Details)
+            && g.tour
+                .steps
+                .get(g.tour.index + 1)
+                .is_some_and(|s| matches!(s.target, Target::Preview))
+        {
+            self.next_step();
+        }
+        if self
+            .guide
+            .as_ref()
+            .is_some_and(|g| matches!(g.tour.current(), Target::Preview))
+        {
+            self.next_step();
+        }
+    }
+
+    pub(super) fn guided_viewer_opened(&mut self) {
+        if self
+            .guide
+            .as_ref()
+            .is_some_and(|g| matches!(g.tour.current(), Target::AssetViewer))
+        {
+            self.next_step();
+        }
+    }
+
     // Non-modal interactions can close a required tab or switch away from
     // Property. Guide the user back to the first missing prerequisite.
     fn reconcile(&self, g: &mut Guide) {
@@ -169,7 +217,8 @@ impl Browser {
                             self.selected.as_ref() == Some(&e.tgi) && matches_row(e, semantic)
                         })
                     }),
-                    Target::Details => false,
+                    Target::Preview => !self.workspace.preview_mode || self.props.is_none(),
+                    Target::Details | Target::AssetViewer => false,
                 };
             if missing {
                 g.tour.index = i;
@@ -236,6 +285,8 @@ impl Browser {
                 .map(Spot::Row)
                 .unwrap_or(Spot::Search),
             Target::Details => Spot::Details,
+            Target::Preview => Spot::Preview,
+            Target::AssetViewer => Spot::AssetViewer,
         }
     }
 
@@ -267,6 +318,18 @@ impl Browser {
 }
 
 impl Studio {
+    pub(super) fn guide_preview(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let b = &mut self.shell.browser;
+        if b.props.is_some() && b.workspace.preview_mode {
+            b.guided_previewed();
+            cx.notify();
+        } else if !b.deck.busy
+            && let Some(t) = b.selected.clone()
+        {
+            self.resource_preview(t, w, cx);
+        }
+    }
+
     pub(in crate::ui::shell) fn close_package_guide(&mut self) -> bool {
         self.shell.browser.guide.take().is_some()
     }
@@ -308,6 +371,7 @@ impl Studio {
         }
         let l = self.language;
         let (hint, action) = match g.spot? {
+            Spot::AssetViewer => (None, Some(l.t("打开", "Open"))),
             Spot::Import => (Some(l.t("在“导入”旁选择“选择文件夹”，再点击“导入”，选择包含所需包的 SimCityData 目录。", "Choose folder next to Import, then import the SimCityData folder containing the required package.").to_owned()), Some(l.t("导入","Import"))),
             Spot::MissingType => (Some(l.t("这个包没有 Property 资源。请返回上一步检查打开的包。","This package has no Property resources. Go back and check the package.").to_owned()),None),
             Spot::Search => {
@@ -353,6 +417,8 @@ impl Studio {
                     Some(Spot::Property(_)) => self.page_resources(0, Some(rows::PROP), cx),
                     Some(Spot::Row(i)) => self.select_package_row(i, w, cx),
                     Some(Spot::Details) => b.next_step(),
+                    Some(Spot::Preview) => self.guide_preview(w, cx),
+                    Some(Spot::AssetViewer) => self.property_viewer(None, cx),
                     Some(Spot::Import) => self.import_folder(cx),
                     Some(Spot::Search) if !val(&b.query, cx).is_empty() => {
                         b.query.update(cx, |q, cx| q.set_value("", w, cx))
