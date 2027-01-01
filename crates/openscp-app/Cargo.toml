@@ -1,6 +1,6 @@
 [package]
 name = "openscp-app"
-version = "1.0.0-beta.6"
+version = "1.0.0-beta.7"
 edition.workspace = true
 license.workspace = true
 description = "OpenSCP application services for the native desktop"
@@ -11,6 +11,11 @@ description = "OpenSCP application services for the native desktop"
 path = "../../src-tauri/src/application.rs"
 test = false
 doctest = false
+
+[[bin]]
+name = "openscp-build-native"
+path = "../../src-tauri/src/bin/openscp_build.rs"
+test = false
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tauri_host)'] }

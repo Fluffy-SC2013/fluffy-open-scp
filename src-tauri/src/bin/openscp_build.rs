@@ -8,6 +8,8 @@
 //! 失败时把错误文本打到 stderr 并以非零码退出。构建产物与台账仍写入
 //! 项目内 `.build/`（与 app 构建同位，便于基线对拍）。
 
+#[cfg(not(tauri_host))]
+extern crate openscp_app as fluffy_open_scp_lib;
 use fluffy_open_scp_lib::road_asset;
 use serde_json::Value;
 use std::path::PathBuf;

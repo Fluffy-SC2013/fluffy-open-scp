@@ -34,7 +34,7 @@ def resources():
             yield atlas / pack / f"slot{slot}.png"
 
 
-def build(profile):
+def build_binaries(profile, msi):
     flags = ["--locked", "--package", PACKAGE]
     cargo = ["cargo"]
     if config := os.environ.get("OPENSCP_INSTALLER_CARGO_CONFIG"):
@@ -56,14 +56,25 @@ def build(profile):
             # console for local development, never for the delivered app.
             "--config", 'profile.dev.package.openscp-desktop.debug-assertions=false',
         ]
+    binaries = {PACKAGE}
+    if msi:
+        flags += ["-p", "openscp-app", "--bin", PACKAGE, "--bin", "openscp-build-native"]
+        binaries.add("openscp-build-native")
     command += ["build", *flags, "--profile", profile, "--message-format=json-render-diagnostics"]
     result = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE)
+    outputs = {}
     for row in result.stdout.splitlines():
         event = json.loads(row)
-        if (event["reason"] == "compiler-artifact" and event["target"]["name"] == PACKAGE
+        if (event["reason"] == "compiler-artifact" and event["target"]["name"] in binaries
                 and event.get("executable") and "bin" in event["target"]["kind"]):
-            return Path(event["executable"])
-    raise RuntimeError("Cargo did not produce the native executable")
+            outputs[event["target"]["name"]] = Path(event["executable"])
+    if binaries != outputs.keys():
+        raise RuntimeError(f"Missing native binaries: {binaries - outputs.keys()}")
+    return outputs
+
+
+def build(profile):
+    return build_binaries(profile, False)[PACKAGE]
 
 
 def package(exe, files, target):
@@ -132,7 +143,12 @@ def publish(exe, files, scratch):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("dev", "release"), default="release")
-    profile = parser.parse_args().profile
+    parser.add_argument("--msi", nargs="?", const="en-US", choices=("en-US", "zh-CN"),
+                        help="Also build the Windows x64 upgrade installer (default language: en-US)")
+    options = parser.parse_args()
+    profile = options.profile
+    if options.msi and profile != "release":
+        parser.error("MSI packaging requires a release build")
     if os.name != "nt":
         parser.error("The native viewport currently requires Windows")
     out = ROOT / "tmp" / f"native-desktop-{date.today():%Y%m%d}"
@@ -148,7 +164,11 @@ def main():
         if (not item.is_file() or not item.stat().st_size
                 or not item.resolve().is_relative_to(RESOURCES.resolve())):
             raise ValueError(f"Missing or invalid desktop resource {item}")
-    publish(build(profile), files, out)
+    outputs = build_binaries(profile, options.msi)
+    desktop = publish(outputs[PACKAGE], files, out)
+    if options.msi:
+        from package_native_msi import package_msi
+        package_msi(desktop, outputs["openscp-build-native"], out, options.msi)
 
 
 if __name__ == "__main__":
