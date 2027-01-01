@@ -1,6 +1,9 @@
 #[cfg(not(tauri_host))]
 #[path = "../../crates/openscp-app/src/native_render.rs"]
 pub mod native_render;
+#[cfg(not(tauri_host))]
+#[path = "../../crates/openscp-app/src/viewer_lot_states.rs"]
+mod viewer_lot_states;
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -61,6 +64,8 @@ pub struct PackageManager {
     editor_packages: Mutex<HashMap<u64, Arc<Package>>>,
     registries: Mutex<HashMap<RegistryKey, Arc<sc_registry::Registry>>>,
     jobs: Mutex<HashMap<u64, ExportStatus>>,
+    #[cfg(not(tauri_host))]
+    viewer_lots: viewer_lot_states::Cache,
     /// 游戏 Locale/<lang>/Data.package 的字符串表缓存（语义预览卡 text 解析），
     /// 键 = 包路径。Locale 包 16MB/362 表，避免每次预览重建。
     pub(crate) locale_cache: Mutex<HashMap<PathBuf, CachedLocale>>,
@@ -94,6 +99,8 @@ impl PackageManager {
             editor_packages: Mutex::new(HashMap::new()),
             registries: Mutex::new(HashMap::new()),
             jobs: Mutex::new(HashMap::new()),
+            #[cfg(not(tauri_host))]
+            viewer_lots: viewer_lot_states::Cache::default(),
             locale_cache: Mutex::new(HashMap::new()),
         }
     }
@@ -2615,6 +2622,14 @@ fn assemble_lot_editor_session(
         }
     };
     let document = sc_properties::LotEditorDocument::from_property_file(properties);
+    let lot_placement = document.placement.as_ref()
+        .and_then(|t| <[f32; 12]>::try_from(t.matrix.as_slice()).ok());
+    #[cfg(not(tauri_host))]
+    let lot_placement = if !full_editor && document.placement.is_none() && document.lot_mask.is_some() {
+        manager.viewer_lots.placement(manager, package, tgi.clone().into())
+    } else {
+        lot_placement
+    };
     let lot_units = document.assemble_units();
     let mut diagnostics = lot_units.diagnostics;
     diagnostics.extend(decal_diag);
@@ -2806,11 +2821,7 @@ fn assemble_lot_editor_session(
         model_lods,
         lot_size,
         lot_tile_period, // C# CreateLotModel 只消费 12 floats 的完整矩阵（取逆贴地）
-        lot_placement: document
-            .placement
-            .clone()
-            .filter(|t| t.matrix.len() == 12)
-            .map(|t| t.matrix.try_into().unwrap()),
+        lot_placement,
         lot_mask_png,
         lot_mask_raw_rgba,
         lot_albedo_png,
@@ -3189,8 +3200,7 @@ fn decode_lot_mask_entry(
 /// 沿 `Parent`(`0x00B2CCCB`) 链展平属性（引擎口径：本级优先，父级补缺，逐级递归）。
 ///
 /// 实现留在 `sc_properties::flatten_parent_inheritance`（不依赖 dbpf），此处只提供
-/// "按 instance 跨包解析父级" 的 resolver：先当前包精确 TGI，再退化为同类型同
-/// instance，最后扫其它已打开包。
+/// "跨包解析父级" 的 resolver：显式 group 必须匹配，仅无 group 的引用按实例查找。
 pub(crate) fn flatten_lot_parents(
     root: sc_properties::PropertyFile,
     current: &Package,
@@ -3214,26 +3224,24 @@ pub(crate) fn flatten_lot_parents_with_sources(
     manager: &PackageManager,
     sources: &[(String, Package)],
 ) -> sc_properties::PropertyFile {
-    let lookup = |package: &Package, key: &sc_properties::Key| {
-        let entry = package
-            .entries()
-            .iter()
-            .find(|entry| {
-                entry.id.type_id == PROPERTY_RESOURCE_TYPE && entry.id.instance == key.instance
-            })
-            .cloned()?;
-        sc_properties::PropertyFile::parse(&package.read(&entry).ok()?).ok()
-    };
+    // Game graphics and EcoGame simulation properties share instance IDs. An
+    // explicit parent group must also match when the parent is in another
+    // package. Otherwise a script loaded first can terminate the graphics chain.
+    let mut opened = manager.all_packages().unwrap_or_default();
+    opened.retain(|p| p.path() != current.path());
+    opened.sort_by_key(|p| p.path().parent() != current.path().parent());
     sc_properties::flatten_parent_inheritance(root, |key| {
-        lookup(current, key)
-            .or_else(|| {
-                manager
-                    .all_packages()
-                    .ok()?
-                    .iter()
-                    .find_map(|package| lookup(package, key))
-            })
-            .or_else(|| sources.iter().find_map(|(_, package)| lookup(package, key)))
+        let lookup = |package: &Package| {
+            let entry = package.entries().iter().find(|entry| {
+                entry.id.type_id == PROPERTY_RESOURCE_TYPE
+                    && entry.id.instance == key.instance
+                    && (key.group == 0 || entry.id.group == key.group)
+            })?;
+            sc_properties::PropertyFile::parse(&package.read(entry).ok()?).ok()
+        };
+        lookup(current)
+            .or_else(|| opened.iter().find_map(|package| lookup(package)))
+            .or_else(|| sources.iter().find_map(|(_, package)| lookup(package)))
     })
 }
 

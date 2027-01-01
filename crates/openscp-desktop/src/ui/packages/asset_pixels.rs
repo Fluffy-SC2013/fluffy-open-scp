@@ -714,3 +714,76 @@ pub(in crate::ui::shell::packages) fn actor_frames(panel: &mut Panel, variant: u
     assert!(changed > 0);
     before
 }
+
+#[test]
+#[ignore = "requires DX12, OPENSCP_DESKTOP_GRAPHICS and adjacent original packages"]
+fn source_lot_first_load_and_reopen_use_graphics_parents_and_state_placement() {
+    let path = PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap());
+    let app = services();
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    let id = app
+        .block_on(package::open_package(
+            &app.state,
+            package::OpenPackageRequest {
+                path: path
+                    .with_file_name("SimCityDataEP1.package")
+                    .display()
+                    .to_string(),
+            },
+        ))
+        .unwrap()
+        .package
+        .package_id;
+    for (instance, center) in [
+        (0xB35E_9D68, [10., 15.]),
+        (0x6579_34AC, [7.5, 22.]),
+        (0x9004_7206, [0., -24.5]),
+        (0x2F0F_5C25, [0., -12.]), // explicit placement
+    ] {
+        let mut first = None;
+        for pass in 0..2 {
+            let tgi = Tgi {
+                type_id: sc_properties::PROPERTY_RESOURCE_TYPE,
+                group: 0x42E1_C000,
+                instance,
+            };
+            let prepared = asset_scene::read(app.clone(), id, tgi, &[]).unwrap();
+            let s = &prepared.session;
+            assert_eq!(s.lot_colors_authored, [true; 4], "{instance:08X}");
+            if instance == 0xB35E_9D68 {
+                // 40E1C000:664C4FF3 contains these colors. The same instance
+                // in the 48E0C000 script group has no ground material.
+                assert_eq!(s.lot_colors.map(|c| c[3]), [7, 1, 1, 7]);
+                assert_eq!(s.units.len(), 120);
+            }
+            assert_eq!(s.document.placement.is_some(), instance == 0x2F0F_5C25);
+            let doc = asset_scene::load(&app, id, s, asset_scene::first_lod(s)).unwrap();
+            let crate::document::Content::Scene {
+                floor: Some(floor), ..
+            } = &doc.content
+            else {
+                panic!("missing floor {instance:08X}");
+            };
+            assert!(doc.lot_atlas.is_some());
+            assert_eq!(&floor.axes[2][..2], &center, "{instance:08X}");
+            let mut panel =
+                Panel::from_doc(Some(gpu.clone()), doc, format!("{instance:08X}")).unwrap();
+            let scene = panel.engine.as_mut().unwrap();
+            scene.editor.camera = crate::edit::Camera::default();
+            scene.editor.camera.zoom = 1.0;
+            scene.editor.asset_preview = true;
+            scene.editor.show_decals = false;
+            for white in [true, false] {
+                scene.editor.white_model = white;
+                let pixels = render(scene, instance, &format!("lot-{white}-{pass}"));
+                if !white {
+                    if let Some(expected) = &first {
+                        assert!(&pixels == expected, "changed after reopen {instance:08X}");
+                    } else {
+                        first = Some(pixels);
+                    }
+                }
+            }
+        }
+    }
+}

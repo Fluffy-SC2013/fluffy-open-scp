@@ -36,6 +36,7 @@ sc-audio = { path = "../sc-audio" }
 sc-store = { path = "../sc-store" }
 sc-registry = { path = "../sc-registry" }
 thiserror.workspace = true
+rayon.workspace = true
 sha2 = "0.10"
 base64.workspace = true
 image.workspace = true

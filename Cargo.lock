@@ -5713,6 +5713,7 @@ dependencies = [
  "image",
  "openscp-sdk 0.1.2",
  "openscp-sdk 0.3.15",
+ "rayon",
  "reqwest",
  "rw4 0.12.0",
  "sc-audio",

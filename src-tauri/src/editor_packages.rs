@@ -30,7 +30,7 @@ pub struct EditorPackagesResult {
     missing: Vec<String>,
 }
 
-const ASSET_PACKAGES: &[&str] = &[
+pub(crate) const ASSET_PACKAGES: &[&str] = &[
     "SimCity_App.package",
     "SimCity_Game.package",
     "SimCityDataEP1.package",
