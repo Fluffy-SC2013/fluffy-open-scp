@@ -481,6 +481,22 @@ fn draw(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> impl IntoElement {
             });
         }))
 }
+fn end_placement(l: Locale, cx: &Context<Studio>) -> Stateful<Div> {
+    ctl(
+        "parts-end-placement",
+        l.t("结束放置", "Done"),
+        false,
+        cx,
+        |s, _, cx| {
+            s.edit_behavior(cx, |b, _| {
+                b.assets.parts.selected = None;
+                b.assets.parts.missed = false;
+            })
+        },
+    )
+    .debug_selector(|| "parts-end-placement".into())
+}
+
 pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;
     let lib = &b.assets.parts;
@@ -558,15 +574,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             .child(
                 tool_header("Lightbulb", l.t("手动放置", "Manual placement"))
                     .child(div().flex_1())
-                    .when(lib.selected.is_some(), |d| {
-                        d.child(ctl(
-                            "end-light-placement",
-                            l.t("结束放置", "Done"),
-                            false,
-                            cx,
-                            |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.parts.selected = None),
-                        ))
-                    }),
+                    .when(lib.selected.is_some(), |d| d.child(end_placement(l, cx))),
             )
             .child(lights);
     } else if lib.kind == 3 {
@@ -594,11 +602,6 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             })
             .child(prop_groups::view(b, p, cx));
     }
-    // Roof placement happens entirely in the viewport. Do not show the
-    // horizontal Lot plan or inherit a prior ground brush's height.
-    if lib.selected.as_ref().is_some_and(solar) {
-        return card;
-    }
     if lib.selected.is_none() {
         if lib.kind == 0 {
             return card
@@ -610,6 +613,15 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                     ),
                 ))
                 .child(layout::auto_lights(b, p, cx));
+        }
+        if lib.kind == 1 {
+            return card.child(muted(
+                p,
+                l.t(
+                    "将道具拖入场景，或单击道具开始放置。",
+                    "Drag a prop into the scene or click it to start placing.",
+                ),
+            ));
         }
         return card.child(muted(
             p,
@@ -624,6 +636,20 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
 fn placement_controls(card: Div, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let lib = &b.assets.parts;
     let l = p.language;
+    // The roof brush uses a model hit, not the Lot plan's height or grid.
+    if lib.selected.as_ref().is_some_and(solar) {
+        let hint = if lib.missed {
+            l.t("请点在建筑屋顶上。", "Click on the roof of the building.")
+        } else {
+            l.t("单击屋顶放置", "Click the roof to place")
+        };
+        return card.child(
+            row()
+                .justify_between()
+                .child(muted(p, hint).when(lib.missed, |d| d.text_color(rgb(p.danger))))
+                .child(end_placement(l, cx)),
+        );
+    }
     card.child(
         row()
             .child(muted(
@@ -738,6 +764,17 @@ mod tests {
                 .len()
         });
         assert!(count > 8);
+        let mut last_y = px(0.);
+        for i in 0..super::prop_groups::COUNT {
+            let header = cx
+                .debug_bounds(format!("parts-prop-group-{i}").leak())
+                .unwrap();
+            assert!(
+                header.origin.y > last_y,
+                "Prop groups must follow catalog order"
+            );
+            last_y = header.origin.y;
+        }
         let first = cx.debug_bounds("parts-prop-0").unwrap();
         let second = cx.debug_bounds("parts-prop-1").unwrap();
         let third = cx.debug_bounds("parts-prop-2").unwrap();
@@ -773,13 +810,65 @@ mod tests {
             assert_eq!(lib.query(cx), "solar");
             lib.props.iter().position(super::solar).expect("roof panel")
         });
-        click(cx, format!("parts-prop-{panel}").leak());
+        let panel_id: &'static str = format!("parts-prop-{panel}").leak();
+        let tile = cx.debug_bounds(panel_id).unwrap();
+        assert_eq!(
+            tile.size, first.size,
+            "A single result still occupies one grid cell"
+        );
+        click(cx, "parts-prop-group-4");
+        cx.update(|_, cx| {
+            assert!(
+                view.read(cx)
+                    .shell
+                    .flow
+                    .behavior
+                    .as_ref()
+                    .unwrap()
+                    .assets
+                    .parts
+                    .prop_collapsed[4]
+            );
+        });
+        click(cx, "parts-prop-group-4");
+        for english in [true, false] {
+            cx.update(|_, cx| {
+                view.update(cx, |s, cx| {
+                    s.change_language(cx);
+                    assert_eq!(s.language.0, english);
+                })
+            });
+            cx.run_until_parked();
+            // The English sidebar has a wider minimum. In both locales each
+            // tile must still occupy a third of this group's available width.
+            let item = cx.debug_bounds(panel_id).unwrap();
+            let group = cx.debug_bounds("parts-prop-group-4").unwrap();
+            let cell = (f32::from(group.size.width) - 2. * 5.) / 3.;
+            assert!((f32::from(item.size.width) - cell).abs() < 1.);
+            assert_eq!(item.size.height, first.size.height);
+            assert_eq!(item.origin.x, group.origin.x);
+        }
+        click(cx, panel_id);
         cx.update(|_, cx| {
             let lib = &view.read(cx).shell.flow.behavior.as_ref().unwrap().assets.parts;
             let unit = lib.selected.as_ref().expect("active brush");
             assert_eq!(unit["resourceId"], 0xFDBC_38F2u32);
             assert_eq!(unit["modelTgi"]["instance"], 0xFC84_C357u32);
             assert_eq!(unit["scale"], 0.91);
+        });
+        click(cx, "parts-end-placement");
+        cx.update(|_, cx| {
+            let lib = &view
+                .read(cx)
+                .shell
+                .flow
+                .behavior
+                .as_ref()
+                .unwrap()
+                .assets
+                .parts;
+            assert!(lib.selected.is_none());
+            assert_eq!(lib.query(cx), "solar");
         });
         click(cx, "parts-tab-2");
         assert!(cx.debug_bounds("draw-project-decal-1").is_some());

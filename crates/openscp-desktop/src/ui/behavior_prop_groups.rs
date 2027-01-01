@@ -120,12 +120,10 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             .text_center(),
         );
     }
-    // Keep the roof tool next to search without changing existing group IDs.
-    for group in [4, 0, 1, 2, 3] {
-        if group == 0 && query.is_empty() {
-            out = out.child(prop_layout::view(lib, p, cx));
-        }
-        let entries = &visible[group];
+    if query.is_empty() {
+        out = out.child(prop_layout::view(lib, p, cx));
+    }
+    for (group, entries) in visible.iter().enumerate() {
         if entries.is_empty() {
             continue;
         }
@@ -143,96 +141,44 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
         }));
         let mut section = stack().gap(px(5.)).flex_none().child(head);
         if !lib.prop_collapsed[group] {
-            for items in entries.chunks(3) {
-                let mut line = row().gap(px(5.)).w_full().flex_none();
-                for &index in items {
-                    let entry = &lib.props[index];
-                    let name = if solar(entry) {
-                        solar_name(l).to_owned()
-                    } else {
-                        entry["name"].as_str().unwrap_or_default().to_owned()
-                    };
-                    let unit = prop(entry);
-                    let next = unit.clone();
-                    let active = lib
-                        .selected
-                        .as_ref()
-                        .is_some_and(|s| s["resourceId"] == entry["resourceId"]);
-                    let card = if solar(entry) {
-                        row()
-                            .id(("parts-item", index))
-                            .flex_1()
-                            .min_w_0()
-                            .gap_2()
-                            .px_2()
-                            .py_1()
-                            .rounded(crate::ui::control_radius())
-                            .border_1()
-                            .border_color(rgb(if active { p.primary } else { p.line }))
-                            .when(active, |d| d.bg(rgb(p.active)))
-                            .cursor(CursorStyle::OpenHand)
-                            .hover(move |d| d.border_color(rgb(p.primary)))
-                            .child(asset_icon("Box", 16.))
-                            .child(heading(name))
-                            .child(muted(
-                                p,
-                                if active {
-                                    l.t("单击屋顶放置", "Click the roof to place")
-                                } else {
-                                    l.t("拖到屋顶", "Drag onto the roof")
-                                },
-                            ))
-                            .tooltip(move |w, cx| {
-                                gpui_component::tooltip::Tooltip::new(l.t(
-                                    "单块太阳能板 · 缩放 0.91 · 0xFDBC38F2",
-                                    "One solar panel · Scale 0.91 · 0xFDBC38F2",
-                                ))
-                                .rounded(crate::ui::control_radius())
-                                .build(w, cx)
-                            })
-                    } else {
-                        entry_cell(("parts-item", index), "Box", name.clone(), name, active, p)
-                    };
-                    let card = card
-                        .debug_selector(move || format!("parts-prop-{index}"))
-                        .on_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
-                            if s.shell
-                                .flow
-                                .behavior
-                                .as_ref()
-                                .is_some_and(|b| !b.assets.locked && b.assets.native.is_none())
-                            {
-                                choose(s, cx, next.clone());
-                            }
-                        }));
-                    line = line.child(drag_source(card, unit, cx));
-                }
-                if group != 4 {
-                    for _ in items.len()..3 {
-                        line = line.child(div().flex_1().min_w_0());
-                    }
-                } else if lib.selected.as_ref().is_some_and(solar) {
-                    line = line.child(ctl(
-                        "end-solar-placement",
-                        l.t("结束放置", "Done"),
-                        false,
-                        cx,
-                        |s, _, cx| {
-                            s.edit_behavior(cx, |b, _| {
-                                b.assets.parts.selected = None;
-                                b.assets.parts.missed = false;
-                            })
-                        },
-                    ));
-                }
-                section = section.child(line);
-                if group == 4 && lib.missed && lib.selected.as_ref().is_some_and(solar) {
-                    section = section.child(muted(
-                        p,
-                        l.t("请点在建筑屋顶上。", "Click on the roof of the building."),
-                    ));
-                }
+            let mut grid = div().grid().grid_cols(3).gap(px(5.)).w_full().flex_none();
+            for &index in entries {
+                let entry = &lib.props[index];
+                let name = if solar(entry) {
+                    solar_name(l).to_owned()
+                } else {
+                    entry["name"].as_str().unwrap_or_default().to_owned()
+                };
+                let unit = prop(entry);
+                let next = unit.clone();
+                let active = lib
+                    .selected
+                    .as_ref()
+                    .is_some_and(|s| s["resourceId"] == entry["resourceId"]);
+                let tip = if solar(entry) {
+                    l.t(
+                        "太阳能板 · 拖到屋顶放置 · 缩放 0.91 · 0xFDBC38F2",
+                        "Solar panel · Drag onto the roof · Scale 0.91 · 0xFDBC38F2",
+                    )
+                    .to_owned()
+                } else {
+                    name.clone()
+                };
+                let card = entry_cell(("parts-item", index), "Box", name, tip, active, p)
+                    .debug_selector(move || format!("parts-prop-{index}"))
+                    .on_click(cx.listener(move |s, _: &ClickEvent, _, cx| {
+                        if s.shell
+                            .flow
+                            .behavior
+                            .as_ref()
+                            .is_some_and(|b| !b.assets.locked && b.assets.native.is_none())
+                        {
+                            choose(s, cx, next.clone());
+                        }
+                    }));
+                grid = grid.child(drag_source(card, unit, cx));
             }
+            section = section.child(grid);
         }
         out = out.child(section);
     }
