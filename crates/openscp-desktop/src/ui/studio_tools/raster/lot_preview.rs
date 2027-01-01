@@ -1,5 +1,5 @@
 //! RasterPreviewPanel.vue and RasterLotPreview.vue. Layers track the editor.
-//! The game-material card owns a manually refreshed, immutable RGBA snapshot.
+//! Automatic layouts share one RGBA draft. Manual refresh stays independent.
 //! Both use the same Floor and offscreen GPU camera as the building workbench.
 use super::*;
 use crate::document::{Content, Document};
@@ -11,7 +11,7 @@ use serde_json::Value;
 #[derive(Clone)]
 pub(in crate::ui::shell) struct Snapshot {
     size: [u32; 2],
-    pixels: Vec<u8>,
+    pub(super) pixels: Arc<Vec<u8>>,
     lot: Value,
     atlas: Option<Arc<Atlas>>,
     pub(in crate::ui::shell) refined: bool,
@@ -31,12 +31,17 @@ impl std::fmt::Debug for Snapshot {
 }
 impl Snapshot {
     fn new(art: &Art, sheet: Option<&ground::Sheet>, refined: bool) -> Self {
-        let size = art.size;
-        let mut lot = art.style.meta["lot"].clone();
+        let mut snapshot = Self::from_pixels(art.size, &art.style, art.export().into());
+        snapshot.atlas = sheet.and_then(|s| s.atlas.clone());
+        snapshot.refined = refined;
+        snapshot
+    }
+    fn from_pixels(size: [u32; 2], style: &paint::Style, pixels: Arc<Vec<u8>>) -> Self {
+        let mut lot = style.meta["lot"].clone();
         if !lot.is_object() {
             lot = json!({});
         }
-        let mpp = art.style.meta["sampling"]["metersPerPixel"]
+        let mpp = style.meta["sampling"]["metersPerPixel"]
             .as_f64()
             .filter(|m| *m > 0.)
             .unwrap_or(0.75);
@@ -50,7 +55,7 @@ impl Snapshot {
             lot["baseTile"] = json!(8);
         }
         let colors = std::array::from_fn::<_, 4, _>(|i| {
-            let [_, r, g, b] = art.style.colors[i].to_be_bytes();
+            let [_, r, g, b] = style.colors[i].to_be_bytes();
             [
                 r,
                 g,
@@ -60,13 +65,12 @@ impl Snapshot {
         });
         lot["colors"] = json!(colors);
         lot["slots"] = json!([true, true, true, true]);
-        let pixels = art.export();
         Self {
             size,
             pixels,
             lot,
-            atlas: sheet.and_then(|s| s.atlas.clone()),
-            refined,
+            atlas: None,
+            refined: false,
         }
     }
     pub(in crate::ui::shell) fn document(&self) -> anyhow::Result<Document> {
@@ -88,7 +92,7 @@ impl Snapshot {
         let mask = if self.refined {
             openscp_project::lot::edges(&self.pixels, self.size[0] as usize, lot)
         } else {
-            self.pixels.clone()
+            (*self.pixels).clone()
         };
         let mut surface = Floor {
             axes,
@@ -106,14 +110,15 @@ impl Snapshot {
         doc.size = self.size;
         Ok(doc)
     }
-    fn diagnostic(&self, alpha: bool) -> Bitmap {
+    fn diagnostic(&self, alpha: bool, north_up: bool) -> Bitmap {
         let [w, h] = self.size.map(|v| v as usize);
         let step = w.max(h).div_ceil(640).max(1);
         board::bitmap(
             w.div_ceil(step),
             h.div_ceil(step),
             |x, y| {
-                let i = ((h - 1 - y * step) * w + x * step) * 4;
+                let row = if north_up { h - 1 - y * step } else { y * step };
+                let i = (row * w + x * step) * 4;
                 if alpha {
                     let c = self.pixels[i + 3];
                     [c, c, c, 255]
@@ -125,6 +130,47 @@ impl Snapshot {
         )
     }
 }
+pub(super) struct Cards {
+    pub(super) layers: Arc<Snapshot>,
+    game: Arc<Snapshot>,
+    images: [Bitmap; 2],
+}
+impl Cards {
+    pub(super) fn new(
+        size: [u32; 2],
+        style: &paint::Style,
+        mut pixels: Arc<Vec<u8>>,
+        north_up: bool,
+    ) -> Self {
+        // Apply replaces the entire mask, including every imported base pixel.
+        // Only a hidden layer changes the bytes that Art::export would return.
+        for (i, layer) in style.layers.iter().enumerate() {
+            if !layer.visible {
+                for p in Arc::make_mut(&mut pixels).iter_mut().skip(i).step_by(4) {
+                    *p = 0;
+                }
+            }
+        }
+        let layers = Arc::new(Snapshot::from_pixels(size, style, pixels));
+        let images = [false, true].map(|alpha| layers.diagnostic(alpha, north_up));
+        let game = Arc::new(Snapshot {
+            refined: true,
+            ..(*layers).clone()
+        });
+        Self {
+            layers,
+            game,
+            images,
+        }
+    }
+    pub(super) fn diagnostics(&self) -> [Bitmap; 2] {
+        self.images.clone()
+    }
+    pub(super) fn bind(&mut self, sheet: Option<&ground::Sheet>) {
+        Arc::make_mut(&mut self.game).atlas = sheet.and_then(|s| s.atlas.clone());
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Panel {
     live: RefCell<Option<(u64, bool, Arc<Snapshot>, [Bitmap; 2])>>,
@@ -138,6 +184,14 @@ impl Panel {
     pub(super) fn bind(&mut self, sheet: Option<&ground::Sheet>) {
         if let Some(frozen) = self.frozen.as_mut() {
             Arc::make_mut(frozen).atlas = sheet.and_then(|v| v.atlas.clone());
+        }
+    }
+    pub(super) fn accept(&mut self, cards: &Cards) {
+        self.frozen = Some(cards.game.clone());
+    }
+    pub(super) fn history(&mut self, art: &Art, sheet: Option<&ground::Sheet>) {
+        if self.frozen.is_some() {
+            self.freeze(art, sheet);
         }
     }
     fn freeze(&mut self, art: &Art, sheet: Option<&ground::Sheet>) {
@@ -159,7 +213,7 @@ impl Studio {
     fn lot_open_card(&mut self, id: usize, refresh: bool, cx: &mut Context<Self>) {
         let d = &mut self.shell.tools.raster.desk;
         let Some(art) = d.art.as_ref() else { return };
-        if id == 2 && (refresh || d.lot.frozen.is_none()) {
+        if id == 2 && !d.planner.enabled && (refresh || d.lot.frozen.is_none()) {
             d.lot.freeze(art, d.sheet.as_ref());
         }
         if !refresh {
@@ -185,8 +239,9 @@ impl Studio {
             .flex_1()
             .min_h_0()
             .bg(rgb(p.bg));
+        let draft = d.planner.cards();
         let snapshot = if id == 2 {
-            let Some(s) = panel.frozen.as_ref() else {
+            let Some(s) = draft.map(|cards| &cards.game).or(panel.frozen.as_ref()) else {
                 return container.justify_center().p_2().child(muted(p,l.t("刷新或展开可生成游戏材质预览。绘制后请刷新查看改动。","Refresh or expand to generate the game material preview. Refresh after editing to see your changes.")));
             };
             if s.atlas.is_none() {
@@ -199,6 +254,15 @@ impl Studio {
                 ))
             }
             s.clone()
+        } else if let Some(cards) = draft {
+            if id == 0 || id == 3 {
+                return container.child(
+                    img(cards.images[usize::from(id == 3)].clone())
+                        .size_full()
+                        .object_fit(ObjectFit::Contain),
+                );
+            }
+            cards.layers.clone()
         } else {
             let mut cache = panel.live.borrow_mut();
             if !cache
@@ -206,7 +270,8 @@ impl Studio {
                 .is_some_and(|(v, b, ..)| *v == art.revision && *b == art.base_visible)
             {
                 let s = Arc::new(Snapshot::new(art, None, false));
-                let image = [s.diagnostic(false), s.diagnostic(true)];
+                let image =
+                    [false, true].map(|alpha| s.diagnostic(alpha, d.tiles.borrow().north_up));
                 *cache = Some((art.revision, art.base_visible, s, image));
             }
             let (_, _, s, image) = cache.as_ref().unwrap();
@@ -291,7 +356,7 @@ impl Studio {
                 .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).build(w, cx))
                 .child(board::glyph(icon).size(px(if expanded { 18. } else { 14. })))
         };
-        if id == 2 {
+        if id == 2 && !self.shell.tools.raster.desk.planner.enabled {
             bar = bar.child(
                 action(
                     "lot-refresh",
@@ -353,14 +418,14 @@ mod tests {
         art.pixels.fill(0);
         let current = Snapshot::new(&art, None, false);
         let frozen = p.frozen.as_ref().unwrap();
-        assert_eq!(frozen.pixels, [255, 0, 0, 0].repeat(8));
+        assert_eq!(*frozen.pixels, [255, 0, 0, 0].repeat(8));
         assert_ne!(frozen.pixels, current.pixels);
         assert_eq!(
-            &frozen.diagnostic(false).as_bytes(0).unwrap()[..4],
+            &frozen.diagnostic(false, true).as_bytes(0).unwrap()[..4],
             &[0, 0, 255, 255]
         );
         assert_eq!(
-            &frozen.diagnostic(true).as_bytes(0).unwrap()[..4],
+            &frozen.diagnostic(true, true).as_bytes(0).unwrap()[..4],
             &[0, 0, 0, 255]
         );
         let doc = frozen.document().unwrap();
@@ -496,5 +561,59 @@ mod tests {
         cx.simulate_click(close.center(), Default::default());
         cx.run_until_parked();
         cx.update(|_, cx| assert!(view.read(cx).shell.tools.raster.desk.lot.expanded.is_none()));
+
+        // An automatic draft must win over the old manually frozen GPU view.
+        let click = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+            let bounds = cx.debug_bounds(id).expect(id);
+            cx.simulate_click(bounds.center(), Default::default());
+            cx.run_until_parked();
+        };
+        cx.simulate_resize(gpui::size(px(1360.), px(1550.)));
+        cx.run_until_parked();
+        let before = frame(cx);
+        click(cx, "raster-auto");
+        let pending = cx.update(|_, cx| {
+            let d = &view.read(cx).shell.tools.raster.desk;
+            let cards = d.planner.cards().unwrap();
+            assert!(Arc::ptr_eq(&cards.game.pixels, &cards.layers.pixels));
+            assert!(cards.game.atlas.is_some());
+            assert_ne!(*cards.layers.pixels, d.art.as_ref().unwrap().pixels);
+            assert!(cards.images.iter().all(|img| {
+                img.as_bytes(0)
+                    .unwrap()
+                    .chunks_exact(4)
+                    .any(|p| p[..3] != [0, 0, 0])
+            }));
+            cards.layers.pixels.clone()
+        });
+        let draft = frame(cx);
+        assert!(draft != before);
+        click(cx, "lot-card-open-2");
+        cx.update(|_, cx| assert!(view.read(cx).shell.tools.raster.desk.lot.expanded == Some(2)));
+        click(cx, "lot-card-open-2");
+        assert!(frame(cx) == draft);
+        click(cx, "raster-variant-next");
+        cx.update(|_, cx| {
+            let d = &view.read(cx).shell.tools.raster.desk;
+            assert_ne!(d.planner.cards().unwrap().layers.pixels, pending);
+            assert_eq!(
+                d.art.as_ref().unwrap().export(),
+                *d.lot.frozen.as_ref().unwrap().pixels
+            );
+        });
+        assert!(frame(cx) != draft);
+        let variant = frame(cx);
+        click(cx, "slider-hit");
+        assert!(frame(cx) != variant);
+        let cn = cx.debug_bounds("lot-driveway-3").unwrap();
+        cx.update(|_, cx| view.update(cx, |s, cx| s.change_language(cx)));
+        cx.run_until_parked();
+        let en = cx.debug_bounds("lot-driveway-3").unwrap();
+        assert_ne!(cn.size.width, en.size.width);
+        click(cx, "lot-driveway-3");
+        cx.update(|_, cx| view.update(cx, |s, cx| s.change_language(cx)));
+        cx.run_until_parked();
+        click(cx, "raster-manual");
+        assert!(frame(cx) == before);
     }
 }

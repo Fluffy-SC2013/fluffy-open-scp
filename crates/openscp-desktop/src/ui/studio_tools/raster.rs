@@ -190,6 +190,7 @@ impl Studio {
                 match result {
                     Ok((items, sheet)) => {
                         r.desk.lot.bind(sheet.as_ref());
+                        r.desk.planner.bind(sheet.as_ref());
                         r.desk.sheet = sheet;
                         if let Some(art) = &mut r.desk.art
                             && art.profile == 0
@@ -700,7 +701,8 @@ impl Desk {
     fn history(&mut self, redo: bool) {
         self.end_path(false);
         if let Some(art) = &mut self.art {
-            art.undo(redo)
+            art.undo(redo);
+            self.lot.history(art, self.sheet.as_ref());
         }
         self.refresh()
     }

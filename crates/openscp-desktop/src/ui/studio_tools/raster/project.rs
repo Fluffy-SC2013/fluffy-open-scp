@@ -134,6 +134,7 @@ impl Studio {
                         if s.project_drawing_open() && s.shell.tools.raster.generation == generation
                         {
                             s.shell.tools.raster.desk.lot.bind(sheet.as_ref());
+                            s.shell.tools.raster.desk.planner.bind(sheet.as_ref());
                             s.shell.tools.raster.desk.sheet = sheet;
                             s.shell.tools.raster.desk.refresh();
                             cx.notify();
