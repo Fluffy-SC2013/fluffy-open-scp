@@ -1,5 +1,23 @@
 //! Independent consumer: imports only the public SDK dependency.
 
+#[cfg(all(test, feature = "llm"))]
+#[test]
+fn a_third_party_host_can_use_both_entry_points() {
+    use openscp_sdk::{extension_host::sdk_tools, extensions::ToolEffect, format};
+    use std::time::{Duration, Instant};
+    let expected = format::probe(b"DBPF").unwrap();
+    let registry = sdk_tools().unwrap();
+    let mut ctx = registry.context("offline", None, Instant::now() + Duration::from_secs(10));
+    ctx.grant("openscp.format.probe", 1, ToolEffect::Read)
+        .unwrap();
+    let name = ctx.list().next().unwrap().wire_name();
+    let call = ctx
+        .bind(&name, "a", br#"{"prefix":[68,66,80,70]}"#)
+        .unwrap();
+    let result = ctx.execute(&call).outcome.unwrap();
+    assert_eq!(result.data["format"], format!("{expected:?}"));
+}
+
 #[cfg(all(test, feature = "extensions"))]
 #[test]
 fn optional_extensions_are_available_to_independent_hosts() {

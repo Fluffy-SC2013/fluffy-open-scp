@@ -17,6 +17,7 @@ extensions = ["openscp-sdk/distribution", "openscp-sdk/protocol", "openscp-sdk/s
 
 extension-api = ["openscp-sdk/extensions"]
 extension-host = ["extension-api", "openscp-sdk/extension-host"]
+llm = ["openscp-sdk/llm"]
 
 [dependencies]
 flate2 = {version="1",optional=true}

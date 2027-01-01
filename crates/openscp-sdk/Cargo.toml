@@ -43,6 +43,7 @@ ui-fast-installed = ["ui-fast", "distribution"]
 save-context = ["save", "launch", "distribution", "dep:serde_json"]
 extensions = ["dep:openscp-extension", "sc-launch?/native-profile"]
 extension-host = ["extensions", "dep:openscp-extension-host"]
+llm = ["extension-host", "dep:serde_json"]
 
 [dependencies]
 serde = { workspace = true, optional = true }

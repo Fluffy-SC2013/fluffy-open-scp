@@ -1,5 +1,8 @@
 # openscp-extension
 
+开发源码通过 `ModelProvider`、`ModelRequest`、`ToolSpec` 和 `ToolCall` 提供单轮模型和工具契约。
+参见 [JSON Schema](schema/llm-v1.schema.json) 与 [SDK 调用示例](../openscp-sdk/INTERFACES.md)。授权和执行由宿主负责。
+
 OpenSCP 扩展机制的首个 SDK 增量：纯清单解析、能力兼容判断、语言文本解析、
 JSON Schema 和无副作用 CLI 执行计划。无需安装 Simoder 或链接宿主应用。
 

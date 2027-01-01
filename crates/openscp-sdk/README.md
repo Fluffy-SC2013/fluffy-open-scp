@@ -1,5 +1,8 @@
 # OpenSCP Native Rust SDK
 
+**[第三方 Rust 调用与 LLM 工具对照表](INTERFACES.md)** 覆盖所有顶层模块，附原生调用、模型调用和自定义工具注册示例。
+当前开发源码可选 `llm` feature。模型调用只开放宿主明确授权的工具，默认不联网、不连接模型、不启动 MCP 服务。
+
 [社区基础设施架构与模块边界](ARCHITECTURE.md)
 
 可选 `extensions` feature 导出 `openscp_sdk::extensions`，提供社区扩展清单、

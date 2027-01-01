@@ -35,6 +35,7 @@ def main():
                      "distribution", "protocol", "distribution,protocol",
                      "save", "save,distribution,protocol", "save,properties", "save-editor",
                      "launch", "save,launch", "save,distribution,protocol,launch", "save-context",
+                     "llm", "llm,map,package,properties",
                      "extensions", "extensions,distribution,protocol,save,launch",
                      "extension-host", "extension-host,distribution,protocol,save,launch"):
         options = [] if features is None else ["--no-default-features"]
@@ -47,10 +48,10 @@ def main():
     cargo("test", "--locked", "-p", "openscp-extension-host", "--features", "test-fixtures")
     cargo("run", "--manifest-path", str(ROOT / "crates/scmod/tests/consumer/Cargo.toml"))
     cargo("test", "--manifest-path", str(CONSUMER))
-    cargo("test", "--manifest-path", str(CONSUMER), "--features", "extensions,extension-api,extension-host")
+    cargo("test", "--manifest-path", str(CONSUMER), "--features", "extensions,extension-api,extension-host,llm")
     cargo("test", "--manifest-path", str(CONSUMER), "--features", "argscript")
     # Inspect normal edges only: sc-properties intentionally uses registry in tests.
-    tree = cargo("tree", "--manifest-path", str(CONSUMER), "--features", "extensions,extension-api,extension-host,argscript", "--edges", "normal", "--prefix", "none", capture=True)
+    tree = cargo("tree", "--manifest-path", str(CONSUMER), "--features", "extensions,extension-api,extension-host,argscript,llm", "--edges", "normal", "--prefix", "none", capture=True)
     names = {line.split()[0] for line in tree.splitlines() if line.strip()}
     forbidden = {name for name in names if name.startswith("tauri") or name in {
         "rusqlite", "libsqlite3-sys", "sc-registry", "sc-store", "fluffy-open-scp",

@@ -475,6 +475,7 @@ dependencies = [
  "sc-save",
  "scmod",
  "scmod-install",
+ "serde_json",
  "sha2",
  "thiserror",
 ]

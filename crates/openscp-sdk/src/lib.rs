@@ -5,6 +5,7 @@
 //! Modules re-export the original crates: types and codec behavior retain
 //! their identity, allowing incremental adoption by existing consumers.
 //! Format detection is always available; other modules are feature-gated.
+//! With the optional `llm` feature, see `extension_host` for native vs model entry points.
 //!
 //! ```
 //! use openscp_sdk::format::{probe, Format};
@@ -19,10 +20,14 @@ pub mod map;
 pub mod save_context;
 #[cfg(feature = "extensions")]
 pub use openscp_extension as extensions;
-#[cfg(feature = "extension-host")]
+#[cfg(all(feature = "extension-host", not(feature = "llm")))]
 pub use openscp_extension_host as extension_host;
 #[cfg(all(feature = "package", feature = "properties"))]
 pub mod building;
+#[cfg(feature = "llm")]
+#[doc = include_str!("../INTERFACES.md")]
+#[path = "tools.rs"]
+pub mod extension_host;
 #[cfg(feature = "package")]
 pub mod resource;
 pub use error::{Error, Result};

@@ -1,5 +1,8 @@
 # openscp-extension-host
 
+开发源码另提供进程内 `ToolRegistry`、`ToolContext` 和 `ToolExecutor`，使用相互独立的工具授权。
+参见 [SDK 接口索引](../openscp-sdk/INTERFACES.md)。注册本地工具不会执行 CLI 或连接模型。
+
 可选的原生 CLI 执行宿主，独立于 Tauri、SQLite、游戏和网络。该接口以 openscp-extension-host 0.1.0 发布。
 纯清单调用方仍只需 `openscp-extension`；Rust SDK 宿主启用 `extension-host` feature。
 社区工具继续提交同一份 JSON 清单，无需链接这个库或实现服务。
