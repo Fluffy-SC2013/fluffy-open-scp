@@ -711,7 +711,7 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{COVERS, DynamicImage, Vec2, View, cropped, dims};
 
     #[test]
     fn map_cover_crop_anchors_zoom_and_accumulates_subpixel_drag() {
