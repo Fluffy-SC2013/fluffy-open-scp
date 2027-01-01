@@ -32,6 +32,8 @@ use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 
+pub mod registry;
+
 pub const CONTRACT: &str = "openscp.retail-region/2026-12-20-r2";
 pub const RETAIL_REGION_SIZES: [u32; 5] = [2048, 4096, 8192, 16384, 32768];
 pub const RETAIL_CITY_METERS: u32 = 2048;
@@ -1964,17 +1966,7 @@ pub fn build_with_artwork(
     for (i, (city, &(scores, buildable, has_rail, has_ship))) in
         spec.cities.iter().zip(&city_ratings).enumerate()
     {
-        let (name_hash, desc_hash) = if i == 0 {
-            (
-                fnv1_lower("openscp_halfcoast_city_name"),
-                fnv1_lower("openscp_halfcoast_city_description"),
-            )
-        } else {
-            (
-                fnv1_lower(&format!("openscp_halfcoast_city_{}_name", city.uid)),
-                fnv1_lower(&format!("openscp_halfcoast_city_{}_description", city.uid)),
-            )
-        };
+        let (name_hash, desc_hash) = registry::city_keys(i, city.uid);
         let display_name = match sources.language {
             RegionLocale::EnUs => {
                 if !city.name_en.trim().is_empty() {
@@ -2002,14 +1994,8 @@ pub fn build_with_artwork(
         locale_pairs.push((name_hash, display_name));
         locale_pairs.push((desc_hash, spec.region_labels[3].clone()));
 
-        city_cards_js.push(format!(
-            r#"{uid}:{{cityName:"{TEMPLATE}.json!0x{name_hash:08x}",cityDescription:"{TEMPLATE}.json!0x{desc_hash:08x}",percentageBuildable:"{buildable}",residentialDesirability:"3",wind:"{wind}",water:"{water}",coal:"{coal}",rawOre:"{ore}",crudeOil:"{oil}",tornadoes:"0",earthquakes:"0",rail:"{has_rail}",shipping:"{has_ship}",resources:[]}}"#,
-            uid = city.uid,
-            wind = scores[0],
-            water = scores[1],
-            coal = scores[2],
-            ore = scores[3],
-            oil = scores[4],
+        city_cards_js.push(registry::city_card(
+            TEMPLATE, city.uid, (name_hash, desc_hash), scores, buildable, has_rail, has_ship,
         ));
     }
 
@@ -2062,10 +2048,7 @@ pub fn build_with_artwork(
         }
     }
 
-    let registry_card = format!(
-        r#"{TEMPLATE}:{{Enabled:1,regionName:"{TEMPLATE}.json!0x{reg_name_hash:08x}",regionDescription:"{TEMPLATE}.json!0x{reg_desc_hash:08x}",regionLoadingImage:"{TEMPLATE}_LoadingBackDrop.png",labels:{{}},cities:{{{cities_js}}}}},"#,
-        cities_js = city_cards_js.join(","),
-    );
+    let registry_card = registry::region_card(TEMPLATE, &city_cards_js);
     let mut ui = Vec::new();
     for (pkg, instance) in [(sources.app, 0x6964_47ea), (sources.game, 0x7ccc_548c)] {
         let res = id(0x6777_1f5c, 0x4046_4200, instance);
