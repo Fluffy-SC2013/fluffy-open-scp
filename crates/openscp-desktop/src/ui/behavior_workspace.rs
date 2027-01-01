@@ -441,6 +441,16 @@ pub(in super::super) fn summary(
                 .flex_1()
                 .truncate(),
         )
+        .child(
+            ctl(
+                "asset-parts",
+                l.t("组件库", "Library"),
+                false,
+                cx,
+                |s, w, cx| parts::activate(s, w, cx, 1),
+            )
+            .debug_selector(|| "asset-parts".into()),
+        )
         .child(ctl(
             "asset-return-scene",
             l.t("← 返回场景", "← Back to scene"),
@@ -463,7 +473,16 @@ pub(in super::super) fn summary(
         .min_w_0()
         .child(heading)
         .child(div().flex().flex_1().min_h_0().child(tabs).child(center));
-    layout(s, b, body, p, cx)
+    // The component library and inspector belong to the scene. Let the
+    // package form use that space without changing the saved scene splits.
+    div()
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .child(stack().w(relative(0.17)).max_w(px(245.)).min_w_0().overflow_hidden()
+            .child(files(s,b,p,cx)))
+        .child(body)
 }
 
 /// SceneWorkbenchLayout.vue with hide-lower. Keep percentages when the window is resized.

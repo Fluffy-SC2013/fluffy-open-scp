@@ -294,7 +294,7 @@ pub(super) fn remove(v: &mut Value, key: &str) {
 }
 /// Mirrors useBehaviorConflicts.check. Only siblings on the same core
 /// compete for bins. The service accounts for component-specific scopes.
-pub(super) fn bins(v: &Value) -> Vec<String> {
+pub(super) fn bins(v: &Value, annex: bool) -> Vec<String> {
     if !v["megaTower"].is_null() {
         return vec![];
     }
@@ -314,12 +314,14 @@ pub(super) fn bins(v: &Value) -> Vec<String> {
         }
         for leaf in &group {
             let key = id(leaf);
-            match service::asset_build_m1::commands::asset_build_m1_check_behavior_bins(
-                group.clone(),
-                key.into(),
+            match service::asset_build_m1::commands::check_workbench_behavior_bins(
+                &group,
+                key,
+                &v["logic"],
+                annex,
             ) {
                 Err(e) => {
-                    issues.insert(error_text(e));
+                    issues.insert(e);
                     break;
                 }
                 Ok(report) => {
@@ -345,4 +347,20 @@ pub(super) fn bins(v: &Value) -> Vec<String> {
         }
     }
     issues.into_iter().collect()
+}
+
+
+pub(super) fn tier_total(info: &Value) -> Option<i64> {
+    ["w1", "w2", "w3"].into_iter().try_fold(0i64, |sum, key| {
+        sum.checked_add(info[key].as_i64().filter(|v| *v >= 0)?)
+    })
+}
+
+pub(super) fn normalize_workers(data: &mut Value) {
+    if let Some(key) = nodes(data).iter().find(|n| n["kind"] == INFO).map(|n| id(n).to_owned()) {
+        let info = &mut data["logic"]["params"][key];
+        if let Some(total) = tier_total(info) {
+            info["workers"] = json!(total);
+        }
+    }
 }

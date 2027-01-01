@@ -76,6 +76,25 @@ fn studio_behavior_form_automatic_links_undo_redo_save_and_reopen() {
         );
     });
     click(cx, "behavior-undo");
+    for (key, value) in [
+        ("behavior-field-workers", "110"),
+        ("behavior-field-w1", "200"),
+        ("behavior-field-w2", "50"),
+        ("behavior-field-w3", "0"),
+        ("behavior-field-openingMinimum", "32"),
+    ] {
+        click(cx, key);
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input(value);
+        cx.run_until_parked();
+        click(cx, "behavior-apply");
+    }
+    cx.update(|_, cx| {
+        let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+        let info = &b.draft.data["logic"]["params"][&b.draft.selected];
+        assert_eq!(info["workers"], 250, "{info}");
+        assert_eq!(info["openingMinimum"], 32);
+    });
     click(cx, "asset-logic");
     click(cx, "logic-add-park");
     let snapshot = |cx: &mut VisualTestContext| {

@@ -96,7 +96,7 @@ fn menu_view(b: &Behaviors, p: Palette) -> Div {
     }
     body
 }
-fn behavior_view(data: &Value, building: bool, p: Palette) -> Div {
+fn behavior_view(data: &Value, building: bool, child: bool, p: Palette) -> Div {
     let l = p.language;
     let mut body = stack().flex_none().gap_1();
     let mut empty = true;
@@ -109,7 +109,7 @@ fn behavior_view(data: &Value, building: bool, p: Palette) -> Div {
         if !building {
             body = body.child(heading(label(k, l)))
         }
-        for (key, text) in fields::overview(k, &data["logic"]["params"][id(n)], l) {
+        for (key, text) in fields::overview(k, &data["logic"]["params"][id(n)], child, l) {
             body = body.child(field(p, key, text));
         }
     }
@@ -173,7 +173,7 @@ pub(super) fn view(b: &Behaviors, manifest: &Value, p: Palette, cx: &Context<Stu
                     }
                 }
                 1 => section = section.child(menu_view(b, p)),
-                2 | 3 => section = section.child(behavior_view(&b.draft.data, i == 2, p)),
+                2 | 3 => section = section.child(behavior_view(&b.draft.data, i == 2, b.assets.child, p)),
                 4 => {
                     for (key, title) in [
                         ("nodes", l.t("资源", "Resources")),
@@ -217,7 +217,7 @@ mod tests {
             (Locale(true), "Parks (899BEA70)", "Independent"),
         ] {
             assert_eq!(menu::target_name(&e, lang), target);
-            let rows = fields::overview(CORE, &v, lang);
+            let rows = fields::overview(CORE, &v, false, lang);
             assert!(rows.iter().any(|r| r.1 == choice));
             assert!(rows.iter().any(|r| r.1 == "22"));
         }

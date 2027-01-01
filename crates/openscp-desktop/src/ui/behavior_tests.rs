@@ -276,3 +276,23 @@ fn studio_selection_deletes_exact_saved_units_and_persists_empty_families() {
     }
     assert!(!writes.contains(&json!("props:6")));
 }
+
+#[test]
+fn studio_behavior_bins_share_the_authoritative_workforce() {
+    let mut data = json!({"logic":{
+        "nodes":[{"id":"info","kind":INFO},{"id":"core","kind":CORE}],
+        "edges":[{"source":"land","target":"core","targetHandle":"leaf"},
+                 {"source":"tree","target":"core","targetHandle":"leaf"},
+                 {"source":"office","target":"core","targetHandle":"leaf"}],
+        "params":{"info":{"workers":110,"w1":200,"w2":50,"w3":0,"openingMinimum":30},
+                  "land":{"type":"landvalue"},"tree":{"type":"tree"},
+                  "office":{"type":"office","allocation":{"w1":200,"w2":50,"w3":0}}}
+    }});
+    assert_eq!(bins(&data, false), Vec::<String>::new());
+    normalize_workers(&mut data);
+    assert_eq!(data["logic"]["params"]["info"]["workers"], 250);
+    data["logic"]["params"]["office"]["allocation"]["w1"] = json!(201);
+    assert!(bins(&data, false).iter().any(|e| e.contains("w1 exceeds building allocation")));
+    data["logic"]["nodes"].as_array_mut().unwrap().remove(0);
+    assert!(bins(&data, false).iter().any(|e| e.contains("missing workforce")));
+}

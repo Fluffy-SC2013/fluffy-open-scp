@@ -190,7 +190,12 @@ pub(in super::super) fn overlay(
     let defaults = templates::fallback(k, &sheet.draft, info);
     let hint = match k.as_str() {
         "park"=>l.t("吸引居民、儿童和游民，保留原版到访与快乐度循环。水电垃圾污水由基底统一处理；地价请添加地价叶子。","Attract residents, children and homeless visitors. The base handles utilities and waste. Add a land value behavior to affect nearby land."),
-        "commercial"=>l.t("顾客容量按收入档设置，填 0 关闭该档。岗位和排班由建筑属性统一设置。","Set shopper capacity by wealth tier. Enter zero to disable a tier. Set jobs and shifts in Building properties."),
+        "commercial" | "office" if info.is_object() => l.t(
+            "岗位从建筑总人数中分配。先扣除手填人数，留空的模块按档均分剩余人数，填 0 表示该档不分配。",
+            "Jobs come from the building total. Manual counts are reserved first. Blank entries share the remainder of each tier. Enter 0 for none.",
+        ),
+        "commercial"=>l.t("顾客容量填 0 可关闭该档。未设置建筑劳工时，默认沿用模板岗位。","Enter 0 to disable a shopper tier. Without building staffing, template jobs apply."),
+        "controlnet" if info.is_object() => l.t("控制网独立用工。各档留空时使用建筑对应人数，手填人数须与建筑一致。","The control network is the sole employer. Leave tiers blank or match the building counts."),
         "residence"=>l.t("采用科潘大厦的住宅配方，默认可容纳 1,100 名居民。","Uses the Copan residential recipe with a default capacity of 1,100 residents."),
         "office" => l.t(
             "各档岗位不能超过建筑信息中对应的劳工预算。",
@@ -223,6 +228,8 @@ pub(in super::super) fn overlay(
                     .gap_2()
                     .flex_none()
                     .child(muted(p, spec.title).w(px(112.)).flex_none())
+                    .when((key.starts_with("jobsW") || key.starts_with("allocation.")) && info.is_object() && val(input, cx).is_empty(), |d|
+                        d.child(muted(p, l.t("自动分配", "Automatic"))))
                     .child(
                         div()
                             .flex_1()
@@ -315,7 +322,9 @@ pub(in super::super) fn overlay(
                             .debug_selector(move || format!("leaf-field-{key}"))
                             .child(Input::new(input).w_full()),
                     );
-                    if v.is_null() && !fallback.is_empty() {
+                    if key.starts_with("allocation.") && val(input,cx).is_empty() {
+                        cell = cell.child(muted(p,l.t("自动分配","Automatic")));
+                    } else if v.is_null() && !fallback.is_empty() && !key.starts_with("allocation.") {
                         cell = cell
                             .child(muted(p, format!("{} · {fallback}", l.t("默认", "Default"))));
                     }

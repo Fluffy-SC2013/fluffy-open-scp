@@ -41,6 +41,10 @@ pub(super) fn banner(p: Palette, raw: &str) -> Div {
         .child(message(raw, p.language))
 }
 
+#[path = "feedback_behavior.rs"]
+mod behavior;
+pub(super) use behavior::note as behavior_note;
+
 pub(super) fn message(raw: &str, l: Locale) -> String {
     let raw = raw.trim();
     let body = raw
@@ -50,6 +54,9 @@ pub(super) fn message(raw: &str, l: Locale) -> String {
                 .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
         })
         .map_or(raw, |(_, s)| s);
+    if let Some(text) = behavior::issue(raw, l).or_else(|| (body != raw).then(|| behavior::issue(body, l)).flatten()) {
+        return text;
+    }
     let annex = body.contains("ANNEX ");
     if let Some((_, tail)) = body.split_once("enlarge the Lot to at least ")
         && let Some(size) = tail.split_whitespace().next()

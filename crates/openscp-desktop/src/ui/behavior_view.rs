@@ -300,7 +300,8 @@ pub(super) fn details(b: &Behaviors, busy: bool, p: Palette, cx: &Context<Studio
     }
     card = card.child(top);
     let help=match k{
-        INFO=>l.t("三档劳工全部填写时按档分配。拖动上班、交班时间调整排班，每班 3 小时。","Set all three wealth tiers to override the split. Drag the start and end handles to adjust the three-hour shifts."),
+        INFO if b.assets.child=>l.t("填齐三档后自动合计人数。附楼的开工人数由系统设置。","Fill all tiers to calculate the total. The opening minimum is automatic for annexes."),
+        INFO=>l.t("填齐三档后自动合计人数。最小开工人数留空时恢复默认值。每班 3 小时，可拖动手柄调整。","Fill all three tiers to calculate the total. Clear the opening minimum to reset it. Drag the handles to adjust three-hour shifts."),
         CORE=>l.t("继承原有行为，或自定义每次消耗量与模拟间隔。","Keep inherited utility behavior or customize consumption per cycle and its interval."),
         "office"=>l.t("办公岗位受建筑信息中各收入档的劳工预算限制。","Office jobs are limited by the labor budget for each wealth tier."),
         "commercial"=>l.t("请核对商业岗位与建筑用工安排，避免购物者和商品配额失衡。","Review commercial jobs, building labor, goods and shopper quotas together."),
@@ -334,33 +335,32 @@ fn diagnostics(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             ),
         ));
     };
-    if r.errors.is_empty() {
-        d = d.child(muted(
-            p,
-            l.t("工作台行为检查通过。", "Workbench behavior check passed."),
-        ))
-    } else {
-        d = d.child(warning(
-            p,
-            l.t(
-                "草稿可保存，构建前需修复以下问题。",
-                "Drafts can be saved. Resolve these issues before building.",
-            ),
-        ));
-        for e in &r.errors {
-            d = d.child(warning(p, e.clone()))
+    let raw = r.errors.iter().chain(&b.conflicts).chain(&r.warnings)
+        .map(String::as_str).collect::<Vec<_>>().join("\n");
+    let failed = !r.errors.is_empty() || !b.conflicts.is_empty();
+    let mut seen = std::collections::HashSet::new();
+    for error in r.errors.iter().chain(&b.conflicts) {
+        if seen.insert(error) {
+            d = d.child(crate::ui::feedback::banner(p, error));
         }
     }
-    for e in &r.warnings {
-        d = d.child(muted(p, e.clone()))
+    let mut status = row().flex_wrap().child(muted(p, if failed {
+        l.t("草稿可保存，构建前需修复以上问题。", "You can save a draft. Resolve the issues above before building.")
+    } else {
+        l.t("工作台行为检查通过。", "Workbench behavior check passed.")
+    }));
+    if !raw.is_empty() {
+        status = status.child(ctl(
+            "copy-behavior-diagnostics", l.t("复制原始诊断", "Copy raw diagnostics"), false, cx,
+            move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(raw.clone())),
+        ));
     }
-    if !b.conflicts.is_empty() {
-        d = d.child(heading(l.t(
-            "行为槽冲突与未知行为包",
-            "Bin conflicts and unknown bundles",
-        )));
-        for e in &b.conflicts {
-            d = d.child(warning(p, e.clone()))
+    d = d.child(status);
+    let mut notes = std::collections::HashSet::new();
+    for entry in &r.warnings {
+        let text = crate::ui::feedback::behavior_note(entry, l);
+        if notes.insert(text.clone()) {
+            d = d.child(muted(p, text))
         }
     }
     d
@@ -441,7 +441,11 @@ impl Studio {
                 return outer.child(assets::workspace::summary(self, b, p, cx, Some(page)));
             }
             Section::Properties | Section::Logic => {
-                let mut body=stack().flex_none().gap_2().child(muted(p,l.t("建筑信息/行为节点存储在 asset.lot.json 的 editor.workbench.logic，构建时编译进 semantics。","Building information and behavior are stored in asset.lot.json under editor.workbench.logic and compiled into semantics.")));
+                let mut body=stack().flex_none().gap_2().child(muted(p,l.t("保存后，构建会使用这里的建筑信息和行为设置。","Builds use the building information and behavior settings saved here.")));
+                let failed = b.report.as_ref().is_some_and(|r| !r.errors.is_empty()) || !b.conflicts.is_empty();
+                if failed {
+                    body = body.child(diagnostics(b, p, cx));
+                }
                 if section == Section::Logic {
                     body = body.child(selectors(b, busy, p, cx));
                 } else if issue(&b.draft.data, INFO, l).is_none() {
@@ -466,11 +470,7 @@ impl Studio {
                 if section == Section::Properties && !b.draft.selected.is_empty() {
                     body = body.child(details(b, busy, p, cx));
                 }
-                if b.report
-                    .as_ref()
-                    .is_some_and(|r| !r.errors.is_empty() || !r.warnings.is_empty())
-                    || !b.conflicts.is_empty()
-                {
+                if !failed && b.report.as_ref().is_some_and(|r| !r.warnings.is_empty()) {
                     body = body.child(diagnostics(b, p, cx));
                 }
                 let editor =

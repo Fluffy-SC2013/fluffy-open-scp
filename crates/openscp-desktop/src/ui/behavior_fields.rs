@@ -75,7 +75,11 @@ fn specs(k: &str, v: &Value, l: Locale) -> Vec<Spec> {
             "commercial" => Integer(if key.starts_with("goods") { 1 } else { 0 }, 100_000),
             "residence" if key == "happinessCapacity" => Integer(1, 1_100_000),
             "residence" if key == "happinessInitial" => Integer(0, 1_100_000),
-            "residence" | "office" => Integer(0, 100_000),
+            INFO if key == "openingMinimum" => {
+                let jobs = tier_total(v).or_else(|| v["workers"].as_i64()).unwrap_or(0).clamp(0, 100_000);
+                Integer(i64::from(jobs > 0), jobs)
+            }
+            INFO | "residence" | "office" => Integer(0, 100_000),
             "landvalue" => Decimal(-100_000., 100_000.),
             "tourism" if key == "attraction" || key.starts_with("income") => Decimal(0., 100_000.),
             "tourism" => Integer(if key == "shoppers" { 1 } else { 0 }, 100_000),
@@ -100,6 +104,7 @@ fn specs(k: &str, v: &Value, l: Locale) -> Vec<Spec> {
             n("w1", l.t("低收入劳工 W1", "Low wealth W1")),
             n("w2", l.t("中收入劳工 W2", "Medium wealth W2")),
             n("w3", l.t("高收入劳工 W3", "High wealth W3")),
+            n("openingMinimum", l.t("最小开工人数", "Minimum to open")),
             spec("schedule", l.t("八班排班", "Eight shifts"), Schedule),
         ],
         CORE => {
@@ -238,11 +243,7 @@ fn specs(k: &str, v: &Value, l: Locale) -> Vec<Spec> {
             n("shoppers", l.t("购物者合计", "Total shoppers")),
             n("goods", l.t("商品合计", "Total goods")),
         ],
-        "office" => vec![
-            n("allocation.w1", l.t("分配岗位 W1", "Allocated jobs W1")),
-            n("allocation.w2", l.t("分配岗位 W2", "Allocated jobs W2")),
-            n("allocation.w3", l.t("分配岗位 W3", "Allocated jobs W3")),
-        ],
+        "office" => vec![],
         "hotel" => vec![
             spec("rooms", l.t("房间数", "Rooms"), Integer(1, 1000)),
             level("wealth", l.t("收入档", "Wealth level")),
@@ -309,6 +310,13 @@ fn specs(k: &str, v: &Value, l: Locale) -> Vec<Spec> {
     if k == "controlnet" {
         list.extend(jobs)
     }
+    if matches!(k, "office" | "commercial") {
+        list.extend([
+            n("allocation.w1", l.t("分配岗位 W1", "Allocated jobs W1")),
+            n("allocation.w2", l.t("分配岗位 W2", "Allocated jobs W2")),
+            n("allocation.w3", l.t("分配岗位 W3", "Allocated jobs W3")),
+        ]);
+    }
     if k == "park" {
         list.extend(
             [
@@ -323,7 +331,7 @@ fn specs(k: &str, v: &Value, l: Locale) -> Vec<Spec> {
         )
     }
     list.retain(|s| match k {
-        "commercial" => s.key.starts_with("goodsW") || s.key.starts_with("shoppersW"),
+        "commercial" => s.key.starts_with("goodsW") || s.key.starts_with("shoppersW") || s.key.starts_with("allocation."),
         "residence"
             if !v["residenceProfile"]
                 .as_str()
@@ -366,7 +374,10 @@ fn set(v: &mut Value, key: &str, mut value: Value) {
             m.remove(key);
         }
     } else {
-        v[key] = value
+        v[key] = value;
+        if matches!(key, "w1" | "w2" | "w3") && let Some(total) = tier_total(v) {
+            v["workers"] = json!(total);
+        }
     }
 }
 fn display(v: &Value) -> String {
@@ -625,6 +636,18 @@ pub(super) fn form(b: &Behaviors, k: &str, busy: bool, p: Palette, cx: &Context<
         if k == CORE && key == "composition" && !params["composition"].is_string() {
             continue;
         }
+        if k == INFO && key == "openingMinimum" && b.assets.child {
+            continue;
+        }
+        if k == INFO && key == "workers" && let Some(total) = tier_total(params) {
+            result = result.child(
+                row().min_h(px(34.)).flex_none()
+                    .child(div().w(px(158.)).flex_none().child(spec.title))
+                    .child(heading(total.to_string()))
+                    .child(muted(p, l.t("三档合计", "Sum of all tiers")))
+            );
+            continue;
+        }
         if k == INFO && key == "schedule" {
             result = result
                 .child(muted(p, l.t("上班时间排班", "Shift schedule")).mt_2())
@@ -829,17 +852,30 @@ pub(super) fn form(b: &Behaviors, k: &str, busy: bool, p: Palette, cx: &Context<
                 }
             }
         };
-        result = result.child(line)
+        result = result.child(line);
+        if k == INFO && key == "w3" && tier_total(params).is_none() {
+            result = result.child(muted(p, l.t(
+                "三档未填全时，按总数计入低收入劳工。没有岗位的档位请填 0。",
+                "Until all tiers are filled, the total goes to W1. Enter 0 for empty tiers.",
+            )));
+        }
     }
     result
 }
 
 /// ProjectConfigOverview reuses the editor's field order, labels and default choices.
-pub(super) fn overview(k: &str, v: &Value, l: Locale) -> Vec<(Text, String)> {
+pub(super) fn overview(k: &str, v: &Value, child: bool, l: Locale) -> Vec<(Text, String)> {
     specs(k, v, l)
         .into_iter()
+        .filter(|spec| !child || spec.key != "openingMinimum")
         .map(|spec| {
             let value = get(v, spec.key);
+            if k == INFO && spec.key == "workers" && let Some(total) = tier_total(v) {
+                return (spec.title, total.to_string());
+            }
+            if k == INFO && spec.key == "openingMinimum" && value.is_null() {
+                return (spec.title, display(&templates::fallback(k, v, v)[spec.key]));
+            }
             let text = match spec.fmt {
                 Format::Switch(default) => if value.as_bool().unwrap_or(default) {
                     l.t("开启", "On")

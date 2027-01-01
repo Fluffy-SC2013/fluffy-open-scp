@@ -67,7 +67,10 @@ fn residential(v: &Value) -> Value {
 }
 pub(super) fn fallback(k: &str, v: &Value, info: &Value) -> Value {
     match k {
-        "building-info" => json!({"schedule":[6,6,7,7,6,6,7,6]}),
+        "building-info" => {
+            let jobs = super::tier_total(v).or_else(|| v["workers"].as_i64()).unwrap_or(0);
+            json!({"openingMinimum":i32::from(jobs > 0),"schedule":[6,6,7,7,6,6,7,6]})
+        }
         "education" => json!({"capacity":250}),
         "park" => json!({"residentCapacity":90,"childrenCapacity":80,"visitBudget":960}),
         "tourism" => {

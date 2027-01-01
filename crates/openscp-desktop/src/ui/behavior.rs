@@ -256,12 +256,13 @@ impl Studio {
             parent.clone()
         };
         let l = self.language;
+        let annex = child.is_some();
         self.read_service(
             cx,
             move |a| {
                 let (base, report) = workflow::asset_draft(a, &project)
                     .map_err(|e| support::invalid(message(e, l)))?;
-                let bins = bins(&base.authored);
+                let bins = bins(&base.authored, annex);
                 let assets = assets::Panel::load(a, &project, &base);
                 Ok((project, base, report, bins, assets))
             },
@@ -448,6 +449,8 @@ impl Studio {
         };
         let removed = !removals.is_empty();
         let mut data = b.draft.data.clone();
+        let annex = b.assets.child;
+        normalize_workers(&mut data);
         if let Some((levels, _)) = lod.as_ref() {
             data["lodModels"] = levels.clone()
         }
@@ -456,7 +459,7 @@ impl Studio {
             move |a| {
                 #[cfg(feature = "shell-smoke")]
                 let start = std::time::Instant::now();
-                let concerns = bins(&data);
+                let concerns = bins(&data, annex);
                 let ground = data["pendingScene"]
                     .get("lot")
                     .filter(|v| v.is_object())

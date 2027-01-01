@@ -455,6 +455,9 @@ pub(super) fn tabs(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     }
     tabs
 }
+#[path = "behavior_dependencies.rs"]
+mod dependencies;
+
 pub(super) fn page(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Option<Div> {
     let l = p.language;
     let data = &b.draft.data;
@@ -610,27 +613,9 @@ pub(super) fn page(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Option<Di
         Section::Paths => paths::view(b, p, cx),
         Section::Menu => menu::view(b, p, cx),
         Section::Panels => panels::view(b, p, cx),
-        Section::Dependencies => {
-            let mut card = panel.child(heading(l.t("工作台依赖", "Workbench dependencies")));
-            let scene = json!({"editor":{"workbench":{"menu":data["menu"],"paths":data["paths"]}}});
-            let (deps, warnings) = service::asset_dependencies::derive(&scene);
-            for (key, section) in [
-                ("menu", l.t("菜单", "Menu")),
-                ("statics", l.t("静态资源", "Static assets")),
-                ("resources", l.t("资源", "Resources")),
-            ] {
-                if let Some(value) = deps.get(key) {
-                    card = card.child(heading(section)).child(muted(
-                        p,
-                        serde_json::to_string_pretty(value).unwrap_or_default(),
-                    ));
-                }
-            }
-            for w in warnings {
-                card = card.child(muted(p, w).text_color(rgb(p.danger)))
-            }
-            card
-        }
+        Section::Dependencies => dependencies::view(
+            panel, &b.assets.manifest.current(cx), data, &b.base.authored, p,
+        ),
     };
     if b.assets.section == Section::Annex
         && (data["assetPath"].is_string() || data["nativeLotm"].is_string())
