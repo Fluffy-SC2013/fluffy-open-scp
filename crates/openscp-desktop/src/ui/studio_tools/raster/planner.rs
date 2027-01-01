@@ -587,13 +587,13 @@ mod tests {
         )
         .unwrap();
         apply(&mut art, &plan);
-        assert!(art.pixels == plan.pixels);
+        assert!(art.pixels == *plan.pixels);
         assert_ne!(art.style.colors, prev);
         art.undo(false);
         assert!(art.pixels.iter().all(|&n| n == 0));
         assert_eq!(art.style.colors, prev);
         art.undo(true);
-        assert!(art.pixels == plan.pixels);
+        assert!(art.pixels == *plan.pixels);
     }
     #[test]
     fn raster_expand_preserves_center_and_world_scale() {

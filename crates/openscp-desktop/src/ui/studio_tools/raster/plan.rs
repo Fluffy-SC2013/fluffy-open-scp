@@ -1,5 +1,9 @@
 //! quickLot.ts, quickLotPlan.ts and lotBeds.ts. Both the preview and Apply
 //! use the same one-metre solve grid. Only the planning coordinates rotate.
+#[path = "lot_design.rs"]
+mod design;
+pub use design::Driveway;
+
 #[derive(Clone, Copy, Debug)]
 pub enum Error {
     Size,
@@ -16,7 +20,7 @@ pub struct Input {
     pub base: u8,
 }
 pub struct Plan {
-    pub pixels: Vec<u8>,
+    pub pixels: std::sync::Arc<Vec<u8>>,
     pub slots: [Option<[u8; 4]>; 4],
     pub green: f64,
     pub parking: f64,
@@ -68,6 +72,7 @@ struct Site {
     free: usize,
     reserved: Vec<bool>,
     enclosed: Vec<bool>,
+    recess: Vec<bool>,
     dist: Vec<f32>,
     center: [f64; 2],
 }
@@ -226,6 +231,7 @@ impl Site {
         let step = (short * 0.31).clamp(20., 38.);
         let mut walk = vec![0; n];
         let mut reserved = vec![false; n];
+        let mut recess = vec![false; n];
         let mut free = 0;
         for (i, slot) in walk.iter_mut().enumerate() {
             let (x, y) = (i % w, i / w);
@@ -237,6 +243,9 @@ impl Site {
                 dx
             };
             let entry = y >= ey && dx <= 2.;
+            // A concave corner is open to the street, but sees a wing in
+            // both axes. The old enclosed/straddled test misses L shapes.
+            recess[i] = land[i] == 0 && front[x] != 0 && lo[y] != w;
             let pocket =
                 enclosed[i] || (x > lo[y] && x < hi[y]) || (y > rear[x] && y + 1 < front[x]);
             let plaza = y >= ey && v - (ey as f64) < 9f64.min((h - ey) as f64 * 0.52) && dx < 7.;
@@ -273,6 +282,7 @@ impl Site {
             free,
             reserved,
             enclosed,
+            recess,
             dist,
             center: [cx, cy],
         }
@@ -318,7 +328,7 @@ impl Site {
         }
         (prev, steps)
     }
-    fn banks(&mut self, mut target: usize) -> Vec<Bank> {
+    fn banks(&mut self, mut target: usize, drive: Option<Driveway>) -> Vec<Bank> {
         let (w, h) = (self.width, self.height);
         let mut banks: Vec<Bank> = vec![];
         for pass in 0..10 {
@@ -376,14 +386,32 @@ impl Site {
                                     len = half
                                 }
                             }
+                            // Leave turning room in front of a longitudinal aisle.
+                            // Keep the straight route available for small sites.
+                            let turn = vertical && drive.is_some_and(Driveway::offset) && t + 9 > h;
+                            let inset = (t + 9).saturating_sub(h);
+                            if turn && len >= 21 && start + len + inset > t {
+                                len = (t - start).saturating_sub(inset) / 3 * 3;
+                            }
                             if len >= 6 {
-                                let proposals = [start, t - len, (start + t - len).div_ceil(2)];
+                                let front = if turn {
+                                    (t - len).saturating_sub(inset).max(start)
+                                } else {
+                                    t - len
+                                };
+                                let proposals = [start, front, (start + t - len).div_ceil(2)];
                                 for (idx, a) in proposals.into_iter().enumerate() {
                                     if proposals[..idx].contains(&a) {
                                         continue;
                                     }
-                                    for end in [false, true] {
-                                        let k = if end { a + len - 6 } else { a };
+                                    let mut ends = [a, a + len - 6, a];
+                                    if !vertical && let Some(drive) = drive {
+                                        ends = [drive.gate(a, len), a, a + len - 6];
+                                    }
+                                    for (i, k) in ends.into_iter().enumerate() {
+                                        if ends[..i].contains(&k) {
+                                            continue;
+                                        }
                                         let door = if vertical {
                                             k * w + aisle
                                         } else {
@@ -437,6 +465,7 @@ impl Site {
                                             } else {
                                                 0.
                                             };
+                                        let score = score - if turn && gap < 9 { 30. } else { 0. };
                                         if best.is_some_and(|b| score <= b.score) {
                                             continue;
                                         }
@@ -478,6 +507,14 @@ impl Site {
             let Some(bank) = best else { break };
             let mut j = bank.door as isize;
             while j >= 0 {
+                if bank.vertical
+                    && bank.y + bank.h + 9 <= h
+                    && j as usize / w == h - 9
+                    && let Some(side) = drive.filter(|d| d.offset())
+                    && self.turn_in(j as usize % w, side.gate(bank.x, bank.w))
+                {
+                    break;
+                }
                 self.paint(j as usize % w, j as usize / w, 6, 6, 4);
                 j = prev[j as usize];
             }
@@ -487,8 +524,8 @@ impl Site {
         }
         banks
     }
-    // lotBeds.ts: plantBeds. Use recessed beds only after exterior beds.
-    fn beds(&mut self, mut goal: usize, seed: usize) {
+    // lotBeds.ts: plantBeds. Fill the area left after any reserved court.
+    fn beds(&mut self, mut goal: usize, seed: usize, mut design: Option<&mut design::Design>) {
         let (w, h) = (self.width, self.height);
         let (mut left, mut right, mut top, mut bottom) = (w, 0, h, 0);
         for (i, &cell) in self.land.iter().enumerate() {
@@ -502,7 +539,13 @@ impl Site {
         let mut zone = vec![0u8; w * h];
         for (i, slot) in zone.iter_mut().enumerate() {
             let (x, y) = (i % w, i / w);
-            if self.land[i] != 0 || self.walk[i] == 3 || x < 1 || y < 1 || x + 1 >= w || y + 2 >= h
+            if self.land[i] != 0
+                || (design.is_some() && self.reserved[i])
+                || self.walk[i] == 3
+                || x < 1
+                || y < 1
+                || x + 1 >= w
+                || y + 2 >= h
             {
                 continue;
             }
@@ -573,8 +616,12 @@ impl Site {
             for j in y.saturating_sub(2)..(y + d + 2).min(h) {
                 zone[j * w + x.saturating_sub(2)..j * w + (x + b + 2).min(w)].fill(0)
             }
-            self.paint(x, y, b, d, 2);
-            goal -= b * d;
+            if let Some(plan) = design.as_deref_mut() {
+                goal = goal.saturating_sub(plan.bed(self, x, y, b, d));
+            } else {
+                self.paint(x, y, b, d, 2);
+                goal -= b * d;
+            }
         }
     }
     fn water(&mut self) {
@@ -662,6 +709,34 @@ fn stripes(roles: &mut [u8], size: [u32; 2], grid: [usize; 2], bank: &Bank) -> u
 }
 
 pub fn quick(input: Input, facing: usize, projection: Option<&[u8]>) -> Result<Plan, Error> {
+    solve(input, facing, projection, None)
+}
+
+pub fn layout(
+    input: Input,
+    facing: usize,
+    projection: Option<&[u8]>,
+    driveway: Driveway,
+) -> Result<Plan, Error> {
+    // Imported masks have a fixed palette. Preserve the original planning
+    // and slot matching contract, including errors for missing materials.
+    if input.locked.is_some() {
+        return quick(input, facing, projection);
+    }
+    solve(
+        input,
+        facing,
+        projection,
+        Some(driveway.resolve(input.seed)),
+    )
+}
+
+fn solve(
+    input: Input,
+    facing: usize,
+    projection: Option<&[u8]>,
+    driveway: Option<Driveway>,
+) -> Result<Plan, Error> {
     // quickLot.ts: rotate grid coordinates to put the street on +Y. The
     // north-up display image is flipped once when sampling the footprint.
     let [width, height] = input.size.map(|v| v as usize);
@@ -711,17 +786,39 @@ pub fn quick(input: Input, facing: usize, projection: Option<&[u8]>) -> Result<P
     let ratio =
         (site.free as f64 / (n * (input.green + input.parking) as f64 / 100.).max(1.)).min(1.);
     let target = |v: u32| (n * v as f64 * ratio / 100.).round() as usize;
-    let banks = site.banks(target(input.parking));
-    let goal = target(input.green);
-    site.beds(goal, input.seed);
-    if input.seed % 3 == 2 && input.green >= 8 && goal >= 600 && cols * rows >= 6400 {
+    let mut goal = target(input.green);
+    let mut design = driveway.map(|_| design::Design::new(input, grid, [w, h]));
+    if let Some(plan) = &mut design {
+        goal = goal.saturating_sub(plan.court(&mut site, goal, true));
+    }
+    let banks = site.banks(target(input.parking), driveway);
+    if let Some(plan) = &mut design {
+        // Keep a kerb between planting and the painted edges of stalls.
+        for (i, cell) in site.land.iter().enumerate() {
+            if matches!(cell, 3 | 4) {
+                for j in neighbors(i, cols, site.land.len()) {
+                    site.reserved[j] = true;
+                }
+            }
+        }
+        goal = goal.saturating_sub(plan.court(&mut site, goal, false));
+    }
+    site.beds(goal, input.seed, design.as_mut());
+    if let Some(plan) = &mut design {
+        plan.pave(&mut site);
+    } else if input.seed % 3 == 2 && input.green >= 8 && goal >= 600 && cols * rows >= 6400 {
         site.water()
     }
     let mut roles = vec![0; w * h];
-    let mut counts = [0usize; 6];
+    let mut counts = [0usize; 7];
     for (y, &row) in ys.iter().enumerate() {
         for (x, &col) in xs.iter().enumerate() {
             let cell = site.land[row * cols + col];
+            let cell = if cell >= 6 {
+                design.as_ref().unwrap().sample(cell, x, y)
+            } else {
+                cell
+            };
             counts[cell as usize] += 1;
             roles[y * w + x] = match cell {
                 1 => 0,
@@ -735,7 +832,7 @@ pub fn quick(input: Input, facing: usize, projection: Option<&[u8]>) -> Result<P
         .map(|bank| stripes(&mut roles, [w as u32, h as u32], grid, bank))
         .sum();
     let mut slots = input.locked.unwrap_or([None; 4]);
-    let mut channels = [None; 6];
+    let mut channels = [None; 7];
     for (role, patterns, color) in [
         (0, &[3u8, 2, 1, 0][..], [159, 155, 147]),
         (3, &[7, 4, 11][..], [65, 65, 66]),
@@ -753,6 +850,7 @@ pub fn quick(input: Input, facing: usize, projection: Option<&[u8]>) -> Result<P
             if role == 2
                 && patterns.contains(&input.base)
                 && roles.contains(&5)
+                && (design.is_none() || roles.contains(&4))
                 && !slots.iter().any(|s| s.is_some_and(|v| v[3] == 10))
             {
                 continue;
@@ -776,6 +874,16 @@ pub fn quick(input: Input, facing: usize, projection: Option<&[u8]>) -> Result<P
         }
         channels[role] = index;
     }
+    if counts[6] > 0 {
+        // The game has only four channels plus its base tile. In a full
+        // car park the fine inlay shares the light paint of the stall lines.
+        channels[6] = if let Some(i) = slots.iter().position(Option::is_none) {
+            slots[i] = Some([199, 191, 173, 1]);
+            Some(i)
+        } else {
+            channels[4].or(channels[0])
+        };
+    }
     let mut pixels = vec![0; w * h * 4];
     for (i, role) in roles.into_iter().enumerate() {
         if let Some(n) = channels[role as usize] {
@@ -784,7 +892,7 @@ pub fn quick(input: Input, facing: usize, projection: Option<&[u8]>) -> Result<P
     }
     let pct = |i: usize| (1000. * counts[i] as f64 / (w * h) as f64).round() / 10.;
     Ok(Plan {
-        pixels,
+        pixels: pixels.into(),
         slots,
         green: pct(2),
         parking: pct(3),
@@ -965,3 +1073,7 @@ mod tests {
         assert!(matches!(quick(input, 0, None), Err(Error::Size)));
     }
 }
+
+#[cfg(test)]
+#[path = "lot_design_tests.rs"]
+mod design_tests;
