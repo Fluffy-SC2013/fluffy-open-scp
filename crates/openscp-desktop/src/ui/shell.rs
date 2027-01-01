@@ -6,6 +6,8 @@ mod smoke;
 mod transport_preview;
 #[path = "toast.rs"]
 pub(super) mod toast;
+#[path = "tour.rs"]
+mod tour;
 #[cfg(all(feature = "shell-smoke", debug_assertions, windows))]
 #[path = "window_smoke.rs"]
 mod window_smoke;
@@ -474,6 +476,18 @@ pub(super) fn ctl(
     act: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
 ) -> Stateful<Div> {
     let p = *cx.global::<Palette>();
+    let hover = rgb(if primary { p.primary_hover } else { p.hover });
+    ctl_with_hover(id, label, primary, hover.into(), cx, act)
+}
+fn ctl_with_hover(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    primary: bool,
+    hover: Hsla,
+    cx: &Context<Studio>,
+    act: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
+) -> Stateful<Div> {
+    let p = *cx.global::<Palette>();
     row()
         .id(id)
         .map(|mut d| {
@@ -494,7 +508,7 @@ pub(super) fn ctl(
         .border_color(rgb(if primary { p.primary } else { p.line }))
         .focus(|d| p.focused_control(d))
         .active(|d| d.border_color(rgb(p.ring)))
-        .hover(move |d| d.bg(rgb(if primary { p.primary_hover } else { p.hover })))
+        .hover(move |d| d.bg(hover))
         .child(label.into())
         .on_click(cx.listener(move |s, _, w, cx| act(s, w, cx)))
 }
@@ -696,6 +710,7 @@ impl Studio {
     }
     pub(super) fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
         if self.shell.page != page {
+            self.close_package_guide();
             self.leave_map_workspace();
             if !matches!(page, Page::Develop | Page::Editor) {
                 self.shell.project.map_scene.leave();
@@ -953,6 +968,9 @@ impl Render for Studio {
         self.mount_variant(w, cx);
         let paths = super::path_dialog::show(self, w, cx);
         self.modal = super::path_dialog::active(cx) || toast::confirming(w, cx);
+        if self.shell.page == Page::Packages {
+            self.shell.browser.prepare_guide(w.viewport_size());
+        }
         let toasts = self.toast_layer(w, cx);
         let p = *cx.global::<Palette>();
         let l = self.language;
@@ -1027,6 +1045,12 @@ impl Render for Studio {
                 }
                 if s.shell.navigation.searching {
                     s.command_key(&e.keystroke.key, w, cx);
+                    return;
+                }
+                if e.keystroke.key == "escape" && !s.modal && s.close_package_guide() {
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    cx.notify();
                     return;
                 }
                 if s.devtool_key(e, w, cx) {

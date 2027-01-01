@@ -26,6 +26,23 @@ Windows 开发入口使用 GPUI 0.2.2 与 wgpu 29，三维视口需要支持 Dir
 | 建筑与地图 | 登记原版建筑变体，编辑场景、Lot 地面、地图城市布局和封面，打开图片、地区和模型 |
 | 音频与视频 | 按 Wwise 条目预览、导出与替换，另存新包后回读校验，VP6 提供无声画面预览 |
 
+### 源文件解析操作引导
+
+进入「源文件解析」，点击右上角「操作引导」。跟随高亮依次打开 App、Graphics 和 DLC0，再点击 Property 页签，选择任意一条「资产单元」（Unit）。也可以点「下一步」执行当前操作。上一步只回看，不会关闭已经打开的包。按 Esc 或点 × 退出。
+
+默认步骤见 [package-unit.json](assets/tours/package-unit.json)。要调整当前机器的引导，将该文件复制到 `%LOCALAPPDATA%\com.fluffy.openscp\tours\package-unit.json`，保存为 UTF-8，重新点击「操作引导」即可加载。移除覆盖文件会恢复内置流程。配置错误会显示应用内提示。
+
+每个 `steps` 条目都需要 `target`、`title` 和 `body`。后两者各含 `zh-CN` 和 `en-US`。可选的 `placement` 为 `top`、`bottom`（默认）、`left` 或 `right`，空间不足时自动换边。可用 `image` 指定与覆盖文件同目录的 PNG 或 JPEG 文件名。
+
+| `target.kind` | 参数及定位方式 |
+| --- | --- |
+| `package` | `file` 为包文件名，例如 `SimCity_DLC0.package`。从文件树或已打开的页签定位，可连续配置多个包。 |
+| `propertyTab` | 在最后一个包中按类型 ID `00B1B104` 定位 Property。 |
+| `propertyRow` | 按 `semantic` 定位当前页第一条匹配的属性，例如 `unit`。点击其他相同语义的行也可继续。 |
+| `details` | 指向所选资源的详情面板。 |
+
+其他页面接入时复用 [tour.rs](src/ui/tour.rs) 的 `Tour<T>`、`Anchor::mark` 和 `overlay`，按 [guide.rs](src/ui/packages/guide.rs) 的方式实现页面目标与操作回调。JSON 只能选择已接入的目标，不能执行脚本。
+
 ### 视口
 
 - 选择已有地图项目的 `package.json` 或导入正方形灰度图。可在当前视角抬高、降低、平滑和找平。按 I 后单击锁定海拔，多笔沿用这个高度，选择解除可恢复每笔取样。区域平整在拖动中显示轨迹，松开后按原算法计算选区，多次拖动合并为一次撤销。更改参数或选择开始新区域会结束这一组。

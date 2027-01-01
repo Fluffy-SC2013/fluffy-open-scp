@@ -34,6 +34,8 @@ mod source;
 mod details;
 #[path = "packages/explorer.rs"]
 mod explorer;
+#[path = "packages/guide.rs"]
+mod guide;
 #[path = "packages/exports.rs"]
 mod exports;
 #[path = "packages/mesh.rs"]
@@ -59,6 +61,7 @@ mod readonly_tests;
 mod resource_preview;
 use package::{ExportFormat as Format, TgiDto as Tgi};
 pub(super) struct Browser {
+    guide: Option<guide::Guide>,
     notes: Option<notes::Sheet>,
     deck: deck::Deck,
     preview: Option<resource_preview::Preview>,
@@ -95,6 +98,7 @@ impl Browser {
         .detach();
         Self {
             code_focus: cx.focus_handle(),
+            guide: None,
             effect_query,
             notes: None,
             deck: Default::default(),
@@ -264,6 +268,7 @@ impl Studio {
                 if let Some(current) = &mut b.current {
                     current.resources = v;
                     b.workspace.rows = UniformListScrollHandle::new();
+                    b.guided_filtered();
                     s.browser_names(cx)
                 }
             },
@@ -313,6 +318,7 @@ impl Studio {
                 |s, v, cx| {
                     let empty = v.total_length == 0;
                     s.shell.browser.hex = Some(v);
+                    s.shell.browser.guided_selected();
                     if empty {
                         s.shell.browser.deck.unsupported = true
                     } else {

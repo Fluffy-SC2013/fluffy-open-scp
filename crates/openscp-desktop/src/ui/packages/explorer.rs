@@ -7,6 +7,7 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 use workspace::{basename, display_path, number};
+use guide::Spot;
 
 pub(super) fn blank(p: Palette, title: &'static str, detail: &'static str) -> Div {
     stack()
@@ -172,6 +173,7 @@ impl Studio {
                     cx,
                     |s, _, cx| s.import_folder(cx),
                 )
+                .map(|d| self.shell.browser.mark(Spot::Import, d))
                 .flex_row_reverse()
                 .child(Icon::new(IconName::FolderOpen).size(px(14.))),
             )
@@ -254,6 +256,7 @@ impl Studio {
                                 row()
                                     .gap_1()
                                     .id(("tree-node", index))
+                                    .map(|d| b.mark(Spot::File(index), d))
                                     .w_full()
                                     .h(px(27.))
                                     .pr_2()
@@ -364,6 +367,7 @@ impl Studio {
             row()
                 .gap_1()
                 .id(("pkg-tab", i))
+                .map(|d| b.mark(Spot::Tab(i), d))
                 .h_full()
                 .flex_none()
                 .max_w(px(210.))
@@ -398,6 +402,9 @@ impl Studio {
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if !active {
                         s.activate_browser(handle, false, cx)
+                    } else if s.shell.browser.guide.is_some() {
+                        s.shell.browser.guided_opened();
+                        cx.notify();
                     }
                 }))
         });
@@ -436,6 +443,7 @@ impl Studio {
                 let active = selected == kind;
                 row()
                     .id(("pkg-type", i))
+                    .map(|d| b.mark(Spot::Property(i), d))
                     .h_full()
                     .flex_none()
                     .gap_1()
@@ -459,6 +467,9 @@ impl Studio {
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if !active {
                             s.page_resources(0, kind, cx)
+                        } else if s.shell.browser.guide.is_some() {
+                            s.shell.browser.guided_filtered();
+                            cx.notify();
                         }
                     }))
             });
@@ -470,8 +481,9 @@ impl Studio {
             .child(small_button("package-statistics",IconName::ChartPie,l.t("统计","Statistics"),p,cx,|s,_,cx|s.stats(cx)))
             .child(row().gap_1().flex_none().child(div().size(px(6.)).rounded(gpui::px(2.)).bg(rgb(if self.shell.working{p.brand}else{0x35b876})))
                 .child(muted(p,if self.shell.working{l.t("正在读取…","Loading…")}else{l.t("就绪","Ready")}))))
-            .child(strip("package-types",&b.workspace.categories,types,p,cx))
+            .child(b.mark(Spot::MissingType, strip("package-types",&b.workspace.categories,types,p,cx)))
             .child(div().px_3().py_2().flex_none().child(row().relative().border_1().border_color(rgb(p.line))
+                .map(|d| b.mark(Spot::Search, d))
                 .bg(rgb(p.bg)).rounded(px(4.)).h(px(30.)).overflow_hidden()
                 .when(val(&b.query,cx).is_empty(),|d|d.child(muted(p,l.t("搜索 TGI 或语义名称（如 0x2f4e681b、greatworks，不区分大小写）","Search TGI or semantic name (e.g. 0x2f4e681b, greatworks, case-insensitive)"))
                     .absolute().left(px(31.)).right(px(9.)).truncate()))
@@ -526,7 +538,13 @@ impl Studio {
                 stack()
                     .flex_none()
                     .gap_1()
-                    .child(heading(Page::Packages.title(l)).text_size(px(18.)))
+                    .child(row().justify_between()
+                        .child(heading(Page::Packages.title(l)).text_size(px(18.)))
+                        .child(ctl("package-guide", l.t("操作引导", "Start guide"), false, cx, Self::start_package_guide)
+                            .debug_selector(|| "package-guide".into())
+                            .flex_row_reverse()
+                            .gap(px(6.))
+                            .child(Icon::default().path("lucide/Lightbulb.svg").size(px(14.)))))
                     .child(muted(
                         p,
                         l.t(
@@ -560,6 +578,7 @@ impl Studio {
                     .child(divider(1))
                     .child(
                         self.package_detail(p, cx)
+                            .map(|d| b.mark(Spot::Details, d))
                             .h_full()
                             .flex_none()
                             .w(relative(b.workspace.sizes[1]))
@@ -581,6 +600,7 @@ impl Studio {
                         cx.listener(|s, _, _, cx| s.finish_resize(cx)),
                     ),
             )
+            .children(self.guide_overlay(w, cx))
             .when(b.notes.is_some(), |d| {
                 d.child(self.package_note_sheet(p, w, cx))
             })

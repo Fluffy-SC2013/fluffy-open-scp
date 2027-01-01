@@ -94,6 +94,22 @@ fn view_notes(owner: &WeakEntity<Studio>, t: &Tgi, cx: &mut App) {
     let _ = owner.update(cx, |s, cx| s.package_notes(t.clone(), cx));
 }
 impl Studio {
+    pub(super) fn select_package_row(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if self.shell.working {
+            return;
+        }
+        let b = &mut self.shell.browser;
+        let Some(e) = b.current.as_ref().and_then(|v| v.resources.items.get(i)) else { return };
+        let t = e.tgi.clone();
+        b.workspace.unit = e.semantic.as_ref().is_some_and(|s| s.id == "unit");
+        b.workspace.selection_name = Some(b.workspace.name(&t));
+        if b.workspace.preview_mode {
+            self.resource_preview(t, w, cx)
+        } else {
+            self.inspect(t, 0, false, cx)
+        }
+    }
+
     pub(super) fn package_rows(&self, p: Palette, cx: &Context<Self>) -> Div {
         let l = self.language;
         let b = &self.shell.browser;
@@ -195,8 +211,6 @@ impl Studio {
                             })
                     };
                     let row_owner = owner.clone();
-                    let unit = e.semantic.as_ref().is_some_and(|s| s.id == "unit");
-                    let row_t = t.clone();
                     let row_name = name.clone();
                     let menu_owner = owner.clone();
                     let row = row()
@@ -267,20 +281,9 @@ impl Studio {
                         )
                         .child(cell(4).child(note))
                         .id(("pkg-row", i))
+                        .map(|d| b.mark(guide::Spot::Row(i), d))
                         .on_click(move |_, w, cx| {
-                            let _ = row_owner.update(cx, |s, cx| {
-                                if s.shell.working {
-                                    return;
-                                }
-                                let b = &mut s.shell.browser;
-                                b.workspace.unit = unit;
-                                b.workspace.selection_name = Some(b.workspace.name(&row_t));
-                                if b.workspace.preview_mode {
-                                    s.resource_preview(row_t.clone(), w, cx)
-                                } else {
-                                    s.inspect(row_t.clone(), 0, false, cx)
-                                }
-                            });
+                            let _ = row_owner.update(cx, |s, cx| s.select_package_row(i, w, cx));
                         })
                         .context_menu(move |menu, _, _| {
                             let note_t = t.clone();

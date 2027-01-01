@@ -164,6 +164,7 @@ impl Studio {
         let icon = icon_ref(&v);
         let parent = v.card.as_ref().and_then(semantic_card::parent).map(key_ref);
         b.props = Some(v);
+        b.guided_selected();
         if !viewer && !decal(t.group) && icon.is_none() && parent.is_none() {
             return;
         }

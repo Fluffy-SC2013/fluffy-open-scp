@@ -304,6 +304,7 @@ impl Studio {
         b.workspace.rows = UniformListScrollHandle::new();
         b.workspace.packages.scroll_to_item(i);
         b.workspace.categories.set_offset(point(px(0.), px(0.)));
+        b.guided_opened();
         if raster || !val(&b.query, cx).trim().is_empty() {
             self.page_resources(0, raster.then_some(studio_tools::RASTER), cx);
         } else {
