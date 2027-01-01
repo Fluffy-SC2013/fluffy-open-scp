@@ -1,6 +1,6 @@
 # OpenSCP SDK 接口索引
 
-第三方 Rust 代码直接依赖 `openscp-sdk`，使用下表的模块与原生类型。模型通过宿主授权的工具调用同一实现。v1 的 `llm` feature 只在当前开发源码中提供，构建时请指向这一版源码。已有默认 feature 和原生路径保持不变。
+第三方 Rust 代码直接依赖 `openscp-sdk`，使用下表的模块与原生类型。模型通过宿主授权的工具调用同一实现。v1 的 `llm` 和 `llm-offline` feature 只在当前开发源码中提供，构建时请指向这一版源码。已有默认 feature 和原生路径保持不变。
 
 ## 选择调用入口
 
@@ -9,27 +9,27 @@
 | 模块 | 第三方代码使用的 Cargo feature | 原生用途 | LLM 工具或宿主职责 |
 |---|---|---|---|
 | `format` | 始终可用 | 文件签名识别 | `openscp.format.probe` |
-| `package` | package | DBPF 包读写 | 仅代码，可由宿主持有已打开的包 |
-| `resource` | package | TGI 校验、资源与可选材质配置 | `openscp.resource.identity` |
-| `properties` | properties | 属性、地图状态和编解码 | 仅代码 |
-| `rw4` | rw4 | 模型和材质 | 仅代码 |
-| `argscript` | argscript | 脚本解析 | 仅代码 |
-| `map` | map，原生地区读取另加 properties | 交通路径与离线地图 | `openscp.map.validate-routes`，显式绑定后可用 `openscp.map.list-regions` |
-| `building` | package + properties | 建筑身份及父链 | 仅代码 |
-| `save` | save | 存档读取与交换 | 仅代码 |
-| `save_editor` | save-editor | 有限存档修改 | 仅代码 |
-| `save_context` | save-context | 安装、身份、地区绑定 | 仅代码 |
-| `protocol` | protocol | 消息编解码 | 仅代码 |
-| `replay` | protocol | 离线消息回放 | 仅代码 |
-| `distribution` | distribution | SCMOD、安装和回执 | 仅代码 |
-| `visual` | visual | 场景数据 | 仅代码 |
-| `restoration` | restoration | 城市还原 | 仅代码 |
-| `hdpack` | hdpack | 高清纹理包 | 仅代码 |
-| `save_visualization` | save-visualization | 存档可视化 | 仅代码 |
+| `package` | package | DBPF 包读写 | `openscp.package.search`、`openscp.package.summary` |
+| `resource` | package | TGI 校验、资源与可选材质配置 | `openscp.resource.identity`、`openscp.resource.inspect`、`openscp.resource.instance-lod`、`openscp.resource.preview-property` |
+| `properties` | properties | 属性、地图状态和编解码 | `openscp.properties.inspect`、`openscp.properties.locale`、`openscp.properties.references`、`openscp.properties.semantic`、`openscp.properties.value` |
+| `rw4` | rw4 | 模型和材质 | `openscp.rw4.material`、`openscp.rw4.mesh`、`openscp.rw4.sections`、`openscp.rw4.texture` |
+| `argscript` | argscript | 脚本解析 | `openscp.argscript.analyze`、`openscp.argscript.split`、`openscp.argscript.symbol` |
+| `map` | map，原生地区读取另加 properties | 交通路径与离线地图 | `openscp.map.camera`、`openscp.map.city-plots`、`openscp.map.city-zoom-key`、`openscp.map.coastal-preview`、`openscp.map.decode-routes`、`openscp.map.height-summary`、`openscp.map.list-regions`、`openscp.map.plan-expansion`、`openscp.map.region`、`openscp.map.resource-brushes`、`openscp.map.resources`、`openscp.map.transport-entry`、`openscp.map.validate-routes`、`openscp.map.water` |
+| `building` | package + properties | 建筑身份及父链 | `openscp.building.core`、`openscp.building.menu-anchor` |
+| `save` | save | 存档读取与交换 | `openscp.save.clock`、`openscp.save.grids`、`openscp.save.inspect`、`openscp.save.metadata`、`openscp.save.population`、`openscp.save.resources`、`openscp.save.sample`、`openscp.save.snapshot-name`、`openscp.save.wind` |
+| `save_editor` | save-editor | 有限存档修改 | `openscp.save-editor.brush`、`openscp.save-editor.preview-cells` |
+| `save_context` | save-context | 安装、身份、地区绑定 | `openscp.save-context.group` |
+| `protocol` | protocol | 消息编解码 | `openscp.protocol.inspect-frame` |
+| `replay` | protocol | 离线消息回放 | `openscp.replay.inspect` |
+| `distribution` | distribution | SCMOD、安装和回执 | `openscp.distribution.check-fields`、`openscp.distribution.files`、`openscp.distribution.inspect`、`openscp.distribution.validate-manifest`、`openscp.distribution.verify` |
+| `visual` | visual | 场景数据 | `openscp.visual.building40-slot`、`openscp.visual.city`、`openscp.visual.scene` |
+| `restoration` | restoration | 城市还原 | `openscp.restoration.overview` |
+| `hdpack` | hdpack | 高清纹理包 | `openscp.hdpack.inspect` |
+| `save_visualization` | save-visualization | 存档可视化 | `openscp.save-visualization.thumbnail` |
 | `native_render` | native-render | GPU 绘制 | 仅代码 |
-| `display` | 始终可用 | 显示与帧统计 | 仅代码 |
-| `launch` | launch | 启动计划、进程启动 | 仅代码 |
-| `extensions` | extensions | 扩展清单、能力匹配 | 模型与工具契约、Schema 校验 |
+| `display` | 始终可用 | 显示与帧统计 | `openscp.display.analyze` |
+| `launch` | launch | 启动计划、进程启动 | `openscp.launch.check-traces` |
+| `extensions` | extensions | 扩展清单、能力匹配 | `openscp.extensions.inspect-manifest`、`openscp.extensions.inspect-result`、`openscp.extensions.validate-tool` |
 | `extension_host` | extension-host，内置工具另加 llm | 原生 CLI、授权执行 | 宿主注册、发现及执行工具 |
 
 ### 第三方代码直接调用
@@ -64,6 +64,27 @@ assert_eq!(result.outcome.unwrap().data["format"], "Dbpf");
 ```
 
 `sdk_tools()` 只构造本地注册表。启用 `llm,map,properties` 后，宿主可以使用 `register_region_reader`，按当前范围和修订号返回预先打开的 `Arc<Package>`。地区工具接受空对象，模型不能指定文件路径。交通工具检查原生编码和回读，结果不表示已经通过游戏验证。
+
+## 离线工具与输入范围
+
+`llm` 保留轻量入口，提供文件头识别，并按原有 feature 开放 TGI 和交通校验。`llm-offline` 启用上表的完整离线工具集，包含 29 项无文件依赖的工具。宿主通过 `sdk_tools_for` 为指定范围绑定输入后，最多再注册 36 项。两种入口都默认零授权。更换输入或范围时重建注册表和上下文。
+
+```rust
+use openscp_sdk::{extension_host::{OfflineInputs, sdk_tools_for}, extensions::ToolEffect};
+use std::time::{Duration, Instant};
+
+let inputs = OfflineInputs { asset: Some(b"DBPF".to_vec()), ..Default::default() };
+let tools = sdk_tools_for("demo", inputs).unwrap();
+let mut session = tools.context("demo", None, Instant::now() + Duration::from_secs(30));
+session.grant("openscp.resource.inspect", 1, ToolEffect::Read).unwrap();
+let call = session.bind("openscp_resource_inspect_v1", "c1", br#"{"resource":"asset"}"#).unwrap();
+assert_eq!(session.execute(&call).outcome.unwrap().data["bytes"], 4);
+```
+
+- `package` 绑定单个 DBPF，供包搜索、建筑、模型、PROP 和地区工具使用。`asset` 绑定单个资源的字节，也可用于独立交通路径解码。资源选择器 `resource` 接受 `asset` 或完整的十六进制 TGI，例如 `00B1B104:00000001:00000002`。参数中的数字 ID 使用十进制。模型无法提供本机路径。
+- `save` 绑定已解析的 EGB。场景还原和 PNG 缩略图还需要 `package` 中的地图，`sources` 按宿主给定顺序提供额外模型来源。`scmod` 和 `hdpack` 分别绑定 SCMOD 和 OpenSCP 高清纹理档案的字节。
+- 分页工具的 `offset` 默认从 0 开始，每页至多 64 行，根据 `total` 和已返回的行数继续取数。PROP 的 `valueJson` 保留原生值的序列化结构。包属性和存档单元格修改只在内存副本上试算，返回差异后丢弃副本。
+- `openscp.map.coastal-preview` 接受无符号 32 位种子，生成 8192 米海岸地形并返回水域占比及 16×16 高度采样。离线工具不创建项目、不写文件、不安装模组、不启动游戏或外部进程、不访问运行中的程序。GPU 窗口与进程控制保留给原生宿主。
 
 ## 注册自己的工具
 

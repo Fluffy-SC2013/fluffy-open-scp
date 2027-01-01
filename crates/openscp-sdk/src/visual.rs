@@ -166,7 +166,7 @@ fn word(data: &[u8], offset: usize) -> Result<u32, Error> {
     ))
 }
 
-fn parse(data: &[u8]) -> Result<Rw4File, Error> {
+pub(crate) fn parse(data: &[u8]) -> Result<Rw4File, Error> {
     // Bound counts before the 0.12 decoder reserves its two header tables.
     if word(data, 32)? as usize > data.len() / 24 || word(data, 184)? as usize > data.len() / 4 {
         return Err(Error::Invalid);

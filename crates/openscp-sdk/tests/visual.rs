@@ -189,6 +189,81 @@ mod archive {
         out
     }
 
+    #[cfg(feature = "llm-offline")]
+    #[test]
+    fn offline_tools_use_native_mesh_material_and_archive_readers() {
+        use openscp_sdk::package;
+        use openscp_sdk::{
+            extension_host::{OfflineInputs, sdk_tools_for},
+            extensions::ToolEffect,
+        };
+        use serde_json::{Value, json};
+        use std::path::PathBuf;
+        use std::time::{Duration, Instant};
+        let (host, _, proposals) = fixture();
+        let dir = std::env::var_os("TMP")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/sdk-llm-tools-20270101")
+            });
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("offline-model-{}.package", std::process::id()));
+        let entries = [package::OverlayEntry::new(source(0, 0).id, model(0x400))];
+        std::fs::write(
+            &path,
+            package::write_uncompressed_overlay(&entries).unwrap(),
+        )
+        .unwrap();
+        let tools = sdk_tools_for(
+            "test",
+            OfflineInputs {
+                package: Some(std::sync::Arc::new(package::Package::open(&path).unwrap())),
+                asset: Some(model(0x400)),
+                hdpack: Some(pack(&host, &proposals)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut ctx = tools.context("test", None, Instant::now() + Duration::from_secs(30));
+        let mut read = |id: &str, args: Value| {
+            ctx.grant(id, 1, ToolEffect::Read).unwrap();
+            let call = ctx
+                .bind(
+                    &format!("{}_v1", id.replace('.', "_")),
+                    "test",
+                    args.to_string().as_bytes(),
+                )
+                .unwrap();
+            ctx.execute(&call).outcome.unwrap().data
+        };
+        assert_eq!(
+            read("openscp.rw4.sections", json!({"resource":"asset"}))["sections"]["total"],
+            8
+        );
+        assert_eq!(
+            read("openscp.rw4.mesh", json!({"resource":"asset","section":5})),
+            json!({"vertices":3,"triangles":1})
+        );
+        let slots = read(
+            "openscp.rw4.material",
+            json!({"resource":"asset","section":6}),
+        );
+        assert_eq!(slots["rows"][2]["rawSlot"], 0x402);
+        assert_eq!(
+            read("openscp.hdpack.inspect", json!({}))["bindings"]["total"],
+            2
+        );
+        let scene = read(
+            "openscp.visual.scene",
+            json!({"model":"2F4E681B:00000000:00000000"}),
+        );
+        assert_eq!(scene["meshes"], 1);
+        assert_eq!(scene["slots"]["total"], 6);
+        drop(ctx);
+        drop(tools);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn deterministic_random_access_with_pinned_bindings() {
         let (h, s, mut p) = fixture();

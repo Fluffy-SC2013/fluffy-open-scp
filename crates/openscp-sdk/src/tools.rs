@@ -5,6 +5,12 @@ use ToolSchema::*;
 pub use openscp_extension_host::*;
 use serde_json::json;
 
+#[cfg(feature = "llm-offline")]
+#[path = "tools/offline/mod.rs"]
+mod offline;
+#[cfg(feature = "llm-offline")]
+pub use offline::{OfflineInputs, sdk_tools_for};
+
 fn object<const N: usize>(fields: [(&str, ToolSchema); N]) -> ToolSchema {
     Object {
         required: fields.iter().map(|(k, _)| k.to_string()).collect(),
@@ -104,6 +110,8 @@ pub fn sdk_tools() -> Result<ToolRegistry, ToolError> {
     )?;
     #[cfg(feature = "map")]
     register_routes(&mut tools)?;
+    #[cfg(feature = "llm-offline")]
+    offline::register(&mut tools)?;
     Ok(tools)
 }
 
