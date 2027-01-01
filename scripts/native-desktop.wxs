@@ -3,6 +3,10 @@
   <Product Id="*" Name="OpenSCP" Manufacturer="fluffy" Language="!(loc.Language)"
            UpgradeCode="cf29e33e-c71e-5637-a757-79c582796548" Version="$(var.Version)">
     <Package InstallerVersion="450" Compressed="yes" InstallScope="perMachine" SummaryCodepage="!(loc.Codepage)" />
+    <!-- Beta upgrades can remove the old key files after Windows has already
+         compared their versions. Always restore the packaged files and links. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize" Sequence="execute" />
     <!-- Windows Installer compares the first three fields. Beta builds differ in the fourth. -->
     <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="!(loc.NewerVersionInstalled)" />
@@ -38,7 +42,7 @@
       </Directory>
       <Directory Id="DesktopFolder">
         <Component Id="DesktopLink" Guid="*">
-          <Shortcut Id="DesktopShortcut" Name="OpenSCP" Target="[INSTALLDIR]fluffy-open-scp.exe" WorkingDirectory="INSTALLDIR" />
+          <Shortcut Id="DesktopShortcut" Name="OpenSCP" Target="[INSTALLDIR]fluffy-open-scp.exe" Icon="ProductIcon" WorkingDirectory="INSTALLDIR" />
           <RegistryValue Root="HKCU" Key="Software\fluffy\OpenSCP" Name="Desktop Shortcut"
                          Type="integer" Value="1" KeyPath="yes" />
         </Component>
