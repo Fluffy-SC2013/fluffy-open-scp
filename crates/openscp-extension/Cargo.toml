@@ -1,6 +1,6 @@
 [package]
 name = "openscp-extension"
-version = "0.1.1"
+version = "0.1.2"
 edition.workspace = true
 license.workspace = true
 description = "Host-independent OpenSCP extension manifests and CLI execution plans"

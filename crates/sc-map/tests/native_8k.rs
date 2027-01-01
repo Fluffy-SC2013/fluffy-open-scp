@@ -110,6 +110,7 @@ fn native_8k_builds_both_samples_and_rejects_regressions() {
     }
 }
 
+#[cfg(bundled_map_runtime)]
 #[test]
 fn descriptor_only_targets_one_valid_8k_environment() {
     use sc_map::{native_8k::descriptor, runtime_contract::City};

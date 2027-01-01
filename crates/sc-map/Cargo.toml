@@ -1,16 +1,18 @@
 [package]
 name = "sc-map"
 description = "Offline map editor documents, terrain, ecology, transport and artwork"
-version.workspace = true
+version = "0.12.0"
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/Fluffy-SC2013/fluffy-open-scp"
+exclude = ["src/native_8k/d3d9.dll"]
 
 [dependencies]
 serde.workspace = true
 serde_json = "1"
 image.workspace = true
-sc-properties = { path = "../sc-properties", version = "=0.12.2" }
-dbpf = { path = "../dbpf", version = "=0.12.1" }
+sc-properties = { path = "../sc-properties", version = "=0.12.3" }
+dbpf = { path = "../dbpf", version = "=0.12.2" }
 flate2 = "1"
 zlib-rs = "=0.6.9"
 sha2 = "0.10"

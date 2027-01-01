@@ -1,4 +1,6 @@
 //! Finalize authored single-city 8K maps after identity isolation.
+//! The published crate accepts a verified runtime from the host. Only the
+//! desktop source tree includes the bundled runtime and its descriptor helper.
 mod baseline;
 pub mod release;
 pub mod ratings;
@@ -326,9 +328,11 @@ pub fn process(
     })
 }
 
+#[cfg(bundled_map_runtime)]
 pub const RUNTIME: &[u8] = include_bytes!("d3d9.dll");
 
 /// One descriptor per archive. Never export the author's local diagnostic paths.
+#[cfg(bundled_map_runtime)]
 pub fn descriptor(cities: &[crate::runtime_contract::City]) -> Result<Option<String>, String> {
     if !cities.iter().any(|c| c.width == 8192 && c.height == 8192) {
         return Ok(None);

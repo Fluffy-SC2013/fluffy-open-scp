@@ -1,6 +1,6 @@
 [package]
 name = "sc-launch"
-version = "0.1.5"
+version = "0.1.6"
 edition.workspace = true
 license.workspace = true
 description = "Explicit, shell-free SimCity launch plans and process startup"
@@ -11,7 +11,7 @@ readme = "README.md"
 native-profile = ["dep:openscp-extension"]
 
 [dependencies]
-openscp-extension = { path = "../openscp-extension", version = "=0.1.1", optional = true }
+openscp-extension = { path = "../openscp-extension", version = "=0.1.2", optional = true }
 thiserror.workspace = true
 serde.workspace = true
 serde_json = "1"

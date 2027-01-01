@@ -18,11 +18,14 @@ extensions = ["openscp-sdk/distribution", "openscp-sdk/protocol", "openscp-sdk/s
 extension-api = ["openscp-sdk/extensions"]
 extension-host = ["extension-api", "openscp-sdk/extension-host"]
 llm = ["openscp-sdk/llm"]
+llm-offline = ["llm", "openscp-sdk/llm-offline"]
+native-profile = ["openscp-sdk/extensions", "openscp-sdk/launch"]
+ui-fast = ["openscp-sdk/ui-fast-installed"]
 
 [dependencies]
 flate2 = {version="1",optional=true}
 base64 = { version = "0.22", optional = true }
-openscp-sdk = { path = "../.." }
+openscp-sdk = { path = "../..", version = "=0.4.0" }
 
 [[example]]
 name = "draw_list"
