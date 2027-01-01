@@ -341,9 +341,7 @@ impl Studio {
             .flex_1()
             .child(heading(l.t("事件详情", "Event details")));
         if let Some((idx, line)) = selected {
-            let text = serde_json::from_str::<serde_json::Value>(line)
-                .and_then(|v| serde_json::to_string_pretty(&v))
-                .unwrap_or_else(|_| line.clone());
+            let preview = packages::CodePreview::event("log-detail", line.clone());
             let raw = lines.clone();
             details = details
                 .child(row().child(muted(p, format!("#{}", idx + 1))).child(ctl(
@@ -355,7 +353,7 @@ impl Studio {
                         cx.write_to_clipboard(ClipboardItem::new_string(raw[idx].clone()))
                     },
                 )))
-                .child(scroll("log-detail").child(div().font_family("Consolas").child(text)));
+                .child(preview);
         } else {
             details = details.child(muted(
                 p,

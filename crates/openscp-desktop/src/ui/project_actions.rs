@@ -234,13 +234,6 @@ fn output_paths(job: &BuildJob) -> Vec<String> {
     }
     outputs
 }
-fn log_text(data: &Value) -> String {
-    match data {
-        Value::Null => String::new(),
-        Value::String(text) => text.clone(),
-        _ => format!("{data:#}"),
-    }
-}
 impl Studio {
     #[cfg(all(feature = "shell-smoke", debug_assertions))]
     pub(in crate::ui::shell) fn studio_expand_run(&mut self, i: usize) {
@@ -666,15 +659,12 @@ impl Studio {
             if expanded && !event.detail.is_null() && event.detail.as_str() != Some("") {
                 out = out.child(self.diagnostic(home, true, ui.step_log, p, cx));
                 if ui.step_log {
-                    out = out.child(
-                        stack()
-                            .flex_none()
-                            .p_2()
-                            .bg(rgb(p.bg))
-                            .font_family("Consolas")
-                            .text_size(px(12.))
-                            .child(log_text(&event.detail)),
-                    );
+                    let key = format!("build-step-{}-{index}", job.id);
+                    let preview = match &event.detail {
+                        Value::String(text) => packages::CodePreview::event(key, text.clone()),
+                        value => packages::CodePreview::json(key, value.clone()),
+                    };
+                    out = out.child(preview.bounded(280.));
                 }
             }
         }
@@ -685,7 +675,9 @@ impl Studio {
                 let failed=job.events.iter().rev().find(|e|matches!(e.kind,StageEventKind::Failed));
                 let raw=job.error.as_deref().or_else(||failed.and_then(|e|e.detail.as_str())).unwrap_or_default();
                 let phase=failed.map_or("project-preflight",|e|e.stage.as_str());
-                out=out.child(div().font_family("Consolas").child(format!("[{phase}] {raw}")));
+                out = out.child(packages::CodePreview::text(
+                    format!("build-error-{}", job.id), "text", format!("[{phase}] {raw}"),
+                ).bounded(190.));
             }
         } else if let Some(result) = &job.result {
             out = out.child(

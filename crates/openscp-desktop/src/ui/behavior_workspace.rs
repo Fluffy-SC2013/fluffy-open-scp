@@ -253,7 +253,11 @@ fn library(_s: &Studio, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div 
         Section::Paths => "asset-path-list",
         _ => "asset-outliner",
     };
-    let mut outline = scroll(list).p_2().gap_1()
+    let mut outline = if b.assets.section == Section::Schema {
+        stack().id(list).flex_1().min_h_0().overflow_hidden()
+    } else {
+        scroll(list)
+    }.p_2().gap_1()
         .when(b.assets.section == Section::Paths, |v| v.py_1());
     #[cfg(any(test, all(feature = "shell-smoke", debug_assertions)))]
     if _s.smoke && b.assets.section == Section::Parts && b.assets.parts.kind == 2 {

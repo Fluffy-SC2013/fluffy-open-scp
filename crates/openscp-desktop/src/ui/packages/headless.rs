@@ -460,3 +460,66 @@ fn retail_shaders_use_structured_previews_including_hlsl_search_and_copy() {
     }
     assert_eq!(counts, [8; 4]);
 }
+
+#[test]
+fn package_source_embedded_readers_keep_search_and_clipboards_local() {
+    use super::CodePreview;
+    struct TwoReaders(bool);
+    impl Render for TwoReaders {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let raw = if self.0 {
+                "已替换"
+            } else {
+                "第一种\r\n第二种"
+            };
+            stack()
+                .size_full()
+                .child(CodePreview::text("one", "text", raw))
+                .child(CodePreview::json(
+                    "two",
+                    serde_json::json!({"key":"第二种"}),
+                ))
+        }
+    }
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        gpui_component::init(cx);
+        apply_controls(Palette::new(Locale(false), true), cx)
+    });
+    let mut handle = None;
+    let (_, cx) = app.add_window_view(|w, cx| {
+        let view = cx.new(|_| TwoReaders(false));
+        handle = Some(view.clone());
+        gpui_component::Root::new(view, w, cx)
+    });
+    let view = handle.unwrap();
+    cx.simulate_resize(gpui::size(px(340.), px(610.)));
+    cx.run_until_parked();
+    let clipboard = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap())
+    };
+    click(cx, "one-find");
+    cx.simulate_input("第一");
+    cx.run_until_parked();
+    click(cx, "two-find");
+    cx.simulate_input("第二");
+    cx.run_until_parked();
+    click(cx, "one-selection");
+    assert_eq!(clipboard(cx), "第一");
+    click(cx, "two-selection");
+    assert_eq!(clipboard(cx), "第二");
+    click(cx, "one-copy");
+    assert_eq!(clipboard(cx), "第一种\r\n第二种");
+    cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.0 = true;
+            apply_controls(Palette::new(Locale(true), false), cx);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    click(cx, "one-copy");
+    assert_eq!(clipboard(cx), "已替换");
+    click(cx, "two-selection");
+    assert_eq!(clipboard(cx), "第二");
+}

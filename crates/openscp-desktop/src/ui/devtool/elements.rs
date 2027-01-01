@@ -573,8 +573,6 @@ impl Studio {
         let Some(n) = e.nodes.get(i) else { return };
         self.focus.focus(w);
         e.selected = Some(i);
-        let raw = serde_json::to_string_pretty(n).unwrap_or_default();
-        d.json.update(cx, |v, cx| v.set_value(raw, w, cx));
         if reveal {
             e.picking = false;
             d.query.update(cx, |v, cx| v.set_value("", w, cx));
@@ -703,13 +701,8 @@ impl Studio {
                 .child(muted(p, msg(l, "e.previewNotice")));
         }
         detail = detail.child(heading(msg(l, "e.details")));
-        if e.selected.is_some() {
-            detail = detail.child(
-                div()
-                    .h(px(360.))
-                    .flex_none()
-                    .child(Input::new(&d.json).h_full().disabled(true)),
-            )
+        if let Some(n) = e.selected.and_then(|i| e.nodes.get(i)) {
+            detail = detail.child(packages::CodePreview::json("dev-element-json", n.clone()).bounded(360.))
         } else {
             detail = detail.child(muted(p, msg(l, "e.noSelection")))
         }

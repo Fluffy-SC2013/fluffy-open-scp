@@ -1402,24 +1402,6 @@ impl RenderOnce for ProcessSlider {
     }
 }
 
-#[derive(IntoElement)]
-pub(super) struct ManifestView(pub String);
-impl RenderOnce for ManifestView {
-    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = w.use_keyed_state("map-advanced-json", cx, |w, cx| {
-            InputState::new(w, cx)
-                .code_editor("json")
-                .line_number(true)
-                .soft_wrap(false)
-                .default_value(self.0.clone())
-        });
-        if state.read(cx).value().as_ref() != self.0 {
-            state.update(cx, |s, cx| s.set_value(self.0, w, cx));
-        }
-        Input::new(&state).disabled(true).h_full().w_full()
-    }
-}
-
 // MapProjectOverview.vue keeps all five sections expanded by default.
 pub(super) fn overview(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
     let l = p.language;

@@ -410,12 +410,29 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
             super::export::snapshot(b, s.language).err()
         );
     });
-    assert!(cx.debug_bounds("asset-schema-copy").is_some());
+    let lines = cx.debug_bounds("asset-schema-lines").unwrap();
+    assert!(
+        lines.size.height > px(60.) && lines.size.width > px(120.),
+        "{lines:?}"
+    );
+    click(cx, "asset-schema-find");
+    cx.simulate_input("units");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape ctrl-c");
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some("units"));
+    });
+    click(cx, "asset-schema-copy");
     assert!(cx.debug_bounds("asset-export").is_some());
     cx.update(|_, cx| {
         let s = view.read(cx);
         let b = s.shell.flow.behavior.as_ref().unwrap();
         let doc = super::export::snapshot(b, s.language).unwrap();
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some(serde_json::to_string_pretty(&doc).unwrap().as_str())
+        );
         let old = serde_json::from_slice::<serde_json::Value>(&b.base.revision).unwrap_or_default();
         assert_ne!(doc["units"], old["units"]);
         assert!(doc["units"].as_array().unwrap().len() >= 9);

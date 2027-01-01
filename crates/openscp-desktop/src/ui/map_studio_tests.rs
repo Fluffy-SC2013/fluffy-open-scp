@@ -385,6 +385,14 @@ fn studio_map_package_responsive_fields() {
         click(cx, id);
         cx.update(|_, cx| assert_eq!(view.read(cx).shell.flow.cities.as_ref().unwrap().tab, tab));
     }
+    assert!(cx.debug_bounds("map-advanced-json-lines").unwrap().size.height > px(100.));
+    click(cx, "map-advanced-json-copy");
+    cx.update(|_, cx| {
+        let text = cx.read_from_clipboard().unwrap().text().unwrap();
+        let manifest = serde_json::from_str::<serde_json::Value>(&text).unwrap();
+        assert_eq!(manifest["map_editor"]["cities"][0]["nameZh"], "雪原");
+        assert!(manifest["map_recipe"].is_object());
+    });
 }
 
 #[test]

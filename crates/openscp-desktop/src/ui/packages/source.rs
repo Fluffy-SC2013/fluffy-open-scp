@@ -9,10 +9,13 @@ use gpui_component::{
 };
 use resource_preview::Preview;
 use std::ops::Range;
+#[path = "source_embed.rs"]
+mod embed;
 #[path = "source_stream.rs"]
 mod stream;
 #[path = "source_syntax.rs"]
 mod syntax;
+pub(in crate::ui::shell) use embed::CodePreview;
 pub(super) use stream::read_large;
 
 const ROW_BYTES: usize = 16384;
@@ -196,13 +199,13 @@ impl Source {
             self.starts.len() - self.continuations.len()
         }
     }
-    fn display_row(
+    fn display_row<T: Host>(
         &self,
         i: usize,
         p: Palette,
         reader: &Reader,
         focused: bool,
-        owner: WeakEntity<Studio>,
+        owner: WeakEntity<T>,
         spans: &[(Range<usize>, HighlightStyle)],
     ) -> Stateful<Div> {
         let range = self.row(i);
@@ -326,12 +329,8 @@ impl Source {
             .on_mouse_down(MouseButton::Left, move |e, w, cx| {
                 let pos = down(e.position);
                 let _ = target.update(cx, |s, cx| {
-                    let b = &mut s.shell.browser;
-                    b.code_focus.focus(w);
-                    let Some(Preview::Text(src)) = &b.preview else {
-                        return;
-                    };
-                    let state = &mut b.deck.reader;
+                    s.focus().focus(w);
+                    let Some((src, state)) = s.edit() else { return };
                     let range = src.row(i);
                     match e.click_count {
                         2 => {
@@ -359,9 +358,10 @@ impl Source {
                     return;
                 }
                 let _ = owner.update(cx, |s, cx| {
-                    let b = &mut s.shell.browser;
-                    let state = &mut b.deck.reader;
-                    if state.drag && b.code_focus.is_focused(w) {
+                    if s.focus().is_focused(w)
+                        && let Some((_, state)) = s.edit()
+                        && state.drag
+                    {
                         let at = map(e.position);
                         if state.head != at {
                             state.head = at;
@@ -372,19 +372,33 @@ impl Source {
             })
     }
     pub(super) fn display(&self, p: Palette, cx: &Context<Studio>, b: &Browser) -> Div {
+        self.view(p, cx, &b.deck.reader, &b.code_focus, "pkg-src".into())
+    }
+    fn view<T: Host>(
+        &self,
+        p: Palette,
+        cx: &Context<T>,
+        reader: &Reader,
+        focus: &FocusHandle,
+        id: SharedString,
+    ) -> Div {
         let l = p.language;
-        let reader = &b.deck.reader;
+        let finder = id.clone();
+        let selection = id.clone();
+        let copy = id.clone();
         let owner = cx.weak_entity();
         let mut bar = row()
             .flex_none()
             .flex_wrap()
             .gap(px(8.))
-            .child(muted(
-                p,
-                self.shader
-                    .map(|family| family.label(l))
-                    .unwrap_or(self.encoding),
-            ))
+            .when(self.shader.is_some() || !self.encoding.is_empty(), |d| {
+                d.child(muted(
+                    p,
+                    self.shader
+                        .map(|family| family.label(l))
+                        .unwrap_or(self.encoding),
+                ))
+            })
             .when(self.shader.is_none() && self.lang != "text", |d| {
                 d.child(muted(p, self.lang))
             })
@@ -420,7 +434,7 @@ impl Source {
                 .when(reader.query.is_none(), |d| {
                     d.bg(transparent_black()).text_color(rgb(p.muted))
                 })
-                .debug_selector(|| "pkg-src-find".into()),
+                .debug_selector(move || format!("{finder}-find")),
             );
             if !reader.selection().is_empty() {
                 bar = bar.child(
@@ -439,7 +453,7 @@ impl Source {
                     .rounded(px(3.))
                     .bg(transparent_black())
                     .text_color(rgb(p.muted))
-                    .debug_selector(|| "pkg-src-selection".into()),
+                    .debug_selector(move || format!("{selection}-selection")),
                 );
             }
             bar = bar.child(
@@ -458,7 +472,7 @@ impl Source {
                 .rounded(px(3.))
                 .bg(transparent_black())
                 .text_color(rgb(p.muted))
-                .debug_selector(|| "pkg-src-copy".into()),
+                .debug_selector(move || format!("{copy}-copy")),
             );
         }
         let mut panel = stack()
@@ -528,8 +542,8 @@ impl Source {
             let Some(entity) = owner.upgrade() else {
                 return vec![];
             };
-            let b = &entity.read(cx).shell.browser;
-            let Some(src) = reader_source(b) else {
+            let host = entity.read(cx);
+            let Some((src, reader)) = host.source() else {
                 return vec![];
             };
             if range.is_empty() || range.end > src.starts.len() {
@@ -542,23 +556,23 @@ impl Source {
             let measuring = range.len() == 1 && range.start == src.widest;
             let more = (!measuring
                 && src.tail.is_some()
-                && !b.deck.reader.loading_more
-                && b.deck.reader.load_error.is_none()
+                && !reader.loading_more
+                && reader.load_error.is_none()
                 && src.body.len().saturating_sub(end) < 40_000)
-                .then_some(b.deck.generation);
+                .then_some(host.generation());
             let spans = if measuring {
                 vec![]
             } else {
                 src.visible_styles(start..end, p.dark)
             };
-            let focused = b.code_focus.is_focused(window);
+            let focused = host.focus().is_focused(window);
             let rows = range
-                .map(|i| src.display_row(i, p, &b.deck.reader, focused, owner.clone(), &spans))
+                .map(|i| src.display_row(i, p, reader, focused, owner.clone(), &spans))
                 .collect();
             if let Some(generation) = more {
                 let owner = owner.clone();
                 cx.defer(move |cx| {
-                    let _ = owner.update(cx, |s, cx| s.load_source_tail(generation, cx));
+                    let _ = owner.update(cx, |s, cx| s.load_more(generation, cx));
                 });
             }
             rows
@@ -570,8 +584,8 @@ impl Source {
         panel.child(
             div()
                 .id("package-text")
-                .track_focus(&b.code_focus)
-                .debug_selector(|| "pkg-src-lines".into())
+                .track_focus(focus)
+                .debug_selector(move || format!("{id}-lines"))
                 .bg(rgb(if p.dark { 0x111827 } else { 0xffffff }))
                 .border_1()
                 .border_color(rgb(p.line))
@@ -586,7 +600,7 @@ impl Source {
                     if key.modifiers.control || key.modifiers.platform {
                         match key.key.as_str() {
                             "f" => {
-                                if let Some(input) = &s.shell.browser.deck.reader.query {
+                                if let Some(input) = s.query() {
                                     input.update(cx, |v, cx| v.focus(w, cx));
                                 } else {
                                     s.toggle_source_find(w, cx)
@@ -594,10 +608,9 @@ impl Source {
                             }
                             "c" => s.copy_source(false, cx),
                             "a" => {
-                                let b = &mut s.shell.browser;
-                                let len = reader_source(b).map_or(0, |s| s.body.len());
-                                b.deck.reader.anchor = 0;
-                                b.deck.reader.head = len;
+                                let Some((src, state)) = s.edit() else { return };
+                                state.anchor = 0;
+                                state.head = src.body.len();
                                 cx.notify()
                             }
                             "home" | "end" => s.move_source_caret(e, cx),
@@ -605,10 +618,8 @@ impl Source {
                         }
                     } else {
                         match key.key.as_str() {
-                            "escape" if s.shell.browser.deck.reader.query.is_some() => {
-                                s.toggle_source_find(w, cx)
-                            }
-                            "f3" if s.shell.browser.deck.reader.query.is_some() => {
+                            "escape" if s.query().is_some() => s.toggle_source_find(w, cx),
+                            "f3" if s.query().is_some() => {
                                 s.step_source(if key.modifiers.shift { -1 } else { 1 }, cx)
                             }
                             "left" | "right" | "up" | "down" | "home" | "end" => {
@@ -761,12 +772,44 @@ impl Reader {
         base.set_offset(point(-x.max(px(0.)), base.offset().y));
     }
 }
-impl Studio {
-    fn move_source_caret(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+// Both hosts use this exact reader and interaction path. Only the package
+// browser can request another chunk from the archive.
+impl Host for Studio {
+    fn source(&self) -> Option<(&Source, &Reader)> {
+        let b = &self.shell.browser;
+        Some((reader_source(b)?, &b.deck.reader))
+    }
+    fn edit(&mut self) -> Option<(&Source, &mut Reader)> {
         let b = &mut self.shell.browser;
-        if let Some(Preview::Text(src)) = &b.preview {
+        let Preview::Text(src) = b.preview.as_ref()? else {
+            return None;
+        };
+        Some((src, &mut b.deck.reader))
+    }
+    fn focus(&self) -> &FocusHandle {
+        &self.shell.browser.code_focus
+    }
+    fn generation(&self) -> u64 {
+        self.shell.browser.deck.generation
+    }
+    fn load_more(&mut self, generation: u64, cx: &mut Context<Self>) {
+        self.load_source_tail(generation, cx);
+    }
+}
+
+trait Host: Sized + 'static {
+    fn source(&self) -> Option<(&Source, &Reader)>;
+    fn edit(&mut self) -> Option<(&Source, &mut Reader)>;
+    fn focus(&self) -> &FocusHandle;
+    fn generation(&self) -> u64;
+    fn load_more(&mut self, _generation: u64, _cx: &mut Context<Self>) {}
+    fn query(&self) -> Option<&Entity<InputState>> {
+        self.source()?.1.query.as_ref()
+    }
+    fn move_source_caret(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        if let Some((src, state)) = self.edit() {
             let mods = e.keystroke.modifiers;
-            b.deck.reader.move_caret(
+            state.move_caret(
                 src,
                 &e.keystroke.key,
                 mods.control || mods.platform,
@@ -776,17 +819,18 @@ impl Studio {
         }
     }
     fn toggle_source_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let b = &mut self.shell.browser;
-        let state = &mut b.deck.reader;
+        let Some((_, state)) = self.edit() else {
+            return;
+        };
         if state.query.take().is_some() {
             state.request = state.request.wrapping_add(1);
             state.matches.clear();
             state.pending = false;
-            b.code_focus.focus(w);
+            self.focus().focus(w);
         } else {
             let input = field(w, cx, "");
             cx.subscribe(&input, |s, input, e: &InputEvent, cx| {
-                if s.shell.browser.deck.reader.query.as_ref() != Some(&input) {
+                if s.query() != Some(&input) {
                     return;
                 }
                 match e {
@@ -801,9 +845,8 @@ impl Studio {
         cx.notify()
     }
     fn step_source(&mut self, n: isize, cx: &mut Context<Self>) {
-        let b = &mut self.shell.browser;
-        if let Some(Preview::Text(src)) = &b.preview {
-            b.deck.reader.jump(src, n);
+        if let Some((src, state)) = self.edit() {
+            state.jump(src, n);
             cx.notify()
         }
     }
@@ -811,11 +854,10 @@ impl Studio {
         self.find_source(q, false, cx);
     }
     fn find_source(&mut self, q: String, append: bool, cx: &mut Context<Self>) {
-        let b = &mut self.shell.browser;
-        let Some(Preview::Text(src)) = &b.preview else {
+        let generation = self.generation();
+        let Some((src, state)) = self.edit() else {
             return;
         };
-        let state = &mut b.deck.reader;
         state.request = state.request.wrapping_add(1);
         if !append {
             state.matches.clear();
@@ -829,7 +871,7 @@ impl Studio {
         if q.is_empty() {
             return;
         }
-        let token = (b.deck.generation, state.request);
+        let token = (generation, state.request);
         let body = src.body.clone();
         let task = cx
             .background_executor()
@@ -837,17 +879,17 @@ impl Studio {
         cx.spawn(async move |this, cx| {
             let results = task.await;
             let _ = this.update(cx, |s, cx| {
-                let d = &mut s.shell.browser.deck;
-                if (d.generation, d.reader.request) != token {
+                if s.generation() != token.0 {
                     return;
                 }
-                d.reader.pending = false;
-                d.reader.matches = results;
+                let Some((_, reader)) = s.edit() else { return };
+                if reader.request != token.1 {
+                    return;
+                }
+                reader.pending = false;
+                reader.matches = results;
                 if append {
-                    d.reader.cursor = d
-                        .reader
-                        .cursor
-                        .min(d.reader.matches.len().saturating_sub(1));
+                    reader.cursor = reader.cursor.min(reader.matches.len().saturating_sub(1));
                     cx.notify();
                 } else {
                     s.step_source(0, cx)
@@ -857,11 +899,10 @@ impl Studio {
         .detach()
     }
     fn copy_source(&mut self, all: bool, cx: &mut Context<Self>) {
-        let b = &mut self.shell.browser;
-        let Some(Preview::Text(src)) = &b.preview else {
+        let generation = self.generation();
+        let Some((src, state)) = self.edit() else {
             return;
         };
-        let state = &mut b.deck.reader;
         let text = if all {
             src.body.as_str()
         } else if state.selection().is_empty() {
@@ -875,16 +916,19 @@ impl Studio {
         cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
         state.copied = Some(all);
         state.last_copy = state.last_copy.wrapping_add(1);
-        let token = (b.deck.generation, state.last_copy);
+        let token = (generation, state.last_copy);
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1500))
                 .await;
             let _ = this.update(cx, |s, cx| {
-                let d = &mut s.shell.browser.deck;
-                if (d.generation, d.reader.last_copy) == token {
-                    d.reader.copied = None;
+                if s.generation() != token.0 {
+                    return;
+                }
+                let Some((_, reader)) = s.edit() else { return };
+                if reader.last_copy == token.1 {
+                    reader.copied = None;
                     cx.notify()
                 }
             });

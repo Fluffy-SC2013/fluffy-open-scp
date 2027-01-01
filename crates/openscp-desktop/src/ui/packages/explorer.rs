@@ -20,13 +20,13 @@ pub(super) fn blank(p: Palette, title: &'static str, detail: &'static str) -> Di
         .when(!title.is_empty(), |d| d.child(heading(title)))
         .child(muted(p, detail))
 }
-pub(super) fn small_button(
+pub(super) fn small_button<T: 'static>(
     id: impl Into<ElementId>,
     icon: IconName,
     tip: &'static str,
     p: Palette,
-    cx: &Context<Studio>,
-    f: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
+    cx: &Context<T>,
+    f: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
 ) -> Stateful<Div> {
     row()
         .id(id)

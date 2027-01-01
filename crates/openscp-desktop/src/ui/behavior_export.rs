@@ -8,42 +8,29 @@ use gpui_component::{
 use packages::studio_scene::AssetExport;
 
 pub(super) fn snapshot(b: &Behaviors, l: Locale) -> Result<Value, String> {
+    preview_snapshot(b, l).map(std::sync::Arc::unwrap_or_clone)
+}
+
+fn preview_snapshot(b: &Behaviors, l: Locale) -> Result<std::sync::Arc<Value>, String> {
     if b.assets.native.is_some() {
         return b
             .assets
             .stage
             .schema()
-            .map(|v| (*v).clone())
             .ok_or_else(|| {
                 l.t("游戏资产尚未加载。", "The game asset is still loading.")
                     .to_owned()
             });
     }
-    b.base.scene_snapshot(&b.project, &b.draft.data)
+    b.base.scene_snapshot(&b.project, &b.draft.data).map(Into::into)
 }
 
-pub(super) fn schema(panel: Div, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
-    let l = p.language;
-    let value = match snapshot(b, l) {
-        Ok(value) => value,
-        Err(error) => return panel.child(muted(p, error).text_color(rgb(p.danger))),
-    };
-    let text = serde_json::to_string_pretty(&value).unwrap_or_default();
-    let copy = text.clone();
-    panel
-        .child(
-            row().justify_between().child(heading("Schema")).child(
-                ctl(
-                    "asset-schema-copy",
-                    l.t("复制", "Copy"),
-                    false,
-                    cx,
-                    move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone())),
-                )
-                .debug_selector(|| "asset-schema-copy".into()),
-            ),
-        )
-        .child(div().text_size(px(11.)).child(text))
+pub(super) fn schema(panel: Div, b: &Behaviors, p: Palette) -> Div {
+    match preview_snapshot(b, p.language) {
+        Ok(value) => panel.flex_1().min_h_0().min_w_0()
+            .child(packages::CodePreview::json("asset-schema", value)),
+        Err(error) => panel.child(crate::ui::feedback::banner(p, &error)),
+    }
 }
 
 #[derive(Clone, Copy)]

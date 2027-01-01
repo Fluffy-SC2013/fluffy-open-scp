@@ -362,9 +362,9 @@ pub(super) struct Shell {
     author: Entity<InputState>,
     description: Entity<InputState>,
 }
-fn field(
+fn field<T: 'static>(
     w: &mut Window,
-    cx: &mut Context<Studio>,
+    cx: &mut Context<T>,
     value: impl Into<SharedString>,
 ) -> Entity<InputState> {
     cx.new(|cx| InputState::new(w, cx).default_value(value))
@@ -468,24 +468,24 @@ pub(super) fn path_text_with(
             gpui_component::tooltip::Tooltip::new(full.clone()).rounded(crate::ui::control_radius()).build(w, cx)
         })
 }
-pub(super) fn ctl(
+pub(super) fn ctl<T: 'static>(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     primary: bool,
-    cx: &Context<Studio>,
-    act: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
+    cx: &Context<T>,
+    act: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
 ) -> Stateful<Div> {
     let p = *cx.global::<Palette>();
     let hover = rgb(if primary { p.primary_hover } else { p.hover });
     ctl_with_hover(id, label, primary, hover.into(), cx, act)
 }
-fn ctl_with_hover(
+fn ctl_with_hover<T: 'static>(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     primary: bool,
     hover: Hsla,
-    cx: &Context<Studio>,
-    act: impl Fn(&mut Studio, &mut Window, &mut Context<Studio>) + 'static,
+    cx: &Context<T>,
+    act: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
 ) -> Stateful<Div> {
     let p = *cx.global::<Palette>();
     row()

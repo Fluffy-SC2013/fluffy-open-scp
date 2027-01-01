@@ -193,10 +193,7 @@ pub(super) fn view(b: &Behaviors, manifest: &Value, p: Palette, cx: &Context<Stu
                     }
                 }
                 _ => {
-                    section = section.child(muted(
-                        p,
-                        serde_json::to_string_pretty(manifest).unwrap_or_default(),
-                    ))
+                    section = section.child(packages::CodePreview::json("asset-summary-json", manifest.clone()).bounded(360.))
                 }
             }
         }

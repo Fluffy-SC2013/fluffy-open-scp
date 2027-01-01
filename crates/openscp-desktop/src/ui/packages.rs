@@ -29,6 +29,7 @@ pub(super) use model::studio_scene;
 mod shader;
 #[path = "packages/source.rs"]
 mod source;
+pub(super) use source::CodePreview;
 
 #[path = "packages/inspect.rs"]
 mod details;

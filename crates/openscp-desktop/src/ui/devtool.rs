@@ -176,7 +176,6 @@ pub(super) struct DevTool {
     analysis: Analysis,
     live: Network,
     query: Entity<InputState>,
-    json: Entity<InputState>,
     search: Entity<InputState>,
     marker: Entity<InputState>,
     logs: Entity<InputState>,
@@ -199,12 +198,6 @@ impl DevTool {
                 ..Default::default()
             },
             query: field(w, cx, ""),
-            json: cx.new(|cx| {
-                InputState::new(w, cx)
-                    .code_editor("json")
-                    .line_number(true)
-                    .soft_wrap(false)
-            }),
             search: field(w, cx, ""),
             marker: field(w, cx, ""),
             logs: field(w, cx, ""),

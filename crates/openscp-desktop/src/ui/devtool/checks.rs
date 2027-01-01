@@ -229,7 +229,7 @@ mod tests {
         cx.update(|_, cx| {
             let d = &view.read(cx).shell.devtool;
             assert_eq!(d.elements.selected, Some(2));
-            assert!(val(&d.json, cx).contains("toolbar"));
+            assert!(d.elements.nodes[d.elements.selected.unwrap()].to_string().contains("toolbar"));
         });
         click("dev-network", cx);
         assert!(cx.debug_bounds("dev-start").is_some());
@@ -319,15 +319,9 @@ mod tests {
         click("dev-quality", cx);
         click("dev-source-3", cx);
         click("dev-detail-raw-0", cx);
-        let open_height = cx.debug_bounds("doc-block-0").unwrap().size.height;
-        click("doc-light-0-0", cx);
-        assert!(cx.debug_bounds("doc-block-0").unwrap().size.height < open_height);
-        click("doc-light-0-2", cx);
-        assert_eq!(
-            cx.debug_bounds("doc-block-0").unwrap().size.height,
-            open_height
-        );
-        click("doc-copy-0", cx);
+        assert!(cx.debug_bounds("dev-code-raw-0-lines").is_some());
+        assert!(cx.debug_bounds("dev-code-raw-0-find").is_some());
+        click("dev-code-raw-0-copy", cx);
         cx.update(|_, cx| {
             let a = &view.read(cx).shell.devtool.analysis;
             assert_eq!(a.source, 3);

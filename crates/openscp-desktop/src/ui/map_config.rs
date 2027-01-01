@@ -634,9 +634,7 @@ pub(super) fn details(a: &Layout, p: Palette, cx: &Context<Studio>) -> Div {
             .min_w_0()
             .min_h_0()
             .flex_1()
-            .child(super::package::ManifestView(
-                serde_json::to_string_pretty(&m).unwrap_or_default(),
-            ));
+            .child(crate::ui::shell::packages::CodePreview::json("map-advanced-json",m));
     } else if a.tab == Tab::Sources {
         view=view.child(heading(l.t("准备地图制作所需的游戏文件","Prepare the game files for map creation")))
        .child(muted(p,l.t("选择游戏安装目录或 SimCityData 文件夹，检查通过后将更新源文件路径。","Select the installation folder or SimCityData. Paths update when all required packages are found.")))

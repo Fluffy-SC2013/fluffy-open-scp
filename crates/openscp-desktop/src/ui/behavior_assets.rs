@@ -488,7 +488,7 @@ pub(super) fn page(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Option<Di
         | Section::Basic
         | Section::Advanced
         | Section::Properties => return None,
-        Section::Schema => export::schema(panel, b, p, cx),
+        Section::Schema => export::schema(panel, b, p),
         Section::Ground => panel.child(lot::shelves::view(b, p, cx)),
         Section::Model => {
             let fresh = b.base.revision.is_empty();

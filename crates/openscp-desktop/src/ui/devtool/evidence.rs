@@ -207,15 +207,6 @@ fn disclose(
             cx.notify()
         }))
 }
-// Share the Markdown reader's FCode component, including syntax theme,
-// selection, three collapse toggles and temporary copy confirmation.
-#[derive(IntoElement)]
-struct JsonBlock(Palette, SharedString, SharedString);
-impl RenderOnce for JsonBlock {
-    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        crate::ui::shell::library::preview::body(self.0, self.1, self.2, w, cx)
-    }
-}
 fn code(
     p: Palette,
     key: String,
@@ -231,21 +222,7 @@ fn code(
     if !a.details.contains(&key) {
         return out;
     }
-    let data = serde_json::to_string_pretty(v).unwrap_or_default();
-    // A serialized JSON string has no literal line break, so it cannot
-    // open or close this fenced code block.
-    let source = format!("```json\n{data}\n```");
-    out.child(
-        div()
-            .id(SharedString::from(format!("dev-raw-{key}")))
-            .max_h(px(320.))
-            .overflow_y_scroll()
-            .child(JsonBlock(
-                p,
-                format!("dev-code-{key}").into(),
-                source.into(),
-            )),
-    )
+    out.child(packages::CodePreview::json(format!("dev-code-{key}"), v.clone()).bounded(320.))
 }
 pub(super) fn quality(p: Palette, s: &Session, a: &Analysis, cx: &Context<Studio>) -> Div {
     let l = p.language;
