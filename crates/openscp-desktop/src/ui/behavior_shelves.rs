@@ -640,8 +640,8 @@ mod tests {
             let s = view.read(cx);
             assert!(s.project_drawing_open(), "{:?}", s.failed)
         });
+        // A fresh drawing can be saved without going through manual mode.
         click(cx, "raster-auto");
-        click(cx, "raster-apply-plan");
         click(cx, "project-raster-finish");
         cx.update(|_, cx| {
             let s = view.read(cx);
@@ -650,6 +650,42 @@ mod tests {
         let meta: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&ground).unwrap()).unwrap();
         assert!(meta["autoLayout"]["parkingRows"].is_array());
+
+        // On reopen, the manual canvas is clean. Save the new preview anyway.
+        click(cx, "lot-copy-0");
+        click(cx, "raster-auto");
+        click(cx, "lot-next");
+        // Request save while a fresh projection still blocks generation.
+        cx.update(|w, cx| {
+            view.update(cx, |s, cx| {
+                use glam::Vec3;
+                s.project_lot_model(vec![[Vec3::ZERO, Vec3::X, Vec3::Y]].into(), [0.; 2], cx);
+                let save = gpui::KeyDownEvent {
+                    keystroke: gpui::Keystroke::parse("ctrl-s").unwrap(),
+                    is_held: false,
+                };
+                s.project_drawing_key(&save, w, cx);
+                assert!(s.project_drawing_open());
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(!view.read(cx).project_drawing_open()));
+        let saved = std::fs::read(&ground).unwrap();
+        let updated: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(
+            updated["autoLayout"]["seed"],
+            meta["autoLayout"]["seed"].as_u64().unwrap() + 1
+        );
+        click(cx, "lot-copy-0");
+        click(cx, "raster-auto");
+        click(cx, "lot-next");
+        click(cx, "lot-seed");
+        cx.simulate_keystrokes("ctrl-a x");
+        cx.run_until_parked();
+        click(cx, "project-raster-finish");
+        cx.update(|_, cx| assert!(view.read(cx).project_drawing_open()));
+        click(cx, "project-raster-discard");
+        assert_eq!(std::fs::read(&ground).unwrap(), saved);
         click(cx, "store-lot-drawing");
         assert_eq!(drawings::list(&folder).unwrap().len(), 1);
         click(cx, "lot-copy-0");

@@ -157,6 +157,7 @@ impl Studio {
         if self.shell.working {
             return;
         }
+        self.shell.tools.raster.desk.planner.save_requested = false;
         if !self.shell.tools.raster_dirty() {
             return self.close_project_drawing(cx);
         }
@@ -182,11 +183,45 @@ impl Studio {
         let Some(sheet) = &self.shell.tools.drawing else {
             return;
         };
-        let target = sheet.target.clone();
-        let Some(art) = self.shell.tools.raster.desk.art.as_ref() else {
+        if self.shell.tools.raster.desk.planner.save_requested {
+            return;
+        }
+        if matches!(sheet.target, Target::Ground { replace: true, .. }) {
+            let l = self.language;
+            let answer = w.prompt(
+                PromptLevel::Warning,
+                l.t(
+                    "替换项目现有的地块绘制？",
+                    "Replace the current lot drawing?",
+                ),
+                None,
+                &[l.t("取消", "Cancel"), l.t("替换", "Replace")],
+                cx,
+            );
+            cx.spawn(async move |this, cx| {
+                let confirmed = matches!(answer.await, Ok(1));
+                let _ = this.update(cx, |s, cx| {
+                    if confirmed {
+                        s.commit_project_drawing(cx)
+                    }
+                });
+            })
+            .detach();
+        } else {
+            self.commit_project_drawing(cx)
+        }
+    }
+    pub(super) fn commit_project_drawing(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.shell.tools.drawing else {
             return;
         };
-        let changed = art.dirty();
+        let target = sheet.target.clone();
+        let d = &mut self.shell.tools.raster.desk;
+        let Some(art) = d.art.as_ref() else {
+            return;
+        };
+        let planning = matches!(target, Target::Ground { .. }) && d.planner.enabled;
+        let changed = planning || art.dirty();
         if !changed
             && let Target::Ground {
                 document,
@@ -208,31 +243,24 @@ impl Studio {
         {
             return self.close_project_drawing(cx);
         }
-        let schema = files::schema(art, self.shell.tools.mips);
-        if matches!(target, Target::Ground { replace: true, .. }) {
-            let l = self.language;
-            let answer = w.prompt(
-                PromptLevel::Warning,
-                l.t(
-                    "替换项目现有的地块绘制？",
-                    "Replace the current lot drawing?",
-                ),
-                None,
-                &[l.t("取消", "Cancel"), l.t("替换", "Replace")],
-                cx,
-            );
-            cx.spawn(async move |this, cx| {
-                let confirmed = matches!(answer.await, Ok(1));
-                let _ = this.update(cx, |s, cx| {
-                    if confirmed {
-                        s.persist_project_drawing(target, schema, cx)
-                    }
-                });
-            })
-            .detach();
+        let mips = self.shell.tools.mips;
+        let schema = if planning {
+            match d.planner.project_schema(art, mips) {
+                Ok(Some(schema)) => schema,
+                Ok(None) => {
+                    d.planner.save_requested = true;
+                    cx.notify();
+                    return;
+                }
+                Err((zh, en)) => {
+                    self.toast(crate::ui::shell::toast::Notice::Warning(zh, en), cx);
+                    return;
+                }
+            }
         } else {
-            self.persist_project_drawing(target, schema, cx)
-        }
+            files::schema(art, mips)
+        };
+        self.persist_project_drawing(target, schema, cx)
     }
     pub(in crate::ui::shell) fn project_drawing(
         &self,
@@ -272,7 +300,17 @@ impl Studio {
         let l = p.language;
         let sheet = self.shell.tools.drawing.as_ref().unwrap();
         let (title, apply) = match sheet.target {
-            Target::Ground { .. } => (l.t("地块绘制", "Draw lot"), l.t("保存绘制", "Save drawing")),
+            Target::Ground { .. } => {
+                let planner = &self.shell.tools.raster.desk.planner;
+                let caption = if planner.save_requested {
+                    l.t("生成后保存…", "Saving after generation…")
+                } else if planner.enabled {
+                    l.t("保存当前布局", "Save current layout")
+                } else {
+                    l.t("保存绘制", "Save drawing")
+                };
+                (l.t("地块绘制", "Draw lot"), caption)
+            }
             Target::Decal { copy, .. } => (
                 l.t("项目贴花", "Project decals"),
                 if copy {

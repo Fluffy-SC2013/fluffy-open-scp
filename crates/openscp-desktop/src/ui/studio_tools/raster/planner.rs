@@ -1,5 +1,5 @@
 //! LotAutoGround.vue and RasterEditor.commitQuick. Derived previews are
-//! isolated from both document bytes and the export snapshot until Apply.
+//! isolated from manual edits. Project Save can snapshot a draft directly.
 use super::*;
 use crate::ui::shell::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::Sizable;
@@ -18,6 +18,7 @@ struct Draft {
 
 pub(super) struct Planner {
     pub enabled: bool,
+    pub(super) save_requested: bool,
     density: [Entity<SliderState>; 2],
     details: Details,
     generation: u64,
@@ -49,6 +50,7 @@ impl Planner {
         }
         Self {
             enabled: false,
+            save_requested: false,
             density,
             details: Details::new(w, cx),
             generation: 0,
@@ -57,6 +59,37 @@ impl Planner {
             dimensions: [field(w, cx, "48"), field(w, cx, "48")],
             running: None,
         }
+    }
+    fn current(&self) -> Result<Option<&Draft>, (&'static str, &'static str)> {
+        if self.details.value.is_none() {
+            return Err((
+                "请输入 0 到 4294967295 的整数。",
+                "Enter an integer from 0 to 4294967295.",
+            ));
+        }
+        // The old image stays visible during regeneration. Never save it.
+        if self.running.is_some() {
+            return Ok(None);
+        }
+        match &self.draft {
+            None => Ok(None),
+            Some(Err(plan::Error::Size)) => Err((
+                "快速布局需要每边不超过 512 米且分辨率不低于每 1.5 米一个像素。",
+                "Use sides up to 512 m and at least one pixel per 1.5 m.",
+            )),
+            Some(Err(plan::Error::Slots)) => Err((
+                "此原版地块的材质已锁定，缺少当前布局所需的纹理。",
+                "The imported lot lacks the locked materials needed for this layout.",
+            )),
+            Some(Ok(draft)) => Ok(Some(draft)),
+        }
+    }
+    pub(super) fn project_schema(
+        &self,
+        art: &Art,
+        mips: bool,
+    ) -> Result<Option<serde_json::Value>, (&'static str, &'static str)> {
+        Ok(self.current()?.map(|draft| draft.schema(art, mips)))
     }
     pub(super) fn preview_image(&self) -> Option<Bitmap> {
         self.draft
@@ -75,6 +108,7 @@ impl Planner {
     }
     pub fn cancel(&mut self) {
         self.enabled = false;
+        self.save_requested = false;
         self.generation += 1;
         self.draft = None;
         self.running = None;
@@ -261,14 +295,28 @@ fn configure(style: &mut paint::Style, data: &Plan) {
         style.meta["lot"]["slots"] = json!(data.slots.map(|s| s.is_some()));
     }
 }
+fn configure_layout(style: &mut paint::Style, world: [f64; 2], data: &Plan, settings: Settings) {
+    if style.meta["lot"]["target"].is_object() {
+        return;
+    }
+    configure(style, data);
+    let mut layout = settings.json();
+    layout["parkingGrid"] = json!(world.map(|v| v.round() as usize));
+    layout["parkingRows"] = json!(data.parking_rows);
+    style.meta["lot"]["autoLayout"] = layout;
+}
+impl Draft {
+    fn schema(&self, art: &Art, mips: bool) -> serde_json::Value {
+        let mut style = art.style.clone();
+        configure_layout(&mut style, meters(art), &self.plan, self.settings);
+        files::schema_with_pixels(art, &style, &self.plan.pixels, mips)
+    }
+}
 fn apply(art: &mut Art, data: &Plan, settings: Settings) {
     if !art.style.meta["lot"]["target"].is_object() {
         art.remember_style();
-        configure(&mut art.style, data);
-        let mut layout = settings.json();
-        layout["parkingGrid"] = json!(meters(art).map(|v| v.round() as usize));
-        layout["parkingRows"] = json!(data.parking_rows);
-        art.style.meta["lot"]["autoLayout"] = layout;
+        let world = meters(art);
+        configure_layout(&mut art.style, world, data, settings);
     }
     art.replace_pixels(&data.pixels);
     art.finish();
@@ -288,6 +336,7 @@ impl Studio {
         ui.generation += 1;
         let generation = ui.generation;
         if ui.details.value.is_none() {
+            ui.save_requested = false;
             ui.running = None;
             cx.notify();
             return;
@@ -339,6 +388,9 @@ impl Studio {
                 }
                 ui.draft = Some(result);
                 ui.bind(d.sheet.as_ref());
+                if std::mem::take(&mut ui.save_requested) {
+                    s.commit_project_drawing(cx);
+                }
                 cx.notify()
             });
         }));
@@ -571,10 +623,17 @@ impl Studio {
             .child(heading(l.t("快速布局", "Quick layout")))
             .child(muted(
                 p,
-                l.t(
-                    "临街边为 {edge}。面积占比按整块地计算。应用后可手绘或撤销。",
-                    "Street edge {edge}. Shares use the full lot area. Apply to paint or undo.",
-                )
+                if self.project_drawing_open() {
+                    l.t(
+                        "临街边为 {edge}。占比按整块地计算。可直接保存当前布局，或应用后继续手绘。",
+                        "Street edge {edge}. Shares use the full lot. Save this layout directly or apply it to keep painting.",
+                    )
+                } else {
+                    l.t(
+                        "临街边为 {edge}。面积占比按整块地计算。应用后可手绘或撤销。",
+                        "Street edge {edge}. Shares use the full lot area. Apply to paint or undo.",
+                    )
+                }
                 .replace("{edge}", edge),
             ));
         for (i, slider) in ui.density.iter().enumerate() {
@@ -631,82 +690,67 @@ impl Studio {
                 ))
                 .child(options);
         }
-        if ui.running.is_some() {
-            return panel.child(muted(p, l.t("正在计算布局…", "Planning the lot…")));
-        }
-        let message = match &ui.draft {
-            None => Some(l.t("正在计算布局…", "Planning the lot…")),
-            Some(Err(plan::Error::Size)) => Some(l.t(
-                "快速布局需要每边不超过 512 米且分辨率不低于每 1.5 米一个像素。",
-                "Use sides up to 512 m and at least one pixel per 1.5 m.",
-            )),
-            Some(Err(plan::Error::Slots)) => Some(l.t(
-                "此原版地块的材质已锁定，缺少当前布局所需的纹理。",
-                "The imported lot lacks the locked materials needed for this layout.",
-            )),
-            Some(Ok(_)) => None,
+        let draft = match ui.current() {
+            Ok(None) => return panel.child(muted(p, l.t("正在计算布局…", "Planning the lot…"))),
+            Err((zh, en)) => return panel.child(muted(p, l.t(zh, en))),
+            Ok(Some(draft)) => draft,
         };
-        if let Some(message) = message {
-            panel = panel.child(muted(p, message));
-        }
-        if let Some(Ok(draft)) = &ui.draft {
-            let plan = &draft.plan;
-            let stats = if l.0 {
-                format!(
-                    "Green {}% · Parking {}% · Access {}% · {} stalls",
-                    plan.green, plan.parking, plan.drive, plan.stalls
-                )
-            } else {
-                format!(
-                    "实际绿地 {}% · 停车场 {}% · 接入道路 {}% · {} 个车位",
-                    plan.green, plan.parking, plan.drive, plan.stalls
-                )
-            };
-            panel = panel.child(muted(p, stats));
-            if plan.stalls == 0 && ui.density[1].read(cx).value().start() > 0. {
-                panel = panel.child(muted(
-                    p,
-                    l.t(
-                        "当前空间或占比不足以布置可接入的车位。",
-                        "No accessible stalls fit within the requested parking area.",
-                    ),
-                ))
-            }
-            panel = panel.child(
-                row()
-                    .child(
-                        ctl(
-                            "raster-variant-next",
-                            l.t("换个方案", "Next layout"),
-                            false,
-                            cx,
-                            |s, w, cx| {
-                                let seed = s
-                                    .shell
-                                    .tools
-                                    .raster
-                                    .desk
-                                    .planner
-                                    .details
-                                    .value
-                                    .unwrap_or_default();
-                                s.lot_seed(seed.wrapping_add(1), w, cx)
-                            },
-                        )
-                        .debug_selector(|| "raster-variant-next".into()),
-                    )
-                    .child(
-                        ctl(
-                            "raster-apply-plan",
-                            l.t("应用并手绘", "Apply and paint"),
-                            true,
-                            cx,
-                            Studio::raster_use_plan,
-                        )
-                        .debug_selector(|| "raster-apply-plan".into()),
-                    ),
+        let plan = &draft.plan;
+        let stats = if l.0 {
+            format!(
+                "Green {}% · Parking {}% · Access {}% · {} stalls",
+                plan.green, plan.parking, plan.drive, plan.stalls
             )
+        } else {
+            format!(
+                "实际绿地 {}% · 停车场 {}% · 接入道路 {}% · {} 个车位",
+                plan.green, plan.parking, plan.drive, plan.stalls
+            )
+        };
+        panel = panel.child(muted(p, stats));
+        if plan.stalls == 0 && ui.density[1].read(cx).value().start() > 0. {
+            panel = panel.child(muted(
+                p,
+                l.t(
+                    "当前空间或占比不足以布置可接入的车位。",
+                    "No accessible stalls fit within the requested parking area.",
+                ),
+            ))
         }
+        panel = panel.child(
+            row()
+                .child(
+                    ctl(
+                        "raster-variant-next",
+                        l.t("换个方案", "Next layout"),
+                        false,
+                        cx,
+                        |s, w, cx| {
+                            let seed = s
+                                .shell
+                                .tools
+                                .raster
+                                .desk
+                                .planner
+                                .details
+                                .value
+                                .unwrap_or_default();
+                            s.lot_seed(seed.wrapping_add(1), w, cx)
+                        },
+                    )
+                    .debug_selector(|| "raster-variant-next".into()),
+                )
+                .child(
+                    ctl(
+                        "raster-apply-plan",
+                        l.t("应用并手绘", "Apply and paint"),
+                        true,
+                        cx,
+                        Studio::raster_use_plan,
+                    )
+                    .debug_selector(|| "raster-apply-plan".into()),
+                ),
+        );
         if d.art
             .as_ref()
             .is_some_and(|a| !a.style.meta["lot"]["target"].is_object())
@@ -760,11 +804,13 @@ mod tests {
             },
         )
         .unwrap();
+        let direct = draft.schema(&art, true);
         assert_eq!(files::schema(&art, true), original);
         assert!(!art.history(false));
         apply(&mut art, &draft.plan, draft.settings);
         assert!(art.export() == *draft.cards.layers.pixels);
         let saved = files::schema(&art, true);
+        assert!(direct == saved);
         let reopened = files::unpack(saved.clone(), Locale(false)).unwrap();
         assert!(reopened.export() == art.export());
         assert_eq!(Settings::read(&reopened.style.meta["lot"]), draft.settings);

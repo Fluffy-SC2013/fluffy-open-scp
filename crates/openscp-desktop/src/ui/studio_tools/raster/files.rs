@@ -65,15 +65,18 @@ fn raw(art: &Art) -> Vec<u8> {
     art.export()
 }
 pub fn schema(art: &Art, mips: bool) -> Value {
-    let mut out = snapshot(
-        art.profile,
-        art.style.name.clone(),
-        art.size,
-        &raw(art),
-        mips,
-    );
+    schema_with_pixels(art, &art.style, &raw(art), mips)
+}
+
+pub(super) fn schema_with_pixels(
+    art: &Art,
+    style: &paint::Style,
+    pixels: &[u8],
+    mips: bool,
+) -> Value {
+    let mut out = snapshot(art.profile, style.name.clone(), art.size, pixels, mips);
     for key in ["decal", "sampling", "lot", "source"] {
-        if let Some(custom) = art.style.meta.get(key) {
+        if let Some(custom) = style.meta.get(key) {
             if let (Some(base), Some(fields)) = (out[key].as_object_mut(), custom.as_object()) {
                 base.extend(fields.clone())
             } else {
@@ -84,16 +87,16 @@ pub fn schema(art: &Art, mips: bool) -> Value {
     out["sampling"]["generateMips"] = json!(mips);
     if art.profile != 0 {
         let decal = &mut out["decal"];
-        decal["layers"] = json!(art.style.layers);
-        decal["colors"] = json!(art.style.colors.map(|c| format!("#{c:06x}")));
-        if let Some(r) = &art.style.recipe {
+        decal["layers"] = json!(style.layers);
+        decal["colors"] = json!(style.colors.map(|c| format!("#{c:06x}")));
+        if let Some(r) = &style.recipe {
             decal["generator"] = json!(r)
         }
         if art.profile == 1 {
-            decal["sign"] = json!({"effect":if art.style.marquee{"marquee"}else{"steady"},"axis":if art.style.vertical{"vertical"}else{"horizontal"},"speed":art.style.speed as f32/10.})
+            decal["sign"] = json!({"effect":if style.marquee{"marquee"}else{"steady"},"axis":if style.vertical{"vertical"}else{"horizontal"},"speed":style.speed as f32/10.})
         }
     } else {
-        for (i, c) in art.style.colors.iter().enumerate() {
+        for (i, c) in style.colors.iter().enumerate() {
             let [_, r, g, b] = c.to_be_bytes();
             let tile = out["lot"]["colors"][i][3].as_u64().unwrap_or(0);
             out["lot"]["colors"][i] = json!([r, g, b, tile])
