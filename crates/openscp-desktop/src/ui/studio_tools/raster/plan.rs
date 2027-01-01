@@ -24,6 +24,7 @@ pub struct Input {
     pub base: u8,
 }
 pub struct Plan {
+    pub base: u8,
     pub pixels: std::sync::Arc<Vec<u8>>,
     pub slots: [Option<[u8; 4]>; 4],
     pub green: f64,
@@ -753,6 +754,71 @@ fn stripes(
     }
 }
 
+// generic_lot, 4x4 atlas (raster-editor.ts patternNames). Vary the
+// finishes independently of the geometry and never retile a locked lot.
+pub fn is_asphalt(tile: u64) -> bool {
+    matches!(tile, 4 | 7)
+}
+
+fn finish_materials(
+    seed: usize,
+    channels: [Option<usize>; 7],
+    slots: &mut [Option<[u8; 4]>; 4],
+) -> u8 {
+    // Adjacent seeds always change the paving. Cycle the accent separately,
+    // skipping the selected floor so the two textures never coincide.
+    let floor = [3, 1, 2, 0][seed % 4];
+    let accent = (floor + 1 + (seed / 4 % 3) as u8) % 4;
+    let grass = [8, 13, 12, 14, 15][seed % 5];
+    let mut paint = |role: usize, tile: u8, [r, g, b]: [u8; 3]| {
+        if let Some(i) = channels[role] {
+            slots[i] = Some([r, g, b, tile]);
+        }
+    };
+    let (paving, trim) = [
+        ([159, 155, 147], [223, 213, 190]),
+        ([163, 149, 133], [229, 215, 189]),
+        ([138, 149, 157], [202, 218, 224]),
+        ([157, 139, 128], [225, 201, 168]),
+        ([143, 146, 139], [211, 211, 193]),
+    ][(seed % 5 + seed / 4 % 5) % 5];
+    paint(0, floor, paving);
+    paint(
+        2,
+        grass,
+        [
+            [75, 119, 48],
+            [74, 126, 65],
+            [104, 137, 65],
+            [80, 127, 60],
+            [73, 123, 62],
+        ][seed % 5],
+    );
+    paint(
+        3,
+        [7, 4][(seed ^ (seed >> 2)) & 1],
+        [[65, 65, 66], [69, 72, 76], [73, 70, 68]][seed % 3],
+    );
+    // The one water tile has several tints. Keep line paint recognizable
+    // when a pool uses the last channel and inlay shares the stall lines.
+    if channels[5] != channels[0] {
+        paint(
+            5,
+            10,
+            [
+                [81, 151, 163],
+                [65, 145, 161],
+                [75, 157, 150],
+                [76, 134, 168],
+            ][seed % 4],
+        );
+    }
+    if channels[6] != channels[4] && channels[6] != channels[0] {
+        paint(6, accent, trim);
+    }
+    grass
+}
+
 pub fn quick(input: Input, facing: usize, projection: Option<&[u8]>) -> Result<Plan, Error> {
     solve(input, facing, projection, None)
 }
@@ -960,7 +1026,7 @@ fn solve(
         if index.is_none() {
             if role == 2
                 && patterns.contains(&input.base)
-                && roles.contains(&5)
+                && (roles.contains(&5) || (design.is_some() && counts[6] > 0))
                 && (design.is_none() || roles.contains(&4))
                 && !slots.iter().any(|s| s.is_some_and(|v| v[3] == 10))
             {
@@ -995,6 +1061,13 @@ fn solve(
             channels[4].or(channels[0])
         };
     }
+    let mut base = input.base;
+    if design.is_some() {
+        let grass = finish_materials(input.seed, channels, &mut slots);
+        if counts[2] > 0 && channels[2].is_none() {
+            base = grass;
+        }
+    }
     let mut pixels = vec![0; w * h * 4];
     for (i, role) in roles.into_iter().enumerate() {
         if let Some(n) = channels[role as usize] {
@@ -1003,6 +1076,7 @@ fn solve(
     }
     let pct = |i: usize| (1000. * counts[i] as f64 / (w * h) as f64).round() / 10.;
     Ok(Plan {
+        base,
         pixels: pixels.into(),
         slots,
         green: pct(2),

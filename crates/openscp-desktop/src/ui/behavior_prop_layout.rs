@@ -836,7 +836,7 @@ mod tests {
             let colors = p.slots.map(Option::unwrap_or_default);
             let data = json!({"lotSize":meters,"pendingScene":{"lot":{
                 "mask":STANDARD.encode(p.pixels.as_slice()),"offset":[4.5,-7.25],
-                "meta":{"width":w,"height":h,"baseTile":8,"colors":colors,
+                "meta":{"width":w,"height":h,"baseTile":p.base,"colors":colors,
                 "autoLayout":{"parkingGrid":[80,128],"parkingRows":p.parking_rows}}
             }}});
             let mut m = super::read(Path::new("."), &data, &json!({}), &[], Locale(false)).unwrap();
@@ -857,11 +857,11 @@ mod tests {
                 if item.resource == ids[0] {
                     let axis = DVec2::new(item.angle.sin(), item.angle.cos());
                     for d in [-2.6, 0., 2.6] {
-                        assert_eq!(m.tile(pixel(item.p + axis * d)), 7);
+                        assert!(matches!(m.tile(pixel(item.p + axis * d)), 4 | 7));
                     }
                     assert_eq!(m.tile(pixel(item.p - axis * 2.9)), 9);
                 } else {
-                    assert_eq!(m.tile(pixel(item.p)), 8);
+                    assert!(matches!(m.tile(pixel(item.p)), 8 | 12..=15));
                 }
             }
             let bays = parking(&m);
@@ -877,7 +877,7 @@ mod tests {
             assert!(recovered.iter().all(|bay| bays.contains(bay)));
             // Reusing the same white inlay over paving cannot create a bay.
             for tile in &mut m.patterns {
-                if *tile == 7 {
+                if matches!(*tile, 4 | 7) {
                     *tile = 3;
                 }
             }

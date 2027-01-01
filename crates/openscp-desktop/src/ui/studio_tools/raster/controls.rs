@@ -1095,7 +1095,9 @@ impl Studio {
                     cx,
                     Studio::raster_import,
                 ))
-                .child(self.raster_catalogue(p, cx));
+                .when(!self.project_drawing_open(), |left| {
+                    left.child(self.raster_catalogue(p, cx))
+                });
             if d.art.is_some() {
                 left = left.child(self.lot_cards(p, cx))
             }

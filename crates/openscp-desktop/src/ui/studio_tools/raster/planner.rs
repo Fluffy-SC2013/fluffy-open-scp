@@ -291,6 +291,7 @@ fn configure(style: &mut paint::Style, data: &Plan) {
             colors[i] = *material;
             style.colors[i] = files::color(*material);
         }
+        style.meta["lot"]["baseTile"] = json!(data.base);
         style.meta["lot"]["colors"] = json!(colors);
         style.meta["lot"]["slots"] = json!(data.slots.map(|s| s.is_some()));
     }

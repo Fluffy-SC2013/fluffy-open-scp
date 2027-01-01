@@ -1,6 +1,7 @@
 //! Auto ground uses a metre grid. Only the solver knows which white lines
 //! delimit bays and which belong to the paving. Never park on a driveway.
 use super::{DVec2, Ground, PI, ParkingRow, Placement};
+use crate::ui::shell::studio_tools::raster::plan::is_asphalt;
 use serde_json::Value;
 
 pub(super) struct Layout {
@@ -37,7 +38,7 @@ impl Layout {
 
     pub fn parking(&self, m: &Ground) -> Vec<Placement> {
         let mut out = Vec::new();
-        if !m.patterns.contains(&7) || !m.patterns.contains(&9) {
+        if !m.patterns.iter().copied().any(is_asphalt) || !m.patterns.contains(&9) {
             return out;
         }
         // A coarse drawing can have more than one matching grid origin
@@ -138,7 +139,7 @@ impl Layout {
         } else {
             (bottom, top.saturating_sub(back))
         };
-        if m.tile(at(mid_u, mid_v)) != 7 && (self.rows.is_none() || pitch >= 2.) {
+        if !is_asphalt(m.tile(at(mid_u, mid_v))) && (self.rows.is_none() || pitch >= 2.) {
             return None;
         }
         let mut asphalt = false;
@@ -146,9 +147,10 @@ impl Layout {
             for a in left..right {
                 let i = at(a, b);
                 let tile = m.tile(i);
-                asphalt |= tile == 7;
+                asphalt |= is_asphalt(tile);
                 if m.mask[i]
-                    || (tile != 7 && (tile != 9 || (a >= left + margin && a + margin < right)))
+                    || (!is_asphalt(tile)
+                        && (tile != 9 || (a >= left + margin && a + margin < right)))
                 {
                     return None;
                 }

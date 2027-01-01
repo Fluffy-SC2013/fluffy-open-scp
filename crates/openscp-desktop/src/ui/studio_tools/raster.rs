@@ -221,13 +221,17 @@ impl Studio {
         let sources = stack()
             .flex_none()
             .w_full()
-            .h(px(470.))
+            .when(profile != 0, |d| d.h(px(470.)))
             .py_2()
             .gap_2()
             .bg(rgb(p.surface))
             .border_t_1()
             .border_color(rgb(p.line))
-            .child(heading(l.t("创建 / 载入副本", "Create / load copy")))
+            .child(heading(if profile == 0 {
+                l.t("新建地块", "New lot")
+            } else {
+                l.t("创建 / 载入副本", "Create / load copy")
+            }))
             .when(profile < 3, |d| {
                 d.child(
                     row()
@@ -238,7 +242,11 @@ impl Studio {
                 )
                 .child(ctl(
                     "new-raster-size",
-                    l.t("创建空白副本", "Create blank copy"),
+                    if profile == 0 {
+                        l.t("新建空白地块", "New blank lot")
+                    } else {
+                        l.t("创建空白副本", "Create blank copy")
+                    },
                     false,
                     cx,
                     |s, w, cx| {
@@ -265,7 +273,11 @@ impl Studio {
                         }
                     },
                 ))
-            })
+            });
+        if profile == 0 {
+            return sources;
+        }
+        let sources = sources
             .child(muted(p, l.t("已打开的包", "Opened packages")))
             .child(menu(
                 "raster-packages",

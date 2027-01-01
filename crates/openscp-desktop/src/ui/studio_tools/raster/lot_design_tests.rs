@@ -34,7 +34,7 @@ fn tile(p: &Plan, i: usize) -> u8 {
     assert!(v.iter().filter(|&&v| v != 0).count() <= 1);
     v.iter()
         .position(|&v| v == 255)
-        .map_or(8, |n| p.slots[n].unwrap()[3])
+        .map_or(p.base, |n| p.slots[n].unwrap()[3])
 }
 
 #[test]
@@ -49,15 +49,20 @@ fn l_court_preserves_footprint_and_provides_garden_or_pool() {
             for x in 0..320 {
                 let t = tile(&p, y * 320 + x);
                 if image[((511 - y) * 320 + x) * 4 + 3] != 0 {
-                    assert_eq!(t, 3, "decoration over building");
+                    assert_eq!(t, p.slots[0].unwrap()[3], "decoration over building");
                 }
                 if (23 * 4..47 * 4).contains(&x) && (42 * 4..114 * 4).contains(&y) {
-                    assert_ne!(t, 7);
+                    assert!(!matches!(t, 4 | 7));
                     pocket[t as usize] += 1;
                 }
             }
         }
-        assert!(pocket[8] > 200 && pocket[9] > 100);
+        let trim = if p.slots.iter().flatten().any(|s| s[3] == 10) {
+            9 // Full palette, shared with the parking stripes.
+        } else {
+            p.slots[3].unwrap()[3] as usize
+        };
+        assert!(pocket[8] + pocket[12..=15].iter().sum::<usize>() > 200 && pocket[trim] > 100, "{seed}: {pocket:?}");
         assert_eq!(pocket[10] > 1000, seed % 2 == 1);
         assert!(!variants.contains(&p.pixels));
         variants.push(p.pixels);
@@ -70,7 +75,7 @@ fn driveway_choices_keep_one_six_metre_opening_connected_to_aisle() {
     let mut openings = vec![];
     for side in [Driveway::Left, Driveway::Center, Driveway::Right] {
         let p = layout(lot(0), 0, Some(&image), side).unwrap();
-        let asphalt = |x, y| tile(&p, (4 * y + 2) * 320 + 4 * x + 2) == 7;
+        let asphalt = |x, y| matches!(tile(&p, (4 * y + 2) * 320 + 4 * x + 2), 4 | 7);
         let exit = (0..80).filter(|&x| asphalt(x, 127)).collect::<Vec<_>>();
         assert_eq!(exit.len(), 6);
         let x = exit[0];
@@ -144,7 +149,7 @@ fn paving_only_tiny_and_locked_lots_respect_the_palette() {
     assert!(diamond.pixels != square.pixels);
     for p in [diamond, square] {
         assert_eq!((p.stalls, p.green, p.parking, p.drive), (0, 0., 0., 0.));
-        assert!(p.slots.iter().flatten().any(|m| m[3] == 1));
+        assert_ne!(p.slots[0].unwrap()[3], p.slots[1].unwrap()[3]);
     }
     input = lot(1);
     input.locked = Some(quick(input, 0, None).unwrap().slots);
@@ -183,7 +188,13 @@ fn check_mask(input: Input, data: &[u8], plan: &Plan) {
     for i in 0..w * h {
         let t = tile(plan, i);
         if data[((h - 1 - i / w) * w + i % w) * 4 + 3] != 0 {
-            assert_eq!(t, 3, "covered building at {} x {}", i % w, i / w);
+            assert_eq!(
+                t,
+                plan.slots[0].unwrap()[3],
+                "covered building at {} x {}",
+                i % w,
+                i / w
+            );
         }
     }
 }
@@ -289,9 +300,9 @@ fn replay_seed_and_edit_details_without_moving_the_aisle() {
         );
         for i in 0..data.len() / 4 {
             let (x, y) = (tile(&a, i), tile(&b, i));
-            assert_eq!(x == 7, y == 7);
+            assert_eq!(matches!(x, 4 | 7), matches!(y, 4 | 7));
             if settings.court == t.court && settings.court_percent == t.court_percent {
-                assert_eq!(matches!(x, 8 | 10), matches!(y, 8 | 10));
+                assert_eq!(matches!(x, 8 | 10 | 12..=15), matches!(y, 8 | 10 | 12..=15));
             }
         }
         if settings.court_percent < 100 {
@@ -371,7 +382,7 @@ fn clearance_and_invalid_inputs_are_bounded() {
     for y in 22..74 {
         for x in 22..74 {
             if (30..66).contains(&x) || (30..66).contains(&y) {
-                assert!(!matches!(tile(&plan, y * 96 + x), 7 | 8 | 10));
+                assert!(!matches!(tile(&plan, y * 96 + x), 4 | 7 | 8 | 10 | 12..=15));
             }
         }
     }
@@ -444,7 +455,7 @@ fn fan_shaped_frontage_has_one_gate_and_wall_to_wall_paving() {
         check_mask(input, &data, &plan);
         let asphalt = |y: usize| {
             (0..244usize)
-                .filter(|x| tile(&plan, (y * 4 + 2) * 976 + x * 4 + 2) == 7)
+                .filter(|x| matches!(tile(&plan, (y * 4 + 2) * 976 + x * 4 + 2), 4 | 7))
                 .collect::<Vec<_>>()
         };
         let row = asphalt(5);
@@ -462,4 +473,23 @@ fn fan_shaped_frontage_has_one_gate_and_wall_to_wall_paving() {
             );
         }
     }
+}
+
+#[test]
+fn seeded_materials_vary_without_reassigning_roles() {
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..12 {
+        let mut slots = [None; 4];
+        let grass = super::finish_materials(
+            seed,
+            [Some(0), None, None, Some(1), Some(2), None, Some(3)],
+            &mut slots,
+        );
+        let [floor, road, _, trim] = slots.map(Option::unwrap_or_default);
+        assert!(matches!(grass, 8 | 12..=15));
+        assert!(matches!(road[3], 4 | 7));
+        assert!(floor[3] < 4 && trim[3] < 4 && floor[3] != trim[3]);
+        seen.insert((floor[3], trim[3]));
+    }
+    assert_eq!(seen.len(), 12);
 }
