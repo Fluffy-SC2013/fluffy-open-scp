@@ -3,6 +3,8 @@
 use super::*;
 #[path = "behavior_annex.rs"]
 mod annex;
+#[path = "behavior_batch.rs"]
+mod batch;
 #[path = "behavior_display.rs"]
 pub(super) mod display;
 #[path = "behavior_export.rs"]
@@ -366,7 +368,10 @@ fn text_field(
                     l.t("应用", "Apply"),
                     true,
                     cx,
-                    |s, _, cx| s.edit_behavior(cx, |_, _| {}),
+                    |s, w, cx| {
+                        s.focus.focus(w);
+                        s.edit_behavior(cx, |_, _| {});
+                    },
                 )
                 .debug_selector(|| "asset-field-apply".into()),
             )
@@ -375,7 +380,8 @@ fn text_field(
                 l.t("取消", "Cancel"),
                 false,
                 cx,
-                |s, _, cx| {
+                |s, w, cx| {
+                    s.focus.focus(w);
                     if !s.shell.working
                         && let Some(b) = s.shell.flow.behavior.as_mut()
                     {
@@ -782,8 +788,10 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
             MouseButton::Left,
             cx.listener(|s, e: &MouseDownEvent, w, cx| {
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
-                    if b.assets.section == Section::Paths {
-                        s.focus.focus(w);
+                    s.focus.focus(w);
+                    if batch::begin(b, e) {
+                        cx.notify();
+                        return;
                     }
                     if b.assets.tools.mode != 0
                         && let Err(message) = b.flush(cx, s.language)
@@ -805,6 +813,7 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
             cx.listener(|s, e: &MouseDownEvent, _, _| {
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
                     b.assets.path_drag = None;
+                    b.assets.inspector.batch.drag = None;
                     b.assets.panning = Some(e.position);
                     b.assets.tools.gesture = None;
                     b.assets.tap = None;
@@ -851,6 +860,11 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
                 b.assets.drag = None;
                 return;
             }
+            if let Some(rect) = &mut b.assets.inspector.batch.drag {
+                rect.end = e.position;
+                cx.notify();
+                return;
+            }
             if b.assets.tools.gesture.is_some() {
                 gizmo::drag(b, e.position);
                 cx.notify();
@@ -884,6 +898,10 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
             cx.listener(move |s, e: &MouseUpEvent, _, cx| {
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
                     b.assets.drag = None;
+                    if let Some(rect) = b.assets.inspector.batch.drag.take() {
+                        s.edit_behavior(cx, |b, _| batch::finish(b, rect, e.position));
+                        return;
+                    }
                     let tap = b.assets.tap.take();
                     if b.assets.tools.gesture.is_some() {
                         gizmo::drag(b, e.position);
@@ -926,6 +944,7 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
             MouseButton::Left,
             cx.listener(|s, _, _, _| {
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
+                    b.assets.inspector.batch.drag = None;
                     b.assets.tap = None;
                     b.assets.drag = None;
                     b.assets.path_drag = None;
@@ -946,6 +965,9 @@ fn scene_preview(b: &Behaviors, game: Option<String>, p: Palette, cx: &Context<S
         .flex_1()
         .min_h_0()
         .child(canvas.flex_1().min_h_0());
+    if let Some(overlay) = batch::overlay(b, p) {
+        viewport = viewport.child(overlay);
+    }
     if let Some(overlay) = gizmo::overlay(b, p, cx) {
         viewport = viewport.child(overlay);
     }

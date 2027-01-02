@@ -33,6 +33,7 @@ pub(super) struct Inspector {
     notes: Option<properties::Notes>,
     pub(super) summary: Option<Result<sc_store::RenderTelemetrySummary, String>>,
     pub(super) selected: Option<Unit>,
+    pub(super) batch: batch::Selection,
     pub(super) scene: Value,
     hidden: HashSet<Unit>,
     groups: [bool; 7],
@@ -42,6 +43,14 @@ pub(super) struct Inspector {
     collapsed: [bool; 7],
 }
 impl Inspector {
+    pub(super) fn visible(&self, key: Unit, row: &Value) -> bool {
+        !self.hidden.contains(&key) && group(row).is_some_and(|i| !self.groups[i])
+    }
+    pub(super) fn reveal(&mut self, row: &Value) {
+        if let Some(i) = group(row) {
+            self.groups[i] = false;
+        }
+    }
     pub(super) fn show_paths(&mut self) {
         self.groups[6] = false;
     }
@@ -56,8 +65,10 @@ impl Panel {
 
     pub(in super::super) fn reset_unit_indices(&mut self) {
         let state = &mut self.inspector;
-        if matches!(state.selected, Some(Unit::Saved(_) | Unit::Pending(_))) {
-            state.selected = None;
+        if state.selection().iter().any(|u| {
+            matches!(u, Unit::Saved(_) | Unit::Pending(_))
+        }) {
+            state.select_only(None);
         }
         state.hidden.retain(|u| !matches!(u, Unit::Saved(_) | Unit::Pending(_)));
     }
@@ -73,8 +84,8 @@ impl Panel {
             _ => false,
         };
         let state = &mut self.inspector;
-        if state.selected.is_some_and(stale) {
-            state.selected = None;
+        if state.selection().into_iter().any(stale) {
+            state.select_only(None);
         }
         state.hidden.retain(|k| !stale(*k));
     }
@@ -82,8 +93,8 @@ impl Panel {
     pub(in super::super) fn refresh_units(&mut self, base: &BehaviorSource) {
         let state = &mut self.inspector;
         state.scene = serde_json::from_slice(&base.revision).unwrap_or_default();
-        if matches!(state.selected, Some(Unit::Pending(_))) {
-            state.selected = None;
+        if state.selection().iter().any(|u| matches!(u, Unit::Pending(_))) {
+            state.select_only(None);
         }
         state.hidden.retain(|u| !matches!(u, Unit::Pending(_)));
     }
@@ -97,10 +108,10 @@ const KINDS: [&str; 7] = [
     "spawner",
     "pathPoint",
 ];
-fn group(u: &Value) -> Option<usize> {
+pub(super) fn group(u: &Value) -> Option<usize> {
     KINDS.iter().position(|&k| u["kind"] == k)
 }
-fn units(b: &Behaviors) -> Vec<(Unit, &Value)> {
+pub(super) fn units(b: &Behaviors) -> Vec<(Unit, &Value)> {
     let v = &b.draft.data;
     let mut all = vec![];
     all.extend(
@@ -133,7 +144,7 @@ pub(super) fn selected_unit(b: &Behaviors) -> Option<(Unit, &Value)> {
     let state = &b.assets.inspector;
     let key = state.selected?;
     let row = b.draft.data.pointer(&key.path())?;
-    (!state.hidden.contains(&key) && !state.groups[group(row)?]).then_some((key, row))
+    state.visible(key, row).then_some((key, row))
 }
 
 pub(super) fn selection_text(b: &Behaviors, l: Locale) -> Option<String> {
@@ -144,6 +155,9 @@ pub(super) fn selection_text(b: &Behaviors, l: Locale) -> Option<String> {
         return Some(l.t("建筑模型", "Building model").to_owned());
     }
     let (key, row) = selected_unit(b)?;
+    if b.assets.inspector.multiple() {
+        return Some(batch::caption(b, l));
+    }
     let ordinal = units(b)
         .into_iter()
         .take_while(|(k, _)| *k != key)
@@ -161,33 +175,37 @@ pub(super) fn delete(b: &mut Behaviors, key: Unit) {
         paths::delete_selected(b, index);
         return;
     }
+    let mut keys = b.assets.inspector.selection();
+    keys.sort_by_key(|k| std::cmp::Reverse(match *k {
+        Unit::Light(i) | Unit::Saved(i) | Unit::Pending(i) | Unit::Path(i) => i,
+    }));
     let mut data = b.draft.data.clone();
-    match key {
-        Unit::Light(i) | Unit::Saved(i) => {
-            if !b
-                .base
-                .remove_scene_unit(&mut data, matches!(key, Unit::Light(_)), i)
-            {
-                return;
+    for &unit in &keys {
+        match unit {
+            Unit::Light(i) | Unit::Saved(i) => {
+                if !b.base.remove_scene_unit(&mut data, matches!(unit, Unit::Light(_)), i) {
+                    return;
+                }
             }
-        }
-        Unit::Pending(i) => {
-            let Some(rows) = data["pendingScene"]["units"].as_array_mut() else {
-                return;
-            };
-            rows.remove(i);
-            if rows.is_empty()
-                && data["pendingScene"]["lot"].is_null()
-                && array(&data["pendingScene"]["errors"]).is_empty()
-            {
-                data.as_object_mut().unwrap().remove("pendingScene");
+            Unit::Pending(i) => {
+                let Some(rows) = data["pendingScene"]["units"].as_array_mut().filter(|v| i < v.len()) else {
+                    return;
+                };
+                rows.remove(i);
+                if rows.is_empty() && data["pendingScene"]["lot"].is_null()
+                    && array(&data["pendingScene"]["errors"]).is_empty()
+                {
+                    data.as_object_mut().unwrap().remove("pendingScene");
+                }
             }
+            Unit::Path(_) => return,
         }
-        Unit::Path(_) => unreachable!(),
     }
     b.mutate(|d| d.data = data);
-    b.assets.inspector.selected = None;
-    b.assets.inspector.shift_hidden(key);
+    b.assets.inspector.select_only(None);
+    for key in keys {
+        b.assets.inspector.shift_hidden(key);
+    }
 }
 
 impl Inspector {
@@ -394,6 +412,10 @@ pub(super) fn outline(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let state = &b.assets.inspector;
     let rows = units(b);
     let mut body = stack().flex_none().gap_1();
+    if !b.assets.locked && b.assets.native.is_none() {
+        body = body.child(muted(p, l.t("Ctrl 点选增减 · Shift 连选 · 场景内 Shift 拖动框选",
+            "Ctrl+click to toggle · Shift+click for a range · Shift+drag in scene")).text_size(px(11.)));
+    }
     for (i, name) in names(l).into_iter().enumerate() {
         let list = rows
             .iter()
@@ -409,6 +431,7 @@ pub(super) fn outline(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 if let Some(b) = s.shell.flow.behavior.as_mut() {
                     let flag = &mut b.assets.inspector.groups[i];
                     *flag = !*flag;
+                    batch::prune(b);
                     cx.notify();
                 }
             }));
@@ -462,6 +485,9 @@ pub(super) fn outline(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             grouped.push((k, index, key, u, ordinal));
         }
         grouped.sort_by_key(|r| r.0);
+        let order = Arc::new(grouped.iter()
+            .filter(|(k, _, key, u, _)| (i != 1 || !state.collapsed_light[*k]) && state.visible(*key, u))
+            .map(|r| r.2).collect::<Vec<_>>());
         let mut previous = None;
         for &(k, index, key, u, ordinal) in &grouped {
             if i == 1 {
@@ -504,7 +530,8 @@ pub(super) fn outline(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                 }
             }
 
-            let visible = !state.groups[i] && !state.hidden.contains(&key);
+            let visible = state.visible(key, u);
+            let order = order.clone();
             body = body.child(
                 row()
                     .flex_none()
@@ -525,6 +552,7 @@ pub(super) fn outline(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                                         state.groups[i] = false;
                                         state.hidden.remove(&key);
                                     }
+                                    batch::prune(b);
                                     cx.notify();
                                 }
                             })),
@@ -532,12 +560,13 @@ pub(super) fn outline(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                     .child(
                         item(
                             ("asset-unit", index),
-                            state.selected == Some(key),
+                            state.contains(key),
                             cx,
-                            move |s, _, cx| {
+                            move |s, w, cx| {
+                                s.focus.focus(w);
+                                let m = w.modifiers();
                                 s.edit_behavior(cx, |b, _| {
-                                    b.assets.inspector.selected = Some(key);
-                                    b.assets.model_selected = false;
+                                    batch::choose(b, key, m.control || m.platform, m.shift, &order);
                                 })
                             },
                         )
@@ -666,6 +695,9 @@ fn point_coordinates(b: &Behaviors, unit: Unit, p: Palette, cx: &Context<Studio>
 pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
     let state = &b.assets.inspector;
     let l = p.language;
+    if state.multiple() {
+        return batch::view(b, p, cx);
+    }
     let mut nav = row()
         .id("asset-inspector-tabs")
         .flex_none()
@@ -1112,6 +1144,7 @@ pub(super) fn layers(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                             _ => &mut state.groups[i],
                         };
                         *flag = !*flag;
+                        batch::prune(b);
                         cx.notify();
                     }
                 })),
@@ -1151,6 +1184,9 @@ pub(super) fn status(b: &Behaviors, p: Palette) -> Div {
         } else {
             format!("{} {label}", l.t("路线", "Path"))
         };
+    }
+    if b.assets.inspector.multiple() {
+        selected = batch::caption(b, l);
     }
     let mut bar = row()
         .flex_none()

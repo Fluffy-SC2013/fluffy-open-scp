@@ -75,7 +75,8 @@ fn icon(
                 .rounded(crate::ui::control_radius())
                 .build(w, cx)
         })
-        .on_click(cx.listener(move |s, _, _, cx| {
+        .on_click(cx.listener(move |s, _, w, cx| {
+            s.focus.focus(w);
             s.edit_behavior(cx, |b, _| {
                 let a = &mut b.assets;
                 match i {
@@ -137,10 +138,10 @@ pub(super) fn controls(
             .gap_1()
             .occlude();
         for (i, (glyph, label)) in [
-            ("MousePointer2", l.t("选择", "Select")),
-            ("Move", l.t("移动", "Translate")),
-            ("RotateCw", l.t("旋转", "Rotate")),
-            ("Expand", l.t("缩放", "Scale")),
+            ("MousePointer2", l.t("选择 (Esc)", "Select (Esc)")),
+            ("Move", l.t("移动 (G)", "Translate (G)")),
+            ("RotateCw", l.t("旋转 (R)", "Rotate (R)")),
+            ("Expand", l.t("缩放 (S)", "Scale (S)")),
         ]
         .into_iter()
         .enumerate()
@@ -349,7 +350,7 @@ pub(super) fn click(b: &mut Behaviors, ndc: Vec2, wh: Vec2, shift: bool) {
     }
     let (unit, model) = inspector::pick(b, ndc, wh);
     b.assets.highlighted_path = None;
-    b.assets.inspector.selected = unit;
+    b.assets.inspector.select_only(unit);
     if let Some(inspector::Unit::Path(i)) = unit && b.assets.section == Section::Paths {
         paths::edit::select(b, i);
     }

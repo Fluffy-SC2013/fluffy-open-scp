@@ -60,7 +60,7 @@ fn draw_controls(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                         s.focus.focus(w);
                         s.edit_behavior(cx, |b, _| {
                             b.mutate(|d| remove(&mut d.data, index, false));
-                            b.assets.inspector.selected = None;
+                            b.assets.inspector.select_only(None);
                         })
                     },
                 )
@@ -339,7 +339,7 @@ fn group(
                     move |s, _, cx| {
                         s.edit_behavior(cx, |b, _| {
                             b.mutate(|d| remove(&mut d.data, index, true));
-                            b.assets.inspector.selected = None;
+                            b.assets.inspector.select_only(None);
                             b.assets.path_drag = None;
                         })
                     },

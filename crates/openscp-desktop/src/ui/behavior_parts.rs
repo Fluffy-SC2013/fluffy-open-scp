@@ -32,7 +32,7 @@ pub(super) struct Library {
     prop_collapsed: [bool; prop_groups::COUNT],
     loaded_directory: Option<String>,
     loaded: bool,
-    selected: Option<Value>,
+    pub(super) selected: Option<Value>,
     pub(super) dragging: Option<Value>,
     z: i32,
     light_height: Option<i32>,
@@ -285,6 +285,12 @@ pub(super) fn light(kind: &str) -> Value {
 // separate transform (rows 7, 11 and 12), all referencing prototype zero.
 pub(super) const SOLAR_PANEL: u32 = 0xFDBC_38F2;
 
+impl Library {
+    pub(super) fn placing_on_surface(&self) -> bool {
+        self.selected.as_ref().is_some_and(|u| self.mode.surface || solar(u))
+    }
+}
+
 fn solar(unit: &Value) -> bool {
     unit["resourceId"].as_u64() == Some(u64::from(SOLAR_PANEL))
 }
@@ -329,6 +335,10 @@ pub(super) fn place(data: &mut Value, mut template: Value, at: [f32; 3]) {
     }
     matrix.extend(at.map(|x| json!(x)));
     template["transform"] = json!({"matrix":matrix});
+    append(data, template);
+}
+
+pub(super) fn append(data: &mut Value, template: Value) {
     if data["pendingScene"].is_null() {
         data["pendingScene"] =
             json!({"format":"openscp.blend-scene/1","units":[],"errors":[],"lot":null});

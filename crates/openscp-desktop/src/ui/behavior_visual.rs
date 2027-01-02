@@ -74,6 +74,31 @@ impl Studio {
                     "menu" => Section::Menu,
                     _ => Section::Scene,
                 };
+                if page == "batch" {
+                    assets.locked = false;
+                    b.draft.data["lotSize"] = json!([86.,122.]);
+                    assets.camera.zoom = 1.45;
+                    assets.camera.pan = Vec2::new(0.34, 3.04);
+                    for i in 0..6 {
+                        parts::place(&mut b.draft.data, json!({"kind":"prop","resourceId":0x0ab4dfe2,"bin":0,"fields":[]}), [i as f32 * 8.-20., -36., 0.]);
+                    }
+                    b.assets = assets;
+                    for i in 0..6 {
+                        batch::choose(b, inspector::Unit::Pending(i), i>0, false, &[]);
+                    }
+                    b.assets.tools.mode=1;
+                    s.scene_command("c",cx);
+                    s.scene_command("v",cx);
+                    // Show the two rows apart in the isolated visual fixture.
+                    s.edit_behavior(cx, |b, _| {
+                        b.mutate(|d| {
+                            for i in 6..12 {
+                                d.data["pendingScene"]["units"][i]["transform"]["matrix"][10] = json!(-51.);
+                            }
+                        })
+                    });
+                    return;
+                }
                 if page == "performance" {
                     assets.parts.kind = 3;
                     assets.parts.performance = 1;

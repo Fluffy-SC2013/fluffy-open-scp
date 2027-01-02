@@ -421,7 +421,10 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     cx.simulate_keystrokes("escape ctrl-c");
     cx.run_until_parked();
     cx.update(|_, cx| {
-        assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some("units"));
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("units")
+        );
     });
     click(cx, "asset-schema-copy");
     assert!(cx.debug_bounds("asset-export").is_some());
@@ -626,7 +629,96 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     });
     // Frame::clear retains debug_bounds for previously painted controls.
     // The live render mode above determines whether the clock is mounted.
+    // Shift+drag must go through the real canvas instead of orbiting the camera.
+    // The empty test project has no model or GPU camera. Use a known
+    // orthographic projection that puts the nine grid lights in the center.
+    let canvas = cx.debug_bounds("asset-3d-preview").unwrap();
+    let delta = gpui::point(px(70.), px(55.));
+    let (from, to) = (canvas.center() - delta, canvas.center() + delta);
+    cx.update(|_, cx| {
+        view.read(cx)
+            .shell
+            .flow
+            .behavior
+            .as_ref()
+            .unwrap()
+            .assets
+            .stage
+            .test_projection(Some((
+                glam::Mat4::from_translation(glam::Vec3::Z * 0.5),
+                1024.,
+            )));
+    });
+    let shift = gpui::Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    cx.simulate_mouse_down(from, left, shift);
+    cx.simulate_mouse_move(to, left, shift);
+    cx.simulate_mouse_up(to, left, shift);
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+        assert_eq!(b.assets.camera.yaw, 0.);
+        assert_eq!(b.assets.inspector.selection().len(), 9);
+        assert!(!b.changed(cx));
+        b.assets.stage.test_projection(None);
+    });
+    // The outliner and the viewport share shortcuts and selection state.
     click(cx, "asset-unit-0");
+    let next = cx.debug_bounds("asset-unit-1").unwrap().center();
+    let count = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
+            (
+                b.assets.inspector.selection().len(),
+                super::array(&b.draft.data["pendingScene"]["units"]).len(),
+                b.assets.tools.mode,
+            )
+        })
+    };
+    for n in [2, 1] {
+        cx.simulate_click(
+            next,
+            gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            },
+        );
+        cx.run_until_parked();
+        assert_eq!(count(cx).0, n);
+    }
+    let end = cx.debug_bounds("asset-unit-2").unwrap().center();
+    cx.simulate_click(
+        end,
+        gpui::Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    cx.run_until_parked();
+    assert_eq!(count(cx).0, 3);
+    for (keys, expected) in [
+        ("ctrl-c ctrl-v", (3, 3, 1)),
+        ("r", (3, 3, 2)),
+        ("s", (3, 3, 3)),
+        ("g", (3, 3, 1)),
+        ("escape", (3, 3, 0)),
+        ("delete", (0, 0, 0)),
+        ("ctrl-z", (0, 3, 0)),
+        ("ctrl-y", (0, 0, 0)),
+        ("ctrl-z ctrl-z", (0, 0, 0)),
+    ] {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        assert_eq!(count(cx), expected, "{keys}");
+    }
+    click(cx, "asset-unit-0");
+    click(cx, "asset-edit-lock");
+    cx.simulate_keystrokes("ctrl-v delete r");
+    cx.run_until_parked();
+    assert_eq!(count(cx), (1, 0, 0));
+    click(cx, "asset-edit-lock");
     click(cx, "asset-unit-eye-0");
     cx.update(|_, cx| {
         let b = view.read(cx).shell.flow.behavior.as_ref().unwrap();
@@ -639,6 +731,9 @@ fn studio_create_asset_edit_menu_save_reopen_and_change_language() {
     click(cx, "asset-unit-eye-0");
     click(cx, "asset-inspect-1");
     click(cx, "asset-coordinate-x");
+    cx.simulate_keystrokes("r ctrl-v");
+    cx.run_until_parked();
+    assert_eq!(count(cx), (1, 0, 0));
     cx.update(|w, cx| {
         let input = view
             .read(cx)

@@ -113,7 +113,7 @@ pub(super) fn place_at(b: &mut Behaviors, mut source: Value, pointer: Vec2, shif
     let first = array(&b.draft.data["pendingScene"]["units"]).len();
     b.mutate(|d| place(&mut d.data, source, at));
     if array(&b.draft.data["pendingScene"]["units"]).len() > first {
-        b.assets.inspector.selected = Some(inspector::Unit::Pending(first));
+        b.assets.inspector.select_only(Some(inspector::Unit::Pending(first)));
         b.assets.model_selected = false;
         b.assets.inspector.tab = 0;
     }

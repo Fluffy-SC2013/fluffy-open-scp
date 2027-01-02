@@ -94,6 +94,11 @@ struct State {
 #[derive(Default)]
 pub struct Stage(Arc<Mutex<State>>);
 impl Stage {
+    #[cfg(all(test, feature = "overview-tests"))]
+    pub(in crate::ui::shell) fn test_projection(&self, camera: Option<(Mat4, f32)>) {
+        self.0.lock().unwrap().camera = camera;
+    }
+
     pub fn frame_origin(&self) -> Vec2 {
         self.0.lock().unwrap().frame_origin
     }

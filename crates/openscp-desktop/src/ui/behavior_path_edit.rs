@@ -30,7 +30,7 @@ fn can_move(b: &Behaviors) -> bool {
 
 pub(in super::super) fn select(b: &mut Behaviors, i: usize) {
     b.assets.model_selected = false;
-    b.assets.inspector.selected = Some(Unit::Path(i));
+    b.assets.inspector.select_only(Some(Unit::Path(i)));
     b.assets.inspector.tab = 1;
     let row = &b.draft.data["pathPointUnits"][i];
     b.assets.highlighted_path = array(&b.draft.data["paths"])

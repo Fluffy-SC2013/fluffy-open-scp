@@ -107,12 +107,30 @@ fn pivot(b: &Behaviors) -> Option<Vec3> {
         })));
     }
     let (key, _) = inspector::selected_unit(b)?;
-    let coord = |i| {
-        key.display(data, inspector::Property::Position(i))
-            .as_f64()
-            .map(|n| n as f32)
+    if b.assets.inspector.multiple() {
+        let keys = b.assets.inspector.selection();
+        let mut center = Vec3::ZERO;
+        for &k in &keys {
+            center += position(data, k)?;
+        }
+        return Some(center / keys.len() as f32);
+    }
+    position(data, key)
+}
+
+pub(super) fn position(data: &Value, key: Unit) -> Option<Vec3> {
+    let row = data.pointer(&key.path())?;
+    let values = if matches!(key, Unit::Path(_)) {
+        array(&row["point"])
+    } else {
+        array(&row["transform"]["matrix"]).get(9..)?
     };
-    Some(Vec3::new(coord(0)?, coord(1)?, coord(2)?))
+    let [x, y, z] = values else { return None };
+    Some(Vec3::new(
+        x.as_f64()? as f32,
+        y.as_f64()? as f32,
+        z.as_f64()? as f32,
+    ))
 }
 
 fn basis(data: &Value, key: Option<Unit>) -> Option<Mat3> {
@@ -236,8 +254,23 @@ fn angle(n: usize) -> f32 {
     std::f32::consts::TAU * n as f32 / STEPS as f32
 }
 
-#[derive(Clone, Copy)]
+fn selection_start(b: &Behaviors) -> Option<Arc<Vec<(Unit, Vec3, Mat3)>>> {
+    let mut originals = Vec::new();
+    if b.assets.inspector.multiple() {
+        for key in b.assets.inspector.selection() {
+            originals.push((
+                key,
+                position(&b.draft.data, key)?,
+                basis(&b.draft.data, Some(key))?,
+            ));
+        }
+    }
+    Some(Arc::new(originals))
+}
+
+#[derive(Clone)]
 pub(super) struct Drag {
+    group: Arc<Vec<(Unit, Vec3, Mat3)>>,
     gizmo: Gizmo,
     key: Option<Unit>,
     handle: Handle,
@@ -272,6 +305,7 @@ pub(super) fn start(b: &Behaviors, p: Point<Pixels>) -> Option<Drag> {
         _ => None,
     };
     Some(Drag {
+        group: selection_start(b)?,
         gizmo,
         key,
         tangent,
@@ -283,7 +317,7 @@ pub(super) fn start(b: &Behaviors, p: Point<Pixels>) -> Option<Drag> {
 }
 
 impl Drag {
-    fn translation(self, now: Vec2) -> Option<Vec3> {
+    fn translation(&self, now: Vec2) -> Option<Vec3> {
         let g = self.gizmo;
         let p = g.pos;
         match self.handle {
@@ -301,7 +335,7 @@ impl Drag {
             _ => None,
         }
     }
-    fn linear(self, now: Vec2) -> Option<Mat3> {
+    fn linear(&self, now: Vec2) -> Option<Mat3> {
         let delta = now - self.down;
         if let Handle::Ring(normal, tangent) = self.handle {
             let center = self.gizmo.center;
@@ -332,7 +366,7 @@ impl Drag {
 }
 
 pub(super) fn drag(b: &mut Behaviors, p: Point<Pixels>) {
-    let Some(mut drag) = b.assets.tools.gesture else {
+    let Some(mut drag) = b.assets.tools.gesture.clone() else {
         return;
     };
     let now = Vec2::new(p.x.into(), p.y.into());
@@ -370,7 +404,44 @@ pub(super) fn drag(b: &mut Behaviors, p: Point<Pixels>) {
     {
         return;
     }
+    // Always transform the mouse-down snapshot. Never compound the last frame.
+    let mut changes = Vec::with_capacity(drag.group.len());
+    for &(key, point, basis) in drag.group.iter() {
+        let next_pos = if drag.gizmo.mode == 1 {
+            point + (pos - drag.gizmo.pos)
+        } else {
+            pos + linear * (point - drag.gizmo.pos)
+        };
+        let next_basis = linear * basis;
+        if !next_pos.is_finite()
+            || !next_basis.is_finite()
+            || (drag.gizmo.mode != 1 && next_basis.determinant().abs() < 1e-9)
+            || !b.assets.inspector.contains(key)
+        {
+            return;
+        }
+        changes.push((key, next_pos, next_basis));
+    }
     let apply = |d: &mut Draft| {
+        if !changes.is_empty() {
+            for (key, at, transform) in changes {
+                let Some(row) = d.data.pointer_mut(&key.path()) else {
+                    continue;
+                };
+                let matrix = &mut row["transform"]["matrix"];
+                if drag.gizmo.mode != 1 {
+                    for (i, value) in transform.to_cols_array().into_iter().enumerate() {
+                        matrix[i] = json!(value);
+                    }
+                }
+                for (i, value) in at.to_array().into_iter().enumerate() {
+                    if matrix[i + 9].as_f64().map(|n| n as f32) != Some(value) {
+                        matrix[i + 9] = json!(value);
+                    }
+                }
+            }
+            return;
+        }
         if let Some(Unit::Path(i)) = drag.key {
             // Paths have a point and a tangent, never a transform matrix.
             let row = &mut d.data["pathPointUnits"][i];
@@ -431,7 +502,7 @@ fn stroke(w: &mut Window, points: impl IntoIterator<Item = Vec2>, color: u32, wi
         w.paint_path(line, rgb(color));
     }
 }
-fn square(w: &mut Window, center: Vec2, r: f32, color: u32) {
+pub(super) fn square(w: &mut Window, center: Vec2, r: f32, color: u32) {
     w.paint_quad(fill(
         Bounds::new(
             point_at(center - Vec2::splat(r)),
@@ -453,17 +524,38 @@ fn polygon(w: &mut Window, pts: &[Vec2], color: u32) {
     }
 }
 
+pub(super) fn cone_basis(b: &Behaviors, key: Unit) -> Option<Mat3> {
+    let row = b.draft.data.pointer(&key.path())?;
+    let visible = match row["kind"].as_str() {
+        Some("prop") => !b.assets.render.refined,
+        Some("effect") => !b.assets.render.refined || !b.assets.render.particles,
+        Some("spawner") => true,
+        _ => false,
+    };
+    if !visible {
+        return None;
+    }
+    basis(&b.draft.data, Some(key))
+}
+
+pub(super) fn paint_cone(w: &mut Window, frame: Frame, at: Vec3, matrix: Mat3, color: u32) {
+    let Some(center) = frame.screen(at) else {
+        return;
+    };
+    let rim = |i| {
+        let dir = Vec2::from_angle(std::f32::consts::TAU * i as f32 / 24.);
+        frame.screen(at + matrix * dir.extend(2.5))
+    };
+    for i in 0..24 {
+        if let (Some(a), Some(b)) = (rim(i), rim(i + 1)) {
+            polygon(w, &[center, a, b], color);
+        }
+    }
+}
+
 fn paint(w: &mut Window, g: Gizmo, p: Palette, active: Option<Handle>, cone: Option<Mat3>) {
     if let Some(matrix) = cone {
-        let rim = |i| {
-            let dir = Vec2::from_angle(std::f32::consts::TAU * i as f32 / 24.);
-            g.frame.screen(g.pos + matrix * dir.extend(2.5))
-        };
-        for i in 0..24 {
-            if let (Some(a), Some(b)) = (rim(i), rim(i + 1)) {
-                polygon(w, &[g.center, a, b], p.primary);
-            }
-        }
+        paint_cone(w, g.frame, g.pos, matrix, p.primary);
     }
     let c = g.center;
     let accent = 0xffcc54;
@@ -569,15 +661,10 @@ pub(super) fn overlay(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Option
     if center.min_element() < 0. || center.cmpgt(frame.size).any() {
         return None;
     }
-    let active = b.assets.tools.gesture.map(|d| d.handle);
-    let cone = inspector::selected_unit(b)
-        .filter(|(_, row)| match row["kind"].as_str() {
-            Some("prop") => !b.assets.render.refined,
-            Some("effect") => !b.assets.render.refined || !b.assets.render.particles,
-            Some("spawner") => true,
-            _ => false,
-        })
-        .and_then(|_| basis(&b.draft.data, key));
+    let active = b.assets.tools.gesture.as_ref().map(|d| d.handle);
+    let cone = key
+        .filter(|_| !b.assets.inspector.multiple())
+        .and_then(|k| cone_basis(b, k));
     let tangent = match key {
         Some(Unit::Path(i)) if mode >= 2 => {
             path_tangent(b, i).and_then(|t| frame.screen(g.pos + t))
@@ -694,6 +781,7 @@ pub(super) fn exercise_drag(b: &mut Behaviors) {
     let down = gizmo.center + offset;
     assert!(gizmo.hit(gizmo.center + Vec2::splat(200.)).is_none());
     let drag_state = Drag {
+        group: selection_start(b).unwrap(),
         gizmo,
         key,
         down,

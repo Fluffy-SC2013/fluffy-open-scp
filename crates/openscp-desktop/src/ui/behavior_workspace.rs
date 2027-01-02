@@ -240,6 +240,7 @@ fn library(_s: &Studio, b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div 
                     d.border_b_2().border_color(rgb(p.primary))
                 })
                 .on_click(cx.listener(move |s, _: &ClickEvent, w, cx| {
+                    s.focus.focus(w);
                     if section == Section::Parts {
                         parts::activate(s, w, cx, 1);
                     } else {

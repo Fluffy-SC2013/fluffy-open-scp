@@ -838,7 +838,7 @@ pub(super) fn controls(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                         inspector::Unit::Pending(index)
                     };
                     b.assets.parts.mode.lamp = i;
-                    b.assets.inspector.selected = Some(key);
+                    b.assets.inspector.select_only(Some(key));
                     b.assets.model_selected = false;
                     b.assets.inspector.tab = 2;
                 })

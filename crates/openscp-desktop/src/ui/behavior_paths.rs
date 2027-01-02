@@ -232,7 +232,7 @@ pub(super) fn board(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
                         Some(Vec2::new(pt.x, -pt.y) * scale)
                     }) {
                         b.assets.highlighted_path = None;
-                        b.assets.inspector.selected = None;
+                        b.assets.inspector.select_only(None);
                     }
                 })
             }),
@@ -268,7 +268,7 @@ fn select_group(b: &mut Behaviors, index: usize) {
     let selected = highlight(b) == Some(index);
     b.assets.highlighted_path = (!selected).then(|| id(&b.draft.data["paths"][index]).to_owned());
     b.assets.path_drag = None;
-    b.assets.inspector.selected = None;
+    b.assets.inspector.select_only(None);
     b.assets.model_selected = false;
     b.assets.tools.mode = 0;
 }
@@ -277,7 +277,7 @@ pub(super) fn begin(b: &mut Behaviors, index: usize) {
     b.assets.highlighted_path = Some(id(&b.draft.data["paths"][index]).to_owned());
     b.assets.drawing_path = true;
     b.assets.model_selected = false;
-    b.assets.inspector.selected = None;
+    b.assets.inspector.select_only(None);
     b.assets.inspector.show_paths();
     b.assets.tools.mode = 0;
 }
@@ -292,7 +292,7 @@ pub(super) fn place(b: &mut Behaviors, at: [f32; 3]) {
     b.mutate(|d| append_after(&mut d.data, i, at, last));
     if array(&b.draft.data["pathPointUnits"]).len() > before {
         b.assets.last_point_index = b.draft.data["pathPointUnits"][before]["index"].as_u64();
-        b.assets.inspector.selected = Some(inspector::Unit::Path(before));
+        b.assets.inspector.select_only(Some(inspector::Unit::Path(before)));
     }
 }
 
@@ -323,7 +323,7 @@ pub(super) fn delete_selected(b: &mut Behaviors, i: usize) {
     b.assets.path_drag = None;
     b.mutate(|d| delete_point(&mut d.data, i));
     b.assets.inspector.shift_hidden(inspector::Unit::Path(i));
-    b.assets.inspector.selected = None;
+    b.assets.inspector.select_only(None);
 }
 
 pub(super) fn sync_point(data: &mut Value, i: usize) {
@@ -337,69 +337,13 @@ pub(super) fn sync_point(data: &mut Value, i: usize) {
         }
     }
 }
-impl Studio {
-    pub(in crate::ui::shell) fn path_key(
-        &mut self,
-        e: &KeyDownEvent,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(b) = self.shell.flow.behavior.as_mut() else {
-            return false;
-        };
-        if b.assets.locked
-            || b.assets.native.is_some()
-            || b.assets.sheet.is_some()
-            || self.shell.working
-            || b.assets.section != Section::Paths
-        {
-            return false;
-        }
-        let key = e.keystroke.key.as_str();
-        let mods = e.keystroke.modifiers;
-        if mods.alt {
-            return false;
-        }
-        if mods.control || mods.platform {
-            if key != "z" && key != "y" {
-                return false;
-            }
-            b.assets.path_drag = None;
-            b.history(key == "y" || mods.shift);
-            self.saved = false;
-        } else if drawing(b) && matches!(key, "escape" | "enter") {
-            b.assets.drawing_path = false;
-            b.assets.inspector.tab = 1;
-        } else if !drawing(b)
-            && key == "delete"
-            && let Some(inspector::Unit::Path(i)) = b.assets.inspector.selected
-        {
-            delete_selected(b, i);
-            self.saved = false;
-        } else if !drawing(b) && key == "g" {
-            b.assets.tools.mode = 1;
-            b.assets.inspector.tab = 1;
-        } else if key == "escape" {
-            b.assets.path_drag = None;
-            if b.assets.tools.mode != 0 {
-                b.assets.tools.mode = 0;
-            } else {
-                b.assets.inspector.selected = None;
-                b.assets.highlighted_path = None;
-            }
-        } else {
-            return false;
-        }
-        cx.notify();
-        true
-    }
-}
 impl Panel {
     pub(in super::super) fn enter_paths(&mut self) {
         self.highlighted_path = None;
         self.path_drag = None;
         self.drawing_path = false;
         if matches!(self.inspector.selected, Some(inspector::Unit::Path(_))) {
-            self.inspector.selected = None;
+            self.inspector.select_only(None);
         }
         self.inspector.show_paths();
     }
@@ -419,7 +363,7 @@ impl Panel {
         }
         if matches!(self.inspector.selected,Some(inspector::Unit::Path(i)) if i>=array(&data["pathPointUnits"]).len())
         {
-            self.inspector.selected = None;
+            self.inspector.select_only(None);
         }
     }
 }
@@ -585,7 +529,7 @@ impl Studio {
                 }
                 eprintln!("Four native clicks landed at {pts:?}");
                 b.assets.drawing_path = false;
-                b.assets.inspector.selected = None;
+                b.assets.inspector.select_only(None);
                 b.assets.inspector.tab = 0;
                 let target = b.assets.stage.path_test_target(Vec3::from(pts[3]));
                 crate::ui::shell::window_smoke::click(w, cx, target.x, target.y);

@@ -55,7 +55,7 @@ pub(in crate::ui::shell) fn hash(name: &str) -> u32 {
         h.wrapping_mul(0x01000193) ^ (c as u8).to_ascii_lowercase() as u32
     })
 }
-fn fallback(data: &Value) -> u32 {
+pub(in super::super) fn fallback(data: &Value) -> u32 {
     let ids = array(&data["savedUnits"])
         .iter()
         .chain(array(&data["pendingScene"]["units"]))
@@ -298,7 +298,7 @@ pub(super) fn view(b: &Behaviors, p: Palette, cx: &Context<Studio>) -> Div {
             label,
             b.assets.inspector.selected == Some(unit),
             cx,
-            move |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.inspector.selected = Some(unit)),
+            move |s, _, cx| s.edit_behavior(cx, |b, _| b.assets.inspector.select_only(Some(unit))),
         ));
     }
     body

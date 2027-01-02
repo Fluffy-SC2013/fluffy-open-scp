@@ -1138,8 +1138,8 @@ impl Render for Studio {
                 }
                 let command = e.keystroke.modifiers.control || e.keystroke.modifiers.platform;
                 // Root may retain a previous Input after it is removed. Only the
-                // actual workbench focus owns path shortcuts, never a text field.
-                if s.shell.page == Page::Develop && s.focus.is_focused(w) && s.path_key(e, cx) {
+                // actual workbench focus owns scene shortcuts, never a text field.
+                if s.shell.page == Page::Develop && s.focus.is_focused(w) && s.scene_key(e, w, cx) {
                     cx.stop_propagation();
                     w.prevent_default();
                     return;

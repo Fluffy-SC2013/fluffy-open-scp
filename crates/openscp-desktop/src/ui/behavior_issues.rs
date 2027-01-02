@@ -52,10 +52,11 @@ fn locate(b: &mut Behaviors, issue: &Issue) {
         Section::Scene
     };
     if !issue.edge {
-        b.assets.inspector.selected = anchors(&b.draft.data)
+        let key = anchors(&b.draft.data)
             .into_iter()
             .find(|(_, v)| issue.owner.is_none_or(|index| v["index"] == index))
             .map(|(unit, _)| unit);
+        b.assets.inspector.select_only(key);
         b.assets.inspector.tab = 0;
     }
 }

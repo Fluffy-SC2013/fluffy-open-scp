@@ -204,6 +204,13 @@ fn action(
             }
         })
 }
+pub(super) fn can_remove(b: &Behaviors, busy: bool) -> bool {
+    let loaded = b.draft.data["assetPath"].is_string() || b.draft.data["nativeLotm"].is_string();
+    let dependent = !array(&b.draft.data["lodModels"]).is_empty()
+        || !array(&b.draft.data["nearbyDraft"]).is_empty();
+    !b.assets.child && !dependent && !busy && !b.assets.locked && (loaded || b.assets.native.is_some())
+}
+
 pub(in super::super) fn controls(
     b: &Behaviors,
     p: Palette,
@@ -215,8 +222,6 @@ pub(in super::super) fn controls(
     let model = b.assets.model_selected;
     let editable = b.assets.native.is_none();
     let loaded = b.draft.data["assetPath"].is_string() || b.draft.data["nativeLotm"].is_string();
-    let dependent = !array(&b.draft.data["lodModels"]).is_empty()
-        || !array(&b.draft.data["nearbyDraft"]).is_empty();
     let save = b.changed(cx) && !busy;
     row()
         .gap_1()
@@ -275,6 +280,8 @@ pub(in super::super) fn controls(
             |s, _, cx| {
                 s.edit_behavior(cx, |b, _| {
                     b.assets.locked = !b.assets.locked;
+                    b.assets.inspector.select_only(b.assets.inspector.selected);
+                    b.assets.tools.gesture = None;
                     b.assets.tools.mode = 0;
                     b.assets.parts.dragging = None;
                     if !b.assets.locked {
@@ -295,7 +302,7 @@ pub(in super::super) fn controls(
                 |s, _, cx| {
                     s.edit_behavior(cx, |b, _| {
                         b.assets.model_selected = !b.assets.model_selected;
-                        b.assets.inspector.selected = None;
+                        b.assets.inspector.select_only(None);
                         b.assets.inspector.tab = 0;
                     });
                 },
@@ -309,7 +316,7 @@ pub(in super::super) fn controls(
             } else {
                 l.t("移除资产", "Remove asset")
             },
-            !b.assets.child && !dependent && !busy && !lock && (loaded || !editable),
+            can_remove(b, busy),
             false,
             p,
             cx,
@@ -360,7 +367,7 @@ fn import_files(data: &Value) -> std::collections::BTreeSet<String> {
         .map(str::to_owned)
         .collect()
 }
-fn remove(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>) {
+pub(super) fn remove(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>) {
     let Some(b) = s.shell.flow.behavior.as_ref() else {
         return;
     };
@@ -401,7 +408,7 @@ fn remove(s: &mut Studio, w: &mut Window, cx: &mut Context<Studio>) {
                         detach(&mut d.data, model);
                     });
                     b.assets.model_selected = false;
-                    b.assets.inspector.selected = None;
+                    b.assets.inspector.select_only(None);
                     b.assets.section = Section::Scene;
                     b.assets.tools.mode = 0;
                     run = true;
