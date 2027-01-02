@@ -162,7 +162,7 @@ static void checkFacadeRelief(IDirect3DDevice9* device,bool viaDevice=false){
 #ifdef OPENSCP_FACADE_COMPARE
         assert(compared==16);
         for(const auto& slot:contour::facadeCompare::entries)assert(!slot.key && !slot.compiled);
-        puts("PASS 16 reflective facades: 106 -> 105 -> 106, trim, rebind and release");
+        puts("PASS 16 reflective facades: 109 -> 108 -> 109, trim, rebind and release");
 #endif
         assert(count==total);
         printf("PASS facade device: %u retail programs, repeated creation\n",count);

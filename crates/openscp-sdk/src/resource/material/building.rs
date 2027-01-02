@@ -1,7 +1,7 @@
 //! AO receivers in the hash-matched building4CombinePS permutations.
 //! c220.x is 1 in the building profile. Leave the normal and shader maps
 //! intact: normal alpha also drives future glow, shader alpha mixes rooms.
-use super::{Patch, contact};
+use super::{Finish, Patch, contact};
 
 pub(super) const AO_STRENGTH: f32 = 0.4;
 
@@ -66,7 +66,7 @@ pub(super) fn surface(
     gloss: usize,
     palette: usize,
     tint: &str,
-    weathered: bool,
+    finish: Finish,
 ) -> Option<()> {
     let (uv, coord, blend, base, ctrl) = match gloss {
         839 => (234, "r3", 654, "r7", "r10"),
@@ -80,9 +80,22 @@ pub(super) fn surface(
         834 => (257, "r7", 674, "r6", "r11"),
         _ => return None,
     };
-    p.def(213, [420., 56., 1.7, 0.5])?;
+    let mineral = finish == Finish::Mineral;
+    let weathered = finish == Finish::Weathered;
+    // Squared footprint limits for the two independent material scales.
+    if mineral {
+        p.def(213, [235., 1.4, 1.45, 0.5])?;
+    } else {
+        p.def(213, [420., 56., 1.7, 0.5])?;
+    }
     p.def(214, [0.0, 0.7548777, 0.5698403, 1.324718])?;
-    if weathered {
+    if mineral {
+        p.def(215, [235., 235., 18., 9.])?;
+        p.def(208, [0.68, 0.23, -0.22, 0.25])?;
+        p.def(207, [-0.49, -0.16, 0.38, 0.65])?;
+        p.def(206, [0.62, 0.29, 0.73, 71.])?;
+        p.def(205, [0.095, 0.17, 0.245, 0.38])?;
+    } else if weathered {
         p.def(215, [420., 420., 97., 9.])?;
         p.def(208, [0.68, 0.23, -0.22, 0.081])?;
         p.def(207, [-0.49, -0.16, 0.38, 0.76])?;
@@ -90,8 +103,15 @@ pub(super) fn surface(
     } else {
         p.def(215, [71.0, 0.35, 0.18, 0.76])?;
     }
-    p.def(216, [1.55, -2.15, 0.45, 0.16])?;
-    if weathered {
+    if mineral {
+        p.def(216, [2.25, -3.1, 0.47, 0.16])?;
+    } else {
+        p.def(216, [1.55, -2.15, 0.45, 0.16])?;
+    }
+    if mineral {
+        p.def(217, [0., 0.52, 0.47, 0.78])?;
+        p.def(209, [0.41, 0.38, 0.48, 0.12])?;
+    } else if weathered {
         p.def(217, [0.83, 0.61, 20., 0.32])?;
         p.def(209, [0.76, 0.42, 0.33, 0.13])?;
     } else {
@@ -127,8 +147,8 @@ pub(super) fn surface(
          mad_sat r15.y -r15.x c213.x c213.z
          mad_sat r15.z -r15.x c213.y c213.z",
     )?;
-    if weathered {
-        return runoff(p, tint);
+    if mineral || weathered {
+        return runoff(p, tint, mineral);
     }
     // Two scales of bilinear value noise. Adjacent cells share edge
     // values, so the surface stays attached during camera motion.
@@ -181,8 +201,8 @@ pub(super) fn surface(
 // corners of the long streaks, fade both fields with the footprint, then
 // use recess and opening height to vary the wash on exposed masonry.
 // The top layer protects trim. Keep r19.xy alive for the window film.
-fn runoff(p: &mut Patch<'_>, tint: &str) -> Option<()> {
-    p.asm(&format!(
+fn runoff(p: &mut Patch<'_>, tint: &str, mineral: bool) -> Option<()> {
+    p.asm(
         "mul r28 r18.xyxy c215
          frc r29 r28
          add r28 r28 -r29
@@ -194,14 +214,60 @@ fn runoff(p: &mut Patch<'_>, tint: &str) -> Option<()> {
          mul r26 r26 c206.w
          frc r26 r26
          lrp r28.zw r29.z r26.xxyw r26.xxxz
-         lrp r19.y r29.w r28.w r28.z
-         frc r28.x r28.x
-         mad r28.x r28.x r28.x r28.x
-         mul r19.x r28.x c206.w
-         frc r19.x r19.x
-         add r19.xy r19 -c213.w
-         mul r19.xy r19 r15.yz
-         mad_sat r28.y r16.x c216.x -c216.w
+         lrp r19.y r29.w r28.w r28.z",
+    )?;
+    if mineral {
+        // Filter the fine octave too. Nearest-cell hashes turn into
+        // conspicuous squares on close views of large atlas tiles.
+        p.asm(
+            "add r26 r28.x c214
+             frc r26 r26
+             mad r26 r26 r26 r26
+             mul r26 r26 c206.w
+             frc r26 r26
+             lrp r28.zw r29.x r26.xxyw r26.xxxz
+             lrp r19.x r29.y r28.w r28.z",
+        )?;
+    } else {
+        p.asm(
+            "frc r28.x r28.x
+             mad r28.x r28.x r28.x r28.x
+             mul r19.x r28.x c206.w
+             frc r19.x r19.x",
+        )?;
+    }
+    p.asm(
+        "add r19.xy r19 -c213.w
+         mul r19.xy r19 r15.yz",
+    )?;
+    if mineral {
+        // The coarse field survives minification. Anchor it before the
+        // repeating atlas transform, and use the actual tangent normal
+        // for signed light along mortar joints. No screen-space grain.
+        return p.asm(&format!(
+            "mul r28.x r19.y c209.x
+             mad r28.x r19.x c209.y r28.x
+             mul r28.w r16.z c206.z
+             mad r28.x -r28.w r28.x r28.x
+             add r17.xy r17 -c213.w
+             mul r17.xy r17 c216
+             add r17.x r17.x r17.y
+             max r17.x r17.x -c216.z
+             min r17.x r17.x c216.z
+             mad r28.x r17.x r15.z r28.x
+             mad_sat r28.y r16.x c216.x -c216.w
+             mad r28.x r28.y -c209.z r28.x
+             add r28.x r28.x -c209.w
+             mul r28.x r28.x r16.y
+             max r28.x r28.x -c207.w
+             dp3 r28.y {tint} c223
+             mul r28.z r16.y c208.w
+             lrp r26.xyz r28.z r28.y {tint}
+             mad {tint}.xyz r26 r28.x r26"
+        ));
+    }
+    p.asm(&format!(
+        "mad_sat r28.y r16.x c216.x -c216.w
          mad r28.w r17.w c209.z c209.w
          mul r28.x r19.x c209.z
          mad r28.x -r19.y r28.w r28.x
@@ -242,6 +308,43 @@ pub(super) fn daylight(p: &mut Patch<'_>, gloss: usize) -> Option<()> {
          mad r28.xyz r15.w c207 r31.x
          mul {sky}.xyz {sky} r28"
     ))
+}
+
+// Keep the stock reflection vector undistorted. The broad sun highlight
+// is inappropriate on masonry but belongs on the clear coat of the panes.
+pub(super) fn clear_coat(p: &mut Patch<'_>, mask: &str, spec: &str) -> Option<()> {
+    p.asm(&format!(
+        "add_sat r27.x c220.x -{mask}
+         mad r27.y r27.x c206.z c206.y
+         mul {spec} {spec} r27.y"
+    ))
+}
+
+// Combine the actual environment sample with a daylight minimum keyed
+// to pane coverage, height and Schlick Fresnel. Protect emissive rooms
+// and fade the sky gradient to zero at night. r0.w is the coefficient
+// of the original mad oC0.xyz, r2, r0.w, r0.
+pub(super) fn reflection(p: &mut Patch<'_>) -> Option<()> {
+    p.asm(
+        "mul r0.w r0.w r30.z
+         min r0.w r0.w c218.z
+         dp3_sat r28.y r0 c223
+         add r28.y c220.x -r28.y
+         mul r28.y r28.y r27.x
+         mul r28.y r28.y r15.w
+         mad r28.x r30.y c217.y c217.w
+         mad_sat r28.x -r17.w c217.z r28.x
+         mul r28.x r28.x r28.y
+         max r0.w r0.w r28.x
+         mul r28.z r28.x c206.x
+         mad r0.xyz r0 -r28.z r0
+         dp3 r28.w r2 c223
+         add r29.xyz r2 -r28.w
+         mad r29.xyz r29 c205.w r2
+         lrp r26.xyz r27.x r29 r2
+         mad r0.xyz r28.x c205 r0
+         max r2.xyz r26 c218.w",
+    )
 }
 
 // Keep the native cube fetch, its derivatives and the other components of

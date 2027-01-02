@@ -97,6 +97,18 @@ static void checkBuildingPixels(IDirect3DDevice9* d,const DWORD* stock,const DWO
     bindTex(4,0x08103050);
     const auto lit=draw(wall.Get(),0,0);
     assert((lit&255)>(off&255)+10 && lit==draw(wall.Get(),255,0xff00));
+    if(splitLight){
+        // A dark room with zero authored specular still reflects skylight.
+        // Only the transparent texels get the daylight floor. No cube,
+        // sky, direct visibility or local lights are bound in this case.
+        bindTex(4,0);
+        const auto night=draw(wall.Get(),0,0);
+        for(int i=0;i<3;++i)c[13][i]=1;
+        const auto glass=draw(wall.Get(),0,0);
+        assert((glass&255)>(night&255)+12 && (glass>>24)==(night>>24));
+        bindTex(2,0xff000000);
+        assert(draw(wall.Get(),0,0)==0xff000000);
+    }
     printf("Building ARGB stock=%08lx shaded=%08lx mid=%08lx clear=%08lx sun=%08lx room=%08lx/%08lx\n",
            original,shaded,partial,clear,sun,off,lit);
     assert(SUCCEEDED(d->SetRenderTarget(0,prior.Get())));

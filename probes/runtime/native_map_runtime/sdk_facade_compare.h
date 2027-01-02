@@ -1,5 +1,5 @@
 #pragma once
-// EA-only hold-to-compare. The 105 and 106 programs use identical relief,
+// EA-only hold-to-compare. The 108 and 109 programs use identical relief,
 // sun and room inputs. The normal path binds the actual game-owned shader.
 // The general terrain cache has 896-word slots; do not resize or evict it
 // for the 16 larger building passes. Retain only bytecode until requested.

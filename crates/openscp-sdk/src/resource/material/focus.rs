@@ -58,7 +58,10 @@ fn assemble(body: &[u32], p: &mut Patch<'_>, reference: bool, city: bool) -> Opt
     } else {
         1. / taps
     };
-    p.def(219, [1. / (OUTER - INNER), RADIUS, norm, 0.000001])?;
+    // Preserve the central focus zone, but keep city facades legible in
+    // the outer field. Photo mode retains its full tilt-shift radius.
+    let radius = if city { RADIUS * 0.25 } else { RADIUS };
+    p.def(219, [1. / (OUTER - INNER), radius, norm, 0.000001])?;
     if scene {
         bloom_constants(p, !reference)?;
         for (i, vectors) in DISK.iter().enumerate() {

@@ -8,10 +8,10 @@ mod cache;
 mod contact;
 #[cfg(feature = "skyline-focus")]
 mod focus;
-#[cfg(feature = "skyline-focus")]
-pub use focus::focus_variant;
 #[cfg(feature = "skyline-photo")]
 pub use focus::city_bloom;
+#[cfg(feature = "skyline-focus")]
+pub use focus::focus_variant;
 #[cfg(feature = "skyline-lights")]
 mod lights;
 #[cfg(feature = "skyline-nature")]
@@ -115,18 +115,18 @@ pub fn material_profile(body: &[u32], out: &mut [u32], compact: bool) -> usize {
 /// independent of the per-launch tier and never admit other material classes.
 #[cfg(feature = "skyline-photo")]
 pub fn facade_material(body: &[u32], out: &mut [u32], tier: u8) -> usize {
-    facade_profile(body, out, tier, true)
+    facade_profile(body, out, tier, Finish::Mineral)
 }
 
-/// EA105 ultra reference for same-view comparison. Includes the same
+/// EA108 ultra reference for same-view comparison. Includes the same
 /// material class and the same relief budget as the new high tier.
 #[cfg(feature = "skyline-photo")]
 pub fn facade_reference(body: &[u32], out: &mut [u32]) -> usize {
-    facade_profile(body, out, 3, false)
+    facade_profile(body, out, 3, Finish::Weathered)
 }
 
 #[cfg(feature = "skyline-photo")]
-fn facade_profile(body: &[u32], out: &mut [u32], tier: u8, enhanced: bool) -> usize {
+fn facade_profile(body: &[u32], out: &mut [u32], tier: u8, finish: Finish) -> usize {
     if !(1..=3).contains(&tier) || !profiles::candidate(body.len()) {
         return 0;
     }
@@ -134,7 +134,7 @@ fn facade_profile(body: &[u32], out: &mut [u32], tier: u8, enhanced: bool) -> us
         return 0;
     };
     let mut p = Patch::new(body, out);
-    if apply_tier(&mut p, pass, body.len(), false, tier, enhanced).is_none() {
+    if apply_tier(&mut p, pass, body.len(), false, tier, finish).is_none() {
         return 0;
     }
     p.len
@@ -242,7 +242,16 @@ fn shallow_finish(p: &mut Patch) -> Option<()> {
 }
 
 fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<()> {
-    apply_tier(p, pass, n, compact, 0, false)
+    apply_tier(p, pass, n, compact, 0, Finish::Original)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Finish {
+    Original,
+    #[cfg(feature = "skyline-photo")]
+    Weathered,
+    #[cfg(feature = "skyline-photo")]
+    Mineral,
 }
 
 fn apply_tier(
@@ -251,7 +260,7 @@ fn apply_tier(
     n: usize,
     compact: bool,
     tier: u8,
-    _enhanced: bool,
+    _finish: Finish,
 ) -> Option<()> {
     use Pass::*;
     p.put(&[0xffff0300])?;
@@ -297,35 +306,41 @@ fn apply_tier(
             #[cfg(feature = "skyline-photo")]
             let detailed = tier == 3 && eye != NONE;
             #[cfg(feature = "skyline-photo")]
-            let weathered = detailed && _enhanced;
+            let weathered = detailed && _finish != Finish::Original;
+            #[cfg(feature = "skyline-photo")]
+            let mineral = detailed && _finish == Finish::Mineral;
+            #[cfg(not(feature = "skyline-photo"))]
+            let mineral = false;
             #[cfg(not(feature = "skyline-photo"))]
             let weathered = false;
             #[cfg(feature = "skyline-photo")]
             if detailed {
-                building::surface(p, gloss.0, tint.0, tint.1, weathered)?;
+                building::surface(p, gloss.0, tint.0, tint.1, _finish)?;
             }
             p.at(tint.0)?;
-            let reg = tint.1;
-            let name = reg.split('.').next()?;
-            let (rgb, src) = match reg.split_once('.').map(|t| t.1) {
-                Some("yzw") => ("yzw", "yzww"),
-                Some("xzw") => ("xzw", "xzww"),
-                _ => ("xyz", "xyzw"),
-            };
-            p.asm(&format!("dp3_sat r31.x {name}.{src} c223"))?;
-            if tier >= 2 {
-                // Limit the contrast gain by remaining headroom. White trim
-                // stays white while the midtone slope separates brick joints.
-                p.asm("add r31.y c220.x -r31.x")?;
+            if !mineral {
+                let reg = tint.1;
+                let name = reg.split('.').next()?;
+                let (rgb, src) = match reg.split_once('.').map(|t| t.1) {
+                    Some("yzw") => ("yzw", "yzww"),
+                    Some("xzw") => ("xzw", "xzww"),
+                    _ => ("xyz", "xyzw"),
+                };
+                p.asm(&format!("dp3_sat r31.x {name}.{src} c223"))?;
+                if tier >= 2 {
+                    // Limit the contrast gain by remaining headroom. White trim
+                    // stays white while the midtone slope separates brick joints.
+                    p.asm("add r31.y c220.x -r31.x")?;
+                }
+                p.asm(
+                    "mul r31.x r31.x c220.w
+                       add r31.x r31.x -c223.w",
+                )?;
+                if tier >= 2 {
+                    p.asm("mul r31.x r31.x r31.y")?;
+                }
+                p.asm(&format!("mad {name}.{rgb} {name} r31.x {name}"))?;
             }
-            p.asm(
-                "mul r31.x r31.x c220.w
-                   add r31.x r31.x -c223.w",
-            )?;
-            if tier >= 2 {
-                p.asm("mul r31.x r31.x r31.y")?;
-            }
-            p.asm(&format!("mad {name}.{rgb} {name} r31.x {name}"))?;
             if normal != NONE {
                 p.at(normal.0)?;
                 let xy = if normal.1 == "r0.yzw" {
@@ -406,7 +421,10 @@ fn apply_tier(
                     _ => return None,
                 };
                 p.at(n - 38)?;
-                if weathered {
+                if mineral {
+                    #[cfg(feature = "skyline-photo")]
+                    building::clear_coat(p, mask, spec)?;
+                } else if weathered {
                     #[cfg(feature = "skyline-photo")]
                     building::film(p, n, gloss.0, mask, spec)?;
                 } else {
@@ -427,7 +445,10 @@ fn apply_tier(
                 p.at(n - 6)?;
                 #[cfg(not(feature = "skyline-photo"))]
                 let detailed = false;
-                if detailed {
+                if mineral {
+                    #[cfg(feature = "skyline-photo")]
+                    building::reflection(p)?;
+                } else if detailed {
                     #[cfg(feature = "skyline-photo")]
                     building::glazing(p)?;
                 } else {

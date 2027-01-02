@@ -145,17 +145,56 @@ fn trace_city(x:u32,y:u32,z:f32,base:vec3f,left:u32) -> vec3f {
         occlusion+=horizon;
     }
     let receiver=1.-smoothstep(.52,.96,luma(base));
-    let ao=min(.58,occlusion*.185);
+    // Concentrate contact shade near the receiver. A single grazing
+    // occluder should be visible under a sill without turning an entire
+    // enclosed street black. Limit bounced light behind the occluder.
+    let ao=.68*(1.-exp(-.49*occlusion));
     let diffuse=base*(1.-ao*receiver);
     let radiance=incoming*.125;
-    let bounced=sqrt(diffuse*diffuse+radiance*(.12+base*.68));
+    let bounced=sqrt(diffuse*diffuse+radiance*(.10+base*.56)*(1.-ao));
     return mix(diffuse,bounced,receiver);
+}
+
+// Two band-limited scales of local illumination, read from the original
+// pre-HUD scene. Reject unrelated surfaces (and sky), hard color edges,
+// bright light sources and samples outside this half of a split frame.
+// The color-only fallback never addresses the depth plane.
+fn local_light(x:u32,y:u32,left:u32,base:vec3f) -> vec3f {
+    let depth=(frame.split & 4u)!=0u;
+    var z=0.;
+    if(depth) {
+        z=z_at(x,y);
+        if(!(z>0. && z<.9999998)){return base;}
+    }
+    let center=luma(read_rgb(x,y));
+    let weight=smoothstep(.025,.14,center)*(1.-smoothstep(.63,.91,center));
+    if(weight<=0.){return base;}
+    let scale=clamp(f32(frame.height)/1080.,.8,3.);
+    let axes=array<vec2i,8>(vec2i(1,0),vec2i(-1,0),vec2i(0,1),vec2i(0,-1),
+        vec2i(1,1),vec2i(-1,1),vec2i(-1,-1),vec2i(1,-1));
+    var local=vec2f(0);
+    for(var k=0u;k<2u;k++){
+        let r=i32(round(select(2.,7.,k==1u)*scale));
+        for(var i=0u;i<8u;i++){
+            let q=vec2i(i32(x),i32(y))+axes[i]*r;
+            if(q.x<=i32(left)||q.y<0||q.x>=i32(frame.width)||q.y>=i32(frame.height)){continue;}
+            let a=u32(q.x);
+            let b=u32(q.y);
+            if(depth && !same_surface(z,z_at(a,b))){continue;}
+            let d=center-luma(read_rgb(a,b));
+            local[k]+=d*(1.-smoothstep(.055,.21,abs(d)));
+        }
+    }
+    let detail=clamp(dot(local,vec2f(.132,.080)),-.049,.042);
+    // Preserve neutral grays and avoid amplifying chromatic fringes.
+    let gain=1.+weight*detail/max(luma(base),.14);
+    return base*gain;
 }
 
 fn light_scene(x:u32,y:u32,packed:u32) -> u32 {
     let color=unpack4x8unorm(packed);
     let left=select(0u,frame.width/2u,(frame.split & 1u)!=0u);
-    var c=color.bgr;
+    var c=local_light(x,y,left,color.bgr);
     if((frame.split & 4u)!=0u) {
         c=trace_city(x,y,z_at(x,y),c,left);
     }
