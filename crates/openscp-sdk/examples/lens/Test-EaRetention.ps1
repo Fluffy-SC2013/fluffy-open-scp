@@ -37,6 +37,7 @@ function Read-EaBundle([string]$Exe) {
 }
 
 function Get-EaGraphicsImage([string]$kitName) {
+    if ($kitName -eq '116-EA') { return 'Skyline116.exe' }
     if ($kitName -in '109-EA','110-EA','111-EA','112-EA','113-EA','114-EA','115-EA') { return 'Skyline109.exe' }
     if ($kitName -in '107-EA','108-EA') { return 'Skyline107.exe' }
     if ($kitName -in '84-EA','85-EA','86-EA','87-EA','88-EA','89-EA','90-EA','91-EA','92-EA','93-EA','94-EA','95-EA','96-EA','97-EA','98-EA','99-EA','100-EA','101-EA','102-EA','103-EA','104-EA','105-EA','106-EA') { return 'Skyline84.exe' }
@@ -173,10 +174,11 @@ foreach ($kit in $kits) {
     }
     $graphicsHash = $workerHash
     if ($kit.Name -in '86-EA','87-EA','88-EA','89-EA','90-EA','91-EA','92-EA','93-EA','94-EA','95-EA','96-EA','97-EA','98-EA','99-EA','100-EA','101-EA','102-EA','103-EA','104-EA','105-EA','106-EA' -or $pair[$kit.Name].capture86) {
-        $sink = Join-Path $game 'SimCity/Capture86.exe'
+        $captureImage = if ($kit.Name -eq '116-EA') { 'Capture116.exe' } else { 'Capture86.exe' }
+        $sink = Join-Path $game "SimCity/$captureImage"
         [OpenScp.EaDelivery]::CheckLabel($sink)
         $hash = (Get-FileHash -LiteralPath $sink).Hash
-        if ($hash -ne $pair[$kit.Name].capture86 -or @($build -match "^$hash\s+Capture86\.exe$").Count -ne 1) {
+        if ($hash -ne $pair[$kit.Name].capture86 -or @($build -match "^$hash\s+$([regex]::Escape($captureImage))$").Count -ne 1) {
             throw "录制程序配对失败 / Capture worker mismatch $sink"
         }
         $codec = @($build -match '^[A-Fa-f0-9]{64}  [A-Za-z]:[\\/].*[\\/]ffmpeg\.exe$')
