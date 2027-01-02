@@ -354,15 +354,15 @@ static void sceneTrial(IDirect3DDevice9* dev){
         assert(read->UnlockRect()==S_OK);
     }
     assert(center[0]==center[1] && center[1]!=center[2]);
+    static constexpr DWORD kSimpleQuadFull[12]={
+        0xffff0300u,
+        0x0200001fu,0x80000005u,0x90230000u,
+        0x0200001fu,0x90000000u,0xa00f0800u,
+        0x03000042u,0x802f0800u,0x90e40000u,0xa0e40800u,
+        0x0000ffffu
+    };
     // Verify retail HDRColor -> offscreen ClearBloom -> selectionDepth switch -> BackBuffer simpleQuad boundary.
     {
-        static constexpr DWORD kSimpleQuadFull[12]={
-            0xffff0300u,
-            0x0200001fu,0x80000005u,0x90230000u,
-            0x0200001fu,0x90000000u,0xa00f0800u,
-            0x03000042u,0x802f0800u,0x90e40000u,0xa0e40800u,
-            0x0000ffffu
-        };
         ComPtr<IDirect3DPixelShader9> simpleQuad;
         assert(SUCCEEDED(dev->CreatePixelShader(kSimpleQuadFull,&simpleQuad)));
         ComPtr<Surface> hdr,selZ;
@@ -496,6 +496,69 @@ static void sceneTrial(IDirect3DDevice9* dev){
     city=false;
     assert(dev->BeginScene()==S_OK && dev->EndScene()==S_OK && !city_vk::active);
 #ifdef OPENSCP_SCENE77
+#ifdef OPENSCP_SCENE107
+    // Admit a fresh authored city at Ultra. Changing the tier on an existing
+    // stock worker would mask a missing depth allocation on large maps.
+    selectedTier=3;
+    authored=city=true;
+    ++testRenderEpoch;
+    for(int i=0;i<2;++i)assert(dev->BeginScene()==S_OK && dev->EndScene()==S_OK);
+    {
+        auto map=city_vk::active;
+        assert(map && map->sceneStorage);
+        waitWorker(*map);
+        ComPtr<IDirect3DPixelShader9> blit;
+        assert(dev->CreatePixelShader(kSimpleQuadFull,&blit)==S_OK);
+        ComPtr<IDirect3DTexture9> ldr;
+        ComPtr<Surface> color;
+        assert(dev->CreateTexture(desc.Width,desc.Height,1,D3DUSAGE_RENDERTARGET,
+            D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&ldr,nullptr)==S_OK);
+        assert(ldr->GetSurfaceLevel(0,&color)==S_OK);
+        DWORD bounce=0;
+        for(bool reference:{false,true,false}){
+            assert(dev->BeginScene()==S_OK && city_vk::illuminate);
+            if(reference){
+                // Replay the held chord's scene state without sending OS input.
+                city_vk::illuminate=false;
+                contour::composite::begin(dev,true,false);
+            }
+            assert(dev->SetRenderTarget(0,color.Get())==S_OK);
+            assert(dev->SetDepthStencilSurface(z.Get())==S_OK);
+            assert(dev->SetRenderState(D3DRS_ZENABLE,D3DZB_TRUE)==S_OK);
+            assert(dev->SetRenderState(D3DRS_ZWRITEENABLE,TRUE)==S_OK);
+            assert(dev->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff202020,.9f,0)==S_OK);
+            D3DRECT wall{0,0,49,64},lamp{0,24,49,38};
+            assert(dev->Clear(1,&wall,D3DCLEAR_ZBUFFER,0,.89f,0)==S_OK);
+            assert(dev->Clear(1,&lamp,D3DCLEAR_TARGET,0xff2020ff,1,0)==S_OK);
+            assert(dev->SetRenderTarget(0,back.Get())==S_OK);
+            assert(dev->SetDepthStencilSurface(nullptr)==S_OK);
+            assert(dev->SetPixelShader(blit.Get())==S_OK);
+            assert(dev->SetTexture(0,ldr.Get())==S_OK && frame.done);
+            assert(city_vk::active==map && map->frameMode==(reference?2u:12u));
+            assert(dev->SetTexture(0,nullptr)==S_OK && dev->SetPixelShader(nullptr)==S_OK);
+            assert(dev->StretchRect(color.Get(),nullptr,back.Get(),nullptr,D3DTEXF_NONE)==S_OK);
+            assert(dev->EndScene()==S_OK);
+            assert(dev->GetRenderTargetData(back.Get(),read.Get())==S_OK);
+            D3DLOCKED_RECT rect{};
+            assert(read->LockRect(&rect,nullptr,D3DLOCK_READONLY)==S_OK);
+            auto rgb=[&](int x,int y){
+                return reinterpret_cast<DWORD*>(static_cast<BYTE*>(rect.pBits)+y*rect.Pitch)[x]&0xffffff;
+            };
+            const DWORD edge=rgb(49,45),flat=rgb(96,45),lit=rgb(50,31);
+            if(reference)assert(edge==flat && lit==flat && lit!=bounce);
+            else{
+                assert((edge&255)+2<(flat&255) && (lit&255)>(flat&255)+10);
+                assert(!bounce || lit==bounce);
+                bounce=lit;
+            }
+            assert(read->UnlockRect()==S_OK);
+        }
+        puts("PASS authored Ultra LDR re-blit, D24 shadow and blue bounce, 106 reference and resume");
+    }
+    city=authored=false;
+    assert(dev->BeginScene()==S_OK && dev->EndScene()==S_OK && !city_vk::active);
+    selectedTier=4;
+#endif
     // Exercise the actual two-plane large-map path. Move an isolated bright
     // sample by one pixel and verify symmetric coverage with no history.
     authored=city=true;

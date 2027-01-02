@@ -176,8 +176,7 @@ static HRESULT WINAPI begin(Device* d){
 #ifdef OPENSCP_SCENE107
     // F6 now compares the entire 107 lighting pass against 106. Both
     // sides use the same original 106 building material and relief.
-    city_vk::illuminate=inCity && !disabled && !recording && sdkFacadeTier()==3 &&
-                        !sdkSelectedMaterials() && !cityChord(VK_F6);
+    city_vk::illuminate=inCity && !disabled && !recording && city_vk::ultraProfile() && !cityChord(VK_F6);
 #else
     facadeCompare::held=inCity && !disabled && !recording && sdkFacadeTier()==3 && cityChord(VK_F6);
 #endif

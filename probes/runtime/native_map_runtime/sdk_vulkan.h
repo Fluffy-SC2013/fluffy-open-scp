@@ -31,6 +31,11 @@ extern "C" bool authoredMapActive();
 namespace city_vk {
 #ifdef OPENSCP_SCENE107
 inline thread_local bool illuminate=false;
+#ifdef OPENSCP_SDK_PRELOAD
+extern "C" unsigned sdkFacadeTier();
+extern "C" unsigned sdkSelectedMaterials();
+inline bool ultraProfile(){return sdkFacadeTier()==3 && !sdkSelectedMaterials();}
+#endif
 #endif
 #ifdef OPENSCP_SKYLINE_ISOLATE
 // Device selection happens before the map is known. Do not force 9On12
@@ -543,12 +548,17 @@ struct Resolve {
                     ++sequence;
                     status=-14;
 #ifdef OPENSCP_SKYLINE_FENCE
+#ifdef OPENSCP_SCENE107
+                    const DWORD outputBudget=(frameMode&8u)?120u:33u;
+#else
+                    constexpr DWORD outputBudget=33u;
+#endif
                     // After waking the worker we can record the return copy
                     // without resetting the allocator. The input list is closed.
                     // Retire the submission even if recording fails. Never
                     // give 9On12 a fence for a copy we did not enqueue.
 #ifdef OPENSCP_ASYNC_RETURN
-                    if(preUI && asyncReady && handoff.arm(sequence)){
+                    if(preUI && asyncReady && handoff.arm(sequence,outputBudget)){
                         // Queue both the conditional copy and its private
                         // return signal before returning the borrowed surface.
                         // The CPU never signals the Vulkan timeline.
@@ -571,11 +581,7 @@ struct Resolve {
 #endif
                     {
                         const bool recorded=!overlap || recordOutput();
-#ifdef OPENSCP_SCENE107
-                        const bool complete=waitForOutput(bounded,(frameMode&8u)?120u:33u);
-#else
-                        const bool complete=waitForOutput(bounded);
-#endif
+                        const bool complete=waitForOutput(bounded,outputBudget);
                         if(!recorded)status=-11;
                         else if(!complete){
                             if(late){slot.done=ready;status=0;}
@@ -869,7 +875,13 @@ inline bool finish(IDirect3DDevice9* dev,bool city,bool split
         if(next)next->rechecking=retry.attempts!=0;
 #endif
 #ifdef OPENSCP_SCENE74
+        // Allocate for the selected tier, even if the first frame is a
+        // comparison or EndScene has already cleared the per-frame flag.
+#if defined(OPENSCP_SCENE107) && defined(OPENSCP_SDK_PRELOAD)
+        if(next)next->sceneStorage=!authoredMapActive() || ultraProfile();
+#else
         if(next)next->sceneStorage=!authoredMapActive();
+#endif
 #endif
         int status=next?next->init(device.Get(),image.Width,image.Height):-1;
 #ifdef OPENSCP_SCENE74

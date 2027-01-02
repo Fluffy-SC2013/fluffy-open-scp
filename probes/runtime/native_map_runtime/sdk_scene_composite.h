@@ -44,6 +44,11 @@ static void begin(Device* d,bool ready,bool down){
     if(!r->sceneStorage || authoredMapActive())return;
 #endif
     frame.useDepth=r->sceneStorage;
+#ifdef OPENSCP_SCENE107
+    // The 106 reference on authored maps used the two-color-plane resolve.
+    // Retain the allocation, but don't sample depth while comparing.
+    if(authoredMapActive() && !city_vk::illuminate)frame.useDepth=false;
+#endif
     if(FAILED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&frame.back)))return;
     frame.device=d;frame.width=r->width;frame.height=r->height;
     frame.epoch=city_vk::admittedEpoch;
