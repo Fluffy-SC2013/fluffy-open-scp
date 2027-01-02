@@ -61,7 +61,7 @@ impl Studio {
         let gpu = self.gpu.clone();
         self.read_service(
             cx,
-            move |_| {
+            move |_| crate::ui::shell::packages::preview_job::prepare(|| {
                 let group_title = group.clone();
                 let mut dto = map_panel_region_3d(path, group).map_err(support::invalid)?;
                 // Saves can contribute a city grid that has no counterpart
@@ -97,7 +97,7 @@ impl Studio {
                 let data = prepare(&gpu, dto, &std::sync::atomic::AtomicBool::new(false))
                     .map_err(support::invalid)?;
                 Ok((gpu, data))
-            },
+            }),
             move |s, (gpu, data), _| {
                 s.gpu.get_or_insert(gpu);
                 let fields = &mut s.shell.flow.fields;
@@ -178,22 +178,21 @@ impl ResourcePreview {
                 self.surface.upload(engine, site, id);
             }
         }
-        let mut engine = self.data.engine.take().unwrap();
+        let Some(mut engine) = self.data.engine.take() else { return };
         let ticket = self.bounds.clone();
-        let task = cx.background_executor().spawn(async move {
-            let result = engine
-                .draw(shot)
-                .map(|image| Arc::new(RenderImage::new(vec![image::Frame::new(image)])));
-            (engine, result)
+        let task = crate::ui::shell::packages::preview_job::draw(cx.background_executor(), move || {
+            let pixels = engine.draw(shot)?;
+            let image = Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]));
+            Ok((engine, image))
         });
         cx.spawn(async move |this, cx| {
-            let (engine, result) = task.await;
+            let result = task.await;
             let _ = this.update(cx, |s, cx| {
                 let Some(v) = current(s).filter(|v| Rc::ptr_eq(&ticket, &v.bounds)) else {
                     return;
                 };
                 match result {
-                    Ok(image) => {
+                    Ok((engine, image)) => {
                         v.release(cx);
                         v.frame = Some((shot, image));
                         v.data.engine = Some(engine);
@@ -483,17 +482,13 @@ impl ResourcePreview {
         }
         panel(p)
             .flex_1()
+            .when_some(self.error.as_ref(), |d, e| d.child(crate::ui::feedback::banner(p, e)))
             .child(top)
             .child(layers)
             .child(stage)
             .child(switches)
-            .when(self.frame.is_none(), |d| {
-                d.child(muted(
-                    p,
-                    self.error
-                        .clone()
-                        .unwrap_or_else(|| l.t("正在生成地区预览…", "Rendering region…").into()),
-                ))
+            .when(self.frame.is_none() && self.error.is_none(), |d| {
+                d.child(muted(p, l.t("正在生成地区预览…", "Rendering region…")))
             })
     }
 }

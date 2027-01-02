@@ -376,14 +376,13 @@ impl Panel {
         };
         let generation = self.generation;
         self.last_frame = std::time::Instant::now();
-        let task = cx.background_executor().spawn(async move {
-            let result = engine
-                .draw(shot)
-                .map(|pixels| Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])));
-            (engine, result)
+        let task = crate::ui::shell::packages::preview_job::draw(cx.background_executor(), move || {
+            let pixels = engine.draw(shot)?;
+            let image = Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]));
+            Ok((engine, image))
         });
         cx.spawn(async move |this, cx| {
-            let (engine, result) = task.await;
+            let result = task.await;
             let _ = this.update(cx, |s, cx| {
                 let m = &mut s.shell.tools.map;
                 if m.generation != generation {
@@ -393,7 +392,7 @@ impl Panel {
                     return;
                 };
                 match result {
-                    Ok(img) => {
+                    Ok((engine, img)) => {
                         plan.engine = Some(engine);
                         if let Some((_, old)) = m.frame.replace((shot, img)) {
                             crate::ui::frame_retirement::retire(cx, old);

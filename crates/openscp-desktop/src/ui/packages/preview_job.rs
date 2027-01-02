@@ -28,6 +28,10 @@ fn failure(code: &str, selected: Option<&Tgi>, detail: &str) -> CommandError {
     }
 }
 
+pub(super) fn frame_error(selected: Option<&Tgi>, error: anyhow::Error) -> CommandError {
+    failure(FRAME, selected, &error.to_string())
+}
+
 pub(super) fn run<T>(
     stage: &'static str,
     selected: Option<&Tgi>,
@@ -78,7 +82,39 @@ where
     T: Send + 'static,
     F: FnOnce() -> Result<T, CommandError> + Send + 'static,
 {
-    let executor = cx.background_executor();
+    spawn_on(cx.background_executor(), stage, selected, work)
+}
+
+// Renderers use anyhow (including recoverable draft errors). Preserve their
+// own errors while containing panics and bounding the wait on the UI side.
+pub(in crate::ui::shell) fn draw<T, F>(
+    executor: &gpui::BackgroundExecutor,
+    work: F,
+) -> impl Future<Output = anyhow::Result<T>> + use<T, F>
+where
+    T: Send + 'static,
+    F: FnOnce() -> anyhow::Result<T> + Send + 'static,
+{
+    let job = spawn_on(executor, FRAME, None, move || Ok(work()));
+    async move { job.await.map_err(|e| anyhow::Error::msg(error_text(e)))? }
+}
+
+pub(in crate::ui::shell) fn prepare<T>(
+    work: impl FnOnce() -> Result<T, CommandError>,
+) -> Result<T, CommandError> {
+    run(FRAME, None, || Ok(work()))?
+}
+
+fn spawn_on<T, F>(
+    executor: &gpui::BackgroundExecutor,
+    stage: &'static str,
+    selected: Option<&Tgi>,
+    work: F,
+) -> impl Future<Output = Result<T, CommandError>> + use<T, F>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, CommandError> + Send + 'static,
+{
     let id = selected.cloned();
     let job = executor.spawn(async move { run(stage, id.as_ref(), work) });
     with_deadline(
@@ -93,6 +129,22 @@ where
 mod tests {
     use super::*;
     use std::future::{pending, ready};
+    #[cfg(all(feature = "overview-tests", feature = "shell-smoke", debug_assertions))]
+    #[test]
+    fn preview_job_worker_failure_does_not_abort_next_frame() {
+        let mut cx = gpui::TestAppContext::single();
+        let executor = cx.background_executor.clone();
+        let failed = draw(&executor, || -> anyhow::Result<()> {
+            panic!("invalid draw")
+        });
+        cx.run_until_parked();
+        let diagnostic = pollster::block_on(failed).unwrap_err().to_string();
+        assert!(diagnostic.contains(FRAME) && diagnostic.contains("invalid draw"));
+        let next = draw(&executor, || Ok(42));
+        cx.run_until_parked();
+        assert_eq!(pollster::block_on(next).unwrap(), 42);
+    }
+
     #[test]
     fn preview_job_deadline_and_recovery() {
         let timed = pollster::block_on(with_deadline(

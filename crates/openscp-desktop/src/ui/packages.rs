@@ -20,7 +20,7 @@ mod model;
 #[path = "packages/model_loading.rs"]
 mod model_loading;
 #[path = "packages/preview_job.rs"]
-mod preview_job;
+pub(super) mod preview_job;
 #[path = "packages/properties.rs"]
 mod properties;
 pub(super) use properties::ProjectGallery;

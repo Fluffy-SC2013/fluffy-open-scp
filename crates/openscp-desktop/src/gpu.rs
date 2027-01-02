@@ -129,6 +129,29 @@ impl Gpu {
         )?);
         Ok(painter)
     }
+    /// Wait for this preview only. A stalled driver must not hold a preview
+    /// worker forever or block the next resource on unrelated submissions.
+    pub(crate) fn read_preview_buffer(
+        &self,
+        submission: w::SubmissionIndex,
+        buffer: &w::Buffer,
+        copy: impl FnOnce(&[u8]) -> Vec<u8>,
+    ) -> Result<Vec<u8>> {
+        use std::time::Duration;
+        let slice = buffer.slice(..);
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        slice.map_async(w::MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+        self.device.poll(w::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(Duration::from_secs(10)),
+        })?;
+        rx.recv_timeout(Duration::from_secs(1))??;
+        let pixels = copy(&slice.get_mapped_range());
+        buffer.unmap();
+        Ok(pixels)
+    }
     pub async fn new() -> Result<Self> {
         // Use DXGI on Windows. On hybrid systems the default headless
         // adapter may have no presentation modes for the GPUI child HWND.

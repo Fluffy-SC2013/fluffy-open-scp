@@ -222,10 +222,12 @@ impl Studio {
         };
         cx.spawn(async move |this, cx| {
             loop {
-                let result = cx
-                    .background_executor()
-                    .spawn(async move { request.run() })
-                    .await;
+                let result = crate::ui::shell::packages::preview_job::draw(
+                    cx.background_executor(),
+                    move || request.run().map_err(anyhow::Error::msg),
+                )
+                .await
+                .map_err(|e| e.to_string());
                 let next = this.update(cx, |s, cx| s.finish_region(result, cx));
                 let Ok(Some(work)) = next else {
                     break;

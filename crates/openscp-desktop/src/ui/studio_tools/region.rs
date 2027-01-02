@@ -502,8 +502,9 @@ impl Studio {
                     .border_color(rgb(p.danger))
                     .px_2()
                     .child(div().flex_1().text_color(rgb(p.danger)).child(format!(
-                        "{} · {error}",
-                        l.t("地图读取失败", "Map read failed")
+                        "{} · {}",
+                        l.t("地图读取失败", "Map read failed"),
+                        crate::ui::feedback::message(error, l)
                     )))
                     .child(
                         ctl(

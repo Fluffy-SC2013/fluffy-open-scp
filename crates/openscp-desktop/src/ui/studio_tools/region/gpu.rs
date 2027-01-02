@@ -791,7 +791,7 @@ impl Scene {
         {
             self.target = Some(Target::new(d, shot.size));
         }
-        let target = self.target.as_ref().unwrap();
+        let target = self.target.as_ref().ok_or_else(|| anyhow::anyhow!("texture.size"))?;
         let eye = shot.camera.eye();
         let color_view = target.color.create_view(&Default::default());
         let depth = target.depth.clone();
@@ -837,8 +837,7 @@ impl Scene {
                 },
             );
         }
-        let target = self.target.as_ref().unwrap();
-        let d = &self.gpu.device;
+        let target = self.target.as_ref().ok_or_else(|| anyhow::anyhow!("texture.size"))?;
         encoder.copy_texture_to_buffer(
             target.color.as_image_copy(),
             w::TexelCopyBufferInfo {
@@ -852,19 +851,8 @@ impl Scene {
             target.color.size(),
         );
         let submission = self.gpu.queue.submit([encoder.finish()]);
-        let slice = target.pixels.slice(..);
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        slice.map_async(w::MapMode::Read, move |result| {
-            let _ = tx.send(result);
-        });
-        d.poll(w::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: None,
-        })?;
-        rx.recv()??;
-        let bytes = slice.get_mapped_range().to_vec();
-        target.pixels.unmap();
-        Ok(RgbaImage::from_raw(width, height, bytes).unwrap())
+        let bytes = self.gpu.read_preview_buffer(submission, &target.pixels, |data| data.to_vec())?;
+        RgbaImage::from_raw(width, height, bytes).ok_or_else(|| anyhow::anyhow!("texture.size"))
     }
 }
 

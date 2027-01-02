@@ -363,7 +363,7 @@ impl Stage {
                         state.error = None;
                         let mut native = state.native.take();
                         let prior_picks = state.picks.clone();
-                        let task = cx.background_executor().spawn(async move {
+                        let task = preview_job::draw(cx.background_executor(), move || {
                             let started = std::time::Instant::now();
                             let mut scene = prior;
                             let patched = if patch && let Some(v) = scene.as_mut() {
@@ -383,7 +383,7 @@ impl Stage {
                                 None => {
                                     let gpu = match gpu {
                                         Some(gpu) => gpu,
-                                        None => Gpu::new().await?,
+                                        None => pollster::block_on(Gpu::new())?,
                                     };
                                     Box::new(Renderer::load(
                                         app.clone(),
@@ -406,7 +406,10 @@ impl Stage {
                             let started = std::time::Instant::now();
                             let rendered = match scene.paint(request.1, request.2) {
                                 Ok(image) => image,
-                                Err(error) if workbench => return Ok(Err((Some(scene),error))),
+                                Err(error) if workbench => {
+                                    scene.scene.target = None;
+                                    return Ok(Err((Some(scene), error)));
+                                }
                                 Err(error) => return Err(error),
                             };
                             let ms = started.elapsed().as_secs_f64() * 1000.;
@@ -550,21 +553,7 @@ impl Stage {
             })
             .when(state.frame.is_none() || state.error.is_some(), |d| {
                 if let Some(reason) = &state.error {
-                    d.child(
-                        muted(
-                            p,
-                            format!(
-                                "{} · {}",
-                                p.language.t(
-                                    "预览不可用，请检查原版资源包",
-                                    "Preview unavailable. Check the game packages"
-                                ),
-                                crate::ui::feedback::message(reason, p.language)
-                            ),
-                        )
-                        .p_2()
-                        .text_color(rgb(p.danger)),
-                    )
+                    d.child(crate::ui::feedback::banner(p, reason).absolute().top_0().left_0())
                 } else {
                     d.child(model_loading::logo(p))
                 }
@@ -725,7 +714,7 @@ impl Renderer {
                     if anchor.is_none() && path.with_file_name("SimCity_Game.package").is_file() {
                         studio_tools::scope::acquire(
                             &app,
-                            path.parent().unwrap().display().to_string(),
+                            path.parent().context("entry.index")?.display().to_string(),
                             false,
                             |scope| {
                                 app.block_on(service::city_camera::city_camera_preview_packages(
@@ -912,7 +901,7 @@ impl Renderer {
             .painter
             .draw(&scene.gpu, &mut scene.editor, size, &fx.input)?;
         let depth = scene.painter.workbench_depth().context("camera.depth")?;
-        let target = &scene.target.as_ref().unwrap().view;
+        let target = &scene.target.as_ref().context("texture.size")?.view;
         let focus = effects::focus(lens, (z - self.ground) * extent, v.pitch, aspect);
         fx.apply(
             &scene.gpu,

@@ -179,18 +179,9 @@ impl Scene {
             target.texture.size(),
         );
         let submitted = self.gpu.queue.submit([encoder.finish()]);
-        let slice = target.staging.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(w::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        self.gpu.device.poll(w::PollType::Wait {
-            submission_index: Some(submitted),
-            timeout: Some(Duration::from_secs(10)),
+        let data = self.gpu.read_preview_buffer(submitted, &target.staging, |bytes| {
+            compact_rows(bytes, target.dimensions)
         })?;
-        rx.recv_timeout(Duration::from_secs(1))??;
-        let data = compact_rows(&slice.get_mapped_range(), target.dimensions);
-        target.staging.unmap();
         let frame = image::RgbaImage::from_raw(width, height, data).context("texture.size")?;
         Ok(Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))
     }
@@ -414,7 +405,7 @@ impl Studio {
             return;
         };
         let Some(mut scene) = viewer.engine.take() else {
-            viewer.pending = true;
+            viewer.pending = viewer.viewer.frame_error.is_none();
             return;
         };
         viewer.pending = false;
@@ -431,25 +422,48 @@ impl Studio {
         viewer.viewer.apply(&mut scene.editor, viewer.night);
         let serial = viewer.serial.clone();
         let started = std::time::Instant::now();
-        let source = self.shell.browser.selected.clone();
-        let job = cx.background_executor().spawn(async move {
-            let result = preview_job::run(preview_job::FRAME, source.as_ref(), || {
-                scene.paint(dimensions).map_err(support::invalid)
-            });
-            if result.is_err() {
-                // A failed readback may leave a pending mapping on this target.
-                scene.target = None;
-            }
-            (scene, result)
-        });
+        let job = preview_job::spawn(
+            cx,
+            preview_job::FRAME,
+            self.shell.browser.selected.as_ref(),
+            move || {
+                let result = scene.paint(dimensions);
+                if result.is_err() {
+                    // A failed readback may leave a pending mapping on this target.
+                    scene.target = None;
+                }
+                Ok((scene, result))
+            },
+        );
         cx.spawn(async move |this, cx| {
-            let (scene, result) = job.await;
+            let outcome = job.await;
             let _ = this.update(cx, |s, cx| {
                 let deck = &mut s.shell.browser.deck;
                 if deck.generation != token {
                     return;
                 }
                 let Some(view) = &mut deck.model else { return };
+                let (scene, result) = match outcome {
+                    Ok((scene, result)) => (scene, result.map_err(|e| {
+                        preview_job::frame_error(s.shell.browser.selected.as_ref(), e)
+                    })),
+                    Err(error) => {
+                        // A panicked or expired worker no longer owns a reusable scene.
+                        // Never put it back into a newly selected model or LOD.
+                        let failed = if Arc::ptr_eq(&view.serial, &serial) {
+                            Some(view)
+                        } else {
+                            view.viewer.original_lod.as_deref_mut()
+                                .filter(|cached| Arc::ptr_eq(&cached.serial, &serial))
+                        };
+                        if let Some(panel) = failed {
+                            panel.pending = false;
+                            panel.viewer.frame_error = Some(error_text(error));
+                            cx.notify();
+                        }
+                        return;
+                    }
+                };
                 if !Arc::ptr_eq(&view.serial, &serial) {
                     if let Some(cached) = &mut view.viewer.original_lod
                         && Arc::ptr_eq(&cached.serial, &serial)
@@ -720,7 +734,7 @@ impl Studio {
                             d.generation = d.generation.wrapping_add(1);
                             cx.notify();
                         },
-                    ))
+                    ).debug_selector(|| "pkg-model-back".into()))
                     .child(deck::title(p, m.name.clone()).min_w_0().flex_1().truncate())
                     .child(
                         ctl(
