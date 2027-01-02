@@ -29,6 +29,9 @@ extern "C" bool sdkConsumePendingEvict();
 extern "C" bool authoredMapActive();
 #endif
 namespace city_vk {
+#ifdef OPENSCP_SCENE107
+inline thread_local bool illuminate=false;
+#endif
 #ifdef OPENSCP_SKYLINE_ISOLATE
 // Device selection happens before the map is known. Do not force 9On12
 // on a normal launch. An exact process-local opt-in permits stock cities.
@@ -517,6 +520,11 @@ struct Resolve {
                     sourceDepth=z.Get();
                 }
             }
+#ifdef OPENSCP_SCENE107
+            // The 107 worker only admits the extra command variants on a
+            // scene allocation. Never grade the HUD or read missing depth.
+            if(illuminate && sceneStorage)frameMode|=8u;
+#endif
         }
 #elif !defined(OPENSCP_SKYLINE_HDR10)
         (void)depth;(void)preUI;
@@ -563,7 +571,11 @@ struct Resolve {
 #endif
                     {
                         const bool recorded=!overlap || recordOutput();
+#ifdef OPENSCP_SCENE107
+                        const bool complete=waitForOutput(bounded,(frameMode&8u)?120u:33u);
+#else
                         const bool complete=waitForOutput(bounded);
+#endif
                         if(!recorded)status=-11;
                         else if(!complete){
                             if(late){slot.done=ready;status=0;}

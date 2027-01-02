@@ -10,6 +10,8 @@ mod contact;
 mod focus;
 #[cfg(feature = "skyline-focus")]
 pub use focus::focus_variant;
+#[cfg(feature = "skyline-photo")]
+pub use focus::city_bloom;
 #[cfg(feature = "skyline-lights")]
 mod lights;
 #[cfg(feature = "skyline-nature")]

@@ -120,7 +120,8 @@ void bind(void* object, unsigned index, Fn replacement, SlotTable<Fn>& table, bo
 // game, cache the compiled 8K twin per (device, shader) so TileCache
 // terrain updates during road dragging never re-run CreatePixelShader, and
 // release the twin immediately when the game's pixel shader reaches refcount 0.
-enum class VariantMode { Terrain, Reference, ClearBloom, FocusReference, ClearDepth, SimpleQuad };
+enum class VariantMode { Terrain, Reference, ClearBloom, FocusReference, ClearDepth, SimpleQuad,
+                         CityClear, CityFocus };
 struct Variant {
     IDirect3DPixelShader9* key;
     IDirect3DDevice9* device;
@@ -173,7 +174,8 @@ struct VariantIndex {
             auto& first = head[b];
 #if defined(OPENSCP_SCENE74) && defined(OPENSCP_SDK_PRELOAD)
             const auto mode=slots[i-1].mode;
-            if(mode==VariantMode::SimpleQuad || mode==VariantMode::ClearBloom)
+            if(mode==VariantMode::SimpleQuad || mode==VariantMode::ClearBloom ||
+               mode==VariantMode::CityClear || mode==VariantMode::CityFocus)
                 mask[b/32]|=1u<<(b%32);
 #endif
             next[i-1] = first;
@@ -349,6 +351,9 @@ extern "C" unsigned sdk_bloom_reference(const DWORD*,unsigned,DWORD*,unsigned);
 static thread_local bool showReference;
 #ifdef OPENSCP_SKYLINE_FOCUS
 extern "C" unsigned sdk_focus_variant(const DWORD*,unsigned,DWORD*,unsigned,bool);
+#if defined(OPENSCP_SCENE107) && defined(OPENSCP_SDK_PRELOAD)
+extern "C" unsigned sdk_city_bloom(const DWORD*,unsigned,DWORD*,unsigned,bool);
+#endif
 extern "C" bool sdkCityActive();
 // A bind can precede BeginScene or come from a different playback thread.
 // Persist the user's choice, never a thread's last BeginScene result.
@@ -417,6 +422,9 @@ static bool compactWater(){
 #ifdef OPENSCP_SCENE74
 #include "sdk_lot_atlas.h"
 #endif
+#if defined(OPENSCP_SCENE107) && defined(OPENSCP_SDK_PRELOAD)
+#include "sdk_facade_relief.h"
+#endif
 struct Alternatives {
 #ifdef OPENSCP_OCEAN_PHASE
     DWORD ocean[2048];
@@ -425,6 +433,9 @@ struct Alternatives {
     DWORD light[SHADER_WORDS];
 #ifdef OPENSCP_SKYLINE_FOCUS
     DWORD focus[SHADER_WORDS],focusReference[SHADER_WORDS];
+#if defined(OPENSCP_SCENE107) && defined(OPENSCP_SDK_PRELOAD)
+    DWORD clearCity[SHADER_WORDS],focusCity[SHADER_WORDS];
+#endif
 #endif
 };
 static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,unsigned available,
@@ -433,6 +444,31 @@ static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,u
     if(alt && (uintptr_t(code)&3)){
         const unsigned mask=sdkSelectedMaterials();
         if(mask && !(mask&4))return 0;
+#if defined(OPENSCP_SCENE107) && defined(OPENSCP_SDK_PRELOAD)
+        // Packed streams can have an unaligned shader after the preceding
+        // record. Copy only a complete, bounded combiner. The Rust adapter
+        // still checks its exact retail identity. Leave all other passes alone.
+        auto src=reinterpret_cast<const BYTE*>(code);
+        if(!mask && sdkFacadeTier()==3 && facadeRelief::read(src)==0xffff0300){
+            DWORD aligned[185]={0xffff0300};
+            auto p=src+4;
+            while((facadeRelief::read(p)&65535)==D3DSIO_COMMENT){
+                p+=4*(1+((facadeRelief::read(p)>>16)&32767));
+                if(p-src>65536*4)return 0;
+            }
+            for(unsigned n=0;n<184;){
+                const auto op=facadeRelief::read(p+4*n);
+                if(op==D3DSIO_END){
+                    if(n==39 || n==183){
+                        memcpy(aligned+1,p,4*(n+1));
+                        return materialCode(aligned,out,compact,available,alt);
+                    }
+                    break;
+                }
+                n+=1+((op>>24)&15);
+            }
+        }
+#endif
         const unsigned count=weatherMaterial::packedFog(reinterpret_cast<const BYTE*>(code),out,alt->ocean);
         alt->fog=count!=0;
         return count;
@@ -509,6 +545,12 @@ static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,u
         if(!sdk_focus_variant(input,n+1,alt->focus,SHADER_WORDS,false) ||
            !sdk_focus_variant(input,n+1,alt->focusReference,SHADER_WORDS,true))
             alt->focus[0]=alt->focusReference[0]=0;
+#if defined(OPENSCP_SCENE107) && defined(OPENSCP_SDK_PRELOAD)
+        if(sdkFacadeTier()==3 && alt->focus[0] &&
+           (!sdk_city_bloom(input,n+1,alt->clearCity,SHADER_WORDS,false) ||
+            !sdk_city_bloom(input,n+1,alt->focusCity,SHADER_WORDS,true)))
+            alt->clearCity[0]=alt->focusCity[0]=0;
+#endif
 #endif
     }
 #else
@@ -692,6 +734,10 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
                     memset(material+count,0,(SHADER_WORDS-count)*sizeof(DWORD));
                     add(material,alt->light[0]?VariantMode::ClearBloom:VariantMode::ClearDepth);
                     add(alt->focusReference,VariantMode::FocusReference);
+#if defined(OPENSCP_SCENE107) && defined(OPENSCP_SDK_PRELOAD)
+                    add(alt->clearCity,VariantMode::CityClear);
+                    add(alt->focusCity,VariantMode::CityFocus);
+#endif
                 }
 #endif
                 if(!registered)remember(*result,nullptr);
@@ -785,14 +831,21 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
     }
 #endif
     const bool authored=authoredMapActive();
-#if defined(OPENSCP_SKYLINE_FOCUS) && defined(OPENSCP_SDK_PRELOAD)
+#if defined(OPENSCP_SCENE107) && defined(OPENSCP_SDK_PRELOAD)
+    const bool lighting=city_vk::illuminate && !compare && variantIndex.mayCombine(shader);
+    if (!authored && !compare && focus && !lighting) return origSet(device,shader);
+#elif defined(OPENSCP_SKYLINE_FOCUS) && defined(OPENSCP_SDK_PRELOAD)
     if (!authored && !compare && focus) return origSet(device,shader);
 #else
     if (!authored && !compare && !focus) return origSet(device,shader);
 #endif
 #ifdef OPENSCP_SDK_PRELOAD
     const draw::Request request{reinterpret_cast<uintptr_t>(shader),
-        unsigned(authored) | (unsigned(compare)<<1) | (unsigned(focus)<<2)};
+        unsigned(authored) | (unsigned(compare)<<1) | (unsigned(focus)<<2)
+#if defined(OPENSCP_SCENE107) && defined(OPENSCP_SDK_PRELOAD)
+        | (unsigned(lighting)<<3)
+#endif
+    };
     if(draw::repeated(device,request))return D3D_OK;
 #endif
     IDirect3DPixelShader9* cached = nullptr;
@@ -812,10 +865,23 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
     VariantMode selected=VariantMode::Terrain;
     bool known=false;
     AcquireSRWLockShared(&variantLock);
+#if defined(OPENSCP_SCENE107) && defined(OPENSCP_SDK_PRELOAD)
+    // Keep the regular clear variant when the new pair was evicted or
+    // could not be built. Never depend on insertion order after wraparound.
+    const auto cityMode=focus?VariantMode::CityFocus:VariantMode::CityClear;
+    bool useCity=false;
+    if(lighting)for(unsigned link=variantIndex.first(shader);link;link=variantIndex.next[link-1]){
+        const auto& v=variants[link-1];
+        if(v.key==shader && v.mode==cityMode && (!v.device || v.device==device)){useCity=true;break;}
+    }
+#endif
     for (unsigned link=variantIndex.first(shader); link; link=variantIndex.next[link-1]) {
         auto& v=variants[link-1];
         if (v.key != shader) continue;
         known=true;
+#if defined(OPENSCP_SCENE107) && defined(OPENSCP_SDK_PRELOAD)
+        if(useCity ? v.mode!=cityMode : (v.mode==VariantMode::CityFocus || v.mode==VariantMode::CityClear))continue;
+#endif
         if(v.mode==VariantMode::Terrain && !authored)continue;
         if(v.mode==VariantMode::SimpleQuad)continue;
         if(v.mode==VariantMode::Reference && (!compare || focus))continue;

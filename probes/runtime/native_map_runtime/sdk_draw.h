@@ -173,7 +173,14 @@ static HRESULT WINAPI begin(Device* d){
     const bool inCity=hr==D3D_OK && sdkCityActive();
     showReference=inCity && cityChord(VK_F9);
 #ifdef OPENSCP_FACADE_COMPARE
+#ifdef OPENSCP_SCENE107
+    // F6 now compares the entire 107 lighting pass against 106. Both
+    // sides use the same original 106 building material and relief.
+    city_vk::illuminate=inCity && !disabled && !recording && sdkFacadeTier()==3 &&
+                        !sdkSelectedMaterials() && !cityChord(VK_F6);
+#else
     facadeCompare::held=inCity && !disabled && !recording && sdkFacadeTier()==3 && cityChord(VK_F6);
+#endif
 #endif
 #ifdef OPENSCP_SCENE74
     composite::begin(d,inCity && !recording && !disabled && sdkCityFrameReady(),
@@ -251,6 +258,9 @@ static HRESULT WINAPI end(Device* d){
     showReference=false;
 #ifdef OPENSCP_FACADE_COMPARE
     facadeCompare::held=false;
+#ifdef OPENSCP_SCENE107
+    city_vk::illuminate=false;
+#endif
 #endif
 #endif
     resident::drop();

@@ -403,8 +403,13 @@ static void sceneTrial(IDirect3DDevice9* dev){
         assert(dev->CreateTexture(desc.Width,desc.Height,1,D3DUSAGE_RENDERTARGET,
             D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&ldr,nullptr)==S_OK);
         assert(ldr->GetSurfaceLevel(0,&color)==S_OK);
+#ifdef OPENSCP_SCENE107
+        for(unsigned tier:{3u,4u}){
+            selectedTier=tier;
+#endif
         for(bool textureFirst:{false,true}){
             const unsigned before=r->index;
+            unsigned mode=4;
             assert(dev->SetDepthStencilSurface(selZ.Get())==S_OK);
             assert(dev->BeginScene()==S_OK);
             assert(dev->SetRenderState(D3DRS_ZENABLE,D3DZB_TRUE)==S_OK);
@@ -412,16 +417,32 @@ static void sceneTrial(IDirect3DDevice9* dev){
             assert(dev->SetRenderTarget(0,hdr.Get())==S_OK);
             assert(dev->SetDepthStencilSurface(z.Get())==S_OK);
             assert(dev->SetRenderState(D3DRS_ZENABLE,D3DZB_TRUE)==S_OK);
+#ifdef OPENSCP_SCENE107
+            // A small depth step inside the region free of HUD elements.
+            // The wall behind it must receive contact shadow, not sky.
+            if(tier==3){
+                mode=12;
+                D3DRECT wall{0,0,49,64};
+                assert(dev->Clear(0,nullptr,D3DCLEAR_ZBUFFER,0,.90f,0)==S_OK);
+                assert(dev->Clear(1,&wall,D3DCLEAR_ZBUFFER,0,.89f,0)==S_OK);
+            }
+#endif
             assert(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE)==S_OK);
             assert(dev->SetRenderTarget(0,color.Get())==S_OK);
             assert(dev->SetDepthStencilSurface(nullptr)==S_OK);
             assert(dev->Clear(0,nullptr,D3DCLEAR_TARGET,0xff202020,1.f,0)==S_OK);
+#ifdef OPENSCP_SCENE107
+            if(tier==3){
+                D3DRECT lamp{0,24,49,38};
+                assert(dev->Clear(1,&lamp,D3DCLEAR_TARGET,textureFirst?0xff2020ff:0xffff2020,1,0)==S_OK);
+            }
+#endif
             assert(dev->SetRenderTarget(0,back.Get())==S_OK);
             assert(dev->SetRenderState(D3DRS_ZENABLE,FALSE)==S_OK);
             if(textureFirst)assert(dev->SetTexture(0,ldr.Get())==S_OK && !frame.done);
             assert(dev->SetPixelShader(simpleQuad.Get())==S_OK);
             if(!textureFirst)assert(dev->SetTexture(0,ldr.Get())==S_OK);
-            assert(frame.done && r->index==before+1 && r->frameMode==4u && frame.depth==z.Get());
+            assert(frame.done && r->index==before+1 && r->frameMode==mode && frame.depth==z.Get());
             assert(dev->SetTexture(0,nullptr)==S_OK && dev->SetPixelShader(nullptr)==S_OK);
             assert(dev->SetRenderTarget(0,color.Get())==S_OK);
             assert(dev->Clear(1,&ui,D3DCLEAR_TARGET,0xff57c184,1,0)==S_OK);
@@ -434,9 +455,23 @@ static void sceneTrial(IDirect3DDevice9* dev){
             auto rgb=[&](int x,int y){
                 return reinterpret_cast<DWORD*>(static_cast<BYTE*>(rect.pBits)+y*rect.Pitch)[x]&0xffffff;
             };
-            assert(rgb(1,1)==0xffffu && rgb(70,12)==0x57c184u && rgb(55,55)>0x202020u);
+            assert(rgb(1,1)==0xffffu && rgb(70,12)==0x57c184u);
+            if(mode==4)assert(rgb(55,55)>0x202020u);
+            else {
+                fprintf(stderr,"107 D24 contact %06lx flat %06lx bounce %06lx\n",rgb(49,45),rgb(96,45),rgb(50,31));
+                assert((rgb(49,45)&255)+2<(rgb(96,45)&255));
+                // Two pixels behind the edge, the 5-tap AA cross cannot
+                // reach the emitter. Switching the emitter hue must
+                // switch the reflected color, including the film response.
+                const DWORD red=rgb(50,31)>>16,blue=rgb(50,31)&255;
+                assert(textureFirst ? blue>red+10 : red>blue+10);
+                assert(textureFirst ? red<=(rgb(96,45)>>16) : blue<=(rgb(96,45)&255));
+            }
             assert(read->UnlockRect()==S_OK);
         }
+#ifdef OPENSCP_SCENE107
+        }
+#endif
         puts("PASS LDRColor HUD re-blit, both binding orders, old camera and selection depth rejected");
         // 5. Busy worker during pre-UI must leave frame.done=false so EndScene fallback stays armed.
 #ifdef OPENSCP_ASYNC_RETURN

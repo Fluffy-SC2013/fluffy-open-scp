@@ -517,7 +517,7 @@ impl Resolve {
                     &vk::CommandBufferAllocateInfo::default()
                         .command_pool(self.pool)
                         .command_buffer_count(match output {
-                            Output::Scene => 8,
+                            Output::Scene => 16,
                             // The color-only pre-UI variants use the same two
                             // planes as SDR. Never dispatch depth on this heap.
                             Output::Sdr => 4,
@@ -629,7 +629,7 @@ impl Resolve {
     }
 
     fn submit(&mut self, wait: u64, mode: usize) -> bool {
-        if mode >= self.commands.len() || wait <= self.last || wait == u64::MAX {
+        if mode >= self.commands.len() || matches!(mode, 8 | 9) || wait <= self.last || wait == u64::MAX {
             return false;
         }
         let device = self.device.as_ref().unwrap();

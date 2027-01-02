@@ -32,13 +32,13 @@ const DISK: [[f32; 4]; 4] = [
 /// convention as material_profile. The reference flag only affects bloom.
 pub fn focus_variant(body: &[u32], out: &mut [u32], reference: bool) -> usize {
     let mut p = Patch::new(body, out);
-    match assemble(body, &mut p, reference) {
+    match assemble(body, &mut p, reference, false) {
         Some(()) => p.len,
         None => 0,
     }
 }
 
-fn assemble(body: &[u32], p: &mut Patch<'_>, reference: bool) -> Option<()> {
+fn assemble(body: &[u32], p: &mut Patch<'_>, reference: bool, city: bool) -> Option<()> {
     let n = body.len();
     let scene = match n {
         40 | 184 if matches!(identify(body), Some(Pass::Bloom)) => true,
@@ -49,7 +49,10 @@ fn assemble(body: &[u32], p: &mut Patch<'_>, reference: bool) -> Option<()> {
     p.put(&[0xffff0300])?;
     p.def(217, [-2., 3., 0.72, 0.99996])?;
     p.def(218, [2., -1., HORIZONTAL, INNER])?;
-    let taps = (1 + 4 * DISK.len()) as f32;
+    // Use alternating quarter-turn orbits for the city variant to keep
+    // both scene programs within the existing 896-word device cache.
+    let stride = if city { 2 } else { 1 };
+    let taps = (1 + 4 * DISK.len().div_ceil(stride)) as f32;
     let norm = if scene && cfg!(feature = "skyline-optics") {
         taps
     } else {
@@ -65,7 +68,7 @@ fn assemble(body: &[u32], p: &mut Patch<'_>, reference: bool) -> Option<()> {
         // exposure clamp, lens flare and the original alpha writes alone.
         p.at(if n == 40 { 19 } else { 43 })?;
         mask(p)?;
-        disk(p)?;
+        disk(p, stride)?;
         bloom_finish(p, n, !reference)?;
     } else if n == 257 {
         // Maximum of miniColor near CoC and the decoded depth's far CoC,
@@ -102,6 +105,84 @@ fn assemble(body: &[u32], p: &mut Patch<'_>, reference: bool) -> Option<()> {
     p.at(n)
 }
 
+/// Apply to the verified scene combination only, before the HUD. Both optical
+/// states start from their normal shader. Preserve the game's bloom and alpha
+/// writes, including the flare and exposure limit in the long permutation.
+#[cfg(feature = "skyline-photo")]
+pub fn city_bloom(body: &[u32], out: &mut [u32], focus: bool) -> usize {
+    if !matches!(body.len(), 40 | 184) || !matches!(identify(body), Some(Pass::Bloom)) {
+        return 0;
+    }
+    let mut source = [0; 896];
+    let len = if focus {
+        let mut optic = Patch::new(body, &mut source);
+        if assemble(body, &mut optic, false, true).is_none() {
+            return 0;
+        }
+        optic.len
+    } else {
+        super::material_profile(body, &mut source, false)
+    };
+    if len < 10 {
+        return 0;
+    }
+    let mut p = Patch::new(&source[..len], out);
+    match illuminate(&mut p, len) {
+        Some(()) => p.len,
+        None => 0,
+    }
+}
+
+#[cfg(feature = "skyline-photo")]
+fn illuminate(p: &mut Patch<'_>, n: usize) -> Option<()> {
+    p.at(1)?;
+    p.def(204, [0.58, 0.73, 0.97, 1.0])?;
+    p.def(205, [1.23, 1.12, 0.98, 1.80])?;
+    p.def(206, [0.14, 1.80, 1.0, 0.050])?;
+    p.def(207, [1.16, 1.035, 0.89, 0.99996])?;
+    p.at(n - 9)?;
+    // Separate cool indirect fill from warm exposed surfaces. Roll off
+    // towards neutral white instead of clipping bright stucco and clouds.
+    p.asm(
+        "dp3_sat r20.x r0 c220
+         mad_sat r20.y r20.x c206.y -c206.x
+         mov r22.xyz c204
+         lrp r21.xyz r20.y c205 r22
+         add r20.z c204.w -r20.x
+         mul_sat r20.z r20.z c205.w
+         lrp r21.xyz r20.z r21 c204.w
+         mul r22.xyz r0 r21
+         dsx r23.xy v0
+         dsy r23.zw v0.xyxy
+         mov r24.xyz c221.y",
+    )?;
+    // Bounded local contrast on the original scene. Attenuate across
+    // luminous edges to avoid a dark rim around lamps and the skyline.
+    for offset in ["r23.xy", "-r23.xy", "r23.zw", "-r23.zw"] {
+        p.asm(&format!(
+            "add_sat r25.xy v0 {offset}
+             min r25.xy r25 c207.w
+             texld r26 r25 s0
+             add r26.xyz r0 -r26
+             dp3 r26.w r26 c220
+             abs r26.w r26.w
+             mad_sat r26.w -r26.w c206.y c206.z
+             mad r24.xyz r26 r26.w r24"
+        ))?;
+    }
+    p.asm(
+        "mul r24.xyz r24 c206.x
+         min r24.xyz r24 c206.w
+         max r24.xyz r24 -c206.w
+         mad r0.xyz r24 r20.z r22
+         max r0.xyz r0 c221.y
+         mov r22.w c204.w
+         lrp r21.xyz r20.z c207 r22.w
+         mul r1.xyz r1 r21",
+    )?;
+    p.at(n)
+}
+
 // Elliptical, shallow horizontal focus band. Zero slope at both ends and
 // zero contribution in the center, even when a tall roof crosses the band.
 fn mask(p: &mut Patch<'_>) -> Option<()> {
@@ -124,7 +205,7 @@ fn mask(p: &mut Patch<'_>) -> Option<()> {
 // Symmetric multi-ring aperture. Convert a fraction of viewport height to
 // isotropic UV offsets from the full-screen quad, including ultrawide modes.
 // Clamp before sampling so a wrapping sampler cannot bleed across the frame.
-fn disk(p: &mut Patch<'_>) -> Option<()> {
+fn disk(p: &mut Patch<'_>, stride: usize) -> Option<()> {
     // Grow the radius with w*(2-w) before blending at w. In 52-EA the
     // radius and opacity both started at w, leaving even quarter-frame
     // samples within half a pixel of the center tap at 1080p.
@@ -151,7 +232,7 @@ fn disk(p: &mut Patch<'_>) -> Option<()> {
     )?;
     #[cfg(not(feature = "skyline-optics"))]
     p.asm("mov r29.xyz r0")?;
-    for i in 211..211 + DISK.len() {
+    for i in (211..211 + DISK.len()).step_by(stride) {
         for channels in ["xyxy", "zwzw"] {
             p.asm(&format!("mul r27.xy r28 c{i}.{channels}"))?;
             for offset in ["r27", "-r27"] {
@@ -235,7 +316,7 @@ mod tests {
         assert!((moment / 17. - 0.521344).abs() < 0.005);
         let mut words = [0; 896];
         let mut patch = Patch::new(&[], &mut words);
-        disk(&mut patch).unwrap();
+        disk(&mut patch, 1).unwrap();
         let len = patch.len;
         let mut pc = 0;
         let mut reads = 0;
@@ -275,6 +356,6 @@ mod tests {
             assert_eq!(out, [7; 896]);
         }
         let mut tiny = [0; 32];
-        assert!(disk(&mut Patch::new(&[], &mut tiny)).is_none());
+        assert!(disk(&mut Patch::new(&[], &mut tiny), 1).is_none());
     }
 }

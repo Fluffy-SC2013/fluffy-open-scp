@@ -388,6 +388,22 @@ unsafe extern "C" fn sdk_focus_variant(
         ) as u32
     }
 }
+#[cfg(feature = "skyline-photo")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_city_bloom(
+    body: *const u32, n: u32, out: *mut u32, capacity: u32, focus: bool,
+) -> u32 {
+    if !matches!(n, 40 | 184) || body.is_null() || out.is_null() || capacity > 896 {
+        return 0;
+    }
+    unsafe {
+        openscp_sdk::resource::material::city_bloom(
+            slice::from_raw_parts(body, n as usize),
+            slice::from_raw_parts_mut(out, capacity as usize),
+            focus,
+        ) as u32
+    }
+}
 #[unsafe(no_mangle)]
 unsafe extern "C" fn sdk_bloom_reference(
     body: *const u32, n: u32, out: *mut u32, capacity: u32,

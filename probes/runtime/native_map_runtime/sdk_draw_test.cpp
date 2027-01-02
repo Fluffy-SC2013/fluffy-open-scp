@@ -463,7 +463,48 @@ static void checkLightComparison(IDirect3DDevice9* dev){
         assert(dev->SetPixelShader(nullptr)==D3D_OK && dev->EndScene()==D3D_OK);
         assert(!contour::showReference);
         ps->Release();
+#ifdef OPENSCP_SCENE107
+        // Test real device binding on authored and stock scenes, including
+        // unaligned package records and switching back to 106 in-place.
+        selectedTier=3;
+        for(unsigned offset=0;offset<4;offset++){
+            static DWORD packed[65537];
+            auto p=reinterpret_cast<BYTE*>(packed)+offset;
+            memcpy(p,data,bytes);
+            assert(dev->CreatePixelShader(reinterpret_cast<DWORD*>(p),&ps)==D3D_OK && ps);
+            authored=(offset&1)!=0;
+            assert(dev->BeginScene()==D3D_OK && city_vk::illuminate);
+            for(bool focus:{false,true}){
+                contour::focusToggle.enabled=focus;
+                for(bool on:{true,false,true}){
+                    city_vk::illuminate=on;
+                    DWORD expected[contour::SHADER_WORDS]{};
+                    unsigned words=size;
+                    if(on)words=contour::sdk_city_bloom(body,n,expected,contour::SHADER_WORDS,focus);
+                    else if(focus)words=contour::sdk_focus_variant(body,n,expected,contour::SHADER_WORDS,false);
+                    else memcpy(expected,enhanced,size*4);
+                    assert(words && words<=contour::SHADER_WORDS);
+                    assert(!memcmp(expected+words-9,body+n-9,9*4));
+                    assert(dev->SetPixelShader(ps)==D3D_OK);
+                    IDirect3DPixelShader9* bound=nullptr;
+                    assert(dev->GetPixelShader(&bound)==D3D_OK && bound);
+                    UINT length=sizeof(actual);
+                    assert(bound->GetFunction(actual,&length)==D3D_OK);
+                    assert(length==words*4 && !memcmp(expected,actual,length));
+                    bound->Release();
+                    if(!on)contour::trimCompiled(dev,0);
+                }
+            }
+            assert(dev->SetPixelShader(nullptr)==D3D_OK && dev->EndScene()==D3D_OK);
+            assert(!city_vk::illuminate);
+            ps->Release();
+        }
+        selectedTier=4;
+#endif
         data[bytes/4-2]^=1;
+#ifdef OPENSCP_SCENE107
+        assert(!contour::sdk_city_bloom(body,n,reference,contour::SHADER_WORDS,true));
+#endif
         assert(!contour::sdk_bloom_reference(body,n,reference,contour::SHADER_WORDS));
         if(n==40)++shortPrograms;
         else ++longPrograms;
@@ -473,6 +514,9 @@ static void checkLightComparison(IDirect3DDevice9* dev){
     // The 75 retail fixtures contain three uses of the short combiner.
     assert(shortPrograms==3 && longPrograms==1);
     puts("PASS two bloom combiners, enhanced/reference/release, lazy recreation, mismatch");
+#ifdef OPENSCP_SCENE107
+    puts("PASS 107 city light: both combiners, 4 alignments, focus on/off, 106 comparison and trim");
+#endif
 }
 #ifdef OPENSCP_SKYLINE_FOCUS
 static void checkDepthFocus(IDirect3DDevice9* dev){
@@ -1252,6 +1296,17 @@ int main(){
     checkRainSky(dev);
 #ifdef OPENSCP_OCEAN_PHASE
     checkWeatherPrograms(dev);
+#endif
+#ifdef OPENSCP_SCENE107
+    if(GetEnvironmentVariableW(L"OPENSCP_TEST_CITY_LIGHT",nullptr,0)){
+        city=true;
+        checkLightComparison(dev);
+        checkDepthFocus(dev);
+        city=false;
+        if(trial)sceneTrial(dev);
+        dev->Release();factory->Release();
+        return 0;
+    }
 #endif
     if(GetEnvironmentVariableW(L"OPENSCP_TEST_RAIN_ONLY",nullptr,0)){
         dev->Release();factory->Release();

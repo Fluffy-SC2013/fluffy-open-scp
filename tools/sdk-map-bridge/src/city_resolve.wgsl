@@ -70,7 +70,7 @@ fn resolve(pixel: vec4<f32>, a: vec3<f32>, b: vec3<f32>, u: vec3<f32>, d: vec3<f
 fn z_at(x: u32, y: u32) -> f32 {
     let pitch=(frame.pitch+127u)&~127u;
     let word=surface[2u*output_base()+y*pitch+x];
-    if (frame.split>=6u) { return bitcast<f32>(word); }
+    if ((frame.split & 6u)==6u) { return bitcast<f32>(word); }
     return f32(word & 0xffffffu) / 16777215.0;
 }
 
@@ -84,6 +84,90 @@ fn adjacent(x: u32,y: u32,c: vec3<f32>,z: f32) -> vec3<f32> {
     return select(c,read_rgb(x,y),same_surface(z,z_at(x,y)));
 }
 
+// Ultra scene variants 10/11 (color), 12/13 (D24), 14/15 (float).
+// March in projected inverse depth. Perspective planes are affine in
+// 1-z. Comparing against the local tangent, rather than a constant z,
+// prevents a sloping roof or road from shadowing itself. No camera
+// near/far or world-space data is available at this point in the frame.
+fn slope(before: f32, center: f32, after: f32) -> f32 {
+    let a=before-center;
+    let b=center-after;
+    return select(b,a,abs(a)<abs(b));
+}
+
+fn trace_city(x:u32,y:u32,z:f32,base:vec3f,left:u32) -> vec3f {
+    if (!(z>0.0 && z<0.9999998) || x<=left+1u) { return base; }
+    let origin=vec2i(i32(x),i32(y));
+    let inv_z=max(1.0-z,0.000001);
+    let tangent=vec2f(slope(z_at(x-1u,y),z,z_at(x+1u,y)),
+                      slope(z_at(x,y-1u),z,z_at(x,y+1u)));
+    let scale=clamp(f32(frame.height)/1080.,0.65,2.5);
+    let eps=1.5/16777215.0;
+    let directions=array<vec2f,8>(
+        vec2f(1,0),vec2f(0,1),vec2f(-1,0),vec2f(0,-1),
+        vec2f(.707,.707),vec2f(-.707,.707),vec2f(-.707,-.707),vec2f(.707,-.707));
+    let distances=array<f32,7>(1.,2.5,5.,9.,16.,27.,44.);
+    var occlusion=0.;
+    var incoming=vec3f(0);
+    // Each azimuth has a low and a high elevation. The first crossing
+    // of each projected ray supplies the radiance. A thickness limit
+    // rejects unrelated foreground silhouettes. Rays stop at the viewport.
+    for (var j=0u; j<8u; j++) {
+        var hit=vec2f(0);
+        var horizon=0.;
+        var previous=vec2f(-eps);
+        for (var k=0u; k<7u; k++) {
+            let dist=distances[k]*scale;
+            let offset=vec2i(round(directions[j]*dist));
+            let q=origin+offset;
+            if(q.x<=i32(left) || q.y<0 || q.x>=i32(frame.width) || q.y>=i32(frame.height)){break;}
+            let sample_z=z_at(u32(q.x),u32(q.y));
+            if (!(sample_z>0. && sample_z<.9999998)) { break; }
+            let plane=inv_z+dot(tangent,vec2f(offset));
+            let gap=1.-sample_z-plane;
+            let span=dist*inv_z/f32(frame.height);
+            if(plane<=0. || abs(gap)>inv_z*.24+span*3.) { break; }
+            let facing=max(0.,gap-eps);
+            let falloff=1.-distances[k]/56.;
+            horizon=max(horizon,falloff*facing/(facing+span*.95+eps));
+            let delta=vec2f(gap-eps)-vec2f(.32,1.6)*span;
+            let crossed=select(vec2f(0),vec2f(1),previous<vec2f(0))*
+                          select(vec2f(0),vec2f(1),delta>=vec2f(0))*(1.-hit);
+            if(any(crossed>vec2f(0))) {
+                let emitter=read_rgb(u32(q.x),u32(q.y));
+                let weight=dot(crossed,vec2f(.62,.38))*falloff;
+                incoming+=emitter*emitter*weight;
+                hit+=crossed;
+            }
+            previous=delta;
+            if(all(hit>=vec2f(1))){break;}
+        }
+        occlusion+=horizon;
+    }
+    let receiver=1.-smoothstep(.52,.96,luma(base));
+    let ao=min(.58,occlusion*.185);
+    let diffuse=base*(1.-ao*receiver);
+    let radiance=incoming*.125;
+    let bounced=sqrt(diffuse*diffuse+radiance*(.12+base*.68));
+    return mix(diffuse,bounced,receiver);
+}
+
+fn light_scene(x:u32,y:u32,packed:u32) -> u32 {
+    let color=unpack4x8unorm(packed);
+    let left=select(0u,frame.width/2u,(frame.split & 1u)!=0u);
+    var c=color.bgr;
+    if((frame.split & 4u)!=0u) {
+        c=trace_city(x,y,z_at(x,y),c,left);
+    }
+    // Pre-HUD only. Retain the highlight shoulder and keep saturated
+    // emitters intact. Color-only scenes never read a third plane.
+    let y0=luma(c);
+    let separation=smoothstep(.09,.68,y0);
+    let balance=mix(vec3f(.80,.90,1.05),vec3f(1.12,1.055,.99),separation);
+    c*=mix(balance,vec3f(1),smoothstep(.68,.98,y0));
+    return pack4x8unorm(vec4f(c.bgr,color.a));
+}
+
 // Preserve the frame border and the divider. In split mode no reads can
 // cross the divider into the stale half of the shared input plane.
 fn edge(x: u32, y: u32) {
@@ -94,20 +178,21 @@ fn edge(x: u32, y: u32) {
     if ((frame.split & 1u)!=0u && x==frame.width/2u) {
         pixel=(original & 0xff000000u) | 0x00ffbc42u;
     } else if (x>0u && y>0u && x+1u<frame.width && y+1u<frame.height) {
-        if (frame.split>=4u) {
+        if ((frame.split & 4u)!=0u) {
             let value=unpack4x8unorm(original);
             let c=value.bgr;
             let z=z_at(x,y);
             pixel=resolve(value,adjacent(x-1u,y,c,z),adjacent(x+1u,y,c,z),
                           adjacent(x,y-1u,c,z),adjacent(x,y+1u,c,z));
         } else {
-        pixel=resolve(unpack4x8unorm(original), read_rgb(x-1u,y), read_rgb(x+1u,y),
-                      read_rgb(x,y-1u), read_rgb(x,y+1u));
+            pixel=resolve(unpack4x8unorm(original), read_rgb(x-1u,y), read_rgb(x+1u,y),
+                          read_rgb(x,y-1u), read_rgb(x,y+1u));
         }
+        if(frame.split>=8u){ pixel=light_scene(x,y,pixel); }
     }
     // The 1031 comparison marker is composited before the real interface.
     if (frame.split>=2u && x<42u && y<4u && (frame.split & 1u)==0u) {
-        pixel=(original & 0xff000000u) | select(0xffbc42u,0x00ffffu,frame.split>=4u);
+        pixel=(original & 0xff000000u) | select(0xffbc42u,0x00ffffu,(frame.split & 4u)!=0u);
     }
     surface[i+output_base()]=pixel;
 }
@@ -120,7 +205,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let x=left+2u*id.x;
     let y=2u*id.y;
     if (x>=frame.width || y>=frame.height) { return; }
-    if ((frame.split>=2u && x<42u && y<4u) || x==left || y==0u || x+2u>=frame.width || y+2u>=frame.height) {
+    if (frame.split>=8u || (frame.split>=2u && x<42u && y<4u) || x==left || y==0u || x+2u>=frame.width || y+2u>=frame.height) {
         edge(x,y);
         edge(x+1u,y);
         edge(x,y+1u);
