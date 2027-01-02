@@ -172,6 +172,9 @@ struct Resolve {
     }
     bool busy() const {
         if(creating())return true;
+#ifdef OPENSCP_CAPTURE86
+        if(capture.busy())return true;
+#endif
         if(!late)return false;
         auto value=sync->GetCompletedValue();
         // A removed device is not a completion signal. Do not enter
@@ -190,6 +193,10 @@ struct Resolve {
     bool retireOnLoad(){
         const auto status=creationResult();
         if(status)return status<0;
+#ifdef OPENSCP_CAPTURE86
+        capture.beginShutdown();
+        if(capture.busy())return false;
+#endif
 #ifdef OPENSCP_ASYNC_RETURN
         if(!handoff.settle(false,late,confirmed))return false;
 #endif
@@ -218,12 +225,20 @@ struct Resolve {
             CloseThreadpoolWork(startup);
         }
         if(!sequence){
+#ifdef OPENSCP_CAPTURE86
+            capture.beginShutdown();
+            capture.drainGpu(2000);
+#endif
             remote.stop();
             return; // no copy was submitted during startup
         }
 #endif
 #ifdef OPENSCP_SKYLINE_UNIFIED
         if(drainedOnLoad){
+#ifdef OPENSCP_CAPTURE86
+            capture.beginShutdown();
+            capture.drainGpu(2000);
+#endif
             remote.stop();
             return; // no new queue signal, event registration or CPU wait
         }
@@ -233,6 +248,10 @@ struct Resolve {
         bool skipDrain=false;
 #ifdef OPENSCP_SKYLINE_FENCE
         skipDrain=late;
+#endif
+#ifdef OPENSCP_CAPTURE86
+        capture.beginShutdown();
+        capture.drainGpu(2000);
 #endif
         if(!skipDrain && queue && sync){
             const UINT64 drainTarget=sequence+1;
@@ -364,7 +383,7 @@ struct Resolve {
         if(!remote.launch(id,mem.value,fence.value,desc.SizeInBytes,w,h,stride/4,white,peak,sceneStorage))return -18;
 #ifdef OPENSCP_CAPTURE86
         // This runs in the existing asynchronous device creation job.
-        capture.open(device,w,h);
+        if(!capture.open(device,w,h))InterlockedExchange(&frame_export::captureDenied,1);
 #endif
         return 0;
 #else

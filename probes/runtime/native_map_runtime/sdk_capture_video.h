@@ -3,6 +3,7 @@
 #include <bcrypt.h>
 #pragma comment(lib,"bcrypt.lib")
 
+#include <mutex>
 namespace frame_export {
 using std::wstring;
 struct Handle {
@@ -90,27 +91,47 @@ static bool completed(Handle& process,DWORD timeout){
 }
 struct Video {
     Handle process,pipe;
+    std::mutex cancelLock;
+    std::atomic<bool> cancelled{false};
     GameAudio audio;
     LONG session=0;
     UINT64 began=0,count=0;
     wstring path,picture,pcm,combined;
     DWORD pid=0;
     unsigned width=0,height=0;
-    bool begin(const wstring& dir,LONG token,UINT64 start,UINT w,UINT h){
+    void cancel(){
+        cancelled.store(true,std::memory_order_release);
+        audio.closing.store(true,std::memory_order_release);
+        std::lock_guard<std::mutex> guard(cancelLock);
+        // Terminate a hung codec first so its read end closes and any blocked
+        // WriteFile returns ERROR_BROKEN_PIPE without racing CloseHandle on pipe.h.
+        if(process && WaitForSingleObject(process.h,0)==WAIT_TIMEOUT)
+            TerminateProcess(process.h,1);
+        if(pipe)CancelIoEx(pipe.h,nullptr);
+    }
+    bool begin(const wstring& dir,LONG token,UINT64 start,UINT w,UINT h,UINT vendorId=0x10de){
+        cancelled.store(false,std::memory_order_release);
         path=filename(dir,L".mp4");picture=path+L".video.mp4";
         pcm=path+L".audio.pcm";combined=path+L".mux.mp4";
-        Handle read;
+        Handle read,writePipe;
         SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
-        if(!CreatePipe(&read.h,&pipe.h,&sa,1024*1024) ||
-           !SetHandleInformation(pipe.h,HANDLE_FLAG_INHERIT,0))return false;
+        if(!CreatePipe(&read.h,&writePipe.h,&sa,1024*1024) ||
+           !SetHandleInformation(writePipe.h,HANDLE_FLAG_INHERIT,0))return false;
         // Pad odd dimensions for 4:2:0. Never resize the original picture.
+        const wstring vkDev=(vendorId==0x10de)?L"vulkan=vk:NVIDIA":L"vulkan=vk:0";
         wstring args=L"-f rawvideo -pixel_format bgra -video_size "+std::to_wstring(w)+L"x"+
             std::to_wstring(h)+L" -framerate 60 -i pipe:0 -an -filter_threads 2 "
-            L"-init_hw_device vulkan=vk:NVIDIA -filter_hw_device vk "
+            L"-init_hw_device "+vkDev+L" -filter_hw_device vk "
             L"-vf pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,format=nv12,hwupload "
             L"-c:v h264_vulkan -qp 17 -g 120 -bf 0 -colorspace bt709 -color_trc bt709 -color_primaries bt709 "
             L"-movflags +frag_keyframe+empty_moov+default_base_moof \""+picture+L"\"";
-        if(!launchCodec(args,read.h,process)){pipe.close();return false;}
+        Handle proc;
+        if(!launchCodec(args,read.h,proc))return false;
+        {
+            std::lock_guard<std::mutex> guard(cancelLock);
+            pipe.h=writePipe.h;writePipe.h=nullptr;
+            process.h=proc.h;proc.h=nullptr;
+        }
         session=token;began=start;count=0;width=w;height=h;
         audio.start(pid,pcm,start);
         return true;
@@ -118,20 +139,35 @@ struct Video {
     bool send(const BYTE* pixels,UINT64 until){
         const DWORD bytes=width*height*4u;
         while(count<until){
+            if(cancelled.load(std::memory_order_acquire))return false;
+            HANDLE h=nullptr;
+            {
+                std::lock_guard<std::mutex> guard(cancelLock);
+                h=pipe.h;
+            }
+            if(!h)return false;
             DWORD n=0;
-            if(!WriteFile(pipe.h,pixels,bytes,&n,nullptr) || n!=bytes)return false;
+            if(!WriteFile(h,pixels,bytes,&n,nullptr) || n!=bytes)return false;
             ++count;
         }
         return true;
     }
     bool finish(){
         if(!session)return true;
-        pipe.close();
+        {
+            std::lock_guard<std::mutex> guard(cancelLock);
+            pipe.close();
+        }
         const bool sound=audio.stop();
-        bool ok=completed(process,15000) && count;
+        Handle proc;
+        {
+            std::lock_guard<std::mutex> guard(cancelLock);
+            proc.h=process.h;process.h=nullptr;
+        }
+        bool ok=completed(proc,15000) && count;
         session=0;
         // Publish only closed files. If audio fails, retain the complete video.
-        if(ok && sound){
+        if(ok && sound && !cancelled.load(std::memory_order_acquire)){
             Handle mux;
             auto args=L"-i \""+picture+L"\" -f s16le -ar 48000 -ac 2 -i \""+pcm+
                 L"\" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -af apad -shortest \""+combined+L"\"";
@@ -142,6 +178,7 @@ struct Video {
         }
         DeleteFileW(pcm.c_str());
         if(ok)ok=MoveFileW(picture.c_str(),path.c_str())!=FALSE;
+        if(!ok)DeleteFileW(picture.c_str());
         return ok;
     }
     ~Video(){finish();}

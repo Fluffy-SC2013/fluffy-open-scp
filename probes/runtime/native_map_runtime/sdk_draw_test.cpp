@@ -770,7 +770,8 @@ static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
     assert(SUCCEEDED(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1|D3DFVF_TEXCOORDSIZE3(0))));
     assert(SUCCEEDED(d->SetTexture(15,tex.Get())));
     assert(SUCCEEDED(d->SetTexture(11,tex.Get())));
-    float worldX=0,worldY=0,altitude=20,energy=1,horizontal=0;
+    // Use SimCity 2013's real world-Z sea-level datum (-870 m; city ground ~ -856 m).
+    float worldX=0,worldY=0,altitude=-850,energy=1,horizontal=0,invExp=0;
     bool replaySky=false;
     auto draw=[&](float east,float elevation,float farPlane,float rain,float flash){
         rainSky::latest.store({unsigned(testRenderEpoch),sceneDevice::current(),{rain,rain,rain,0,flash}});
@@ -785,7 +786,9 @@ static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
         }else assert(SUCCEEDED(d->SetPixelShader(ps)));
         const float info[]={4,4,.25f,.25f, worldX,worldY,altitude,0};
         const float sun[]={east,0,elevation,0};
+        const float expVec[]={0,0,0,invExp};
         const float light[]={energy,energy,energy,0};
+        assert(SUCCEEDED(d->SetPixelShaderConstantF(14,expVec,1)));
         assert(SUCCEEDED(d->SetPixelShaderConstantF(15,light,1)));
         // Neutralize far extinction for the sky-only comparison. Retail c17.z otherwise changes with ray length.
         const float air[]={0,2,horizontal?0.f:2.5f,.001f};
@@ -853,15 +856,15 @@ static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
     frameReady=false;
     assert((draw(0,1,-800,1,0)>>24)==255);
     frameReady=true;
-    altitude=550;
+    altitude=-320; // +550 m AGL (straddles lower 380 m deck)
     const auto aerial=draw(0,1,1100,0,0);
     printf("Cloud transmittance %u..%u, sunlit %u, thicker in rain %u, aerial %lu\n",
            thick,thin,bright,rainier,aerial>>24);
     fflush(stdout);
     assert(thick<145 && thin>200 && bright>=3 && rainier>=5 && (aerial>>24)>=210);
-    // The same low sky direction ends below the old 230 m plane at short
+    // The same low sky direction ends below the cloud deck at short
     // clip distances. Only the far-depth sentinel should see past that limit.
-    altitude=24;
+    altitude=-846; // +24 m AGL
     assert(SUCCEEDED(d->ColorFill(depth.Get(),nullptr,0xffff0000)));
     unsigned direct=0,replayed=0,withoutLedger=0,menu=0;
     const float clearPhase[4]={};
@@ -934,6 +937,109 @@ static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
         auto red=[](DWORD px){return int(px>>16 & 255);};
         assert(red(sunset)>red(away)+45 && int(noon&255)>red(noon)+20);
         assert((night>>24)==255 && night==reference && release==sunset);
+        // Retail P038 ApplyBloom hard-clips HDRColor at c7.w = 1/exposure (~0.3333).
+        // Passing c14.w = 1/3 must keep linear sky and cloud outputs strictly below clip
+        // and keep night overcast clouds dark instead of lifting to a milky veil.
+        invExp=1.f/3.f;
+        const auto sunsetHdr=draw(-1,0,-1,0,0);
+        const auto noonHdr=draw(0,1,-1,0,0);
+        auto maxChan=[](DWORD px){
+            return (std::max)({int((px>>16)&255),int((px>>8)&255),int(px&255)});
+        };
+        assert(maxChan(sunsetHdr)<=95 && maxChan(noonHdr)<=95);
+        assert(red(sunsetHdr)>int(sunsetHdr&255)+15);
+        energy=0;
+        horizontal=600;
+        unsigned nightCloudSamples=0;
+        for(unsigned i=0;i<16;++i){
+            worldX=float(i)*150;
+            const auto nightCloud=draw(0,1,-48,1,0);
+            if((nightCloud>>24)<200){
+                assert(maxChan(nightCloud)<=8);
+                ++nightCloudSamples;
+            }
+        }
+        assert(nightCloudSamples>=4);
+        energy=1;invExp=0;worldX=0;
+        puts("PASS HDR 1/exposure scaling: daylight below ApplyBloom c7.w clip, dark nocturnal clouds");
+
+        // Cross-thread RCQ playback regression (RC-1): BeginScene on Main Thread,
+        // SetPixelShader / SetPixelShaderConstantF / DrawPrimitive / EndScene on Render Worker.
+        assert(SUCCEEDED(d->ColorFill(depth.Get(),nullptr,0xffff0000)));
+        rainSky::latest.store({unsigned(testRenderEpoch),sceneDevice::current(),{0.5f,0.5f,0.5f,0,0}});
+        float clearC215[4]={0.f,0.f,0.f,0.f};
+        assert(SUCCEEDED(d->SetPixelShaderConstantF(215,clearC215,1)));
+        const float rcqSky[]={-1,0,0,.99995703f, .25f,.3f,1,.5f, 1,1,1,2,
+                              .8f,1.6f,0,0, .15f,2,2.5f,.001f};
+        DWORD rcqSunset=0;
+        float workerC215[4]{},workerSun[12]{};
+        assert(SUCCEEDED(d->BeginScene()));
+        std::thread rcqWorker([&](){
+            assert(SUCCEEDED(d->SetPixelShader(ps)));
+            assert(SUCCEEDED(d->GetPixelShaderConstantF(215,workerC215,1)));
+            assert(SUCCEEDED(d->SetPixelShaderConstantF(12,rcqSky,3)));
+            assert(SUCCEEDED(d->GetPixelShaderConstantF(12,workerSun,3)));
+            const float info[]={4,4,.25f,.25f, 0,0,-846.f,0};
+            const float sun[]={-1,0,0,0};
+            const float expVec[]={0,0,0,0};
+            const float light[]={1,1,1,0};
+            const float air[]={0,2,0,.001f};
+            assert(SUCCEEDED(d->SetPixelShaderConstantF(0,info,2)));
+            assert(SUCCEEDED(d->SetPixelShaderConstantF(13,sun,1)));
+            assert(SUCCEEDED(d->SetPixelShaderConstantF(14,expVec,1)));
+            assert(SUCCEEDED(d->SetPixelShaderConstantF(15,light,1)));
+            assert(SUCCEEDED(d->SetPixelShaderConstantF(17,air,1)));
+            const float v[][7]={{-1,-1,0,1,-600,0,1},{10,-1,0,1,-600,0,1},{-1,10,0,1,-600,0,1}};
+            assert(SUCCEEDED(d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,v,sizeof(v[0]))));
+            assert(SUCCEEDED(d->SetPixelShader(nullptr)));
+            assert(SUCCEEDED(d->EndScene()));
+        });
+        rcqWorker.join();
+        assert(workerC215[3]>=1.4f && workerC215[3]<=1.6f);
+        assert(workerSun[8]<rcqSky[8] && workerSun[10]<rcqSky[10]); // rainSky::adjust ran on worker!
+        float afterC215[4]{};
+        assert(SUCCEEDED(d->GetPixelShaderConstantF(215,afterC215,1)));
+        assert(!memcmp(afterC215,clearC215,sizeof(afterC215)));
+        assert(SUCCEEDED(d->GetRenderTargetData(target.Get(),copy.Get())));
+        D3DLOCKED_RECT rcqLock{};
+        assert(SUCCEEDED(copy->LockRect(&rcqLock,nullptr,D3DLOCK_READONLY)));
+        rcqSunset=static_cast<DWORD*>(rcqLock.pBits)[1];
+        assert(SUCCEEDED(copy->UnlockRect()));
+        assert(red(rcqSunset)>int(rcqSunset&255)+20);
+
+        // Ctrl+F9 held during BeginScene on Main Thread must disable directional sky on Worker Thread.
+        testInput::down[VK_CONTROL]=testInput::down[VK_F9]=true;
+        assert(SUCCEEDED(d->BeginScene()));
+        float refC215[4]{};
+        std::thread rcqRefWorker([&](){
+            assert(SUCCEEDED(d->SetPixelShader(ps)));
+            assert(SUCCEEDED(d->GetPixelShaderConstantF(215,refC215,1)));
+            assert(SUCCEEDED(d->SetPixelShader(nullptr)));
+            assert(SUCCEEDED(d->EndScene()));
+        });
+        rcqRefWorker.join();
+        testInput::down[VK_CONTROL]=testInput::down[VK_F9]=false;
+        assert(refC215[3]==0.f);
+        puts("PASS cross-thread RCQ sky: c215 upload, rainSky::adjust, Ctrl+F9 reference and EndScene restore");
+
+        // Shadow-pass two-sided culling (Fix B3): D3DRS_DEPTHBIAS suspends D3DCULL_CW
+        // (balcony/eave casters) while preserving D3DCULL_CCW (terrain) and restoring on 0.
+        assert(SUCCEEDED(d->BeginScene()));
+        DWORD cullRead=0;
+        const float shadowBiasF=0.00025f;
+        DWORD shadowBiasBits=0;
+        memcpy(&shadowBiasBits,&shadowBiasF,4);
+        assert(SUCCEEDED(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_CW)));
+        assert(SUCCEEDED(d->SetRenderState(D3DRS_DEPTHBIAS,shadowBiasBits)));
+        assert(SUCCEEDED(d->GetRenderState(D3DRS_CULLMODE,&cullRead)) && cullRead==D3DCULL_NONE);
+        assert(SUCCEEDED(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_CCW)));
+        assert(SUCCEEDED(d->GetRenderState(D3DRS_CULLMODE,&cullRead)) && cullRead==D3DCULL_CCW);
+        assert(SUCCEEDED(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_CW)));
+        assert(SUCCEEDED(d->GetRenderState(D3DRS_CULLMODE,&cullRead)) && cullRead==D3DCULL_NONE);
+        assert(SUCCEEDED(d->SetRenderState(D3DRS_DEPTHBIAS,0)));
+        assert(SUCCEEDED(d->GetRenderState(D3DRS_CULLMODE,&cullRead)) && cullRead==D3DCULL_CW);
+        assert(SUCCEEDED(d->EndScene()));
+        puts("PASS shadow-pass two-sided culling: CW->NONE under DEPTHBIAS, CCW terrain preserved, restored on 0");
     }
 #endif
     assert(SUCCEEDED(d->SetRenderTarget(0,prior.Get())));

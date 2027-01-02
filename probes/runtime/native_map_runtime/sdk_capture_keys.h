@@ -10,20 +10,36 @@ static void request(Byte* capture,bool scene){
 }
 static void __fastcall withHud(Byte* capture,void*){request(capture,false);}
 static void __fastcall sceneOnly(Byte* capture,void*){request(capture,true);}
+static bool allowRetailAviFallback(){
+    return sdk_va::envFlag("OPENSCP_ALLOW_RETAIL_AVI_FALLBACK");
+}
+static void* resolveMovieKey(void* native,bool nativeRecording,bool scene){
+    // Do not take over an existing native movie started by another caller.
+    if(native && nativeRecording && !ReadAcquire(&recording))return native;
+    if(!ReadAcquire(&available) && !ReadAcquire(&recording)){
+        // Never silently hand off to the 32-bit retail AVI encoder (640x360
+        // MJPEG on the EA heap, which can fault on null allocator returns
+        // under high VA pressure) unless explicitly requested.
+        return allowRetailAviFallback()?native:nullptr;
+    }
+    // This call site's null branch exits just the V command. All other
+    // MovieSystem calls (including cutscenes) keep the original interface.
+    return toggle(scene)?nullptr:(allowRetailAviFallback()?native:nullptr);
+}
 static void* __cdecl movieKey(){
     auto native=reinterpret_cast<void* (__cdecl*)()>(retailBase+0x5c30)();
-    if(!ReadAcquire(&available) && !ReadAcquire(&recording))return native;
-    // Do not take over an existing native movie started by another caller.
+    bool nativeRecording=false;
     if(native && !ReadAcquire(&recording)){
         using IsRecording=bool (__thiscall*)(void*);
-        if(reinterpret_cast<IsRecording>((*reinterpret_cast<void***>(native))[12])(native))return native;
+        nativeRecording=reinterpret_cast<IsRecording>((*reinterpret_cast<void***>(native))[12])(native);
     }
+    if(nativeRecording)return native;
+    if(!ReadAcquire(&available) && !ReadAcquire(&recording))
+        return allowRetailAviFallback()?native:nullptr;
     bool scene=false;
     using BoolProperty=bool (__cdecl*)(void*,unsigned,bool*);
     reinterpret_cast<BoolProperty>(retailBase+0xb9c0)(*reinterpret_cast<void**>(retailBase+0xa4ffc4),0x456f97a,&scene);
-    // This call site's null branch exits just the V command. All other
-    // MovieSystem calls (including cutscenes) keep the original interface.
-    return toggle(scene)?nullptr:native;
+    return resolveMovieKey(native,false,scene);
 }
 static void videoEvents(){
     static bool announced=false;

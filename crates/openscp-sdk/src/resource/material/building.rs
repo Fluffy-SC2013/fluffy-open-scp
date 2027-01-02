@@ -94,7 +94,7 @@ pub(super) fn surface(
         p.def(208, [0.57, 0.22, -0.17, 0.075])?;
         p.def(207, [-0.49, -0.16, 0.38, 0.65])?;
         // Diffuse backing attenuation, native specular gains and grain seed.
-        p.def(206, [0.78, 0.51, 1.01, 71.])?;
+        p.def(206, [0.58, 0.51, 1.01, 71.])?;
         p.def(205, [0.024, 0.041, 0.064, 0.30])?;
     } else if weathered {
         p.def(215, [420., 420., 97., 9.])?;
@@ -111,7 +111,7 @@ pub(super) fn surface(
     }
     if mineral {
         // Facing reflection, Schlick gain, opening gradient, broad wall sheen.
-        p.def(217, [0.40, 0.60, 0.18, 0.078])?;
+        p.def(217, [0.34, 0.64, 0.18, 0.078])?;
         p.def(209, [0.41, 0.38, 0.48, 0.12])?;
     } else if weathered {
         p.def(217, [0.83, 0.61, 20., 0.32])?;
@@ -375,13 +375,17 @@ pub(super) fn reflection(p: &mut Patch<'_>, n: usize, gloss: usize) -> Option<()
          mul r26.x r26.x c217.w
          mad r0.xyz {direct} r26.x r0
          mov r29.xyz {ray}
+         mul r28.xy r19 r27.x
+         mad r29.xy r28.yx c208.w r29
          mov r29.w r16.y
          texldl r2 r29 s6"
     ))?;
     // Replace the single implicit cube read. Discontinuous window normals
     // would otherwise select coarse mips even with negative sampler bias.
-    // Mip 0 on glass, mip 1 on opaque surfaces. Keep the stock coefficient
-    // calculation and night compositing, including emissive rooms.
+    // Mip 0 on glass with footprint-filtered pane waviness (zero on opaque
+    // masonry/roofs), mip 1 on opaque surfaces. Keep linear cubemap response
+    // (avoid squaring s6 which crushes midtone reflections into black blobs
+    // and exaggerates cyan slabs) and preserve stock night/emissive compositing.
     p.skip(4)?;
     p.at(n - 6)?;
     p.asm(
@@ -396,9 +400,6 @@ pub(super) fn reflection(p: &mut Patch<'_>, n: usize, gloss: usize) -> Option<()
          mov r0.w r26.z
          mul r28.z r28.y c206.x
          mad r0.xyz r0 -r28.z r0
-         mul r26.xyz r2 r2
-         lrp r29.xyz r28.y r26 r2
-         mov r2.xyz r29
          mad r0.xyz r28.y c205 r0",
     )
 }

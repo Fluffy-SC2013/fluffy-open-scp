@@ -6,8 +6,8 @@ use super::Patch;
 
 const GAIN: f32 = 100.;
 const BIAS: f32 = 0.10;
-const REJECT: f32 = 10.;
-const STRENGTH: f32 = 0.24;
+const REJECT: f32 = 4.;
+const STRENGTH: f32 = 0.18;
 
 pub(super) fn depth_pairs(p: &mut Patch<'_>) -> Option<()> {
     p.def(218, [2., 0., 4., -4.])?;
@@ -116,14 +116,17 @@ fn receiver_rejects_planes_and_disconnected_silhouettes() {
     for slope in [0., 0.001, 0.01, 0.1] {
         assert_eq!(pair(slope, -slope), 0.);
     }
-    assert_eq!(pair(0.2, 0.), 0.);
+    assert_eq!(pair(0.3, 0.), 0.);
     assert_eq!(pair(0., -0.02), 0.);
-    assert!(pair(0., 0.02) > 0.7);
+    assert!(pair(0., 0.02) > 0.9);
     assert_eq!(pair(0.02, 0.), pair(0., 0.02));
     assert!(pair(0., 0.005) < pair(0., 0.01));
+    // Close-range recessed balcony (1.5 m at 10 m -> dZ/Z = 0.15) retains contact shade
+    // instead of dropping abruptly to 0 at 15 m, while distant silhouettes (>= 0.25) reject.
+    assert!(pair(0.15, 0.) > 0.30);
     #[cfg(feature = "skyline-photo")]
     {
-        assert!(pair(0.02, 0.) > 0.89 && pair(0.09, 0.) < 0.03);
+        assert!(pair(0.02, 0.) > 0.95 && pair(0.24, 0.) < 0.03);
         assert!(pair(0., 0.002) < 0.03);
     }
 }
