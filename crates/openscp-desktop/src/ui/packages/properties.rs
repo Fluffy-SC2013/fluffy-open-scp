@@ -172,7 +172,7 @@ impl Studio {
         let Some(app) = self.shell.services.clone() else {
             return;
         };
-        let task = cx.background_executor().spawn(async move {
+        let task = preview_job::spawn(cx, preview_job::READ, b.selected.as_ref(), move || {
             let atlas = decal(t.group).then(|| Gallery::read(&app, id, t.clone()));
             let icon = icon.and_then(|k| {
                 let package = app.package(id).ok()?;
@@ -202,10 +202,12 @@ impl Studio {
                 .display_name
             });
             let scene = viewer.then(|| asset_scene::read(app, id, t, &linked));
-            (atlas, icon, scene, parent_name)
+            Ok((atlas, icon, scene, parent_name))
         });
         cx.spawn(async move |this, cx| {
-            let (gallery, icon, scene, parent_name) = task.await;
+            let (gallery, icon, scene, parent_name) = task.await.unwrap_or_else(|error| {
+                (None, None, Some(Err(error)), None)
+            });
             let _ = this.update(cx, |s, cx| {
                 let d = &mut s.shell.browser.deck;
                 if token != d.generation {
@@ -227,7 +229,12 @@ impl Studio {
                         }
                         state.scene = Some(Arc::new(prepared));
                     }
-                    Some(Err(error)) => state.note = Some(error_text(error)),
+                    Some(Err(error)) => {
+                        state.note = Some(error_text(error));
+                        if state.atlas.is_none() && gallery.is_none() && !viewer {
+                            state.specialized = false;
+                        }
+                    }
                     None => {}
                 }
                 state.icon = icon;
@@ -387,7 +394,7 @@ impl Studio {
             panel = panel.child(muted(p, l.t("正在解析模型…", "Resolving models…")).px_2())
         }
         if let Some(msg) = &state.note {
-            panel = panel.child(muted(p, msg.clone()).text_color(rgb(p.danger)).p_2())
+            panel = panel.child(crate::ui::feedback::banner(p, msg))
         }
         if state.specialized {
             if gallery {

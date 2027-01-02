@@ -196,8 +196,8 @@ impl Studio {
             return;
         }
         let token = b.deck.generation;
-        let job = cx.background_executor().spawn(async move {
-            if tgi.type_id == rows::RW4 {
+        let job = preview_job::spawn(cx, preview_job::READ, b.selected.as_ref(), move || {
+            Ok(if tgi.type_id == rows::RW4 {
                 (
                     app.block_on(package::read_rw4_preview(
                         &app.state,
@@ -222,10 +222,10 @@ impl Studio {
                     })
                     .unwrap_or_default();
                 (None, lods)
-            }
+            })
         });
         cx.spawn(async move |this, cx| {
-            let (rw4, lods) = job.await;
+            let Ok((rw4, lods)) = job.await else { return };
             let _ = this.update(cx, |s, cx| {
                 let d = &mut s.shell.browser.deck;
                 if d.generation != token {
@@ -418,9 +418,9 @@ impl Studio {
         deck.busy = true;
         deck.error = None;
         let token = deck.generation;
-        let task = cx
-            .background_executor()
-            .spawn(async move { read(&app, id, t, l) });
+        let task = preview_job::spawn(cx, preview_job::READ, self.shell.browser.selected.as_ref(), move || {
+            read(&app, id, t, l)
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
@@ -462,7 +462,7 @@ impl Studio {
         explorer::blank(p, fallback, "")
             .gap_2()
             .when_some(deck.error.clone(), |d, e| {
-                d.child(muted(p, e).text_color(rgb(p.danger)))
+                d.child(crate::ui::feedback::banner(p, &e))
             })
             .when(!self.shell.working, |d| {
                 d.child(ctl(

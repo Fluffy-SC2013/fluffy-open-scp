@@ -243,17 +243,18 @@ impl OverlayChanges {
 }
 #[derive(Default)]
 struct Plan {
-    lines: Vec<LineVertex>,
-    grid_end: u32,
-    paths_end: u32,
+    // Separate uploads: standalone meshes have a grid but no scene paths or decals.
+    grid: Vec<LineVertex>,
+    paths: Vec<LineVertex>,
+    planes: Vec<LineVertex>,
     volumes: Vec<Beam>,
     shells: Vec<Beam>,
     instances: Vec<Instance>,
     batches: Vec<(Kind, Range<u32>)>,
 }
 impl Plan {
-    fn segment(&mut self, a: Vec3, b: Vec3, color: [f32; 3]) {
-        self.lines.extend([a, b].map(|v| [v.to_array(), color]));
+    fn segment(lines: &mut Vec<LineVertex>, a: Vec3, b: Vec3, color: [f32; 3]) {
+        lines.extend([a, b].map(|v| [v.to_array(), color]));
     }
     fn with_symbols(
         doc: &Document,
@@ -277,10 +278,9 @@ impl Plan {
                 };
                 for (u, v) in [(Vec3::X, Vec3::Y), (Vec3::Y, Vec3::X)] {
                     let p = center + v * (i as f32 * half / 24.);
-                    plan.segment(p - u * half, p + u * half, color);
+                    Self::segment(&mut plan.grid, p - u * half, p + u * half, color);
                 }
             }
-            plan.grid_end = plan.lines.len() as u32;
         }
         let Content::Scene {
             units,
@@ -297,11 +297,10 @@ impl Plan {
         if changes.paths {
             for &[a, b] in paths {
                 if let (Some(start), Some(end)) = (units.get(a), units.get(b)) {
-                    plan.segment(start.position * inv, end.position * inv, CYAN);
+                    Self::segment(&mut plan.paths, start.position * inv, end.position * inv, CYAN);
                 }
             }
         }
-        plan.paths_end = plan.lines.len() as u32;
         let mut buckets: [Vec<Instance>; 7] = Default::default();
         for (i, u) in units.iter().enumerate() {
             if !match u.family.as_str() {
@@ -413,7 +412,7 @@ impl Plan {
                     [-1., 1.],
                 ] {
                     let point: Vec3 = u.position * inv + a * basis.x_axis + b * basis.y_axis;
-                    plan.lines
+                    plan.planes
                         .push([point.to_array(), [0.033105, 0.60383, 0.033105]]);
                 }
             }
@@ -493,15 +492,14 @@ impl Layers {
             }
             Ok(Some((upload(bytemuck::cast_slice(v))?, v.len() as u32)))
         };
-        let (grid, paths) = (plan.grid_end as usize, plan.paths_end as usize);
         if changes.grid {
-            self.grid = lines(&plan.lines[..grid])?;
+            self.grid = lines(&plan.grid)?;
         }
         if changes.paths {
-            self.paths = lines(&plan.lines[grid..paths])?;
+            self.paths = lines(&plan.paths)?;
         }
         if changes.decals {
-            self.planes = lines(&plan.lines[paths..])?;
+            self.planes = lines(&plan.planes)?;
         }
         if changes.lights {
             let count = plan.volumes.len() as u32;
@@ -522,7 +520,8 @@ impl Layers {
             }
         }
         for (kind, range) in plan.batches {
-            let batch = &plan.instances[range.start as usize..range.end as usize];
+            let batch = plan.instances.get(range.start as usize..range.end as usize)
+                .ok_or_else(|| anyhow::anyhow!("preview.symbol_range"))?;
             self.symbols[kind as usize] =
                 Some((upload(bytemuck::cast_slice(batch))?, batch.len() as u32));
         }
@@ -614,5 +613,23 @@ impl Layers {
                 stats.draw(pass, Program::Beam, 0..24 * 3, *volumes..*total);
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn preview_layers_standalone_mesh_keeps_grid_out_of_empty_scene_layers() {
+    let mut doc = Document::texture(String::new(), 1, 1, vec![255; 4]).unwrap();
+    doc.content = Content::Mesh(crate::document::Model {
+        radius: 1.,
+        vertices: vec![],
+        parts: vec![],
+        colored: 0,
+    });
+    for grid in [true, false] {
+        let changes = OverlayChanges { grid, ..OverlayChanges::ALL };
+        let plan = Plan::with_symbols(&doc, changes, None, |_, _, _, _| {});
+        assert_eq!(plan.grid.len(), if grid { 196 } else { 0 });
+        assert!(plan.paths.is_empty() && plan.planes.is_empty());
     }
 }

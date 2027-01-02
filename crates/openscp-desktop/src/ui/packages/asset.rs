@@ -492,9 +492,9 @@ impl Studio {
         let aliases = deck.prop.scene.clone();
         v.playback = Playback::Loading;
         let key = Arc::downgrade(&panel.serial);
-        let job = cx.background_executor().spawn(async move {
+        let job = preview_job::spawn(cx, preview_job::READ, self.shell.browser.selected.as_ref(), move || {
             let _aliases = aliases;
-            asset_scene::Effects::load(&app, id, &session)
+            Ok(asset_scene::Effects::load(&app, id, &session))
         });
         cx.spawn(async move |this, cx| {
             let result = job.await;
@@ -508,6 +508,10 @@ impl Studio {
                 if !Arc::ptr_eq(&m.serial, &ticket) {
                     return;
                 }
+                let result = result.unwrap_or_else(|error| {
+                    s.failed = Some(error_text(error));
+                    None
+                });
                 let v = &mut m.viewer;
                 v.playback = if result.is_some() {
                     Playback::Ready

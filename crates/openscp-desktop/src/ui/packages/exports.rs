@@ -130,12 +130,14 @@ impl Studio {
         // Holding the session owns any cross-package handles used by this worker.
         let session = b.deck.prop.model_sources();
         let origin = b.selected();
-        let task = cx.background_executor().spawn(async move {
+        let probe = target.clone();
+        let task = preview_job::spawn(cx, preview_job::READ, b.selected.as_ref(), move || {
             let _session = session;
-            (properties::slots::probe(&app, &target), target)
+            Ok(properties::slots::probe(&app, &probe))
         });
         cx.spawn(async move |this, cx| {
-            let (ready, target) = task.await;
+            // This optional capability check must not take down the viewer.
+            let ready = task.await.unwrap_or(false);
             let _ = this.update(cx, |s, cx| {
                 let b = &mut s.shell.browser;
                 if b.selected() != origin || !b.deck.prop.probing.iter().any(|m| same(m, &target)) {

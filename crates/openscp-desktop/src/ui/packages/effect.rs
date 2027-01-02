@@ -333,17 +333,15 @@ impl Studio {
         d.pending = Some(ticket);
         // A new choice or a resource switch drops the ticket. Don't hold the
         // global mutation lock for a read-only emitter lookup.
-        let job = cx.background_executor().spawn(async move {
-            if guard.strong_count() == 0 {
-                return None;
+        let weak = guard.clone();
+        let job = preview_job::spawn(cx, preview_job::READ, self.shell.browser.selected.as_ref(), move || {
+            if weak.strong_count() == 0 {
+                return Ok(None);
             }
-            let result = read_visual(&app, package_id, tgi, id);
-            Some((guard, result))
+            read_visual(&app, package_id, tgi, id).map(Some)
         });
         cx.spawn(async move |this, cx| {
-            let Some((guard, result)) = job.await else {
-                return;
-            };
+            let Some(result) = job.await.transpose() else { return };
             let _ = this.update(cx, |s, cx| {
                 let Some(deck::ContentView::Effect(d)) = &mut s.shell.browser.deck.content else {
                     return;
@@ -422,7 +420,9 @@ impl Stage {
                         stage.last = Some((size, orbit, p.bg, now));
                         let target = active_effect.clone();
                         let task = cx.background_executor().spawn(async move {
-                            let frame = engine.paint(&target, dt, size, orbit, p.bg);
+                            let frame = preview_job::run(preview_job::FRAME, None, || {
+                                Ok(engine.paint(&target, dt, size, orbit, p.bg))
+                            });
                             (engine, frame)
                         });
                         cx.spawn(async move |this, cx| {
@@ -438,6 +438,17 @@ impl Stage {
                                 if !Arc::ptr_eq(&active_effect, &stage.effect) {
                                     return;
                                 }
+                                let frame = match frame {
+                                    Ok(frame) => frame,
+                                    Err(error) => {
+                                        if let Some(deck::ContentView::Effect(d)) = &mut s.shell.browser.deck.content {
+                                            d.release(cx);
+                                            d.error = Some(error_text(error));
+                                        }
+                                        cx.notify();
+                                        return;
+                                    }
+                                };
                                 stage.engine = Some(engine);
                                 if let Some(old) = stage.frame.replace(frame) {
                                     resource_preview::release_image(old, cx)

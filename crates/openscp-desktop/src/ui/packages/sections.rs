@@ -494,7 +494,7 @@ impl Studio {
         deck.generation = deck.generation.wrapping_add(1);
         let token = deck.generation;
         cx.notify();
-        let task = cx.background_executor().spawn(async move {
+        let task = preview_job::spawn(cx, preview_job::READ, self.shell.browser.selected.as_ref(), move || {
             let a = &app;
             let mut d = a.block_on(package::read_rw4_section_detail(
                 &a.state,

@@ -200,7 +200,8 @@ fn selector(studio: &Studio, models: &[SemanticKeyRef], p: Palette, cx: &Context
         .collect::<Vec<_>>();
     let owner = cx.weak_entity();
     let generation = d.generation;
-    let choose = Button::new("vehicle-model").map(crate::ui::pressable)
+    let choose = Button::new("vehicle-model")
+        .map(crate::ui::pressable)
         .small()
         .label(labels[active].clone())
         .dropdown_caret(true)
@@ -383,7 +384,9 @@ pub(super) fn view(studio: &Studio, card: &Card, p: Palette, cx: &Context<Studio
                                 |s, w, cx| s.expand_package_model(w, cx),
                             )),
                     );
-            } else if d.loading.as_ref().is_some_and(|v| !v.failed()) {
+            } else if let Some(error) = d.loading.as_ref().and_then(|v| v.error()) {
+                body = body.child(crate::ui::feedback::banner(p, error));
+            } else if d.loading.is_some() {
                 body = body.child(
                     stack()
                         .flex_none()
@@ -583,6 +586,126 @@ mod tests {
         drop(probe);
         assert!(app.package(target.package_id).is_err());
         assert!(app.package(source).is_ok());
+    }
+
+    #[test]
+    #[ignore = "requires DX12 and EP1 alongside OPENSCP_DESKTOP_GRAPHICS"]
+    fn vehicle_card_ep1_property_preview() {
+        let app = model::asset_pixels::services();
+        let path = std::path::PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap())
+            .with_file_name("SimCityDataEP1.package");
+        let source = app
+            .block_on(package::open_package(
+                &app.state,
+                package::OpenPackageRequest {
+                    path: path.display().to_string(),
+                },
+            ))
+            .unwrap();
+        let mut test = gpui::TestAppContext::single();
+        let (view, cx) = crate::ui::shell::packages::headless::fixture(&mut test);
+        cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                s.shell.working = false;
+                s.shell.services = Some(app);
+                s.shell.browser.current = Some(source);
+                s.inspect(
+                    Tgi {
+                        type_id: rows::PROP,
+                        group: 0x61F0C600,
+                        instance: 0xCAAC71D2,
+                    },
+                    0,
+                    true,
+                    cx,
+                );
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                let b = &mut s.shell.browser;
+                assert!(
+                    matches!(
+                        b.props.as_ref().and_then(|v| v.card.as_ref()),
+                        Some(Card::Vehicle { .. })
+                    ),
+                    "{:?}",
+                    s.failed
+                );
+                b.deck.prop.specialized = true;
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        let rect = cx.debug_bounds("vehicle-3d").unwrap();
+        cx.simulate_click(rect.center(), Default::default());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = &view.read(cx).shell.browser.deck;
+            let panel = d.model.as_ref().expect("EP1 model");
+            let frame = panel.test_frame_png();
+            if let Some(dir) = std::env::var_os("OPENSCP_VIEWER_TEST") {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(std::path::PathBuf::from(dir).join("ep1-vehicle.png"), frame)
+                    .unwrap();
+            }
+            assert_eq!(panel.name, "0x0103AFE5");
+            assert!(d.loading.is_none());
+        });
+        assert!(cx.debug_bounds("vehicle-canvas").is_some());
+        // A decoder panic must be contained in the worker and leave the current
+        // property available. Retry through the same 3D button.
+        cx.update(|_, cx| {
+            view.update(cx, |s, cx| {
+                if let Some(model) = s.shell.browser.deck.model.take() {
+                    model.release(cx);
+                }
+                s.load_preview(
+                    false,
+                    None,
+                    cx,
+                    |_| panic!("broken mesh fixture"),
+                    |_, _, _| panic!("failed preview was installed"),
+                );
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = &view.read(cx).shell.browser.deck;
+            let error = d.loading.as_ref().and_then(|l| l.error()).unwrap();
+            assert!(
+                error.contains("CAAC71D2") && error.contains("broken mesh fixture"),
+                "{error}"
+            );
+            assert!(d.model.is_none());
+        });
+        let retry = cx.debug_bounds("vehicle-3d").unwrap().center();
+        cx.simulate_click(retry, Default::default());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = &view.read(cx).shell.browser.deck;
+            assert!(d.loading.is_none());
+            assert!(d.model.as_ref().unwrap().test_frame_png().len() > 100);
+            view.update(cx, |s, cx| {
+                s.inspect(
+                    Tgi {
+                        type_id: rows::PROP,
+                        group: 0x42E1C000,
+                        instance: 0x2F0F5C2A,
+                    },
+                    0,
+                    true,
+                    cx,
+                )
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let browser = &view.read(cx).shell.browser;
+            assert!(browser.props.is_some() && !browser.deck.busy);
+            assert!(browser.deck.model.is_none() && browser.deck.loading.is_none());
+        });
     }
 
     #[test]

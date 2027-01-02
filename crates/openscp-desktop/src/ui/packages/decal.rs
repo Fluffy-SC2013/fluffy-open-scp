@@ -465,11 +465,15 @@ impl Studio {
         }
         let stamp = g.stamp.clone();
         g.busy = true;
-        let job = cx
-            .background_executor()
-            .spawn(async move { read_images(&app, package_id, tgi, indices) });
+        let pending = indices.clone();
+        let job = preview_job::spawn(cx, preview_job::READ, b.selected.as_ref(), move || {
+            Ok(read_images(&app, package_id, tgi, indices))
+        });
         cx.spawn(async move |this, cx| {
-            let images = job.await;
+            let images = job.await.unwrap_or_else(|error| {
+                let reason = error_text(error);
+                pending.into_iter().map(|i| (i, Err(reason.clone()))).collect()
+            });
             let _ = this.update(cx, |s, cx| {
                 let Some(g) = &mut s.shell.browser.deck.prop.atlas else {
                     return;

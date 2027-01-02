@@ -19,6 +19,8 @@ mod font;
 mod model;
 #[path = "packages/model_loading.rs"]
 mod model_loading;
+#[path = "packages/preview_job.rs"]
+mod preview_job;
 #[path = "packages/properties.rs"]
 mod properties;
 pub(super) use properties::ProjectGallery;
@@ -297,25 +299,11 @@ impl Studio {
         b.workspace.preview_mode = props;
         b.workspace.hex_scroll = UniformListScrollHandle::new();
         if props {
-            let lang = self.language.t("zh-CN", "en-US").to_owned();
-            self.read_service(
-                cx,
-                move |a| {
-                    a.block_on(package::read_property_preview(
-                        &a.state,
-                        package::ReadPropertyPreviewRequest {
-                            package_id: id,
-                            tgi: t,
-                            lang: Some(lang),
-                        },
-                    ))
-                },
-                |s, v, cx| s.present_property(v, cx),
-            )
+            self.load_package_preview(cx);
         } else {
             self.read_service(
                 cx,
-                move |a| read_hex_page(&a, id, t, offset),
+                move |a| preview_job::run(preview_job::READ, Some(&t), || read_hex_page(a, id, t.clone(), offset)),
                 |s, v, cx| {
                     let empty = v.total_length == 0;
                     s.shell.browser.hex = Some(v);

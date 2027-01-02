@@ -35,6 +35,12 @@ impl Loading {
     pub(super) fn failed(&self) -> bool {
         matches!(self.phase, Phase::Failed(_))
     }
+    pub(super) fn error(&self) -> Option<&str> {
+        match &self.phase {
+            Phase::Failed(reason) => Some(reason),
+            _ => None,
+        }
+    }
     fn current(&self, ticket: &Arc<()>) -> bool {
         matches!(&self.phase, Phase::Opening(id) if Arc::ptr_eq(id,ticket))
     }
@@ -141,15 +147,15 @@ impl Studio {
         let guard = Arc::downgrade(&ticket);
         let weak = guard.clone();
         drop(ticket);
-        let job = cx.background_executor().spawn(async move {
+        let job = preview_job::spawn(cx, preview_job::MODEL, self.shell.browser.selected.as_ref(), move || {
             let _aliases = aliases;
             if weak.strong_count() == 0 {
-                return None;
+                return Ok(None);
             }
-            Some(work(&app))
+            work(&app).map(Some)
         });
         cx.spawn(async move |this, cx| {
-            let Some(result) = job.await else { return };
+            let Some(result) = job.await.transpose() else { return };
             let Some(ticket) = guard.upgrade() else {
                 return;
             };

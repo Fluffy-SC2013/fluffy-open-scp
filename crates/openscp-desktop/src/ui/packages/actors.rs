@@ -74,9 +74,9 @@ impl Studio {
             open,
             ..Default::default()
         };
-        let task = cx
-            .background_executor()
-            .spawn(async move { resolve(&app, package_id, links) });
+        let task = preview_job::spawn(cx, preview_job::MODEL, self.shell.browser.selected.as_ref(), move || {
+            resolve(&app, package_id, links)
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
@@ -334,12 +334,8 @@ pub(super) fn references(
         ));
     }
     if let Some(loading) = &d.loading {
-        pane = if loading.failed() {
-            pane.child(muted(p, if enhanced {
-                l.t("无法加载人物外观。请检查游戏资源包或关闭开关查看白模。", "Could not load the character. Check game packages or disable the switch for the white model.")
-            } else {
-                l.t("该模型的网格资源不在当前包内，或无法解码。", "The mesh is missing from this package or could not be decoded.")
-            }).text_color(rgb(p.danger)))
+        pane = if let Some(error) = loading.error() {
+            pane.child(crate::ui::feedback::banner(p, error))
         } else {
             pane.child(
                 stack()

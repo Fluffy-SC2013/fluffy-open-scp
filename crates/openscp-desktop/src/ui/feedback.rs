@@ -54,6 +54,37 @@ pub(super) fn message(raw: &str, l: Locale) -> String {
                 .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
         })
         .map_or(raw, |(_, s)| s);
+    let stage = raw.split(" · ").next().unwrap_or_default();
+    let preview = match stage {
+        "package_preview_timeout" => Some(l.t(
+            "预览超时。请重试或选择其他资源。",
+            "Preview timed out. Retry or select another resource.",
+        )),
+        "package_preview_frame" => Some(l.t(
+            "无法绘制预览。请重新打开模型或选择其他资源。",
+            "Could not draw the preview. Reopen the model or select another resource.",
+        )),
+        "package_preview_read" | "package_preview_model" if body.contains("input.size") => Some(l.t(
+            "资源过大，无法预览。请选择其他资源。",
+            "This resource is too large to preview. Select another resource.",
+        )),
+        "package_preview_model" if body.contains("entry.index") || body.contains("mesh.missing") => Some(l.t(
+            "找不到可显示的模型。请检查同目录下的游戏资源包，或选择其他模型。",
+            "No displayable mesh found. Check the game packages in this folder or select another model.",
+        )),
+        "package_preview_model" => Some(l.t(
+            "无法加载模型。请重试或选择其他模型。",
+            "Could not load the model. Retry or select another model.",
+        )),
+        "package_preview_read" => Some(l.t(
+            "无法解析此资源。请重试或选择其他资源。",
+            "Could not read this resource. Retry or select another resource.",
+        )),
+        _ => None,
+    };
+    if let Some(text) = preview {
+        return text.into();
+    }
     if let Some(text) = behavior::issue(raw, l).or_else(|| (body != raw).then(|| behavior::issue(body, l)).flatten()) {
         return text;
     }
@@ -342,6 +373,10 @@ mod tests {
             "lot.changed",
             "READ_FAILED · Access is denied. (os error 5)",
             "unrecognized exception",
+            "package_preview_read · internal_error · decoder",
+            "package_preview_model · entry.index",
+            "package_preview_frame · failed",
+            "package_preview_timeout · package_preview_model",
             "panel_library_failed · PANEL_GAME_DATA_REQUIRED",
             "panel_project_failed · PANEL_REVISION_CONFLICT",
             "panel_preview_failed · PANEL_SHELL_INVALID",

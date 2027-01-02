@@ -178,14 +178,17 @@ impl Scene {
             },
             target.texture.size(),
         );
-        self.gpu.queue.submit([encoder.finish()]);
+        let submitted = self.gpu.queue.submit([encoder.finish()]);
         let slice = target.staging.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(w::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        self.gpu.device.poll(w::PollType::wait_indefinitely())?;
-        rx.recv()??;
+        self.gpu.device.poll(w::PollType::Wait {
+            submission_index: Some(submitted),
+            timeout: Some(Duration::from_secs(10)),
+        })?;
+        rx.recv_timeout(Duration::from_secs(1))??;
         let data = compact_rows(&slice.get_mapped_range(), target.dimensions);
         target.staging.unmap();
         let frame = image::RgbaImage::from_raw(width, height, data).context("texture.size")?;
@@ -212,7 +215,8 @@ fn retain_section(doc: &mut document::Document, source: &[u8], number: u32) -> R
     }
     ensure!(found && ordinal < mesh.parts.len(), "mesh.section");
     let mut part = mesh.parts.swap_remove(ordinal);
-    let vertices = &mesh.vertices[part.range.start as usize..part.range.end as usize];
+    let vertices = mesh.vertices.get(part.range.start as usize..part.range.end as usize)
+        .context("mesh.index")?;
     let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
     for v in vertices {
         let p = Vec3::from_array(v.pos);
@@ -241,6 +245,10 @@ fn retain_section(doc: &mut document::Document, source: &[u8], number: u32) -> R
     Ok(())
 }
 impl Panel {
+    #[cfg(all(test, feature = "overview-tests", feature = "shell-smoke", debug_assertions))]
+    pub(super) fn test_frame_png(&self) -> Vec<u8> {
+        asset::png(self.frame.as_ref().expect("rendered preview"), &[]).unwrap()
+    }
     pub(super) fn gpu(&self) -> Option<Gpu> {
         self.engine.as_ref().map(|e| e.gpu.clone())
     }
@@ -423,8 +431,15 @@ impl Studio {
         viewer.viewer.apply(&mut scene.editor, viewer.night);
         let serial = viewer.serial.clone();
         let started = std::time::Instant::now();
+        let source = self.shell.browser.selected.clone();
         let job = cx.background_executor().spawn(async move {
-            let result = scene.paint(dimensions);
+            let result = preview_job::run(preview_job::FRAME, source.as_ref(), || {
+                scene.paint(dimensions).map_err(support::invalid)
+            });
+            if result.is_err() {
+                // A failed readback may leave a pending mapping on this target.
+                scene.target = None;
+            }
             (scene, result)
         });
         cx.spawn(async move |this, cx| {
@@ -465,8 +480,8 @@ impl Studio {
                         }
                     }
                     Err(e) => {
-                        view.viewer.frame_error = Some(e.to_string());
-                        s.failed = Some(e.to_string());
+                        view.pending = false;
+                        view.viewer.frame_error = Some(error_text(e));
                     }
                 }
                 if view.pending {
@@ -551,15 +566,14 @@ impl Studio {
             .bg(rgb(p.bg))
             .cursor(CursorStyle::Crosshair)
             .child(measure)
-            .when(m.frame.is_none(), |d| {
-                if let Some(reason) = &m.viewer.frame_error {
-                    d.child(muted(p, reason.clone()).p_2().text_color(rgb(p.danger)))
-                } else {
-                    d.child(model_loading::logo(p))
-                }
+            .when(m.frame.is_none() && m.viewer.frame_error.is_none(), |d| {
+                d.child(model_loading::logo(p))
             })
             .when_some(m.frame.clone(), |d, image| {
                 d.child(img(image).size_full().object_fit(ObjectFit::Contain))
+            })
+            .when_some(m.viewer.frame_error.as_ref(), |d, error| {
+                d.child(crate::ui::feedback::banner(p, error).absolute().top_0().left_0())
             })
             .when_some(
                 m.road_status.filter(|_| m.frame.is_some() && !expanded),
