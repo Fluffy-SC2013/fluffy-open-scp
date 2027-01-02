@@ -63,6 +63,28 @@ static void checkFacadeRelief(IDirect3DDevice9* device,bool viaDevice=false){
                 assert(used);
                 const auto reference=relief::build(data,stage,used,result);
                 assert(reference);
+                // These programs can have identical lengths. Validate both
+                // byte streams, including the restored binding after trim.
+                const auto active=contour::facadeLighting(data,stage,3);
+                assert(active && active<=1800);
+                const auto expected=relief::build(data,stage,active,lit);
+                assert(expected && (expected!=reference || memcmp(lit,result,expected*4)));
+                // Check all instructions from the loop-count declarations
+                // through the final outside-tile test. Skip lighting defs.
+                assert(active+180==expected && used+180==reference);
+                assert(!memcmp(lit,result,19*4));
+                auto march=[](const DWORD* code,unsigned len,unsigned& start){
+                    start=0;
+                    for(unsigned i=1;i+2<len;i+=1+((code[i]>>24)&15)){
+                        if(code[i]==0x05000030 && code[i+1]==0xf00f0000)start=i;
+                        if(code[i]==0x02000001 && code[i+1]==0x80180011 && start)return i-start;
+                    }
+                    return 0u;
+                };
+                unsigned first=0,other=0;
+                const auto words=march(lit,expected,first);
+                assert(words>300 && march(result,reference,other)==words);
+                assert(!memcmp(lit+first,result+other,words*4));
                 IDirect3DPixelShader9* current=nullptr;
                 assert(SUCCEEDED(device->CreatePixelShader(data,&current)) && current);
                 for(int pass=0;pass<5;++pass){
@@ -76,7 +98,7 @@ static void checkFacadeRelief(IDirect3DDevice9* device,bool viaDevice=false){
                     if(pass&1){
                         assert(bound!=current && length==reference*4 && !memcmp(packed,result,length));
                     }else{
-                        assert(bound==current && length>reference*4);
+                        assert(bound==current && length==expected*4 && !memcmp(packed,lit,length));
                     }
                     bound->Release();
                 }
@@ -114,7 +136,7 @@ static void checkFacadeRelief(IDirect3DDevice9* device,bool viaDevice=false){
                 assert(used);
                 if(tier==1)memcpy(result,stage,used*4);
                 compile(tier==1?used:relief::build(data,stage,used,result,tier==2));
-                if(n==1107)checkBuildingPixels(device,data,result);
+                if(n==1107)checkBuildingPixels(device,data,result,tier==3);
             }
 #endif
             ++lightCount;
@@ -140,7 +162,7 @@ static void checkFacadeRelief(IDirect3DDevice9* device,bool viaDevice=false){
 #ifdef OPENSCP_FACADE_COMPARE
         assert(compared==16);
         for(const auto& slot:contour::facadeCompare::entries)assert(!slot.key && !slot.compiled);
-        puts("PASS 16 reflective facades: 105 -> 104 -> 105, trim, rebind and release");
+        puts("PASS 16 reflective facades: 106 -> 105 -> 106, trim, rebind and release");
 #endif
         assert(count==total);
         printf("PASS facade device: %u retail programs, repeated creation\n",count);

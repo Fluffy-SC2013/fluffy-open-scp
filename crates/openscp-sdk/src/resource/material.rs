@@ -116,7 +116,7 @@ pub fn facade_material(body: &[u32], out: &mut [u32], tier: u8) -> usize {
     facade_profile(body, out, tier, true)
 }
 
-/// EA104 ultra reference for same-view comparison. Includes the same
+/// EA105 ultra reference for same-view comparison. Includes the same
 /// material class and the same relief budget as the new high tier.
 #[cfg(feature = "skyline-photo")]
 pub fn facade_reference(body: &[u32], out: &mut [u32]) -> usize {
@@ -293,10 +293,14 @@ fn apply_tier(
             // A mild contrast curve on the wall palette before emissives
             // and interior compositing. Do not touch mixed alpha channels.
             #[cfg(feature = "skyline-photo")]
-            let detailed = _enhanced && tier == 3 && eye != NONE;
+            let detailed = tier == 3 && eye != NONE;
+            #[cfg(feature = "skyline-photo")]
+            let weathered = detailed && _enhanced;
+            #[cfg(not(feature = "skyline-photo"))]
+            let weathered = false;
             #[cfg(feature = "skyline-photo")]
             if detailed {
-                building::surface(p, gloss.0, tint.0, tint.1)?;
+                building::surface(p, gloss.0, tint.0, tint.1, weathered)?;
             }
             p.at(tint.0)?;
             let reg = tint.1;
@@ -373,7 +377,12 @@ fn apply_tier(
                 } else {
                     "c222"
                 };
-                p.asm(&format!("mul {s} {base} {color}"))?;
+                if weathered {
+                    #[cfg(feature = "skyline-photo")]
+                    building::daylight(p, gloss.0)?;
+                } else {
+                    p.asm(&format!("mul {s} {base} {color}"))?;
+                }
             }
             #[cfg(feature = "skyline-photo")]
             if gloss != NONE {
@@ -395,8 +404,12 @@ fn apply_tier(
                     _ => return None,
                 };
                 p.at(n - 38)?;
-                p.asm(&format!(
-                    "add_sat r27.x c220.x -{mask}
+                if weathered {
+                    #[cfg(feature = "skyline-photo")]
+                    building::film(p, n, gloss.0, mask, spec)?;
+                } else {
+                    p.asm(&format!(
+                        "add_sat r27.x c220.x -{mask}
                     mad r27.y r30.y c219.y c219.x
                     mad r27.y r27.x r27.y c220.x
                     mul r30.z r30.z r27.y
@@ -404,7 +417,8 @@ fn apply_tier(
                     mul r27.z r27.z c218.x
                     mad r27.z r27.x r27.z c220.x
                     mul {spec} {spec} r27.z"
-                ))?;
+                    ))?;
+                }
                 // Apply Fresnel reflection response (strong on glass, subtle
                 // on walls), conserve energy by deepening glass backing as
                 // Fresnel rises, and keep the reflected cubemap vivid.

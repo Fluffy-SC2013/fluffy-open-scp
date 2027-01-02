@@ -61,7 +61,13 @@ pub(super) fn exterior(p: &mut Patch<'_>, n: usize, gloss: usize) -> Option<()> 
 // including the two distinct 1268-word layouts. Capture unwrapped atlas
 // coordinates before the relief loops. Keep them in r18 (the ray uses
 // r20..r28). Reuse the original top coverage after the outside-tile test.
-pub(super) fn surface(p: &mut Patch<'_>, gloss: usize, palette: usize, tint: &str) -> Option<()> {
+pub(super) fn surface(
+    p: &mut Patch<'_>,
+    gloss: usize,
+    palette: usize,
+    tint: &str,
+    weathered: bool,
+) -> Option<()> {
     let (uv, coord, blend, base, ctrl) = match gloss {
         839 => (234, "r3", 654, "r7", "r10"),
         831 => (222, "r3", 642, "r7", "r10"),
@@ -76,10 +82,22 @@ pub(super) fn surface(p: &mut Patch<'_>, gloss: usize, palette: usize, tint: &st
     };
     p.def(213, [420., 56., 1.7, 0.5])?;
     p.def(214, [0.0, 0.7548777, 0.5698403, 1.324718])?;
-    p.def(215, [71.0, 0.35, 0.18, 0.76])?;
+    if weathered {
+        p.def(215, [420., 420., 97., 9.])?;
+        p.def(208, [0.68, 0.23, -0.22, 0.081])?;
+        p.def(207, [-0.49, -0.16, 0.38, 0.76])?;
+        p.def(206, [0.32, 0.10, -0.25, 71.0])?;
+    } else {
+        p.def(215, [71.0, 0.35, 0.18, 0.76])?;
+    }
     p.def(216, [1.55, -2.15, 0.45, 0.16])?;
-    p.def(217, [0.59, 0.55, 20., 0.30])?;
-    p.def(209, [0.46, 0.09, 0.28, 0.13])?;
+    if weathered {
+        p.def(217, [0.83, 0.61, 20., 0.32])?;
+        p.def(209, [0.76, 0.42, 0.33, 0.13])?;
+    } else {
+        p.def(217, [0.59, 0.55, 20., 0.30])?;
+        p.def(209, [0.46, 0.09, 0.28, 0.13])?;
+    }
     p.at(uv)?;
     p.asm(&format!("mov r18.xy {coord}"))?;
     // Immediately after endif, before the atlas transform, y is the
@@ -109,6 +127,9 @@ pub(super) fn surface(p: &mut Patch<'_>, gloss: usize, palette: usize, tint: &st
          mad_sat r15.y -r15.x c213.x c213.z
          mad_sat r15.z -r15.x c213.y c213.z",
     )?;
+    if weathered {
+        return runoff(p, tint);
+    }
     // Two scales of bilinear value noise. Adjacent cells share edge
     // values, so the surface stays attached during camera motion.
     for (channel, scale) in [("x", "x"), ("y", "y")] {
@@ -154,6 +175,103 @@ pub(super) fn surface(p: &mut Patch<'_>, gloss: usize, palette: usize, tint: &st
          lrp r26.xyz r28.z r28.y {tint}
          mad {tint}.xyz r26 r28.x r26"
     ))
+}
+
+// Hash grain and a vertical runoff grid together. Interpolate all four
+// corners of the long streaks, fade both fields with the footprint, then
+// use recess and opening height to vary the wash on exposed masonry.
+// The top layer protects trim. Keep r19.xy alive for the window film.
+fn runoff(p: &mut Patch<'_>, tint: &str) -> Option<()> {
+    p.asm(&format!(
+        "mul r28 r18.xyxy c215
+         frc r29 r28
+         add r28 r28 -r29
+         mul r28 r28 c214.yzyz
+         add r28.xy r28.xz r28.yw
+         add r26 r28.y c214
+         frc r26 r26
+         mad r26 r26 r26 r26
+         mul r26 r26 c206.w
+         frc r26 r26
+         lrp r28.zw r29.z r26.xxyw r26.xxxz
+         lrp r19.y r29.w r28.w r28.z
+         frc r28.x r28.x
+         mad r28.x r28.x r28.x r28.x
+         mul r19.x r28.x c206.w
+         frc r19.x r19.x
+         add r19.xy r19 -c213.w
+         mul r19.xy r19 r15.yz
+         mad_sat r28.y r16.x c216.x -c216.w
+         mad r28.w r17.w c209.z c209.w
+         mul r28.x r19.x c209.z
+         mad r28.x -r19.y r28.w r28.x
+         mad r28.x -r16.z r28.x r28.x
+         add r17.xy r17 -c213.w
+         mul r17.xy r17 c216
+         add r17.x r17.x r17.y
+         max r17.x r17.x -c216.z
+         min r17.x r17.x c216.z
+         mad r28.x r17.x r15.z r28.x
+         mad r28.x r28.y -c209.z r28.x
+         add r28.x r28.x -c209.w
+         mul r28.x r28.x r16.y
+         max r28.x r28.x -c207.w
+         mad {tint}.xyz {tint} r28.x {tint}"
+    ))
+}
+
+// At the direct-light multiply the diffuse sky is still separate. The
+// direct RGB is already visibility * N.L * sunlight. Scale both lobes by
+// the incident light level before s12 lamps, interiors or glow are added.
+// sky_fill's soften() sets r31.x to 1 for every reflective layout. Both
+// daylight and film reuse this value without another constant read.
+pub(super) fn daylight(p: &mut Patch<'_>, gloss: usize) -> Option<()> {
+    let light = match gloss {
+        839 | 831 | 804 | 790 => "c13",
+        877 | 869 | 842 | 828 | 834 => "c14",
+        _ => return None,
+    };
+    let (direct, sky) = match gloss {
+        831 | 869 | 828 | 834 => ("mul r10.xyz r10 r28", "r8"),
+        _ => ("mul r8.xzw r8 r28.xxyz", "r9"),
+    };
+    p.asm(&format!(
+        "mov_sat r15.w {light}.y
+         mad r28.xyz r15.w c208 r31.x
+         {direct}
+         mad r28.xyz r15.w c207 r31.x
+         mul {sky}.xyz {sky} r28"
+    ))
+}
+
+// Keep the native cube fetch, its derivatives and the other components of
+// r1 (notably the environment strength). Only glass perturbs the direction.
+pub(super) fn film(
+    p: &mut Patch<'_>,
+    n: usize,
+    gloss: usize,
+    mask: &str,
+    spec: &str,
+) -> Option<()> {
+    p.asm(&format!(
+        "add_sat r27.x c220.x -{mask}
+         mad r27.y r30.y c219.y c219.x
+         mad r27.y r27.x r27.y c220.x
+         mul r30.z r30.z r27.y
+         mad r27.z r27.x c218.x r31.x
+         mul {spec} {spec} r27.z
+         mul r19.xy r19 r27.x"
+    ))?;
+    p.at(n - 14)?;
+    p.asm(match gloss {
+        804 | 842 => "mad r2.xy r19.yx c208.w r2",
+        _ => "mad r1.xz r19.yxx c208.w r1",
+    })?;
+    p.at(n - 6)?;
+    p.asm(
+        "mul r28.xyz r2 c206
+           mad r2.xyz r28 r19.y r2",
+    )
 }
 
 // r2 is the real s6 environment sample. Broaden its response at grazing

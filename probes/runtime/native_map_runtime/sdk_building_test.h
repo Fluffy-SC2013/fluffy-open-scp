@@ -1,7 +1,8 @@
 #pragma once
 // Real building4CombinePS (1107 words), with constant texels. Keep room
 // opacity separate from artist AO. Exercise both retail quality variants.
-static void checkBuildingPixels(IDirect3DDevice9* d,const DWORD* stock,const DWORD* updated){
+static void checkBuildingPixels(IDirect3DDevice9* d,const DWORD* stock,const DWORD* updated,
+                                bool splitLight=false){
     using Microsoft::WRL::ComPtr;
     ComPtr<IDirect3DStateBlock9> state;
     ComPtr<IDirect3DSurface9> prior,target,copy;
@@ -77,6 +78,17 @@ static void checkBuildingPixels(IDirect3DDevice9* d,const DWORD* stock,const DWO
         const int low=value(shaded),mid=value(partial),high=value(clear);
         assert(low<mid && mid<high && abs(low*5-high*3)<=4 && abs(mid*5-high*4)<=4);
         assert(value(sun)>low+10 && abs((value(sun)-low)-(value(full)-high))<=1);
+    }
+    if(splitLight){
+        // Same wall and sky, independently change sunlight and visibility.
+        // The sky-lit wall must cool and the sunlit side must warm up.
+        auto red=[](DWORD px){return int((px>>16)&255);};
+        auto blue=[](DWORD px){return int(px&255);};
+        assert(blue(clear)>red(clear)+4 && red(sun)>blue(sun)+16);
+        for(int i=0;i<3;++i)c[13][i]=0;
+        const auto sky=draw(wall.Get(),0,0xff00);
+        assert(red(sky)>red(clear)+4 && blue(sky)<blue(clear)-2);
+        assert(sky==draw(wall.Get(),0,0xffff00));
     }
     c[10][2]=0; // no sky or direct light
     assert(draw(wall.Get(),0,0)==0xff000000);
