@@ -17,6 +17,32 @@ extern "C" bool sdkConsumePendingEvict(){return false;}
 using Microsoft::WRL::ComPtr;
 namespace captureTest { using namespace frame_export;
 static void check(HRESULT hr){assert(SUCCEEDED(hr));}
+static void checkFirstFrameTimeout(){
+    Publisher sink;
+    Wire wire{};
+    sink.wire=&wire;
+    InterlockedExchange(&available,1);
+    const LONG failures=ReadAcquire(&firstFrameFailed);
+    assert(toggle(true));
+    sink.checkFirstFrame(100);
+    sink.checkFirstFrame(8099);
+    assert(ReadAcquire(&recording)<0 && !recordingStarted());
+    sink.checkFirstFrame(8100);
+    assert(!ReadAcquire(&recording) && ReadAcquire(&firstFrameFailed)==failures+1);
+    assert(toggle(false));
+    sink.checkFirstFrame(9000);
+    sink.firstSlot=0;
+    wire.ring[0].sequence=1;
+    assert(toggle(false) && toggle(true));
+    sink.checkFirstFrame(17001);
+    assert(ReadAcquire(&recording)<0 && !recordingStarted() && sink.firstSlot==slots);
+    sink.firstSlot=1;
+    sink.checkFirstFrame(17002);
+    assert(recordingStarted() && ReadAcquire(&firstFrameFailed)==failures+1);
+    sink.wire=nullptr;
+    resetRequests();
+    puts("PASS no submitted frame, restart across old deadline, fresh slot confirmation");
+}
 static UINT availableMiB(){sdk_va::Headroom h{};assert(sdk_va::queryTotals(&h));return h.availVirtualMiB;}
 static void waitIdle(Publisher& sink){
     auto deadline=GetTickCount64()+10000;
@@ -101,4 +127,4 @@ int run(){
     puts("PASS C and V: external worker, two modes, two sessions, drain and disconnect"); return 0;
 }
 }
-int main(){return captureTest::run();}
+int main(){captureTest::checkFirstFrameTimeout();return captureTest::run();}

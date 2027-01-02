@@ -123,7 +123,7 @@ static inline bool keepShadowCaster(const float camPos[3],const float center[3],
 
 static unsigned __fastcall meshFrustumKeep(Byte* frustum,void*,const float* center,float radius){
     unsigned res=stockFrustumSphere(frustum,center,radius);
-    if((res&0x40u) && frustum && center && inSdkCity() &&
+    if((res&0x40u) && frustum && center && inSdkCity() && sdkFacadeTier()==3 &&
        !sdk_va::envFlag("OPENSCP_DISABLE_SHADOW_TUNING")){
         // cSimpleMeshWorld::Update passes frustum = MAIN_CAMERA + 0x180;
         // MAIN_CAMERA + 0x30 (frustum - 0x150) is world eye position (verified at 0x438540).

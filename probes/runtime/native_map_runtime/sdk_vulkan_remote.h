@@ -56,7 +56,9 @@ struct Remote {
         if(!n || n>=_countof(path))return false;
         auto slash=wcsrchr(path,L'\\');
         if(!slash || slash-path>990)return false;
-#ifdef OPENSCP_SCENE109
+#ifdef OPENSCP_SCENE116
+        constexpr auto worker=L"Skyline116.exe";
+#elif defined(OPENSCP_SCENE109)
         constexpr auto worker=L"Skyline109.exe";
 #elif defined(OPENSCP_SCENE107)
         constexpr auto worker=L"Skyline107.exe";

@@ -180,7 +180,9 @@ class VideoPump {
     std::deque<Job> jobs;
     std::vector<std::vector<BYTE>> spare;
     bool quitting=false;
-    Video* activeMovie=nullptr;
+    // Cancellation and the codec thread share this object until join().
+    // A pointer into run()'s stack can expire as soon as lock is released.
+    Video movie;
     std::thread thread;
     Wire& wire;
     const wstring folder;
@@ -188,15 +190,7 @@ class VideoPump {
     const bool test,enabled;
     const UINT w,h,vendorId,limit;
     void run(){
-        Video movie;movie.pid=game;
-        {
-            std::lock_guard<std::mutex> guard(lock);
-            activeMovie=&movie;
-        }
-        struct Detach {
-            std::mutex& m; Video*& slot;
-            ~Detach(){std::lock_guard<std::mutex> g(m); slot=nullptr;}
-        } detach{lock,activeMovie};
+        movie.pid=game;
         LONG bad=0;
         std::vector<BYTE> previous;
         auto fail=[&](LONG token){
@@ -225,7 +219,7 @@ class VideoPump {
             {
                 std::unique_lock<std::mutex> guard(lock);
                 ready.wait(guard,[&]{return quitting || !jobs.empty();});
-                if(jobs.empty())break;
+                if(jobs.empty() || movie.cancelled.load(std::memory_order_acquire))break;
                 job=std::move(jobs.front());jobs.pop_front();
                 ready.notify_one();
             }
@@ -267,10 +261,8 @@ public:
                               [&]{return quitting || jobs.size()<limit;}))break;
             if(parent && WaitForSingleObject(parent,0)!=WAIT_TIMEOUT){
                 quitting=true;
-                Video* active=activeMovie;
+                movie.cancel();
                 ready.notify_all();
-                guard.unlock();
-                if(active)active->cancel();
                 throw E_FAIL;
             }
         }
@@ -282,27 +274,21 @@ public:
         ready.notify_one();
     }
     ~VideoPump(){
-        Video* active=nullptr;
         {
             std::lock_guard<std::mutex> guard(lock);
             quitting=true;
-            active=activeMovie;
             ready.notify_all();
         }
         // Only cancel a blocked codec pipe if parent actually exited abnormally;
         // normal shutdown drains queued frames and lets Video::finish() mux cleanly.
-        if(active && ReadAcquire(&wire.ready)<0)active->cancel();
+        if(ReadAcquire(&wire.ready)<0)movie.cancel();
         if(thread.joinable())thread.join();
     }
     void abortBlocked(){
-        Video* active=nullptr;
-        {
-            std::lock_guard<std::mutex> guard(lock);
-            quitting=true;
-            active=activeMovie;
-            ready.notify_all();
-        }
-        if(active)active->cancel();
+        std::lock_guard<std::mutex> guard(lock);
+        quitting=true;
+        movie.cancel();
+        ready.notify_all();
     }
 };
 static int consume(Wire& c,HANDLE pixels,HANDLE fence,HANDLE parent,HANDLE wake){

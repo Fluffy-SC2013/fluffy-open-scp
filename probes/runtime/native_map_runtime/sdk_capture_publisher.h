@@ -20,7 +20,7 @@ struct Publisher {
     UINT64 plane=0,lastFrame=0,firstMs=0,awaitingSince=0;
     bool connected=false,sceneSent=false;
     LONG awaitingSession=0;
-    unsigned firstSlot=0;
+    unsigned firstSlot=slots;
     static constexpr UINT64 firstFrameTimeoutMs=8000;
     bool open(ID3D12Device* device,UINT w,UINT h){
         if(!ReadAcquire(&installed) || !valid(w,h))return false;
@@ -28,7 +28,12 @@ struct Publisher {
         const auto length=GetModuleFileNameW(nullptr,path,_countof(path));
         if(!length || length>=_countof(path))return false;
         auto base=wcsrchr(path,L'\\');
-        if(!base || wcscpy_s(base+1,_countof(path)-(base+1-path),L"Capture86.exe"))return false;
+#ifdef OPENSCP_SCENE116
+        constexpr auto image=L"Capture116.exe";
+#else
+        constexpr auto image=L"Capture86.exe";
+#endif
+        if(!base || wcscpy_s(base+1,_countof(path)-(base+1-path),image))return false;
         Owner file,mem,fence,map,parent;
         file.h=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(!city_vk::Remote::verified(file.h,OPENSCP_CAPTURE86))return false;
@@ -72,7 +77,7 @@ struct Publisher {
         if(!InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&n))return false;
         PROCESS_INFORMATION pi{};
         wchar_t args[192]{};
-        swprintf_s(args,L"Capture86.exe --frames-v1 %u %u %u %u %u",HandleToULong(map.h),HandleToULong(mem.h),
+        swprintf_s(args,L"%ls --frames-v1 %u %u %u %u %u",image,HandleToULong(map.h),HandleToULong(mem.h),
                    HandleToULong(fence.h),HandleToULong(parent.h),HandleToULong(wake.h));
         bool ok=UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,
                                           sizeof(handles),nullptr,nullptr) &&
@@ -155,24 +160,32 @@ struct Publisher {
             InterlockedCompareExchange(&recording,0,failed);
             if(awaitingSession==failed){awaitingSession=0;awaitingSince=0;}
         }
-        // The x64 reader releases the slot only after copying the pixels.
-        // A key press alone must never light the recording indicator.
-        if(awaitingSession){
-            if(!ReadAcquire(&wire->ring[firstSlot].sequence)){
-                if(ReadAcquire(&recording)==awaitingSession)
-                    InterlockedExchange(&received,awaitingSession);
-                awaitingSession=0;
-                awaitingSince=0;
-            }else if(awaitingSince && clockMs()-awaitingSince>=firstFrameTimeoutMs){
-                InterlockedCompareExchange(&recording,0,awaitingSession);
-                InterlockedIncrement(&firstFrameFailed);
-                awaitingSession=0;
-                awaitingSince=0;
-                stopMovie();
-            }
-        }
+        checkFirstFrame(clockMs());
         if(!ReadAcquire(&recording))stopMovie();
         return true;
+    }
+    void checkFirstFrame(UINT64 now){
+        // Start the deadline even when no compatible frame can be queued.
+        // A stop/restart invalidates both the previous slot and its timeout.
+        const LONG requested=ReadAcquire(&recording);
+        if(!requested || requested==ReadAcquire(&received)){
+            awaitingSession=0;
+            return;
+        }
+        if(awaitingSession!=requested){
+            awaitingSession=requested;
+            awaitingSince=now;
+            firstSlot=slots;
+        }
+        if(firstSlot<slots && !ReadAcquire(&wire->ring[firstSlot].sequence)){
+            if(ReadAcquire(&recording)==awaitingSession)
+                InterlockedExchange(&received,awaitingSession);
+            awaitingSession=0;
+        }else if(now-awaitingSince>=firstFrameTimeoutMs){
+            if(InterlockedCompareExchange(&recording,0,awaitingSession)==awaitingSession)
+                InterlockedIncrement(&firstFrameFailed);
+            awaitingSession=0;
+        }
     }
 
     // Never wait for the reader. A screenshot has separate slots even when
@@ -262,9 +275,12 @@ struct Publisher {
         }
         if(videoSlot!=slots){
             lastFrame=frame;
-            if(session!=ReadAcquire(&received) && awaitingSession!=session){
-                awaitingSession=session;
-                awaitingSince=now;
+            if(session!=ReadAcquire(&received) && session==ReadAcquire(&recording) &&
+               (session!=awaitingSession || firstSlot==slots)){
+                if(session!=awaitingSession){
+                    awaitingSession=session;
+                    awaitingSince=now;
+                }
                 firstSlot=videoSlot;
             }
         }

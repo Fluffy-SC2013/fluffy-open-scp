@@ -110,7 +110,9 @@ struct Video {
         if(pipe)CancelIoEx(pipe.h,nullptr);
     }
     bool begin(const wstring& dir,LONG token,UINT64 start,UINT w,UINT h,UINT vendorId=0x10de){
-        cancelled.store(false,std::memory_order_release);
+        // Only parent loss / a fatal worker error cancels the whole pump.
+        // Never start another queued recording after this point.
+        if(cancelled.load(std::memory_order_acquire))return false;
         path=filename(dir,L".mp4");picture=path+L".video.mp4";
         pcm=path+L".audio.pcm";combined=path+L".mux.mp4";
         Handle read,writePipe;
@@ -129,6 +131,7 @@ struct Video {
         if(!launchCodec(args,read.h,proc))return false;
         {
             std::lock_guard<std::mutex> guard(cancelLock);
+            if(cancelled.load(std::memory_order_acquire))return false;
             pipe.h=writePipe.h;writePipe.h=nullptr;
             process.h=proc.h;proc.h=nullptr;
         }
