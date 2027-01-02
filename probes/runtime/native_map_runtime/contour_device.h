@@ -831,6 +831,10 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
         if(auto reference=facadeCompare::reference(device,shader)){
             const auto hr=origSet(device,reference);
             reference->Release();
+#ifdef OPENSCP_SCENE111
+            if(hr==D3D_OK && draw::scenePass(device))
+                facadeCompare::feedback=facadeCompare::Feedback::Applied;
+#endif
             if(SUCCEEDED(hr))return hr;
         }
     }

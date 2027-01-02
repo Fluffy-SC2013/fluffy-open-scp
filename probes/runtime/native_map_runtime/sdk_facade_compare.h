@@ -16,6 +16,37 @@ static Entry entries[32];
 static unsigned hand;
 static SRWLOCK lock=SRWLOCK_INIT;
 static thread_local bool held;
+#ifdef OPENSCP_SCENE111
+// Acknowledging the key and switching a material are distinct UI states.
+// A city without a matching facade must never show the green confirmation.
+enum class Feedback { Off, Unavailable, Requested, Applied };
+static thread_local Feedback feedback;
+static void beginComparison(bool pressed,bool available){
+    held=pressed && available;
+    feedback=!pressed?Feedback::Off:held?Feedback::Requested:Feedback::Unavailable;
+}
+static void showComparison(Device* device,Feedback state){
+    if(state==Feedback::Off)return;
+    Microsoft::WRL::ComPtr<IDirect3DSurface9> back,target;
+    D3DSURFACE_DESC image{};
+    if(FAILED(device->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)) ||
+       FAILED(device->GetRenderTarget(0,&target)) || target.Get()!=back.Get() ||
+       FAILED(back->GetDesc(&image)) || image.Width<64 || image.Height<64)return;
+    // ColorFill runs after EndScene and affects only the presented surface.
+    // It needs neither the Vulkan worker nor changes to the game's viewport.
+    const LONG center=LONG(image.Width/2),half=LONG(image.Width/6);
+    const LONG h=2+LONG(image.Height/270);
+    auto bar=[&](LONG radius,LONG y,LONG height,D3DCOLOR color){
+        RECT rect{center-radius,y,center+radius,y+height};
+        device->ColorFill(back.Get(),&rect,color);
+    };
+    const bool second=state==Feedback::Applied || state==Feedback::Unavailable;
+    bar(half+2,h-2,second?2*h+6:h+4,0xff101820u);
+    bar(half,h,h,0xffffc329u);
+    if(state==Feedback::Applied)bar(half,2*h+2,h,0xff38e887u);
+    if(state==Feedback::Unavailable)bar(half/2,2*h+2,h,0xffff4040u);
+}
+#endif
 
 static void remember(Device* owner,Shader* key,const DWORD* code,unsigned count){
     if(!count || count>2048)return;

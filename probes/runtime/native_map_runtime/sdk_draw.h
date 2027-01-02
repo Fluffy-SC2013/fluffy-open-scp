@@ -178,10 +178,16 @@ static HRESULT WINAPI begin(Device* d){
     const bool inCity=hr==D3D_OK && sdkCityActive();
     showReference=inCity && cityChord(VK_F9);
 #ifdef OPENSCP_FACADE_COMPARE
+#ifdef OPENSCP_SCENE111
+    facadeCompare::beginComparison(inCity && cityChord(VK_F6),
+        !disabled && !recording && city_vk::ultraProfile());
+    const bool compareCity=facadeCompare::held;
+#else
     const bool compareCity=inCity && !disabled && !recording && sdkFacadeTier()==3 && cityChord(VK_F6);
 #if defined(OPENSCP_SCENE109) || !defined(OPENSCP_SCENE107)
     // Compare retail walls and glass while retaining relief.
     facadeCompare::held=compareCity;
+#endif
 #endif
 #ifdef OPENSCP_SCENE107
     city_vk::illuminate=inCity && !disabled && !recording && city_vk::ultraProfile() && !compareCity;
@@ -263,6 +269,10 @@ static HRESULT WINAPI end(Device* d){
 #ifdef OPENSCP_SKYLINE_COMPARE
     showReference=false;
 #ifdef OPENSCP_FACADE_COMPARE
+#ifdef OPENSCP_SCENE111
+    const auto comparison=facadeCompare::feedback;
+    facadeCompare::feedback=facadeCompare::Feedback::Off;
+#endif
     facadeCompare::held=false;
 #ifdef OPENSCP_SCENE107
     city_vk::illuminate=false;
@@ -332,6 +342,10 @@ static HRESULT WINAPI end(Device* d){
 #endif
 #ifdef OPENSCP_CAPTURE86
     if(hr==D3D_OK && !recording && sdkCityActive() && sdkCityFrameReady())city_vk::captureEnd(d);
+#endif
+#ifdef OPENSCP_SCENE111
+    if(comparison!=facadeCompare::Feedback::Off && hr==D3D_OK && !recording && sdkCityActive())
+        facadeCompare::showComparison(d,comparison);
 #endif
     if(hr==D3DERR_DEVICELOST)sceneDevice::lost();
     return hr;
@@ -524,6 +538,10 @@ static bool cubeLodBiasConfig(DWORD& outBits){
         if(cubeLodBiasOverride==1){outBits=cubeLodBiasOverrideBits;return true;}
         return false;
     }
+#ifdef OPENSCP_SCENE111
+    // Match the paired launcher even after an EA client handoff.
+    if(city_vk::ultraProfile()){outBits=0xc0000000u;return true;}
+#endif
     static int biasState=-1;
     static DWORD bits=0;
     if(biasState<0){

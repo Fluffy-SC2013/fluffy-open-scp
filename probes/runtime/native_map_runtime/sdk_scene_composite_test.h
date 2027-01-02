@@ -314,9 +314,65 @@ static void compareReturns(IDirect3DDevice9* dev,city_vk::Resolve& owner,
     owner.asyncReady=true;
 }
 #endif
+#ifdef OPENSCP_SCENE111
+static void checkFacadeFeedback(IDirect3DDevice9* dev){
+    using Microsoft::WRL::ComPtr;
+    namespace f=contour::facadeCompare;
+    wchar_t path[MAX_PATH]{};
+    assert(GetEnvironmentVariableW(L"OPENSCP_FACADE_FIXTURE",path,MAX_PATH));
+    FILE* file=nullptr;
+    assert(!_wfopen_s(&file,path,L"rb"));
+    DWORD program[8192],bytes=0;
+    ComPtr<IDirect3DPixelShader9> facade;
+    auto prior=selectedTier;
+    selectedTier=3;
+    while(fread(&bytes,4,1,file)==1){
+        assert(bytes<=sizeof(program) && fread(program,1,bytes,file)==bytes);
+        auto body=reinterpret_cast<const BYTE*>(program);
+        if(contour::facadeRelief::match(body)!=1107)continue;
+        assert(dev->CreatePixelShader(program,&facade)==S_OK);
+        break;
+    }
+    fclose(file);
+    assert(facade);
+    ComPtr<IDirect3DSurface9> back,read;
+    D3DSURFACE_DESC desc{};
+    assert(dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)==S_OK);
+    assert(back->GetDesc(&desc)==S_OK);
+    assert(dev->CreateOffscreenPlainSurface(desc.Width,desc.Height,desc.Format,D3DPOOL_SYSTEMMEM,&read,nullptr)==S_OK);
+    // No worker, no pre-UI resolve. The shortcut still needs visible feedback.
+    assert(!city_vk::active);
+    city=true;frameReady=false;
+    for(unsigned pass:{0u,1u,2u,3u,0u}){
+        assert(dev->BeginScene()==S_OK && f::feedback==f::Feedback::Off);
+        assert(dev->Clear(0,nullptr,D3DCLEAR_TARGET,0xff305070,1.f,0)==S_OK);
+        f::beginComparison(pass!=0,pass!=1);
+        if(pass==3)assert(dev->SetPixelShader(facade.Get())==S_OK && f::feedback==f::Feedback::Applied);
+        assert(dev->SetPixelShader(nullptr)==S_OK);
+        assert(dev->EndScene()==S_OK && !f::held && f::feedback==f::Feedback::Off);
+        assert(dev->GetRenderTargetData(back.Get(),read.Get())==S_OK);
+        D3DLOCKED_RECT area{};
+        assert(read->LockRect(&area,nullptr,D3DLOCK_READONLY)==S_OK);
+        auto rgb=[&](UINT row){
+            return reinterpret_cast<const DWORD*>(static_cast<BYTE*>(area.pBits)+row*area.Pitch)[desc.Width/2]&0xffffff;
+        };
+        const UINT h=2+desc.Height/270;
+        assert(rgb(h)==(pass?0xffc329u:0x305070u));
+        const DWORD expected=pass==1?0xff4040u:pass==3?0x38e887u:0x305070u;
+        assert(rgb(2*h+2)==expected && rgb(4*h+4)==0x305070u);
+        assert(read->UnlockRect()==S_OK);
+    }
+    selectedTier=prior;
+    city=false;
+    puts("PASS Ctrl+F6 presented pixels: off, unavailable, requested, applied, released without Vulkan");
+}
+#endif
 // Independent hardware exercise. Only this harness reads the result back.
 static void sceneTrial(IDirect3DDevice9* dev){
     checkSelectionHints(dev);
+#ifdef OPENSCP_SCENE111
+    checkFacadeFeedback(dev);
+#endif
     using Microsoft::WRL::ComPtr;
     FILE* stream=nullptr;
     wchar_t path[MAX_PATH]{};

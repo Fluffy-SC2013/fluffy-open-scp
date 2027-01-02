@@ -7,9 +7,17 @@ constexpr unsigned valid=1,invalid=2,path=4,sun=8,requirePath=16,requireSun=32;
 constexpr unsigned water=64,glass=128,requireWater=256,requireGlass=512;
 constexpr unsigned clouds=1u<<18,requireClouds=1u<<19;
 constexpr unsigned facade=1u<<20,requireFacade=1u<<21;
+static unsigned flags,accepted;
+#ifdef OPENSCP_SCENE111
+// Fixed Ultra evaluation build. EA may restart the executable without
+// inheriting Dawn's environment. All EA passes must use the same tier,
+// including shaders created before the first city or comparison chord.
+static constexpr unsigned eaTier=3;
+#else
 // No EA selection keeps the original 103 relief without tiered lighting.
 constexpr unsigned existingRelief=4;
-static unsigned flags,accepted,eaTier=existingRelief;
+static unsigned eaTier=existingRelief;
+#endif
 static unsigned facadeTier(){
     if(!flags)return eaTier;
     return accepted&facade ? (flags>>22)&3u : 0u;
@@ -23,10 +31,12 @@ static void configure(const wchar_t* config){
     flags=openscp_native_selection();
     accepted=0;
     if(legacy()){
+#ifndef OPENSCP_SCENE111
         wchar_t tier[3]{};
         const DWORD length=GetEnvironmentVariableW(L"OPENSCP_EA_FACADE_TIER",tier,_countof(tier));
         eaTier=!length?existingRelief:
             length==1 && tier[0]>=L'0' && tier[0]<=L'3'?unsigned(tier[0]-L'0'):0u;
+#endif
         return trafficMode::configure(config);
     }
     // Retain emergency vetoes. Do not import the old all-traffic preset.

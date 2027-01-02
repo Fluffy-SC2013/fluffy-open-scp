@@ -914,6 +914,15 @@ static int verifyNativeProfile(Byte* data,const wchar_t* mode){
 static int replayImage(int argc,wchar_t** argv);
 int wmain(int argc,wchar_t** argv){
     _set_error_mode(_OUT_TO_STDERR);
+#ifdef OPENSCP_SCENE111
+    if(argc==2 && !wcscmp(argv[1],L"--fixed-ultra")){
+        assert(sdkFacadeTier()==3);
+        nativeProfile::configure(L"OpenSCP-map-runtime.ini");
+        assert(nativeProfile::legacy() && sdkFacadeTier()==3 && !sdkSelectedMaterials());
+        puts("PASS fixed EA Ultra before and after bootstrap");
+        return 0;
+    }
+#endif
     if(argc==4 && !wcsncmp(argv[3],L"native-",7))return replayImage(argc,argv);
     if(argc==3 && !wcscmp(argv[1],L"--ea44-gaps")){replayIntervals(argv[2]);return 0;}
 #ifdef OPENSCP_TRAFFIC64
