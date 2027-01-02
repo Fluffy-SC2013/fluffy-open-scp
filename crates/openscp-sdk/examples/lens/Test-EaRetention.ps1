@@ -37,7 +37,7 @@ function Read-EaBundle([string]$Exe) {
 }
 
 function Get-EaGraphicsImage([string]$kitName) {
-    if ($kitName -in '109-EA','110-EA','111-EA','112-EA','113-EA') { return 'Skyline109.exe' }
+    if ($kitName -in '109-EA','110-EA','111-EA','112-EA','113-EA','114-EA') { return 'Skyline109.exe' }
     if ($kitName -in '107-EA','108-EA') { return 'Skyline107.exe' }
     if ($kitName -in '84-EA','85-EA','86-EA','87-EA','88-EA','89-EA','90-EA','91-EA','92-EA','93-EA','94-EA','95-EA','96-EA','97-EA','98-EA','99-EA','100-EA','101-EA','102-EA','103-EA','104-EA','105-EA','106-EA') { return 'Skyline84.exe' }
     if ($kitName -eq '83-EA') { return 'Skyline83.exe' }
