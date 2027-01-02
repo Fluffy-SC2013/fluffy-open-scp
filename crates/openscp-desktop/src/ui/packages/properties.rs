@@ -307,7 +307,7 @@ impl Studio {
                     false,
                     cx,
                     |s, _, cx| s.preview_road(cx),
-                ))
+                ).debug_selector(|| "road-3d".into()))
             })
             .when(
                 !road

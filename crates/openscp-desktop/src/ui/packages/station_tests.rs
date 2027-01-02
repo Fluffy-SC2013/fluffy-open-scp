@@ -1,4 +1,4 @@
-//! Both station records from SimCityDataEP1. Exercise the property service,
+//! Station records from SimCityDataEP1. Exercise the property service,
 //! inline actor preview, full appearance and a real skeletal animation frame.
 use super::{Card, Tgi, actor_links, actor_visual, model, package, px, resolve, rows};
 use gpui::{TestAppContext, VisualTestContext};
@@ -10,6 +10,7 @@ fn station_actor_entry_and_animation() {
     let graphics = std::path::PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap());
     let gpu = pollster::block_on(crate::gpu::Gpu::new()).unwrap();
     for (instance, count, actor_id, template) in [
+        (0xB3F5_38AA, 47, 0x8017_FCE5, 0xACCC_D1D5),
         (0xBCB2_03F3, 1, 0xE9A8_A25C, 0xACCC_D1D5),
         (0x779E_0D74, 46, 0x5286_9177, 0xACCC_D1D7),
     ] {
@@ -95,7 +96,19 @@ fn station_actor_entry_and_animation() {
             assert_eq!(d.prop.actors.open, Some(0));
             assert!(!d.prop.actors.enhanced);
             if count > 1 {
-                assert!(d.model.as_ref().unwrap().white);
+                // The standalone RW4 is painted before the assembled actor.
+                // A mounted panel alone does not prove that the first frame succeeded.
+                assert!(d.loading.is_none());
+                let model = d.model.as_ref().unwrap();
+                assert!(model.white);
+                assert_eq!(model.name, "0x66BE4E6E");
+                let frame = model.test_frame_png();
+                if let Some(dir) = std::env::var_os("OPENSCP_VIEWER_TEST") {
+                    let path = std::path::PathBuf::from(dir);
+                    std::fs::create_dir_all(&path).unwrap();
+                    std::fs::write(path.join(format!("{instance:08X}-station.png")), frame)
+                        .unwrap();
+                }
             }
         });
         click(cx, "actor-appearance");

@@ -120,3 +120,74 @@ fn real_road_supports_resolve_six_slots_and_reach_pixels() {
         assert!(changed > 48, "no visible support change");
     }
 }
+
+#[cfg(all(feature = "overview-tests", feature = "shell-smoke", debug_assertions))]
+#[test]
+#[ignore = "requires DX12 and the original App, Game, Graphics and EP1 packages"]
+fn package_road_appearance_first_frame_back_and_reopen() {
+    use super::{Tgi, model, package, rows};
+    use gpui::{TestAppContext, VisualTestContext, px, size};
+    let app = model::asset_pixels::services();
+    let file = PathBuf::from(std::env::var_os("OPENSCP_DESKTOP_GRAPHICS").unwrap())
+        .with_file_name("SimCityDataEP1.package");
+    let source = app
+        .block_on(package::open_package(
+            &app.state,
+            package::OpenPackageRequest {
+                path: file.display().to_string(),
+            },
+        ))
+        .unwrap();
+    let gpu = pollster::block_on(Gpu::new()).unwrap();
+    let mut test = TestAppContext::single();
+    let (view, cx) = crate::ui::shell::packages::headless::fixture(&mut test);
+    cx.simulate_resize(size(px(720.), px(570.)));
+    cx.update(|_, cx| {
+        view.update(cx, |s, _| {
+            s.shell.working = false;
+            s.shell.services = Some(app);
+            s.shell.browser.current = Some(source);
+            s.gpu = Some(gpu);
+        })
+    });
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let bounds = cx.debug_bounds(id).expect(id);
+        cx.simulate_click(bounds.center(), Default::default());
+        cx.run_until_parked();
+    };
+    for instance in [0xD666_A61D, 0x9426_25F9, 0xD666_A61D] {
+        let tgi = Tgi {
+            type_id: rows::PROP,
+            group: 0x0955_8B7E,
+            instance,
+        };
+        cx.update(|_, cx| view.update(cx, |s, cx| s.inspect(tgi.clone(), 0, true, cx)));
+        cx.run_until_parked();
+        click(cx, "road-3d");
+        cx.update(|_, cx| {
+            let s = view.read(cx);
+            let deck = &s.shell.browser.deck;
+            assert!(!s.shell.working && s.failed.is_none(), "{:?}", s.failed);
+            assert!(
+                deck.loading.is_none(),
+                "road {instance:08X}: {:?}",
+                deck.loading.as_ref().and_then(|v| v.error())
+            );
+            let frame = deck.model.as_ref().expect("road preview").test_frame_png();
+            let rgba = image::load_from_memory(&frame).unwrap().to_rgba8();
+            let background = rgba.get_pixel(0, 0);
+            assert!(rgba.pixels().filter(|p| *p != background).count() > 100);
+            if let Some(folder) = std::env::var_os("OPENSCP_VIEWER_TEST") {
+                let folder = PathBuf::from(folder);
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join(format!("{instance:08X}-road.png")), frame).unwrap();
+            }
+        });
+        click(cx, "pkg-model-back");
+        cx.update(|_, cx| {
+            let b = &view.read(cx).shell.browser;
+            assert!(b.deck.model.is_none() && b.deck.loading.is_none());
+            assert_eq!(b.selected.as_ref(), Some(&tgi));
+        });
+    }
+}
