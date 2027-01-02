@@ -243,6 +243,10 @@ static class Launch49 {
                 foreach(var p in Process.GetProcessesByName("Traffic64-49")) using(p)
                     throw new IOException(Launch48.T("请等待车辆程序退出。","Wait for the traffic worker to exit."));
 #if EA50
+#if EA107
+                foreach(var p in Process.GetProcessesByName("Skyline107")) using(p)
+                    throw new IOException(Launch48.T("请等待图形程序退出。","Wait for the graphics worker to exit."));
+#endif
 #if EA84
                 foreach(var p in Process.GetProcessesByName("Skyline84")) using(p)
                     throw new IOException(Launch48.T("请等待图形程序退出。","Wait for the graphics worker to exit."));
