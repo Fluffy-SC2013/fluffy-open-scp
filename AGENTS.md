@@ -56,6 +56,7 @@ Use `ctx import` to preview existing agent memories, and `ctx import --apply` to
 
 ## OpenSCP 桌面构建只留最新版（用户约定，2026-12-31）
 
+- 只有用户明确要求打包时才打包（2027-01-02）。连续修复多个问题时，每项只做相关检查并提交，等用户要求后再统一打包。上一次的打包请求不延续到后续修复。
 - GPUI 验证版只留最新一次已核验的交付。复用 Cargo 缓存，禁止按迭代复制测试 EXE、发布 EXE 或 ZIP。验证后清理临时产物，保留开发中仍在使用的依赖缓存。
 - 使用 `scripts/package_native_desktop.py` 的 `publish` 安装和回读，自动运行 `scripts/Retire-DesktopBuilds.ps1`。旧版正在运行时等待它自行退出，再校验清单并清理。禁止关闭用户程序、删除用户文档或改动 SDK 与游戏的保留规则。
 
