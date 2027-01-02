@@ -179,7 +179,7 @@ static HRESULT WINAPI begin(Device* d){
     showReference=inCity && cityChord(VK_F9);
 #ifdef OPENSCP_FACADE_COMPARE
 #ifdef OPENSCP_SCENE111
-    facadeCompare::beginComparison(inCity && cityChord(VK_F6),
+    facadeCompare::beginComparison(inCity && comparisonKey()==ComparisonKey::Facade,
         !disabled && !recording && city_vk::ultraProfile());
     const bool compareCity=facadeCompare::held;
 #else
@@ -270,6 +270,7 @@ static HRESULT WINAPI end(Device* d){
     showReference=false;
 #ifdef OPENSCP_FACADE_COMPARE
 #ifdef OPENSCP_SCENE111
+    const bool split=sdkCityActive() && comparisonAtResolve();
     const auto comparison=facadeCompare::feedback;
     facadeCompare::feedback=facadeCompare::Feedback::Off;
 #endif
@@ -322,7 +323,11 @@ static HRESULT WINAPI end(Device* d){
         // The loader also presents frames after publishing the terrain.
         // Never submit or start a new worker from a loading frame.
         if(!city || sdkCityFrameReady())
+#ifdef OPENSCP_SCENE111
+            city_vk::finish(d,city,city && split);
+#else
             city_vk::finish(d,city,city && cityChord(VK_F8));
+#endif
 #ifdef OPENSCP_SKYLINE_UNIFIED
         else{
 #ifdef OPENSCP_SKYLINE_MEMORY
@@ -890,13 +895,22 @@ static void install(Device* d){
 #endif
     if(!attach(d,16,resetDevice,resets) || !attach(d,59,create,make) || !attach(d,60,beginRecord,record) ||
        !attach(d,61,endRecord,finish) || !attach(d,42,end,stop) ||
+#ifdef OPENSCP_SCENE111
+       // Keep BeginScene input paired with EndScene even when an optional
+       // numeric state cache binding later disables caching.
+       !attach(d,41,begin,start) ||
+#endif
        !attach(d,37,setTarget,targets) || !attach(d,47,setView,views) ||
        !attach(d,75,setRect,scissors) || !attach(d,44,setMatrix,transform) || !attach(d,46,multiplyMatrix,multiply) ||
        !attach(d,49,setMaterial,material) || !attach(d,57,setRender,render) || !attach(d,67,setStage,stage) ||
        !attach(d,69,setSampler,sampler) || !attach(d,94,setConstants<false>,vertex) ||
        !attach(d,96,setDiscrete<0>,bank[0]) || !attach(d,111,setDiscrete<1>,bank[1]) ||
        !attach(d,98,setDiscrete<2>,bank[2]) || !attach(d,113,setDiscrete<3>,bank[3]) ||
-       !attach(d,109,setConstants<true>,pixel) || !attach(d,41,begin,start))
+       !attach(d,109,setConstants<true>,pixel)
+#ifndef OPENSCP_SCENE111
+       || !attach(d,41,begin,start)
+#endif
+       )
         InterlockedExchange(&disabled,1);
 }
 }

@@ -102,7 +102,14 @@ static void sourceBound(Device* d,IDirect3DBaseTexture9* value){
         if(!combinePass(d,shader.Get(),simple) || !simple)return;
     }
     frame.combine=nullptr;
+#ifdef OPENSCP_SCENE111
+    frame.done=city_vk::finish(d,true,comparisonAtResolve(),frame.depth,true,src.Get());
+    // The HUD may blit this source again after overwriting BackBuffer.
+    // Draw only after the 9On12 resource has been returned to the game.
+    if(frame.done)facadeCompare::showComparison(d,facadeCompare::feedback,src.Get());
+#else
     frame.done=city_vk::finish(d,true,cityChord(VK_F8),frame.depth,true,src.Get());
+#endif
 }
 static void shaderBound(Device* d,Shader* shader,HRESULT hr){
     if(frame.device!=d || !shader || frame.combine!=shader)return;
@@ -183,7 +190,12 @@ static void beforeShader(Device* d,Shader* shader){
         ComPtr<Surface> target;
         if(FAILED(d->GetRenderTarget(0,&target)) || frame.back!=target.Get())return;
         // Only suppress the EndScene fallback when the pre-UI resolve actually succeeded.
+#ifdef OPENSCP_SCENE111
+        frame.done=city_vk::finish(d,true,comparisonAtResolve(),frame.depth,true);
+        if(frame.done)facadeCompare::showComparison(d,facadeCompare::feedback,frame.back);
+#else
         frame.done=city_vk::finish(d,true,cityChord(VK_F8),frame.depth,true);
+#endif
         return;
     }
     // Look up the original key even when compilation of its twin was deferred.

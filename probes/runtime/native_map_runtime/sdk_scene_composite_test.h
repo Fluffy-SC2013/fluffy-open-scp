@@ -340,16 +340,36 @@ static void checkFacadeFeedback(IDirect3DDevice9* dev){
     assert(dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)==S_OK);
     assert(back->GetDesc(&desc)==S_OK);
     assert(dev->CreateOffscreenPlainSurface(desc.Width,desc.Height,desc.Format,D3DPOOL_SYSTEMMEM,&read,nullptr)==S_OK);
-    // No worker, no pre-UI resolve. The shortcut still needs visible feedback.
+    ComPtr<IDirect3DSurface9> offscreen;
+    assert(dev->CreateRenderTarget(desc.Width,desc.Height,desc.Format,D3DMULTISAMPLE_NONE,
+        0,FALSE,&offscreen,nullptr)==S_OK);
+    // No worker. Include RT0 pointing away from BackBuffer at EndScene,
+    // a late press, release, foreground loss and an unmodified F6.
     assert(!city_vk::active);
     city=true;frameReady=false;
-    for(unsigned pass:{0u,1u,2u,3u,0u}){
-        assert(dev->BeginScene()==S_OK && f::feedback==f::Feedback::Off);
+    auto& key=testInput::down;
+    for(unsigned pass:{0u,1u,2u,3u,0u,4u,5u,6u,7u,8u,0u}){
+        key[VK_CONTROL]=pass!=0 && pass!=8;
+        key[VK_F6]=pass!=0 && pass!=4 && pass!=5 && pass!=6;
+        key[VK_SHIFT]=key[VK_F8]=pass==4;
+        testInput::foreground=pass!=7;
+        selectedTier=pass==1?4:3;
+        const bool pressed=pass>=1 && pass<=5;
+        const bool applied=pass==3 || pass==4;
+        assert(dev->BeginScene()==S_OK);
+        assert(f::held==(pressed && pass!=1 && pass!=5));
         assert(dev->Clear(0,nullptr,D3DCLEAR_TARGET,0xff305070,1.f,0)==S_OK);
-        f::beginComparison(pass!=0,pass!=1);
-        if(pass==3)assert(dev->SetPixelShader(facade.Get())==S_OK && f::feedback==f::Feedback::Applied);
+        if(pass==5)key[VK_F6]=true;
+        if(pass==6)key[VK_F8]=true;
+        if(applied)assert(dev->SetPixelShader(facade.Get())==S_OK && f::feedback==f::Feedback::Applied);
         assert(dev->SetPixelShader(nullptr)==S_OK);
+        if(applied)assert(dev->SetRenderTarget(0,offscreen.Get())==S_OK);
         assert(dev->EndScene()==S_OK && !f::held && f::feedback==f::Feedback::Off);
+        if(applied){
+            ComPtr<IDirect3DSurface9> current;
+            assert(dev->GetRenderTarget(0,&current)==S_OK && current.Get()==offscreen.Get());
+            assert(dev->SetRenderTarget(0,back.Get())==S_OK);
+        }
         assert(dev->GetRenderTargetData(back.Get(),read.Get())==S_OK);
         D3DLOCKED_RECT area{};
         assert(read->LockRect(&area,nullptr,D3DLOCK_READONLY)==S_OK);
@@ -357,14 +377,16 @@ static void checkFacadeFeedback(IDirect3DDevice9* dev){
             return reinterpret_cast<const DWORD*>(static_cast<BYTE*>(area.pBits)+row*area.Pitch)[desc.Width/2]&0xffffff;
         };
         const UINT h=2+desc.Height/270;
-        assert(rgb(h)==(pass?0xffc329u:0x305070u));
-        const DWORD expected=pass==1?0xff4040u:pass==3?0x38e887u:0x305070u;
+        assert(rgb(h)==(pressed?0xffc329u:0x305070u));
+        const DWORD expected=pass==1?0xff4040u:applied?0x38e887u:0x305070u;
         assert(rgb(2*h+2)==expected && rgb(4*h+4)==0x305070u);
+        auto mid=reinterpret_cast<const DWORD*>(static_cast<BYTE*>(area.pBits)+(desc.Height/2)*area.Pitch);
+        assert((mid[h]&0xffffff)==(pressed?0xffc329u:0x305070u));
         assert(read->UnlockRect()==S_OK);
     }
     selectedTier=prior;
     city=false;
-    puts("PASS Ctrl+F6 presented pixels: off, unavailable, requested, applied, released without Vulkan");
+    puts("PASS Ctrl+F6 and Ctrl+Shift+F8: offscreen RT0, late input, release, unavailable, foreground and Ctrl guards");
 }
 #endif
 // Independent hardware exercise. Only this harness reads the result back.
@@ -612,8 +634,26 @@ static void sceneTrial(IDirect3DDevice9* dev){
         assert(dev->CreateTexture(desc.Width,desc.Height,1,D3DUSAGE_RENDERTARGET,
             D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&ldr,nullptr)==S_OK);
         assert(ldr->GetSurfaceLevel(0,&color)==S_OK);
+#ifdef OPENSCP_SCENE111
+        ComPtr<Surface> sourceRead;
+        assert(dev->CreateOffscreenPlainSurface(desc.Width,desc.Height,D3DFMT_A8R8G8B8,
+            D3DPOOL_SYSTEMMEM,&sourceRead,nullptr)==S_OK);
+#endif
         DWORD bounce=0;
-        for(unsigned order:{0u,1u,2u,3u,4u,5u}){
+        for(unsigned order:{0u,1u,2u,3u,4u,5u
+#ifdef OPENSCP_SCENE111
+            ,6u,7u,8u
+#endif
+        }){
+#ifdef OPENSCP_SCENE111
+            auto& key=testInput::down;
+            const bool reference=order==1 || order==6;
+            key[VK_CONTROL]=reference || order==7;
+            key[VK_F6]=order==1;
+            key[VK_SHIFT]=order==6;
+            key[VK_F8]=order==6 || order==7;
+            assert(dev->BeginScene()==S_OK && city_vk::illuminate==!reference);
+#else
             const bool reference=order==1;
             assert(dev->BeginScene()==S_OK && city_vk::illuminate);
             if(reference){
@@ -621,6 +661,7 @@ static void sceneTrial(IDirect3DDevice9* dev){
                 city_vk::illuminate=false;
                 contour::composite::begin(dev,true,false);
             }
+#endif
             assert(dev->SetRenderTarget(0,color.Get())==S_OK);
             assert(dev->SetDepthStencilSurface(z.Get())==S_OK);
             assert(dev->SetRenderState(D3DRS_ZENABLE,D3DZB_TRUE)==S_OK);
@@ -644,6 +685,19 @@ static void sceneTrial(IDirect3DDevice9* dev){
             assert(dev->SetTexture(0,ldr.Get())==S_OK && frame.done);
             assert(city_vk::active==map && map->frameMode==(reference?2u:12u));
             assert(dev->SetTexture(0,nullptr)==S_OK && dev->SetPixelShader(nullptr)==S_OK);
+#ifdef OPENSCP_SCENE111
+            // Inspect the source itself before any EndScene overlay. The
+            // later HUD blit must carry the acknowledgement with it.
+            assert(dev->GetRenderTargetData(color.Get(),sourceRead.Get())==S_OK);
+            D3DLOCKED_RECT original{};
+            assert(sourceRead->LockRect(&original,nullptr,D3DLOCK_READONLY)==S_OK);
+            auto pixelAt=[&](UINT x,UINT y){
+                return reinterpret_cast<DWORD*>(static_cast<BYTE*>(original.pBits)+y*original.Pitch)[x]&0xffffff;
+            };
+            assert((pixelAt(desc.Width/2,2+desc.Height/270)==0xffc329u)==reference);
+            assert((pixelAt(desc.Width/2,desc.Height/2)==0xffbc42u)==(order==7));
+            assert(sourceRead->UnlockRect()==S_OK);
+#endif
             assert(dev->StretchRect(color.Get(),nullptr,back.Get(),nullptr,D3DTEXF_NONE)==S_OK);
             assert(dev->EndScene()==S_OK && map->index==before+1);
             assert(dev->GetRenderTargetData(back.Get(),read.Get())==S_OK);
@@ -653,6 +707,13 @@ static void sceneTrial(IDirect3DDevice9* dev){
                 return reinterpret_cast<DWORD*>(static_cast<BYTE*>(rect.pBits)+y*rect.Pitch)[x]&0xffffff;
             };
             const DWORD edge=rgb(49,45),flat=rgb(96,45),lit=rgb(50,31);
+#ifdef OPENSCP_SCENE111
+            if(order==7){
+                assert(edge==flat && lit==flat && rgb(desc.Width/2,desc.Height/2)==0xffbc42u);
+                assert(read->UnlockRect()==S_OK);
+                continue;
+            }
+#endif
             if(reference)assert(edge==flat && lit==flat && lit!=bounce);
             else{
                 assert((edge&255)+2<(flat&255) && (lit&255)>(flat&255)+10);

@@ -373,6 +373,22 @@ static bool cityChord(int key){
     GetWindowThreadProcessId(GetForegroundWindow(),&pid);
     return pid==GetCurrentProcessId();
 }
+#ifdef OPENSCP_SCENE111
+enum class ComparisonKey { None, Facade, Split };
+static ComparisonKey comparisonKey(){
+    if(cityChord(VK_F8))
+        return (GetAsyncKeyState(VK_SHIFT)&0x8000)?ComparisonKey::Facade:ComparisonKey::Split;
+    return cityChord(VK_F6)?ComparisonKey::Facade:ComparisonKey::None;
+}
+// Read both comparisons at the same boundaries. A press that arrives after
+// the walls were drawn can acknowledge input, never a material switch.
+static bool comparisonAtResolve(){
+    const auto key=comparisonKey();
+    if(key==ComparisonKey::Facade && facadeCompare::feedback==facadeCompare::Feedback::Off)
+        facadeCompare::feedback=facadeCompare::Feedback::Requested;
+    return key==ComparisonKey::Split && !facadeCompare::held;
+}
+#endif
 #endif
 // Corrected terrain shaders are immutable and device-local. Prepare
 // only known variants, only for authored maps with ample address space.

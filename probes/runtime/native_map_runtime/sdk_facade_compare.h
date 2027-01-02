@@ -25,26 +25,36 @@ static void beginComparison(bool pressed,bool available){
     held=pressed && available;
     feedback=!pressed?Feedback::Off:held?Feedback::Requested:Feedback::Unavailable;
 }
-static void showComparison(Device* device,Feedback state){
+static void showComparison(Device* device,Feedback state,IDirect3DSurface9* source=nullptr){
     if(state==Feedback::Off)return;
-    Microsoft::WRL::ComPtr<IDirect3DSurface9> back,target;
+    Microsoft::WRL::ComPtr<IDirect3DSurface9> back;
+    if(!source){
+        if(FAILED(device->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)))return;
+        source=back.Get();
+    }
     D3DSURFACE_DESC image{};
-    if(FAILED(device->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)) ||
-       FAILED(device->GetRenderTarget(0,&target)) || target.Get()!=back.Get() ||
-       FAILED(back->GetDesc(&image)) || image.Width<64 || image.Height<64)return;
-    // ColorFill runs after EndScene and affects only the presented surface.
-    // It needs neither the Vulkan worker nor changes to the game's viewport.
+    if(FAILED(source->GetDesc(&image)) || image.Width<64 || image.Height<64)return;
+    // Paint the same LDR surface that carries the Vulkan divider. At the
+    // end of the scene RT0 can already be another offscreen target. ColorFill
+    // takes the destination explicitly and does not require rebinding RT0.
     const LONG center=LONG(image.Width/2),half=LONG(image.Width/6);
     const LONG h=2+LONG(image.Height/270);
     auto bar=[&](LONG radius,LONG y,LONG height,D3DCOLOR color){
         RECT rect{center-radius,y,center+radius,y+height};
-        device->ColorFill(back.Get(),&rect,color);
+        device->ColorFill(source,&rect,color);
     };
     const bool second=state==Feedback::Applied || state==Feedback::Unavailable;
     bar(half+2,h-2,second?2*h+6:h+4,0xff101820u);
     bar(half,h,h,0xffffc329u);
     if(state==Feedback::Applied)bar(half,2*h+2,h,0xff38e887u);
     if(state==Feedback::Unavailable)bar(half/2,2*h+2,h,0xffff4040u);
+    // Keep the acknowledgement visible below a window border or HUD.
+    // Two edge marks distinguish full-screen reference from F8's split.
+    const LONG y=LONG(image.Height)/3;
+    for(LONG x:{h,LONG(image.Width)-2*h}){
+        RECT edge{x,y,x+h,2*y};
+        device->ColorFill(source,&edge,0xffffc329u);
+    }
 }
 #endif
 

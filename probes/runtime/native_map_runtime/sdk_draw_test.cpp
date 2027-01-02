@@ -5,7 +5,25 @@
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
+#ifdef OPENSCP_SCENE111
+// Only the standalone renderer supplies keyboard state. Exercise the real
+// chord and foreground checks without sending shortcuts to other programs.
+namespace testInput {
+static bool down[256],foreground=true;
+static SHORT keyState(int key){return down[key]?SHORT(-32768):0;}
+static DWORD windowThread(HWND,DWORD* pid){
+    *pid=foreground?GetCurrentProcessId():0;
+    return GetCurrentThreadId();
+}
+}
+#define GetAsyncKeyState testInput::keyState
+#define GetWindowThreadProcessId testInput::windowThread
+#endif
 #include "contour_device.h"
+#ifdef OPENSCP_SCENE111
+#undef GetWindowThreadProcessId
+#undef GetAsyncKeyState
+#endif
 #include "sdk_vertex_pool.h"
 
 static void checkImpostorUpload(IDirect3DDevice9* dev){
