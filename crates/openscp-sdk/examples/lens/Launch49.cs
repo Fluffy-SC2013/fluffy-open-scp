@@ -205,6 +205,15 @@ static class Launch49 {
             dawn.EnvironmentVariables[key]="1";
     }
 #endif
+#if EA104 && !RESTORE
+    internal static string FacadeTier(string[] args) {
+        if(args.Length==1) return "3";
+        if(args.Length==2 && args[1].Length==11 && args[1].StartsWith("--quality=",StringComparison.Ordinal)
+           && args[1][10]>='0' && args[1][10]<='3') return args[1].Substring(10);
+        throw new ArgumentException(Launch48.T("画质参数应为 --quality=0、1、2 或 3。",
+            "Use --quality=0, 1, 2 or 3."));
+    }
+#endif
     [STAThread] static int Main() {
 #if EA72 && !RESTORE && !EA77
         var args=Environment.GetCommandLineArgs();
@@ -216,6 +225,9 @@ static class Launch49 {
         Process launcher=null;
 #endif
         try {
+#if EA104 && !RESTORE
+            var tier=FacadeTier(Environment.GetCommandLineArgs());
+#endif
 #if EA69 && !RESTORE
             try { capture=new EaIncident(Bundle.Incidents); }
             catch(Exception ex) {
@@ -366,6 +378,9 @@ static class Launch49 {
                 var game=new ProcessStartInfo(dawn){UseShellExecute=false,WorkingDirectory=Bundle.Root};
 #if EA84 && !RESTORE
                 SelectTraffic(game);
+#if EA104
+                game.EnvironmentVariables["OPENSCP_EA_FACADE_TIER"]=tier;
+#endif
 #endif
 #if EA64
                 SelectGraphics(game,Environment.GetCommandLineArgs());
