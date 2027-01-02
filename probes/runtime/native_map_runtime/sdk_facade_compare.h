@@ -20,7 +20,7 @@ static thread_local bool held;
 // Acknowledging the key and switching a material are distinct UI states.
 // A city without a matching facade must never show the green confirmation.
 enum class Feedback { Off, Unavailable, Requested, Applied };
-static thread_local Feedback feedback;
+static std::atomic<Feedback> feedback{Feedback::Off};
 // Streaming duplicate programs can evict the 32 comparison slots while
 // the actual shader is still alive. Keep lightweight coverage identities
 // separately, including normal/depth programs with no reference color.

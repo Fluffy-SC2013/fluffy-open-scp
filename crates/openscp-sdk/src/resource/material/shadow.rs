@@ -34,7 +34,7 @@ pub(super) fn receiver_bias(p: &mut Patch<'_>) -> Option<()> {
 }
 
 pub(super) fn constants(p: &mut Patch<'_>) -> Option<()> {
-    p.def(221, [1.5, 0.5, -0.5, 0.0])?;
+    p.def(221, [1.15, 0.5, -0.5, 0.0])?;
     p.def(222, [CORE, RING, LIFT, 1.0 + LIFT])
 }
 

@@ -716,7 +716,104 @@ static unsigned verifySunMotion(Byte* data,bool enabled){
         }
         puts("PASS EA solar clock: 24h, second/minute strides, midnight and EA operands");
     }
-    assert(count==(enabled?1u:0u));
+    assert(sunMotion::smoothMatches(data));
+    for(unsigned at:{sunMotion::updateEntry,sunMotion::setSunDirRva,sunMotion::getDaySkyRva+10}){
+        data[at]^=1;
+        assert(!sunMotion::smoothMatches(data));
+        data[at]^=1;
+    }
+    for(const auto& p:patches)if(p.site==data+sunMotion::updateEntry){
+        assert(p.after.size()>=5 && p.after[0]==0xe9);
+        assert(unsigned(p.site)+5+word(p.after.data()+1)==unsigned(&sunMotion::updateSunSky));
+        ++count;
+    }
+    // Verify continuous 24h slerp across all 86,400 sim-seconds: zero hourly lurches,
+    // strict z < 0 throughout below-horizon flip hours (04:00..05:00 & 22:00..23:00),
+    // and mod-safety schedule gate.
+    {
+        float prev[3]{},cur[3]{};
+        sunMotion::sampleRetailSun(0.f,prev);
+        double maxDayStepDeg=0.0;
+        auto chordDeg=[](const float a[3],const float b[3]){
+            const double dx=double(a[0])-double(b[0]);
+            const double dy=double(a[1])-double(b[1]);
+            const double dz=double(a[2])-double(b[2]);
+            const double half=(std::min)(1.0,0.5*std::sqrt(dx*dx+dy*dy+dz*dz));
+            return 2.0*std::asin(half)*57.29577951308232;
+        };
+        for(unsigned sec=1;sec<86400;++sec){
+            const float t=float(sec)/86400.f;
+            const unsigned hr=sec/3600u;
+            sunMotion::sampleRetailSun(t,cur);
+            const float len=std::sqrt(cur[0]*cur[0]+cur[1]*cur[1]+cur[2]*cur[2]);
+            assert(std::abs(len-1.f)<1e-4f);
+            if(hr==4 || hr==22)assert(cur[2]<0.f);
+            const double deg=chordDeg(prev,cur);
+            if((hr>=6 && hr<=20) || hr<=2){
+                if(deg>maxDayStepDeg)maxDayStepDeg=deg;
+            }
+            memcpy(prev,cur,sizeof(prev));
+        }
+        assert(maxDayStepDeg<0.006);
+        // Check exact integer hour continuity (k/24 - eps vs k/24 + eps).
+        for(unsigned hr=1;hr<24;++hr){
+            float a[3]{},b[3]{};
+            const float t0=float(hr)/24.f;
+            sunMotion::sampleRetailSun(t0-1e-5f,a);
+            sunMotion::sampleRetailSun(t0+1e-5f,b);
+            assert(chordDeg(a,b)<0.08);
+        }
+        // Mod-safety check: accepts retail schedule, rejects opposite-hemisphere custom sun.
+        float noon[3]{},anti[3]{};
+        sunMotion::sampleRetailSun(0.5f,noon);
+        anti[0]=-noon[0];anti[1]=-noon[1];anti[2]=-noon[2];
+        assert(sunMotion::retailScheduleMatch(sunMotion::retailSun[12],noon,0.5f,false,noon));
+        assert(!sunMotion::retailScheduleMatch(anti,noon,0.5f,false,noon));
+        puts("PASS continuous 24h slerp sun: <0.006 deg/s, zero hourly jumps, below-horizon flips masked, mod-safe");
+    }
+    assert(count==(enabled?2u:0u));
+    return count;
+}
+
+static unsigned verifyShadowTune(Byte* data,bool enabled){
+    namespace st=city12::shadowTune;
+    assert(st::matches(data));
+    for(unsigned at:{st::cascadeCountCall,st::detailLayerCall,st::beginRenderEntry,st::meshFrustumCall}){
+        data[at]^=1;
+        assert(!st::matches(data));
+        data[at]^=1;
+    }
+    unsigned count=0;
+    for(const auto& p:patches){
+        if(p.site==data+st::cascadeCountCall){
+            assert(p.after.size()==5 && p.after[0]==0xe8 &&
+                   unsigned(p.site)+5+word(p.after.data()+1)==unsigned(&st::cascadeCount));
+            ++count;
+        }else if(p.site==data+st::detailLayerCall){
+            assert(p.after.size()==5 && p.after[0]==0xe8 &&
+                   unsigned(p.site)+5+word(p.after.data()+1)==unsigned(&st::enableDetailShadow));
+            ++count;
+        }else if(p.site==data+st::meshFrustumCall){
+            assert(p.after.size()==5 && p.after[0]==0xe8 &&
+                   unsigned(p.site)+5+word(p.after.data()+1)==unsigned(&st::meshFrustumKeep));
+            ++count;
+        }else if(p.site==data+st::beginRenderEntry){
+            assert(p.after.size()>=5 && p.after[0]==0xe9 &&
+                   unsigned(p.site)+5+word(p.after.data()+1)==unsigned(&st::beginRender));
+            ++count;
+        }
+    }
+    const auto b0=st::biasForRadius(128.f),b1=st::biasForRadius(256.f),
+               b2=st::biasForRadius(512.f),b3=st::biasForRadius(2048.f);
+    assert(b0.depthBias<b1.depthBias && b1.depthBias<b2.depthBias && b2.depthBias<b3.depthBias);
+    assert(b0.slopeBias<b1.slopeBias && b1.slopeBias<b2.slopeBias && b2.slopeBias<b3.slopeBias);
+    assert(b0.depthBias<=0.0003f && b3.depthBias<0.001f);
+    const float cam[3]={0.f,0.f,0.f},nearCaster[3]={-40.f,20.f,0.f},farCaster[3]={600.f,0.f,0.f};
+    assert(st::keepShadowCaster(cam,nearCaster,15.f));
+    assert(!st::keepShadowCaster(cam,farCaster,15.f));
+    assert(st::keepShadowCaster(cam,farCaster,100.f));
+    assert(count==(enabled?4u:0u));
+    puts("PASS shadowTune: 4-cascade Ultra, C1 detail layer, per-cascade bias table, 512 m shadow caster keep");
     return count;
 }
 
@@ -895,10 +992,11 @@ static int verifyNativeProfile(Byte* data,const wchar_t* mode){
         matched+=found;
     });
     assert(matched==(routes?15u:0u));
+    unsigned solarSites=0;
     if(damagedSun){assert(!solar && !sunMotion::matches(data));}
-    else verifySunMotion(data,solar);
+    else solarSites=verifySunMotion(data,solar);
     const unsigned base=stock?((routes || sky)?2u:0u):21u;
-    assert(patches.size()==base+matched+unsigned(solar));
+    assert(patches.size()==base+matched+solarSites);
     if(stock && !routes && !sky)assert(!codeUsed);
     for(size_t i=0;i<patches.size();++i){
         const auto& p=patches[i];
@@ -1245,6 +1343,7 @@ static int replayImage(int argc,wchar_t** argv){
         }
 #endif
         const unsigned solarSites=ea?verifySunMotion(data,!mismatch):0;
+        const unsigned shadowTuneSites=ea?verifyShadowTune(data,!mismatch):0;
         unsigned camera=0;
 #ifdef OPENSCP_SKYLINE_PHOTO
         if(ea){
@@ -1292,6 +1391,39 @@ static int replayImage(int argc,wchar_t** argv){
             }
             assert(keys==(captureSites && !sdk_va::envFlag("OPENSCP_DISABLE_EXTERNAL_CAPTURE")?3u:0u));
             captureSites+=keys;
+            // Verify capture wire slot saturation, positive token wraparound, and
+            // fail-closed movieKey() (never silently falling back to 32-bit retail AVI).
+            {
+                using namespace frame_export;
+                const LONG prevAvail=InterlockedExchange(&available,1);
+                const LONG prevRec=InterlockedExchange(&recording,0);
+                const LONG prevTok=InterlockedExchange(&nextSession,0x3ffffffdL);
+                const LONG prevHud=InterlockedExchange(&photoHud,0);
+                const LONG prevScene=InterlockedExchange(&photoScene,0);
+                assert(photo(false) && photo(false) && photo(false) && photo(false));
+                assert(!photo(false)); // 5th slot rejected cleanly instead of silent drop
+                assert(ReadAcquire(&photoHud)==4);
+                InterlockedExchange(&photoHud,0);
+                assert(toggle(false) && ReadAcquire(&recording)==0x3ffffffeL);
+                assert(toggle(false) && ReadAcquire(&recording)==0);
+                assert(toggle(false) && ReadAcquire(&recording)==1); // wrapped cleanly to 1
+                assert(toggle(false) && ReadAcquire(&recording)==0);
+                assert(toggle(true) && ReadAcquire(&recording)==-2);
+                assert(toggle(true) && ReadAcquire(&recording)==0);
+                // When external capture is unavailable, resolveMovieKey must NOT fall back to
+                // 32-bit retail AVI for a fresh recording, while still allowing an active native
+                // movie to stop cleanly.
+                InterlockedExchange(&available,0);
+                int fakeNative=1;
+                assert(resolveMovieKey(&fakeNative,false,false)==nullptr);
+                assert(resolveMovieKey(&fakeNative,true,false)==&fakeNative);
+                InterlockedExchange(&available,prevAvail);
+                InterlockedExchange(&recording,prevRec);
+                InterlockedExchange(&nextSession,prevTok);
+                InterlockedExchange(&photoHud,prevHud);
+                InterlockedExchange(&photoScene,prevScene);
+                puts("PASS capture wire: 4-slot CAS saturation, token wraparound, fail-closed AVI guard");
+            }
 #endif
             puts("PASS EA frame capture call sites and whole-function mismatch guards");
         }
@@ -1309,7 +1441,7 @@ static int replayImage(int argc,wchar_t** argv){
         // 22 route and capacity bindings, two pose and eight traffic frame sites.
         const unsigned omitted=ea && !mismatch && trafficMode::bypass?32u:0u;
         const unsigned assistedSites=ea && !mismatch && trafficMode::assisted?5u:0u;
-        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot+growthSites+captureSites+ruleSites+terrainSites+assistedSites+solarSites-omitted);
+        assert(patches.size()==(stock?102u:(mismatch?21u:(ea?121u:41u)))+laneEntry+movement+camera+commuteSlot+growthSites+captureSites+ruleSites+terrainSites+assistedSites+solarSites+shadowTuneSites-omitted);
         for(size_t i=0;i<patches.size();++i)
             for(size_t j=0;j<i;++j)
                 assert(retail::separate(patches[i].site,patches[i].before.size(),

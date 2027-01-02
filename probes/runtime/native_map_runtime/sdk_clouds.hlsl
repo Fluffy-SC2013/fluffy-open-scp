@@ -2,6 +2,7 @@
 // compile_clouds.py links the decoded depth as TEXCOORD1. No added samplers.
 float3 eye : register(c1);
 float3 sun : register(c13);
+float4 invExpVec : register(c14); // w = 1/exposure (matches ApplyBloom c7.w hard clip)
 float3 sunlight : register(c15);
 float4 weather : register(c215); // integrated wind XY (m), flash, 1 + rain (0 off, -1 clouds, -2 far sky only)
 
@@ -21,14 +22,21 @@ float noise(float2 p) {
 
 float4 main(float3 ray:TEXCOORD0, float depth:TEXCOORD1):COLOR0 {
     float4 layer=float4(0,0,0,1);
+    // Scale linear HDR outputs by retail 1/exposure (c14.w, ~0.3333 in daylight)
+    // so P038 ApplyBloom's min(c7.w, HDRColor) never clips clouds/sky to flat white.
+    // Use > .01 (not > 0) because SM3 cmp treats 0 as >= 0; unbound c14.w==0 -> 1.0.
+    float invExp=invExpVec.w>.01?saturate(invExpVec.w):1;
     float rain=saturate(weather.w-1);
-    float3 hit=eye+ray*depth;
+    // SimCity 2013 sea-level datum is Z = -870.0 m (city ground ~ -856 m),
+    // matching retail Atmosphere c8.w = 870.0 and Skirt VS c0.x = -870.0.
+    // hitAlt - 65 == eye.z + ray.z * depth + 805; decks 380/620 m AGL == -490/-250 m world Z.
+    float hitAltOff=eye.z+ray.z*depth+805;
+    // The sun direction can fold above the horizon at night. Gate daylight
+    // by native green irradiance, not elevation alone.
+    float day=smoothstep(.08,.62,sunlight.g);
     float dawn=saturate(1-abs(sun.z)*3.45)*saturate(sun.x*1.65);
     float veil=lerp(.49*dawn,.46,rain)*saturate((length(ray)*depth-20)/340);
 #ifdef DIRECTIONAL_SKY
-    // The sun direction can fold above the horizon at night. Gate the
-    // new light by the native green irradiance, not elevation alone.
-    float day=smoothstep(.08,.62,sunlight.g);
     float golden=saturate(1-2*sun.z);
     // A cool, thin second layer on distant geometry only. Use the same
     // world-space drift and height falloff as the dawn veil, never stack
@@ -40,8 +48,10 @@ float4 main(float3 ray:TEXCOORD0, float depth:TEXCOORD1):COLOR0 {
         // Sample along the sight line, bounded so distant haze doesn't shimmer.
         float2 p=(eye.xy+ray.xy*min(depth,600/max(length(ray),1))-weather.xy)/165;
         float tendril=noise(p)+.45*noise(p*3.4);
-        veil*=lerp(1,.32,saturate((hit.z-55)/185))*(.83+.24*tendril);
-        layer=float4(veil*float3(.147,.171,.20),1-veil);
+        veil*=lerp(1,.32,saturate(hitAltOff/185))*(.83+.24*tendril);
+        // Darken rain/haze color at night to prevent a milky nocturnal veil.
+        float3 veilCol=lerp(float3(.004,.006,.011),float3(.147,.171,.20),day);
+        layer=float4(veil*veilCol,1-veil);
     }
 
     // Retail uses 0.99 to select the far atmosphere. A sky pixel has no
@@ -59,33 +69,37 @@ float4 main(float3 ray:TEXCOORD0, float depth:TEXCOORD1):COLOR0 {
     [branch] if (weather.w!=0 && farSky>0 && day>0) {
         float rim=saturate(1-abs(elevation));
         rim*=rim;
-        float3 zenith=lerp(float3(.049,.195,.465),float3(.105,.112,.294),golden);
-        float3 away=lerp(float3(.315,.204,.392),float3(.20,.328,.495),saturate(sun.x));
-        float3 warm=lerp(away,float3(1,.34,.117),toward);
-        float3 edge=lerp(float3(.57,.744,.91),warm,golden);
+        float3 zenith=lerp(float3(.036,.150,.390),float3(.085,.092,.245),golden);
+        float3 away=lerp(float3(.275,.175,.345),float3(.175,.285,.440),saturate(sun.x));
+        float3 warm=lerp(away,float3(.92,.31,.105),toward);
+        float3 edge=lerp(float3(.48,.65,.82),warm,golden);
         float3 sky=lerp(zenith,edge,rim*rim);
         float halo=toward*toward;
         halo*=halo;
-        sky+=halo*halo*float3(.62,.38,.175);
+        sky=min(sky+halo*halo*float3(.48,.29,.135),.96);
         float amount=farSky*day*(.66-.36*rain);
         layer.rgb+=layer.w*amount*sky;
         layer.w*=1-amount;
     }
 #endif
-    float horizon=smoothstep(.003,.052,elevation);
-    float2 gap=float2(230,350)-eye.z;
+    // Fade cloud decks out cleanly right above the mathematical horizon
+    // (+0.17 deg..+2.8 deg) to avoid horizon stretching while DIRECTIONAL_SKY
+    // continues seamlessly across negative elevations via 1 - abs(elevation).
+    float horizon=saturate((elevation-.003)*22);
+    float2 gap=float2(-490,-250)-eye.z;
     float2 reach=depth*ray.z-gap;
-    float2 across=saturate(abs(gap)/64)*saturate(sign(gap)*reach/45);
+    float2 across=saturate(sign(gap)*reach/45);
     float2 gate=lerp(across,1,farSky)*horizon;
     // A thin aerial layer only where the eye and the scene hit straddle it.
-    gate+=across*.145*smoothstep(.04,.45,-elevation);
+    gate+=across*.145*saturate((-elevation-.04)*2.44);
     // Without a completion signal, draw only on the native sky sentinel.
     // Never project a layer through loading geometry or onto a rooftop.
     if (weather.w < -1.5) gate=farSky*horizon;
+    gate*=saturate((abs(gap)-15)/80);
     [branch] if (weather.w!=0 && gate.x+gate.y>0) {
         // Cap horizon stretch with a curved sky shell. The residual height
         // above high cameras avoids a singularity on crossing either deck.
-        float2 height=lerp(abs(gap),max(gap,float2(155,245)),farSky*step(0,elevation));
+        float2 height=lerp(abs(gap),max(gap,float2(180,290)),farSky*step(0,elevation));
         float2 t=height*rsqrt(elevation*elevation+float2(.0049,.0036));
         float2 x=eye.xy+view.xy*t.x-weather.xy*1.35;
         float2 y=eye.xy+view.xy*t.y-weather.xy*1.91;
@@ -118,13 +132,16 @@ float4 main(float3 ray:TEXCOORD0, float depth:TEXCOORD1):COLOR0 {
         float lowSun=saturate(1-abs(sun.z)*3.6);
 #endif
         direct*=lerp(1,float3(1,.73,.49),lowSun);
-        float3 light=float3(.012,.019,.037)+daylight*float3(.205,.265,.345);
-        light+=direct*(.9*lit+.69*lining*lining*(1-.75*mass)+.105*high);
-        light*=1-.46*rain;
+        // Subtle warm urban skyglow on overcast night cloud undersides,
+        // keeping clear night skies crisp and preventing a milky rain veil.
+        float3 nightGlow=float3(.0018,.0028,.0055)+(1-day)*mass*float3(.016,.011,.0055);
+        float3 light=nightGlow+daylight*float3(.18,.24,.32);
+        light+=direct*(.68*lit+.48*lining*lining*(1-.75*mass)+.09*high);
+        light=min(light*(1-.46*rain),.95);
         layer.rgb=lerp(layer.rgb,light,opacity);
         layer.w*=1-opacity;
     }
 
-    layer.rgb+=weather.z;
+    layer.rgb=(layer.rgb+weather.z)*invExp;
     return layer;
 }

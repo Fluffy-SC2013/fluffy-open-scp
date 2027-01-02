@@ -21,6 +21,140 @@ static bool shadowLayout(const Byte* base){
            digest(0x39e3a0,0x18)==0x5b044767 && digest(0x3ac40,0x2ab)==0x23317246 &&
            digest(0x38540,0x6c)==0xf7cc9d88;
 }
+
+// Per-cascade shadow precision (B1) and main-camera caster-culling decoupling (B2):
+// - Retail Ultra sets numShadowCascades=3, selecting [256, 512, 2048] m and skipping
+//   the built-in 128 m cascade, while BeginRender hardcodes D3DRS_DEPTHBIAS=0.001 and
+//   SLOPESCALEDEPTHBIAS=2.0 (1.73..13.8 m world bias at low sun).
+// - cSimpleMeshWorld::Update (0x81e820) culls instances outside MAIN_CAMERA frustum
+//   before RebuildDrawSet, dropping up-sun off-screen shadow casters on pure rotation.
+namespace shadowTune {
+extern "C" unsigned sdkFacadeTier();
+constexpr unsigned cascadeCountCall=0x2643b3;
+constexpr unsigned detailLayerCall=0x264531;
+constexpr unsigned beginRenderEntry=0x39e3c0;
+constexpr unsigned meshFrustumCall=0x41e8a4;
+constexpr float casterKeepRadius=512.f;
+
+static thread_local float activeRadius=0.f;
+static thread_local unsigned activeIndex=0;
+
+using CascadeCountFn=int(__thiscall*)(Byte*,unsigned);
+using RenderManagerFn=Byte*(__cdecl*)();
+using BeginRenderFn=void(__thiscall*)(Byte*,unsigned,unsigned,unsigned);
+using FrustumSphereFn=unsigned(__thiscall*)(Byte*,const float*,float);
+
+static CascadeCountFn stockCascadeCount=nullptr;
+static RenderManagerFn stockRenderManager=nullptr;
+static BeginRenderFn stockBeginRender=nullptr;
+static FrustumSphereFn stockFrustumSphere=nullptr;
+static Byte* retailImage=nullptr;
+
+struct BiasPair { float depthBias; float slopeBias; };
+static inline BiasPair biasForRadius(float radius){
+    if(radius<=160.f)return {0.00025f,1.10f}; // C0: 128 m (zFar=512 m)
+    if(radius<=320.f)return {0.00030f,1.35f}; // C1: 256 m (zFar=1024 m)
+    if(radius<=768.f)return {0.00040f,1.60f}; // C2: 512 m (zFar=2048 m)
+    return {0.00060f,1.85f};                  // C3: 2048 m (zFar=8192 m)
+}
+
+static bool matches(const Byte* base){
+    auto digest=[&](unsigned start,unsigned length){
+        unsigned hash=2166136261u;
+        for(unsigned i=0;i<length;++i)hash=(hash^base[start+i])*16777619u;
+        return hash;
+    };
+    return digest(0x2643a4,0x192)==0x3162fc44u &&
+           digest(beginRenderEntry,0xb9)==0xcb21c252u &&
+           digest(0x41e820,0xa7)==0x0c010029u &&
+           base[cascadeCountCall]==0xe8 && target(const_cast<Byte*>(base+cascadeCountCall))==base+0x009090 &&
+           base[detailLayerCall]==0xe8 && target(const_cast<Byte*>(base+detailLayerCall))==base+0x005cd0 &&
+           base[meshFrustumCall]==0xe8 && target(const_cast<Byte*>(base+meshFrustumCall))==base+0x0ac290;
+}
+
+static int __fastcall cascadeCount(Byte* cfg,void*,unsigned propId){
+    const int n=stockCascadeCount(cfg,propId);
+    if(propId==0x0dd9de09u && n==3 && inSdkCity() && sdkFacadeTier()==3 &&
+       !sdk_va::envFlag("OPENSCP_DISABLE_SHADOW_TUNING"))
+        return 4;
+    return n;
+}
+
+static Byte* __cdecl enableDetailShadow(){
+    Byte* rm=stockRenderManager();
+    // With 4 cascades [128, 256, 512, 2048], keep detail shadow sub-layer
+    // 0xb1e9e2d6 active on C1 (256 m) as well as C0 (128 m).
+    if(rm && inSdkCity() && sdkFacadeTier()==3 &&
+       !sdk_va::envFlag("OPENSCP_DISABLE_SHADOW_TUNING") &&
+       activeIndex>0 && activeRadius>0.f && activeRadius<=260.f){
+        auto vtbl=reinterpret_cast<void**>(word(rm));
+        if(vtbl){
+            using EnableLayerFn=void(__thiscall*)(Byte*,unsigned,unsigned);
+            auto enableLayer=reinterpret_cast<EnableLayerFn>(vtbl[0x90/4]);
+            if(enableLayer)enableLayer(rm,0xb1e9e2d6u,1u);
+        }
+    }
+    return rm;
+}
+
+static void __fastcall beginRender(Byte* self,void*,unsigned p0,unsigned p1,unsigned p2){
+    stockBeginRender(self,p0,p1,p2);
+    if(!retailImage || !inSdkCity() || sdkFacadeTier()!=3 ||
+       sdk_va::envFlag("OPENSCP_DISABLE_SHADOW_TUNING") || !(activeRadius>0.f))return;
+    const auto pair=biasForRadius(activeRadius);
+    DWORD depthBits=0,slopeBits=0;
+    memcpy(&depthBits,&pair.depthBias,4);
+    memcpy(&slopeBits,&pair.slopeBias,4);
+    // Retail shadow render-state shadow cache: RS 195 (0xe6809c), RS 175 (0xe6804c),
+    // dirty mask word (0xe680ec, bits 0x10000100).
+    auto* dirty=reinterpret_cast<DWORD*>(retailImage+0xa680ec);
+    auto* slope=reinterpret_cast<DWORD*>(retailImage+0xa6804c);
+    auto* depth=reinterpret_cast<DWORD*>(retailImage+0xa6809c);
+    *dirty|=0x10000100u;
+    *slope=slopeBits;
+    *depth=depthBits;
+}
+
+static inline bool keepShadowCaster(const float camPos[3],const float center[3],float radius){
+    const float dx=center[0]-camPos[0],dy=center[1]-camPos[1],dz=center[2]-camPos[2];
+    const float limit=casterKeepRadius+(radius>0.f?radius:0.f);
+    return dx*dx+dy*dy+dz*dz<=limit*limit;
+}
+
+static unsigned __fastcall meshFrustumKeep(Byte* frustum,void*,const float* center,float radius){
+    unsigned res=stockFrustumSphere(frustum,center,radius);
+    if((res&0x40u) && frustum && center && inSdkCity() &&
+       !sdk_va::envFlag("OPENSCP_DISABLE_SHADOW_TUNING")){
+        // cSimpleMeshWorld::Update passes frustum = MAIN_CAMERA + 0x180;
+        // MAIN_CAMERA + 0x30 (frustum - 0x150) is world eye position (verified at 0x438540).
+        const auto* camPos=reinterpret_cast<const float*>(frustum-0x150);
+        if(keepShadowCaster(camPos,center,radius))res&=~0x40u;
+    }
+    return res;
+}
+
+static void prepare(Byte* base){
+    if(!base || !matches(base))return;
+    retailImage=base;
+    stockCascadeCount=reinterpret_cast<CascadeCountFn>(base+0x009090);
+    stockRenderManager=reinterpret_cast<RenderManagerFn>(base+0x005cd0);
+    stockFrustumSphere=reinterpret_cast<FrustumSphereFn>(base+0x0ac290);
+    auto patchCall=[&](unsigned offset,void* fn){
+        auto site=base+offset;
+        Bytes code;
+        branch(code,site,reinterpret_cast<Byte*>(fn),0xe8);
+        patches.push_back({site,Bytes(site,site+5),code});
+    };
+    patchCall(cascadeCountCall,reinterpret_cast<void*>(&cascadeCount));
+    patchCall(detailLayerCall,reinterpret_cast<void*>(&enableDetailShadow));
+    patchCall(meshFrustumCall,reinterpret_cast<void*>(&meshFrustumKeep));
+    auto entry=base+beginRenderEntry;
+    expect(entry,{0x83,0xec,0x10,0x83,0x79,0x4c,0x00});
+    stockBeginRender=reinterpret_cast<BeginRenderFn>(trampoline(entry,7));
+    patch(entry,7,reinterpret_cast<Byte*>(beginRender));
+}
+}
+
 struct ShadowKey {
     unsigned renderer,view,epoch,params[4],viewport,device;
     Byte camera[64],settings[28],direction[12],matrix[64],projection[64],published[20];
@@ -31,6 +165,10 @@ struct ShadowKey {
 
 };
 static void __fastcall shadow(Byte* obj,void*,Byte* view,unsigned a,unsigned b,unsigned c,unsigned d){
+    float radius=0.f;
+    memcpy(&radius,&c,4);
+    shadowTune::activeRadius=radius;
+    shadowTune::activeIndex=d;
     struct Slot { ShadowKey saved; unsigned left; };
     struct Owner { unsigned renderer; Slot sections[4]; };
     static thread_local Owner owners[4];

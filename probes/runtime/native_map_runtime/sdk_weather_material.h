@@ -21,13 +21,16 @@ template<unsigned N,unsigned C,unsigned B>
 static bool compose(const DWORD* body,DWORD (&target)[N],const DWORD (&cloudConstants)[C],
                     const DWORD (&cloudBody)[B]){
     auto out=target;
-    // 64 follows the depth unpack, 169 follows (1-T). Keep the retail
-    // sky scattering calculation intact. Composite the extra layer in
-    // front of it: RGB = L + T_layer * RGB_native, A = T_layer * T_native.
+    // 64 follows the depth unpack, 169 follows (1-T), 299 precedes the
+    // retail xyY->XYZ rcp(r1.y). Keep the retail sky scattering intact,
+    // guard r1.y against 0 (which produces 0*+INF=NaN on strict IEEE-754
+    // D3D9On12 drivers and wipes out r31.rgb via 0*NaN+r31), and composite
+    // the extra layer in front: RGB = L + T_layer * RGB_native, A = T_layer * T_native.
+    constexpr DWORD guardY[]={0x0300000b,0x80020001,0x80550001,0xa0aa0008}; // max r1.y, r1.y, c8.z (1/1024)
     constexpr DWORD transmit[]={0x03000005,0x80010000,0x80000000,0x80ff001f};
     constexpr DWORD color[]={
         0x04000004,0x80270800,0x80000000,0x80e40001,0x80e4001f,D3DSIO_END};
-    static_assert(1+C+318+B+
+    static_assert(1+C+318+B+_countof(guardY)+
                   2*_countof(transmit)+_countof(color)<=N);
     auto emit=[&](const DWORD* p,size_t words){memcpy(out,p,words*4);out+=words;};
     *out++=0xffff0300;
@@ -36,7 +39,9 @@ static bool compose(const DWORD* body,DWORD (&target)[N],const DWORD (&cloudCons
     emit(cloudBody,B);
     emit(body+64,169-64);
     emit(transmit,_countof(transmit));
-    emit(body+169,318-169);
+    emit(body+169,299-169);
+    emit(guardY,_countof(guardY));
+    emit(body+299,318-299);
     emit(transmit,_countof(transmit));
     emit(color,_countof(color));
     return true;

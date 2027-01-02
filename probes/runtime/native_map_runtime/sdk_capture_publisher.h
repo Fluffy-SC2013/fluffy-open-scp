@@ -10,16 +10,18 @@ struct Publisher {
     struct Slot {
         ComPtr<ID3D12CommandAllocator> allocator;
         ComPtr<ID3D12GraphicsCommandList> list;
+        UINT64 fence=0;
     } cmd[slots];
     ComPtr<ID3D12Resource> pixels;
     ComPtr<ID3D12Fence> done;
-    Owner child,wake;
+    Owner child,wake,doneEvent;
     Wire* wire=nullptr;
     LONG serial=0;
-    UINT64 plane=0,lastFrame=0,firstMs=0;
+    UINT64 plane=0,lastFrame=0,firstMs=0,awaitingSince=0;
     bool connected=false,sceneSent=false;
     LONG awaitingSession=0;
     unsigned firstSlot=0;
+    static constexpr UINT64 firstFrameTimeoutMs=8000;
     bool open(ID3D12Device* device,UINT w,UINT h){
         if(!ReadAcquire(&installed) || !valid(w,h))return false;
         wchar_t path[1024]{};
@@ -42,10 +44,13 @@ struct Publisher {
         if(FAILED(device->CreateCommittedResource(&props,D3D12_HEAP_FLAG_SHARED,&desc,D3D12_RESOURCE_STATE_COMMON,
                                                   nullptr,IID_PPV_ARGS(&pixels))) ||
            FAILED(device->CreateFence(0,D3D12_FENCE_FLAG_SHARED,IID_PPV_ARGS(&done))))return false;
+        doneEvent.h=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+        if(!doneEvent.h)return false;
         for(auto& s:cmd){
             if(FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&s.allocator))) ||
                FAILED(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,s.allocator.Get(),nullptr,
                                                  IID_PPV_ARGS(&s.list))) || FAILED(s.list->Close()))return false;
+            s.fence=0;
         }
         SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
         auto self=GetCurrentProcess();
@@ -80,6 +85,11 @@ struct Publisher {
         CloseHandle(pi.hThread);
         return true;
     }
+    bool busy() const {
+        if(!done || !serial)return false;
+        const auto completed=done->GetCompletedValue();
+        return completed!=UINT64_MAX && completed<UINT64(serial);
+    }
     void stopMovie(){
         if(wire && ReadAcquire(&wire->movie)){
             InterlockedExchange64(&wire->stoppedAt,clockMs());
@@ -87,28 +97,53 @@ struct Publisher {
             SetEvent(wake.h);
         }
     }
-    ~Publisher(){
+    void beginShutdown(){
         if(connected)resetRequests();
+        connected=false;
+        awaitingSession=0;
+        awaitingSince=0;
         if(wire){
             stopMovie();
             InterlockedExchange(&wire->quit,1);
-            SetEvent(wake.h);
+            if(wake.h)SetEvent(wake.h);
+        }
+    }
+    void drainGpu(DWORD budgetMs=2000){
+        if(!done || !serial)return;
+        const UINT64 target=UINT64(serial);
+        const auto completed=done->GetCompletedValue();
+        if(completed==UINT64_MAX || completed>=target)return;
+        if(doneEvent.h && SUCCEEDED(done->SetEventOnCompletion(target,doneEvent.h)))
+            WaitForSingleObject(doneEvent.h,budgetMs);
+    }
+    ~Publisher(){
+        beginShutdown();
+        // Wait for submitted capture copies before releasing D3D12 allocators,
+        // shared buffer, or fence. Child keeps its own handle to the wire map.
+        drainGpu(2000);
+        if(child.h)WaitForSingleObject(child.h,2000);
+        if(wire){
             UnmapViewOfFile(wire);
+            wire=nullptr;
         }
     }
     void disconnect(){
-        if(connected)resetRequests();
-        connected=false;
-        InterlockedExchange(&wire->quit,1);
-        SetEvent(wake.h);
+        InterlockedExchange(&captureDenied,1);
+        beginShutdown();
     }
     bool service(){
         if(!wire || !child.h || ReadAcquire(&wire->quit))return false;
         if(ReadAcquire(&wire->ready)!=1 || WaitForSingleObject(child.h,0)!=WAIT_TIMEOUT){
             if(connected)disconnect();
+            else if(WaitForSingleObject(child.h,0)!=WAIT_TIMEOUT || ReadAcquire(&wire->ready)<0)
+                InterlockedExchange(&captureDenied,1);
             return false;
         }
-        if(!connected){connected=true;InterlockedExchange(&available,1);}
+        if(!connected){
+            connected=true;
+            InterlockedExchange(&captureDenied,0);
+            InterlockedExchange(&available,1);
+        }
         if(ReadAcquire(&wire->saved) && TryAcquireSRWLockExclusive(&noticeLock)){
             memcpy(notice,wire->filename,sizeof(notice));
             notice[_countof(notice)-1]=0;
@@ -116,13 +151,25 @@ struct Publisher {
             ReleaseSRWLockExclusive(&noticeLock);
         }
         const LONG failed=InterlockedExchange(&wire->failed,0);
-        if(failed)InterlockedCompareExchange(&recording,0,failed);
+        if(failed){
+            InterlockedCompareExchange(&recording,0,failed);
+            if(awaitingSession==failed){awaitingSession=0;awaitingSince=0;}
+        }
         // The x64 reader releases the slot only after copying the pixels.
         // A key press alone must never light the recording indicator.
-        if(awaitingSession && !ReadAcquire(&wire->ring[firstSlot].sequence)){
-            if(ReadAcquire(&recording)==awaitingSession)
-                InterlockedExchange(&received,awaitingSession);
-            awaitingSession=0;
+        if(awaitingSession){
+            if(!ReadAcquire(&wire->ring[firstSlot].sequence)){
+                if(ReadAcquire(&recording)==awaitingSession)
+                    InterlockedExchange(&received,awaitingSession);
+                awaitingSession=0;
+                awaitingSince=0;
+            }else if(awaitingSince && clockMs()-awaitingSince>=firstFrameTimeoutMs){
+                InterlockedCompareExchange(&recording,0,awaitingSession);
+                InterlockedIncrement(&firstFrameFailed);
+                awaitingSession=0;
+                awaitingSince=0;
+                stopMovie();
+            }
         }
         if(!ReadAcquire(&recording))stopMovie();
         return true;
@@ -154,6 +201,11 @@ struct Publisher {
             if(!ReadAcquire(&wire->ring[i].sequence)){videoSlot=i;break;}
         if(photoSlot==slots && videoSlot==slots)return;
         auto& s=cmd[videoSlot!=slots?videoSlot:photoSlot];
+        if(s.fence){
+            const auto completed=done->GetCompletedValue();
+            if(completed==UINT64_MAX){disconnect();return;}
+            if(completed<s.fence)return;
+        }
         if(FAILED(s.allocator->Reset()) || FAILED(s.list->Reset(s.allocator.Get(),nullptr))){disconnect();return;}
         ComPtr<ID3D12Resource> color;
         D3D12_RESOURCE_BARRIER barrier{};
@@ -166,8 +218,9 @@ struct Publisher {
             format=desc.Format;
             if(desc.Width!=wire->width || desc.Height!=wire->height || desc.SampleDesc.Count!=1 ||
                (format!=DXGI_FORMAT_B8G8R8A8_UNORM && format!=DXGI_FORMAT_B8G8R8X8_UNORM)){
+                // Skip a transient surface mismatch without killing Capture86.
                 provider->ReturnUnderlyingResource(surface,0,nullptr,nullptr);
-                s.list->Close();disconnect();return;
+                s.list->Close();return;
             }
             barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
             barrier.Transition={color.Get(),0,D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_COPY_SOURCE};
@@ -194,6 +247,7 @@ struct Publisher {
             ID3D12CommandList* batch=s.list.Get();
             queue->ExecuteCommandLists(1,&batch);
             ok=SUCCEEDED(queue->Signal(done.Get(),fenceValue));
+            if(ok)s.fence=fenceValue;
         }
         if(color){
             auto fence=done.Get();
@@ -210,6 +264,7 @@ struct Publisher {
             lastFrame=frame;
             if(session!=ReadAcquire(&received) && awaitingSession!=session){
                 awaitingSession=session;
+                awaitingSince=now;
                 firstSlot=videoSlot;
             }
         }

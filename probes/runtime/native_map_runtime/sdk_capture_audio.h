@@ -85,7 +85,7 @@ struct GameAudio {
             cursor+=n;
             if(FAILED(capture->ReleaseBuffer(n)))ok=false;
         }
-        client->Stop();
+        if(FAILED(client->Stop()))ok=false;
         return ok && heard;
     }
     void start(DWORD pid,const std::wstring& path,UINT64 began){
