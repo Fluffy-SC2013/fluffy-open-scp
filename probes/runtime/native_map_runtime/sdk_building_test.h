@@ -79,11 +79,11 @@ static void checkBuildingPixels(IDirect3DDevice9* d,const DWORD* stock,const DWO
         assert(low<mid && mid<high && abs(low*5-high*3)<=4 && abs(mid*5-high*4)<=4);
         assert(value(sun)>low+10 && abs((value(sun)-low)-(value(full)-high))<=1);
     }
+    auto red=[](DWORD px){return int((px>>16)&255);};
+    auto blue=[](DWORD px){return int(px&255);};
     if(splitLight){
         // Same wall and sky, independently change sunlight and visibility.
         // The sky-lit wall must cool and the sunlit side must warm up.
-        auto red=[](DWORD px){return int((px>>16)&255);};
-        auto blue=[](DWORD px){return int(px&255);};
         assert(blue(clear)>red(clear)+4 && red(sun)>blue(sun)+16);
         for(int i=0;i<3;++i)c[13][i]=0;
         const auto sky=draw(wall.Get(),0,0xff00);
@@ -108,6 +108,18 @@ static void checkBuildingPixels(IDirect3DDevice9* d,const DWORD* stock,const DWO
         assert((glass&255)>(night&255)+12 && (glass>>24)==(night>>24));
         bindTex(2,0xff000000);
         assert(draw(wall.Get(),0,0)==0xff000000);
+        // With no sky texture or direct visibility only a down-facing
+        // exterior should pick up ground light. Keep the s13.y response.
+        bindTex(14,0xff808000);
+        const auto underside=draw(wall.Get(),0,0);
+        const auto open=draw(wall.Get(),0,0xff00);
+        assert(red(underside)>8 && red(open)>red(underside) && blue(open)>blue(underside));
+        for(int i=0;i<3;++i)c[13][i]=0;
+        assert(draw(wall.Get(),0,0xff00)==0xff000000);
+        bindTex(14,0xffff8080);
+        for(int i=0;i<3;++i)c[13][i]=1;
+        assert(red(draw(wall.Get(),0,0xff00))<=1);
+        printf("PASS daylight underside %08lx open %08lx, vertical and night guarded\n",underside,open);
     }
     printf("Building ARGB stock=%08lx shaded=%08lx mid=%08lx clear=%08lx sun=%08lx room=%08lx/%08lx\n",
            original,shaded,partial,clear,sun,off,lit);

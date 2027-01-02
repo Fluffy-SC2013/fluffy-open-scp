@@ -91,8 +91,13 @@ inline bool atmosphere(const float* p){
     return p[3]==.001f && p[2]==2.5f && p[0]>.02f && p[0]<.4f &&
            p[1]>=1.f && p[1]<=3.f;
 }
-inline const float* adjust(const float* input,unsigned count,Weights w,float* copy){
-    if(!w.cover && !w.mist && !w.clearing && count<5)return input;
+// Approximate a 6000 K to 5000 K shift below 30 degrees. X is positive
+// at sunrise. Use the game's light energy too, as Z can fold at night.
+inline float goldenHour(const float* sunDir){
+    return smooth(1-2*sunDir[2])*smooth((sunDir[9]-.08f)/.54f);
+}
+inline const float* adjust(const float* input,unsigned count,Weights w,float* copy,bool directional=false){
+    if(!directional && !w.cover && !w.mist && !w.clearing && count<5)return input;
     bool changed=false;
     auto edit=[&](unsigned at){
         if(!changed)memcpy(copy,input,count*4*sizeof(float));
@@ -104,7 +109,8 @@ inline const float* adjust(const float* input,unsigned count,Weights w,float* co
         if(count-i>=3 && sun(p)){
             bool full=count-i>=5 && atmosphere(p+16);
             float lowFog=full?dawn(p[0],p[2])*(1-w.mist):0;
-            if(!lowFog && !w.cover && !w.clearing)continue;
+            const float warm=directional?goldenHour(p)*(1-w.cover):0;
+            if(!warm && !lowFog && !w.cover && !w.clearing)continue;
             // Fade toward blue-grey in daylight. Preserve the native
             // exposure and leave emissive windows and night lights alone.
             float day=p[2]<=0?0:p[2]>=.3f?1:p[2]/.3f;
@@ -114,6 +120,13 @@ inline const float* adjust(const float* input,unsigned count,Weights w,float* co
             q[8]*=1-.54f*shade;
             q[9]*=1-.47f*shade;
             q[10]*=1-.37f*shade;
+            if(warm){
+                // Tint direct light only, before lightning. Leave native
+                // exposure, shadow matrices and solar disc angle intact.
+                q[8]*=1+warm*(.075f-.025f*p[0]);
+                q[9]*=1-.012f*warm;
+                q[10]*=1-.17f*warm;
+            }
             q[6]+=w.flash*.24f;
             q[8]+=w.flash*.48f;
             q[9]+=w.flash*.56f;

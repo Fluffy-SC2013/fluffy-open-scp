@@ -796,10 +796,17 @@ template<bool ps> static HRESULT WINAPI setConstants(Device* d,UINT first,const 
 #endif
 #if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
     // Shadow the values actually sent, including partial dirty uploads.
-    // Dry scenes only need the complete five-register SunSky tail.
-    if(current==d && !recording && !disabled && skyReady && (n>=5 || weather.cover || weather.mist || weather.clearing)){
+    // A three-register SunSky upload includes direction and direct light.
+    // The separate atmosphere tail is still needed for dry dawn fog.
+#ifdef OPENSCP_SCENE111
+    const bool directional=n>=3 && city_vk::ultraProfile();
+#else
+    constexpr bool directional=false;
+#endif
+    if(current==d && !recording && !disabled && skyReady &&
+       (n>=5 || directional || weather.cover || weather.mist || weather.clearing)){
         static thread_local float adjusted[256*4];
-        p=rainSky::adjust(p,n,weather,adjusted);
+        p=rainSky::adjust(p,n,weather,adjusted,directional);
     }
 #endif
     if(!cached || drawCacheOff())return send();

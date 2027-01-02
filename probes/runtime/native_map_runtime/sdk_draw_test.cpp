@@ -867,15 +867,18 @@ static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
     const float clearPhase[4]={};
     assert(SUCCEEDED(d->SetPixelShaderConstantF(215,clearPhase,1)));
     horizontal=600;
+    // The Ultra sky contributes 66% radiance even where both cloud
+    // layers are clear. Measure cloud coverage against the residual.
+    const unsigned clearAlpha=selectedTier==3?87u:255u;
     for(unsigned i=0;i<32;++i){
         worldX=float(i)*150;
         const auto sample=draw(0,1,-48,0,0);
-        if((sample>>24)<165)++direct;
+        if((sample>>24)*255<165*clearAlpha)++direct;
         replaySky=true;
         if(draw(0,1,-48,0,0)==sample)++replayed;
         replaySky=false;
         frameReady=false;
-        if((draw(0,1,-48,1,1)>>24)<165)++withoutLedger;
+        if((draw(0,1,-48,1,1)>>24)*255<165*clearAlpha)++withoutLedger;
         city=false;
         if((draw(0,1,-48,1,1)>>24)<255)++menu;
         city=frameReady=true;
@@ -892,8 +895,8 @@ static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
         horizontal=4800;
         auto distant=draw(0,1,-384,0,0);
         assert(std::abs(int(close>>24)-int(distant>>24))<=2);
-        if((close>>24)<165)++covered;
-        if((close>>24)>215)++holes;
+        if((close>>24)*255<165*clearAlpha)++covered;
+        if((close>>24)*255>215*clearAlpha)++holes;
     }
     printf("PASS low sky at 600/4800 m: %u cloudy, %u clear samples\n",covered,holes);
     assert(covered>=6 && holes>=2);
@@ -901,6 +904,38 @@ static void checkFogPixels(IDirect3DDevice9* d,IDirect3DPixelShader9* ps){
     horizontal=600;
     assert((draw(0,1,-48,0,0)>>24)==255);
     assert((draw(0,1,48,0,0)>>24)==255);
+#ifdef OPENSCP_SCENE111
+    if(selectedTier==3){
+        // Same downward ray. A distant surface gets aerial perspective,
+        // while the street and the no-weather fallback remain clear.
+        assert((draw(0,1,48,0,0)>>24)==255);
+        horizontal=4800;
+        const auto distant=draw(0,1,48,0,0);
+        assert((distant>>24)<245 && (distant>>24)>200);
+        frameReady=false;
+        assert((draw(0,1,48,0,0)>>24)==255);
+        frameReady=true;
+        horizontal=600;
+        // Near the horizon, below both cloud gates, with zero native fog.
+        // Sky direction is measured relative to the sun, not screen X.
+        assert(SUCCEEDED(d->ColorFill(depth.Get(),nullptr,0xffff0000)));
+        const auto noon=draw(0,1,-1,0,0),away=draw(-1,0,-1,0,0);
+        horizontal=-600;
+        const auto sunset=draw(-1,0,-1,0,0);
+        energy=0;
+        const auto night=draw(-1,0,-1,0,0);
+        energy=1;
+        testInput::down[VK_CONTROL]=testInput::down[VK_F9]=true;
+        const auto reference=draw(-1,0,-1,0,0);
+        testInput::down[VK_CONTROL]=testInput::down[VK_F9]=false;
+        const auto release=draw(-1,0,-1,0,0);
+        printf("Directional sky noon %08lx sunset %08lx away %08lx night %08lx reference %08lx\n",
+               noon,sunset,away,night,reference);
+        auto red=[](DWORD px){return int(px>>16 & 255);};
+        assert(red(sunset)>red(away)+45 && int(noon&255)>red(noon)+20);
+        assert((night>>24)==255 && night==reference && release==sunset);
+    }
+#endif
     assert(SUCCEEDED(d->SetRenderTarget(0,prior.Get())));
     assert(SUCCEEDED(state->Apply()));
 }
@@ -947,6 +982,9 @@ static void checkWeatherPrograms(IDirect3DDevice9* dev){
     DWORD code[1024],bytes=0,out[2048];
     unsigned roads=0,trees=0,fog=0;
     IDirect3DPixelShader9* atmosphere=nullptr;
+#ifdef OPENSCP_SCENE111
+    DWORD skyInput[324]{},skyCode[2048]{};
+#endif
     while(fread(&bytes,4,1,file)==1){
         assert(bytes<=sizeof(code) && bytes>=8 && fread(code,1,bytes,file)==bytes);
         const unsigned n=bytes/4-1;
@@ -983,6 +1021,25 @@ static void checkWeatherPrograms(IDirect3DDevice9* dev){
                 }
                 printf("Sky: %u/4 packed offsets accepted\n",matched);
                 assert(matched==4);
+#ifdef OPENSCP_SCENE111
+                memcpy(skyInput,code,sizeof(skyInput));
+                const unsigned tier=selectedTier;
+                selectedTier=3;
+                assert(wm::fog(code+1,n,skyCode) && memcmp(out,skyCode,sizeof(skyInput)));
+                for(unsigned shift=0;shift<4;++shift){
+                    memcpy(packed+shift,code,sizeof(skyInput));
+                    auto ptr=reinterpret_cast<const DWORD*>(packed+shift);
+                    contour::Alternatives alt{};
+                    DWORD target[2048];
+                    assert(contour::tryMaterial(ptr,target,false,512,&alt)==324 && alt.fog);
+                    assert(!memcmp(alt.ocean,skyCode,sizeof(skyCode)));
+                    selectedMaterials=4;
+                    assert(contour::tryMaterial(ptr,target,false,512,&alt)==324 && alt.fog);
+                    assert(!memcmp(alt.ocean,out,sizeof(skyInput)));
+                    selectedMaterials=0;
+                }
+                selectedTier=tier;
+#endif
                 atmosphere=ps;
                 code[n-1]^=1;
                 assert(!wm::fog(code+1,n,out));
@@ -1028,6 +1085,17 @@ static void checkWeatherPrograms(IDirect3DDevice9* dev){
     cityWind::motion={};
     checkFogPixels(dev,atmosphere);
     atmosphere->Release();
+#ifdef OPENSCP_SCENE111
+    const unsigned previousTier=selectedTier;
+    selectedTier=3;
+    assert(dev->CreatePixelShader(skyInput,&atmosphere)==S_OK && wave::kind(atmosphere)==3);
+    DWORD actual[2048]{};
+    UINT length=sizeof(actual);
+    assert(atmosphere->GetFunction(actual,&length)==S_OK && !memcmp(actual,skyCode,sizeof(actual)));
+    checkFogPixels(dev,atmosphere);
+    atmosphere->Release();
+    selectedTier=previousTier;
+#endif
     city=frameReady=false;
     cityWind::field.store({});
     rainSky::latest.store({});
@@ -1066,6 +1134,34 @@ static void checkRainSky(IDirect3DDevice9* dev){
     --testRenderEpoch;
     rainSky::latest.store({});
     scene(true,true,false);
+#ifdef OPENSCP_SCENE111
+    const unsigned priorTier=selectedTier;
+    selectedTier=3;
+    auto warm=[&](float east,float elevation,float intensity,unsigned count){
+        float bank[20],pixel[20],vertex[20];
+        memcpy(bank,sky,sizeof(bank));
+        bank[0]=east;bank[2]=elevation;
+        bank[8]=bank[9]=bank[10]=intensity;
+        assert(dev->BeginScene()==S_OK);
+        assert(dev->SetPixelShaderConstantF(12,bank,count)==S_OK);
+        assert(dev->SetVertexShaderConstantF(12,bank,count)==S_OK);
+        assert(dev->GetPixelShaderConstantF(12,pixel,count)==S_OK);
+        assert(dev->GetVertexShaderConstantF(12,vertex,count)==S_OK);
+        assert(dev->EndScene()==S_OK && !memcmp(pixel,vertex,count*16));
+        assert(!memcmp(pixel,bank,8*4) && pixel[11]==bank[11]);
+        if(pixel[8]>intensity)assert(pixel[10]<intensity);
+        return pixel[8];
+    };
+    const auto morning=warm(1,0,1,3),evening=warm(-1,0,1,5);
+    assert(morning>1 && evening>morning && evening==warm(-1,0,1,3));
+    assert(warm(.8660254f,.5f,1,3)==1 && warm(1,0,.04f,3)==.04f);
+    testInput::down[VK_CONTROL]=testInput::down[VK_F9]=true;
+    assert(warm(-1,0,1,3)==1);
+    testInput::down[VK_CONTROL]=testInput::down[VK_F9]=false;
+    selectedTier=priorTier;
+    assert(warm(-1,0,1,3)==1);
+    puts("PASS low sun: dawn, dusk, noon, moon, comparison, split uploads and tier isolation");
+#endif
     city=frameReady=false;
     puts("PASS D3D9 rain light and fog: menu, loading, wet, cached, city switch, dry, vertex + pixel");
 }

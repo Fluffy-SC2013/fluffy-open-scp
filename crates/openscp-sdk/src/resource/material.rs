@@ -305,8 +305,14 @@ fn apply_tier(
                 (_, NONE) => building::AO_STRENGTH,
                 _ => return None,
             };
-            p.def(222, [1.004, 1., 0.997, response])?;
-            p.def(223, [0.2126, 0.7152, 0.0722, bias])?;
+            if mineral {
+                // This finish has no palette luma mix. Share the AO
+                // register with bounced daylight to stay under 1800 words.
+                p.def(222, [0.36, 0.39, 0.45, response])?;
+            } else {
+                p.def(222, [1.004, 1., 0.997, response])?;
+                p.def(223, [0.2126, 0.7152, 0.0722, bias])?;
+            }
             // A mild contrast curve on the wall palette before emissives
             // and interior compositing. Do not touch mixed alpha channels.
             #[cfg(feature = "skyline-photo")]
@@ -401,7 +407,7 @@ fn apply_tier(
                 };
                 if weathered {
                     #[cfg(feature = "skyline-photo")]
-                    building::daylight(p, gloss.0)?;
+                    building::daylight(p, gloss.0, mineral)?;
                 } else {
                     p.asm(&format!("mul {s} {base} {color}"))?;
                 }

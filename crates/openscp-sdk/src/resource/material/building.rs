@@ -294,10 +294,13 @@ fn runoff(p: &mut Patch<'_>, tint: &str, mineral: bool) -> Option<()> {
 // the incident light level before s12 lamps, interiors or glow are added.
 // sky_fill's soften() sets r31.x to 1 for every reflective layout. Both
 // daylight and film reuse this value without another constant read.
-pub(super) fn daylight(p: &mut Patch<'_>, gloss: usize) -> Option<()> {
-    let light = match gloss {
-        839 | 831 | 804 | 790 => "c13",
-        877 | 869 | 842 | 828 | 834 => "c14",
+pub(super) fn daylight(p: &mut Patch<'_>, gloss: usize, mineral: bool) -> Option<()> {
+    // World normal from s14 at the native N.L instruction. It already
+    // faces the visible side of a single-surface balcony or eave.
+    let (light, normal) = match gloss {
+        839 | 831 | 804 | 790 => ("c13", "r7"),
+        877 | 869 | 842 => ("c14", "r6"),
+        828 | 834 => ("c14", "r5"),
         _ => return None,
     };
     let (direct, sky) = match gloss {
@@ -310,7 +313,17 @@ pub(super) fn daylight(p: &mut Patch<'_>, gloss: usize) -> Option<()> {
          {direct}
          mad r28.xyz r15.w c207 r31.x
          mul {sky}.xyz {sky} r28"
-    ))
+    ))?;
+    if mineral {
+        // The sky lookup can be black below the horizon. Approximate the
+        // ground hemisphere before sky visibility and the exterior albedo
+        // multiply. No floor on vertical walls, at night or on room lights.
+        p.asm(&format!(
+            "mul_sat r28.x -{normal}.z r15.w
+             mad {sky}.xyz r28.x c222 {sky}"
+        ))?;
+    }
+    Some(())
 }
 
 // The retail shader bends downward views upwards before the s6 fetch.

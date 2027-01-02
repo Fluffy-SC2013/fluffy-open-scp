@@ -68,9 +68,14 @@ def link(words):
     return definitions, body
 
 
-def main():
-    source = Path(__file__).with_name("sdk_clouds.hlsl")
-    parts = link(compile_shader(source.read_bytes()))
+def generate(source, output, directional):
+    prefix = b"#define DIRECTIONAL_SKY 1\n" if directional else b""
+    parts = link(compile_shader(prefix + source.read_bytes()))
+    # SM3 assembly includes the native atmosphere body, two extra MULs,
+    # the output MAD, version and END. Never truncate a program to fit.
+    words = 1 + 318 + 8 + 6 + sum(map(len, parts))
+    if words > 2048:
+        raise ValueError(f"{output.name} needs {words} words, limit 2048")
     lines = ["// Generated from sdk_clouds.hlsl by compile_clouds.py. Do not edit."]
     for name, words in zip(("cloudConstants", "cloudBody"), parts):
         lines.append("constexpr DWORD " + name + "[]={")
@@ -78,7 +83,13 @@ def main():
             lines.append("    " + "".join(f"0x{x:08x}," for x in words[offset:offset+8]))
         lines.append("};")
         print(name, len(words))
-    source.with_suffix(".inl").write_bytes(("\n".join(lines)+"\n").encode("ascii"))
+    output.write_bytes(("\n".join(lines)+"\n").encode("ascii"))
+
+
+def main():
+    source = Path(__file__).with_name("sdk_clouds.hlsl")
+    generate(source, source.with_suffix(".inl"), False)
+    generate(source, source.with_name("sdk_sky.inl"), True)
 
 
 if __name__ == "__main__":

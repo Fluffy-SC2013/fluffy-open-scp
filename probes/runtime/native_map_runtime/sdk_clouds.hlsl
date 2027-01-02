@@ -25,6 +25,17 @@ float4 main(float3 ray:TEXCOORD0, float depth:TEXCOORD1):COLOR0 {
     float3 hit=eye+ray*depth;
     float dawn=saturate(1-abs(sun.z)*3.45)*saturate(sun.x*1.65);
     float veil=lerp(.49*dawn,.46,rain)*saturate((length(ray)*depth-20)/340);
+#ifdef DIRECTIONAL_SKY
+    // The sun direction can fold above the horizon at night. Gate the
+    // new light by the native green irradiance, not elevation alone.
+    float day=smoothstep(.08,.62,sunlight.g);
+    float golden=saturate(1-2*sun.z);
+    // A cool, thin second layer on distant geometry only. Use the same
+    // world-space drift and height falloff as the dawn veil, never stack
+    // additional density on top of rain or a denser native dawn.
+    float distant=saturate((length(ray)*depth-650)/2350)*saturate((.99-depth)*50);
+    veil=max(veil,.16*distant*day);
+#endif
     [branch] if (weather.w>0 && veil>0) {
         // Sample along the sight line, bounded so distant haze doesn't shimmer.
         float2 p=(eye.xy+ray.xy*min(depth,600/max(length(ray),1))-weather.xy)/165;
@@ -39,6 +50,28 @@ float4 main(float3 ray:TEXCOORD0, float depth:TEXCOORD1):COLOR0 {
     float3 view=ray*rsqrt(max(dot(ray,ray),1e-6));
     float farSky=smoothstep(.990,.999,depth);
     float elevation=view.z;
+#ifdef DIRECTIONAL_SKY
+    // SimCity supplies a world-space sun and sky radiance, not an HDRI
+    // rotation. Use the sun's direction for the chromatic horizon. Keep
+    // the native sky underneath, including its sun, night and weather.
+    float facing=saturate(dot(view,sun));
+    float toward=facing*facing;
+    [branch] if (weather.w!=0 && farSky>0 && day>0) {
+        float rim=saturate(1-abs(elevation));
+        rim*=rim;
+        float3 zenith=lerp(float3(.049,.195,.465),float3(.105,.112,.294),golden);
+        float3 away=lerp(float3(.315,.204,.392),float3(.20,.328,.495),saturate(sun.x));
+        float3 warm=lerp(away,float3(1,.34,.117),toward);
+        float3 edge=lerp(float3(.57,.744,.91),warm,golden);
+        float3 sky=lerp(zenith,edge,rim*rim);
+        float halo=toward*toward;
+        halo*=halo;
+        sky+=halo*halo*float3(.62,.38,.175);
+        float amount=farSky*day*(.66-.36*rain);
+        layer.rgb+=layer.w*amount*sky;
+        layer.w*=1-amount;
+    }
+#endif
     float horizon=smoothstep(.003,.052,elevation);
     float2 gap=float2(230,350)-eye.z;
     float2 reach=depth*ray.z-gap;
@@ -76,7 +109,14 @@ float4 main(float3 ray:TEXCOORD0, float depth:TEXCOORD1):COLOR0 {
         float lit=saturate(.58+1.62*relief+.14*fringe+.14*sun.z-.45*mass);
         float3 direct=saturate(sunlight*1.55);
         float daylight=max(direct.r,max(direct.g,direct.b));
+#ifdef DIRECTIONAL_SKY
+        // Warm the sun-facing fringe as the sun approaches the horizon.
+        // Rain softens the fringe. Preserve the density and night colors.
+        float lowSun=golden; // 30 degrees down to the horizon
+        lit+=.42*lining*lit*(1-mass)*(1-rain);
+#else
         float lowSun=saturate(1-abs(sun.z)*3.6);
+#endif
         direct*=lerp(1,float3(1,.73,.49),lowSun);
         float3 light=float3(.012,.019,.037)+daylight*float3(.205,.265,.345);
         light+=direct*(.9*lit+.69*lining*lining*(1-.75*mass)+.105*high);

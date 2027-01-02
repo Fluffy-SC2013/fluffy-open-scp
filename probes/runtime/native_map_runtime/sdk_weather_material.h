@@ -17,31 +17,45 @@ static bool match(const DWORD* body,unsigned n,const Program (&list)[N]){
 // The only SM3 pass reading sunSky.mDynamicWeather is the depth
 // atmosphere composite. Work in metres in this pass, before the game's
 // own transmittance, so neither the HUD nor foreground get a flat veil.
-template<unsigned N>
-static bool fog(const DWORD* body,unsigned n,DWORD (&target)[N]){
+template<unsigned N,unsigned C,unsigned B>
+static bool compose(const DWORD* body,DWORD (&target)[N],const DWORD (&cloudConstants)[C],
+                    const DWORD (&cloudBody)[B]){
     auto out=target;
-    constexpr Program atmosphere[]={{323,0xac9128143a45bc3cULL}};
-    if(!match(body,n,atmosphere))return false;
-    #include "sdk_clouds.inl"
     // 64 follows the depth unpack, 169 follows (1-T). Keep the retail
     // sky scattering calculation intact. Composite the extra layer in
     // front of it: RGB = L + T_layer * RGB_native, A = T_layer * T_native.
     constexpr DWORD transmit[]={0x03000005,0x80010000,0x80000000,0x80ff001f};
     constexpr DWORD color[]={
         0x04000004,0x80270800,0x80000000,0x80e40001,0x80e4001f,D3DSIO_END};
-    static_assert(1+_countof(cloudConstants)+318+_countof(cloudBody)+
+    static_assert(1+C+318+B+
                   2*_countof(transmit)+_countof(color)<=N);
     auto emit=[&](const DWORD* p,size_t words){memcpy(out,p,words*4);out+=words;};
     *out++=0xffff0300;
-    emit(cloudConstants,_countof(cloudConstants));
+    emit(cloudConstants,C);
     emit(body,64);
-    emit(cloudBody,_countof(cloudBody));
+    emit(cloudBody,B);
     emit(body+64,169-64);
     emit(transmit,_countof(transmit));
     emit(body+169,318-169);
     emit(transmit,_countof(transmit));
     emit(color,_countof(color));
     return true;
+}
+
+template<unsigned N>
+static bool fog(const DWORD* body,unsigned n,DWORD (&target)[N]){
+    constexpr Program atmosphere[]={{323,0xac9128143a45bc3cULL}};
+    if(!match(body,n,atmosphere))return false;
+#ifdef OPENSCP_SCENE111
+    // Both packed and aligned city shaders reach this exact identity.
+    // Keep individual weather sessions and other quality levels unchanged.
+    if(!sdkSelectedMaterials() && sdkFacadeTier()==3){
+        #include "sdk_sky.inl"
+        return compose(body,target,cloudConstants,cloudBody);
+    }
+#endif
+    #include "sdk_clouds.inl"
+    return compose(body,target,cloudConstants,cloudBody);
 }
 
 // The retail atmosphere bytecode can start at offsets 1 or 2 mod 4
