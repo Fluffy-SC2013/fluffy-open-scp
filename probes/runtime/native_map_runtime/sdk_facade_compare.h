@@ -21,6 +21,18 @@ static thread_local bool held;
 // A city without a matching facade must never show the green confirmation.
 enum class Feedback { Off, Unavailable, Requested, Applied };
 static thread_local Feedback feedback;
+// The same retail profile match covers the depth/normal passes. Keep a
+// key for those passes without manufacturing a comparison shader.
+static bool building(Device* device,Shader* shader){
+    if(!shader)return false;
+    AcquireSRWLockShared(&lock);
+    bool found=false;
+    for(const auto& e:entries){
+        if(e.owner==device && (e.key==shader || e.compiled==shader)){found=true;break;}
+    }
+    ReleaseSRWLockShared(&lock);
+    return found;
+}
 static void beginComparison(bool pressed,bool available){
     held=pressed && available;
     feedback=!pressed?Feedback::Off:held?Feedback::Requested:Feedback::Unavailable;
@@ -59,7 +71,7 @@ static void showComparison(Device* device,Feedback state,IDirect3DSurface9* sour
 #endif
 
 static void remember(Device* owner,Shader* key,const DWORD* code,unsigned count){
-    if(!count || count>2048)return;
+    if(!key || count>2048 || (count && !code))return;
     AcquireSRWLockExclusive(&lock);
     Entry* dest=nullptr;
     for(auto& item:entries){
@@ -71,7 +83,8 @@ static void remember(Device* owner,Shader* key,const DWORD* code,unsigned count)
     dest->key=key;
     dest->owner=owner;
     dest->compiled=nullptr;
-    memcpy(dest->words,code,count*sizeof(DWORD));
+    if(count)memcpy(dest->words,code,count*sizeof(DWORD));
+    else dest->words[0]=0;
     ReleaseSRWLockExclusive(&lock);
     if(prior)prior->Release();
 }
@@ -101,7 +114,7 @@ static Shader* reference(Device* device,Shader* key){
         if(e.compiled){
             result=e.compiled;
             result->AddRef();
-        }else{
+        }else if(e.words[0]){
             memcpy(code,e.words,sizeof(code));
             found=true;
         }

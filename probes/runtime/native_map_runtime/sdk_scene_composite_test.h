@@ -315,6 +315,39 @@ static void compareReturns(IDirect3DDevice9* dev,city_vk::Resolve& owner,
 }
 #endif
 #ifdef OPENSCP_SCENE111
+static void checkFacadeSides(IDirect3DDevice9* dev,IDirect3DPixelShader9* facade,
+                             IDirect3DPixelShader9* normals){
+    using Microsoft::WRL::ComPtr;
+    auto mode=[&](){
+        DWORD result=0;
+        assert(dev->GetRenderState(D3DRS_CULLMODE,&result)==S_OK);
+        return result;
+    };
+    const DWORD prior=mode();
+    assert(dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_CW)==S_OK);
+    assert(dev->SetPixelShader(facade)==S_OK && mode()==D3DCULL_CW);
+    assert(dev->BeginScene()==S_OK && mode()==D3DCULL_CW); // menu
+    assert(dev->EndScene()==S_OK);
+    city=true;frameReady=false;
+    assert(dev->BeginScene()==S_OK && mode()==D3DCULL_NONE); // inherited program
+    assert(dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_CCW)==S_OK && mode()==D3DCULL_NONE);
+    ComPtr<IDirect3DStateBlock9> all,part;
+    assert(dev->CreateStateBlock(D3DSBT_ALL,&all)==S_OK && mode()==D3DCULL_NONE);
+    assert(dev->SetPixelShader(nullptr)==S_OK && mode()==D3DCULL_CCW);
+    assert(dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_CW)==S_OK);
+    assert(all->Apply()==S_OK && mode()==D3DCULL_NONE);
+    assert(dev->SetPixelShader(nullptr)==S_OK && mode()==D3DCULL_CCW);
+    assert(dev->SetPixelShader(normals)==S_OK && mode()==D3DCULL_NONE);
+    assert(dev->BeginStateBlock()==S_OK);
+    assert(dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_CW)==S_OK);
+    assert(dev->EndStateBlock(&part)==S_OK && mode()==D3DCULL_NONE);
+    assert(part->Apply()==S_OK && mode()==D3DCULL_NONE);
+    assert(dev->EndScene()==S_OK && mode()==D3DCULL_CW);
+    assert(dev->SetPixelShader(nullptr)==S_OK);
+    assert(dev->SetRenderState(D3DRS_CULLMODE,prior)==S_OK);
+    city=false;
+    puts("PASS facade two-sided normal and color, inherited binding, late cull, capture, replay, menu and restoration");
+}
 static void checkFacadeFeedback(IDirect3DDevice9* dev){
     using Microsoft::WRL::ComPtr;
     namespace f=contour::facadeCompare;
@@ -323,18 +356,20 @@ static void checkFacadeFeedback(IDirect3DDevice9* dev){
     FILE* file=nullptr;
     assert(!_wfopen_s(&file,path,L"rb"));
     DWORD program[8192],bytes=0;
-    ComPtr<IDirect3DPixelShader9> facade;
+    ComPtr<IDirect3DPixelShader9> facade,normals;
     auto prior=selectedTier;
     selectedTier=3;
     while(fread(&bytes,4,1,file)==1){
         assert(bytes<=sizeof(program) && fread(program,1,bytes,file)==bytes);
         auto body=reinterpret_cast<const BYTE*>(program);
-        if(contour::facadeRelief::match(body)!=1107)continue;
-        assert(dev->CreatePixelShader(program,&facade)==S_OK);
-        break;
+        const auto n=contour::facadeRelief::match(body);
+        if(n==420 && !normals)assert(dev->CreatePixelShader(program,&normals)==S_OK);
+        if(n==1107 && !facade)assert(dev->CreatePixelShader(program,&facade)==S_OK);
+        if(facade && normals)break;
     }
     fclose(file);
-    assert(facade);
+    assert(facade && normals);
+    checkFacadeSides(dev,facade.Get(),normals.Get());
     ComPtr<IDirect3DSurface9> back,read;
     D3DSURFACE_DESC desc{};
     assert(dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back)==S_OK);

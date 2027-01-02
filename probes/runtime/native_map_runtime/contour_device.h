@@ -235,6 +235,9 @@ extern "C" unsigned sdk_facade_material(const DWORD*,unsigned,DWORD*,unsigned);
 #define OPENSCP_FACADE_COMPARE 1
 extern "C" unsigned sdk_facade_reference(const DWORD*,unsigned,DWORD*);
 #include "sdk_facade_compare.h"
+#ifdef OPENSCP_SCENE111
+namespace draw {static void facadeSides(IDirect3DDevice9*,IDirect3DPixelShader9*);}
+#endif
 #endif
 extern "C" bool sdk_selected_material(const DWORD*,unsigned,unsigned);
 #include "sdk_weather_material.h"
@@ -742,6 +745,12 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
                     const auto len=facadeRelief::build(code,nullptr,0,stable);
                     if(len)facadeCompare::remember(device,*result,stable,len);
                 }
+#ifdef OPENSCP_SCENE111
+                // The normal-only variants need the same coverage as the
+                // color pass for the depth-equal path on one-sided slabs.
+                if(reliefOnly && tier==3 && !selective)
+                    facadeCompare::remember(device,*result,nullptr,0);
+#endif
 #endif
                 bool registered=false;
                 auto add=[&](const DWORD* words,VariantMode mode){
@@ -1022,6 +1031,9 @@ static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9*
 #endif
 #if defined(OPENSCP_SKYLINE_FOCUS) && defined(OPENSCP_SDK_PRELOAD)
     const auto selected=selectShader(device,shader,showReference,cityFocus());
+#ifdef OPENSCP_SCENE111
+    if(selected==D3D_OK)draw::facadeSides(device,shader);
+#endif
 #ifdef OPENSCP_OCEAN_PHASE
     // Foreign writes invalidate the draw cache, not the current scene.
     if(selected==D3D_OK && draw::weatherPass(device)){

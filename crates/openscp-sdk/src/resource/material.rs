@@ -276,6 +276,10 @@ fn apply_tier(
                 3 => (0.34, 0.17, 1.26),
                 _ => (0.12, 0.075, 1.09),
             };
+            #[cfg(feature = "skyline-photo")]
+            let mineral = tier == 3 && eye != NONE && _finish == Finish::Mineral;
+            #[cfg(not(feature = "skyline-photo"))]
+            let mineral = false;
             if eye != NONE {
                 // c218: glass spec boost, cubemap saturation lift, envMapStrength ceiling, zero floor.
                 // c219: glass Fresnel reflection boost (base, slope), glass backing attenuation (base, slope).
@@ -286,7 +290,9 @@ fn apply_tier(
                     _ => ([0.18, 0.10, 1.40, 0.], [0.55, 1.10, 0.14, 0.52]),
                 };
                 p.def(218, coat)?;
-                p.def(219, backing)?;
+                if !mineral {
+                    p.def(219, backing)?;
+                }
             }
             p.def(220, [1., 0.957, 0.043, contrast])?;
             p.def(221, [1.45, 0.55, 0.79, 0.21])?;
@@ -307,10 +313,6 @@ fn apply_tier(
             let detailed = tier == 3 && eye != NONE;
             #[cfg(feature = "skyline-photo")]
             let weathered = detailed && _finish != Finish::Original;
-            #[cfg(feature = "skyline-photo")]
-            let mineral = detailed && _finish == Finish::Mineral;
-            #[cfg(not(feature = "skyline-photo"))]
-            let mineral = false;
             #[cfg(not(feature = "skyline-photo"))]
             let weathered = false;
             #[cfg(feature = "skyline-photo")]
@@ -442,12 +444,14 @@ fn apply_tier(
                 // Apply Fresnel reflection response (strong on glass, subtle
                 // on walls), conserve energy by deepening glass backing as
                 // Fresnel rises, and keep the reflected cubemap vivid.
-                p.at(n - 6)?;
+                if !mineral {
+                    p.at(n - 6)?;
+                }
                 #[cfg(not(feature = "skyline-photo"))]
                 let detailed = false;
                 if mineral {
                     #[cfg(feature = "skyline-photo")]
-                    building::reflection(p)?;
+                    building::reflection(p, n, gloss.0)?;
                 } else if detailed {
                     #[cfg(feature = "skyline-photo")]
                     building::glazing(p)?;
@@ -740,5 +744,13 @@ fn water_glass_and_building_passes_assemble_within_budget() {
             p.len,
             n
         );
+        #[cfg(feature = "skyline-photo")]
+        {
+            let mut p = Patch::new(&dummy[..n], &mut out);
+            let pass = Pass::Building(tint, gloss, sun, NONE, eye);
+            apply_tier(&mut p, pass, n, false, 3, Finish::Mineral).unwrap();
+            // The bridge stages 1800 words before the facade relief pass.
+            assert!(p.len <= 1800 && p.len + 180 <= 2048, "Ultra {n}: {}", p.len);
+        }
     }
 }

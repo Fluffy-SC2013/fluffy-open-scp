@@ -143,6 +143,39 @@ static HRESULT submitShader(Device* d,IDirect3DPixelShader9* value,SetShader met
 #if defined(OPENSCP_SCENE73) || defined(OPENSCP_SCENE74)
 static bool scenePass(Device* d){return activeScene(d);}
 #endif
+#ifdef OPENSCP_SCENE111
+// Thin balcony decks and eaves can have a single set of triangles. Only
+// suspend culling while a matched building program is bound. Keep the
+// application's last request, including state writes after SetPixelShader.
+struct FacadeCull {Device* device;DWORD requested;};
+static thread_local FacadeCull facadeCull;
+static bool writeCull(Device* d,DWORD mode){
+    const auto set=render.get(d);
+    if(!set || set(d,D3DRS_CULLMODE,mode)!=D3D_OK){invalidate();return false;}
+    if(eligible(d))sdk_draw_scalar(&state,D3DRS_CULLMODE,mode,true);
+    return true;
+}
+static void restoreCull(Device* d){
+    if(d && facadeCull.device==d && !recording){
+        const auto mode=facadeCull.requested;
+        facadeCull={};
+        if(mode!=D3DCULL_NONE)writeCull(d,mode);
+    }
+}
+static void facadeSides(Device* d,IDirect3DPixelShader9* shader){
+    if(!activeScene(d))return;
+    if(!facadeCompare::building(d,shader)){restoreCull(d);return;}
+    if(facadeCull.device)return;
+    DWORD mode=0;
+    if(d->GetRenderState(D3DRS_CULLMODE,&mode)==D3D_OK &&
+       (mode==D3DCULL_NONE || writeCull(d,D3DCULL_NONE)))facadeCull={d,mode};
+}
+static void inheritCull(Device* d){
+    if(!activeScene(d) || !city_vk::ultraProfile())return;
+    Microsoft::WRL::ComPtr<IDirect3DPixelShader9> shader;
+    if(d->GetPixelShader(&shader)==D3D_OK)facadeSides(d,shader.Get());
+}
+#endif
 #ifdef OPENSCP_OCEAN_PHASE
 static bool weatherPass(Device* d){return activeScene(d);}
 // VS c255 is outside all four stock vertex banks (highest constant 248).
@@ -234,6 +267,9 @@ static HRESULT WINAPI begin(Device* d){
         reflection={};
         stamp=generation;
         current=d;
+#ifdef OPENSCP_SCENE111
+        inheritCull(d);
+#endif
         inheritCubeBias(d);
 #ifdef OPENSCP_OCEAN_PHASE
         bindWind(d);
@@ -242,6 +278,9 @@ static HRESULT WINAPI begin(Device* d){
     return hr;
 }
 static HRESULT WINAPI end(Device* d){
+#ifdef OPENSCP_SCENE111
+    restoreCull(d);
+#endif
 #ifdef OPENSCP_OCEAN_PHASE
     ocean::restore(d);
     restoreWind(d);
@@ -368,6 +407,9 @@ static void resume(){
     }
 }
 static HRESULT WINAPI apply(Block* b){
+#ifdef OPENSCP_SCENE111
+    restoreCull(current);
+#endif
 #ifdef OPENSCP_OCEAN_PHASE
     if(current)ocean::restore(current);
     restoreWind(current);
@@ -376,6 +418,9 @@ static HRESULT WINAPI apply(Block* b){
     invalidate();
     HRESULT hr=replay.get(b)(b);
     resume();
+#ifdef OPENSCP_SCENE111
+    if(current)inheritCull(current);
+#endif
 #ifdef OPENSCP_OCEAN_PHASE
     if(current && !recording && !disabled)bindWind(current);
 #endif
@@ -389,6 +434,9 @@ static void watch(Block** out){
     if(!out || !*out || !attach(*out,5,apply,replay))InterlockedExchange(&disabled,1);
 }
 static HRESULT WINAPI create(Device* d,D3DSTATEBLOCKTYPE kind,Block** out){
+#ifdef OPENSCP_SCENE111
+    restoreCull(d);
+#endif
 #ifdef OPENSCP_OCEAN_PHASE
     const auto wave=ocean::phase;
     restoreWind(d);
@@ -399,6 +447,9 @@ static HRESULT WINAPI create(Device* d,D3DSTATEBLOCKTYPE kind,Block** out){
     const auto prior=cubeBias;
     restoreCubeBias(d);
     HRESULT hr=make.get(d)(d,kind,out);
+#ifdef OPENSCP_SCENE111
+    inheritCull(d);
+#endif
 #ifdef OPENSCP_OCEAN_PHASE
     if(current==d && !recording)bindWind(d);
     if(wave.device==d && SUCCEEDED(d->SetPixelShaderConstantF(215,wave.value,1)))
@@ -420,6 +471,9 @@ static void restoreBindings(Device* d){
 using Reset=HRESULT(WINAPI*)(Device*,D3DPRESENT_PARAMETERS*);
 static SlotTable<Reset> resets;
 static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
+#ifdef OPENSCP_SCENE111
+    restoreCull(d);
+#endif
 #ifdef OPENSCP_OCEAN_PHASE
     if(ocean::phase.device==d)ocean::phase={};
     if(canopy.device==d)canopy={};
@@ -453,6 +507,9 @@ static HRESULT WINAPI endRecord(Device*,Block**);
 static HRESULT WINAPI setTexture(Device*,DWORD,IDirect3DBaseTexture9*);
 static thread_local LONG recordedHere;
 static HRESULT WINAPI beginRecord(Device* d){
+#ifdef OPENSCP_SCENE111
+    restoreCull(d);
+#endif
 #ifdef OPENSCP_OCEAN_PHASE
     ocean::restore(d);
 #endif
@@ -473,6 +530,9 @@ static HRESULT WINAPI beginRecord(Device* d){
 #endif
         ++recordedHere;
     }
+#ifdef OPENSCP_SCENE111
+    if(FAILED(hr))inheritCull(d);
+#endif
     return hr;
 }
 static HRESULT WINAPI endRecord(Device* d,Block** out){
@@ -487,6 +547,9 @@ static HRESULT WINAPI endRecord(Device* d,Block** out){
         InterlockedDecrement(&recording);
     }
     resume();
+#ifdef OPENSCP_SCENE111
+    inheritCull(d);
+#endif
     return hr;
 }
 template<class F> static HRESULT scalar(Device* d,unsigned key,DWORD value,F send){
@@ -498,6 +561,13 @@ template<class F> static HRESULT scalar(Device* d,unsigned key,DWORD value,F sen
     return hr;
 }
 static HRESULT WINAPI setRender(Device* d,D3DRENDERSTATETYPE k,DWORD v){
+#ifdef OPENSCP_SCENE111
+    if(k==D3DRS_CULLMODE && facadeCull.device==d && !recording &&
+       (v==D3DCULL_NONE || v==D3DCULL_CW || v==D3DCULL_CCW)){
+        facadeCull.requested=v;
+        return D3D_OK;
+    }
+#endif
     auto send=[&](){return render.get(d)(d,k,v);};
     // Leave vendor command channels (RESZ, A2M, etc.) untouched.
     switch(k){

@@ -93,8 +93,9 @@ pub(super) fn surface(
         p.def(215, [235., 235., 18., 9.])?;
         p.def(208, [0.68, 0.23, -0.22, 0.25])?;
         p.def(207, [-0.49, -0.16, 0.38, 0.65])?;
-        p.def(206, [0.62, 0.29, 0.73, 71.])?;
-        p.def(205, [0.095, 0.17, 0.245, 0.38])?;
+        // Diffuse backing attenuation, native specular gains and grain seed.
+        p.def(206, [0.58, 0.88, 0.68, 71.])?;
+        p.def(205, [0.027, 0.048, 0.074, 0.34])?;
     } else if weathered {
         p.def(215, [420., 420., 97., 9.])?;
         p.def(208, [0.68, 0.23, -0.22, 0.081])?;
@@ -109,7 +110,8 @@ pub(super) fn surface(
         p.def(216, [1.55, -2.15, 0.45, 0.16])?;
     }
     if mineral {
-        p.def(217, [0., 0.52, 0.47, 0.78])?;
+        // Facing reflection, Schlick gain, opening gradient, broad wall sheen.
+        p.def(217, [0.47, 0.62, 0.21, 0.125])?;
         p.def(209, [0.41, 0.38, 0.48, 0.12])?;
     } else if weathered {
         p.def(217, [0.83, 0.61, 20., 0.32])?;
@@ -310,8 +312,7 @@ pub(super) fn daylight(p: &mut Patch<'_>, gloss: usize) -> Option<()> {
     ))
 }
 
-// Keep the stock reflection vector undistorted. The broad sun highlight
-// is inappropriate on masonry but belongs on the clear coat of the panes.
+// Keep the retail sharp sun lobe, with higher gain on coated glass.
 pub(super) fn clear_coat(p: &mut Patch<'_>, mask: &str, spec: &str) -> Option<()> {
     p.asm(&format!(
         "add_sat r27.x c220.x -{mask}
@@ -320,11 +321,33 @@ pub(super) fn clear_coat(p: &mut Patch<'_>, mask: &str, spec: &str) -> Option<()
     ))
 }
 
-// Combine the actual environment sample with a daylight minimum keyed
-// to pane coverage, height and Schlick Fresnel. Protect emissive rooms
-// and fade the sky gradient to zero at night. r0.w is the coefficient
-// of the original mad oC0.xyz, r2, r0.w, r0.
-pub(super) fn reflection(p: &mut Patch<'_>) -> Option<()> {
+// The final s6 coordinate is the reflected view vector. At n-14 the
+// visibility-weighted N.L * sun RGB used by the retail specular MAD is
+// still live. Use it for a broad rough-surface lobe on opaque texels only.
+// Read the vector before the cube fetch overwrites r2 in two layouts.
+pub(super) fn reflection(p: &mut Patch<'_>, n: usize, gloss: usize) -> Option<()> {
+    let (ray, sun, direct) = match gloss {
+        790 | 839 => ("r1.xzw", "c11", "r8.xzw"),
+        804 => ("r2", "c11", "r8.xzw"),
+        831 => ("r1.xzw", "c11", "r10"),
+        842 => ("r2", "c12", "r8.xzw"),
+        877 => ("r1.xzw", "c12", "r8.xzw"),
+        828 | 834 | 869 => ("r1.xzw", "c12", "r10"),
+        _ => return None,
+    };
+    p.at(n - 14)?;
+    p.asm(&format!(
+        "dp3_sat r26.x {ray} {sun}
+         mul r26.x r26.x r26.x
+         mul r26.x r26.x r26.x
+         mad r26.x -r27.x r26.x r26.x
+         mul r26.x r26.x c217.w
+         mad r0.xyz {direct} r26.x r0"
+    ))?;
+    // Use the actual scene cube for contrast. The daylight mix falls off
+    // over lit rooms. A small skylight residual covers empty black cubes.
+    // Preserve the retail output MAD, alpha, night weight and wall mask.
+    p.at(n - 6)?;
     p.asm(
         "mul r0.w r0.w r30.z
          min r0.w r0.w c218.z
@@ -332,18 +355,19 @@ pub(super) fn reflection(p: &mut Patch<'_>) -> Option<()> {
          add r28.y c220.x -r28.y
          mul r28.y r28.y r27.x
          mul r28.y r28.y r15.w
-         mad r28.x r30.y c217.y c217.w
+         mad r28.x r30.y c217.y c217.x
          mad_sat r28.x -r17.w c217.z r28.x
-         mul r28.x r28.x r28.y
-         max r0.w r0.w r28.x
-         mul r28.z r28.x c206.x
+         mad r28.x r30.x c218.x r28.x
+         mad_sat r28.x r19.y c205.w r28.x
+         lrp r26.z r28.y r28.x r0.w
+         mov r0.w r26.z
+         mul r28.z r28.y c206.x
          mad r0.xyz r0 -r28.z r0
-         dp3 r28.w r2 c223
-         add r29.xyz r2 -r28.w
-         mad r29.xyz r29 c205.w r2
-         lrp r26.xyz r27.x r29 r2
-         mad r0.xyz r28.x c205 r0
-         max r2.xyz r26 c218.w",
+         dp3_sat r28.w r2 c223
+         mad r28.w r28.w c218.z -c218.y
+         mul r28.w r28.w r28.y
+         mad r2.xyz r2 r28.w r2
+         mad r0.xyz r28.y c205 r0",
     )
 }
 
