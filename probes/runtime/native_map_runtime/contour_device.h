@@ -509,6 +509,7 @@ static unsigned tryMaterial(const DWORD* code,DWORD (&out)[2048],bool compact=co
 #if defined(OPENSCP_SCENE74) && defined(OPENSCP_SDK_PRELOAD)
 #include "sdk_atlas_gradient.h"
 #include "sdk_tree_relief.h"
+#include "sdk_facade_relief.h"
 // Exact retail simpleQuad (0x708020c8) PS body identical across all 4 quality
 // tiers (T0..T3): dcl_texcoord_pp v0.xy; dcl_2d s0; texld_pp oC0, v0, s0; end.
 static bool isSimpleQuadCode(const DWORD* code){
@@ -543,6 +544,9 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
     constexpr Alternatives* alt=nullptr;
 #endif
     unsigned count=0,headroom=0;
+#ifdef OPENSCP_SCENE74
+    bool reliefOnly=false;
+#endif
 #ifdef OPENSCP_OCEAN_PHASE
     const bool selective=sdkSelectedMaterials()!=0;
 #else
@@ -553,6 +557,10 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
         count=tryMaterial(code,material,compactWater(),headroom,alt);
 #ifdef OPENSCP_SCENE74
         if(!selective)count=treeRelief::protect(code,material,count);
+        if(!selective && !count){
+            count=facadeRelief::build(code,nullptr,0,material);
+            reliefOnly=count!=0;
+        }
 #endif
     }
     if(count && count<=2048){
@@ -586,7 +594,8 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
         const DWORD* program=optical?alt->focus:material;
 #ifdef OPENSCP_SCENE74
         DWORD stable[2048];
-        if(!selective && !optical && atlas::gradient(material,count,stable))program=stable;
+        if(!selective && !optical && !reliefOnly && (atlas::gradient(material,count,stable) ||
+           facadeRelief::build(code,material,count,stable)))program=stable;
 #endif
         auto created=create(device,program,result);
 #ifdef OPENSCP_SCENE74

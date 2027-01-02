@@ -211,6 +211,9 @@ static void verifyInsertions(const DWORD* src,const DWORD* end,const DWORD* dst,
 #include "sdk_grass_test.h"
 #include "sdk_building_test.h"
 #endif
+#ifdef OPENSCP_SCENE74
+#include "sdk_facade_relief_test.h"
+#endif
 static void checkMaterials(IDirect3DDevice9* dev,bool nature=false){
     wchar_t path[MAX_PATH]={};
     if(!GetEnvironmentVariableW(nature?L"OPENSCP_NATURE_FIXTURE":L"OPENSCP_MATERIAL_FIXTURE",path,MAX_PATH))return;
@@ -1226,8 +1229,14 @@ int main(){
     assert(!contour::sdk_material_candidate(1) && !contour::sdk_material_candidate(2048));
     checkMaterials(dev);
     checkMaterials(dev,true);
+#ifdef OPENSCP_SCENE74
+    checkFacadeRelief(dev);
+#endif
     contour::bind(dev,106,contour::createShader,contour::originalShader);
     contour::bind(dev,107,contour::setShader,contour::originalSet);
+#ifdef OPENSCP_SCENE74
+    checkFacadeRelief(dev,true);
+#endif
 #ifdef OPENSCP_OCEAN_PHASE
     checkSelectedMaterials(dev);
 #endif
