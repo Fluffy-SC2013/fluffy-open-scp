@@ -62,20 +62,45 @@ static bool usable(Device* d){
     return draw::scenePass(d) && draw::sdkCityFrameReady() && frame.epoch==sdkCityRenderEpoch() &&
            sdkCityActive() && full(d);
 }
+static bool combinePass(Device* d,Shader* shader,bool& simple){
+    if(!shader || !variantIndex.mayCombine(shader))return false;
+    AcquireSRWLockShared(&variantLock);
+    bool match=false;
+    for(unsigned link=variantIndex.first(shader);link;link=variantIndex.next[link-1]){
+        const auto& v=variants[link-1];
+        if(v.key==shader && (!v.device || v.device==d) &&
+           (v.mode==VariantMode::SimpleQuad || v.mode==VariantMode::ClearBloom)){
+            match=true;simple=v.mode==VariantMode::SimpleQuad;break;
+        }
+    }
+    ReleaseSRWLockShared(&variantLock);
+    return match;
+}
 // SCMain D828DE6D blits RT[9] via simpleQuad. In 40212005 the HUD
 // continues on BackBuffer, but in 40212015 layer 4B07FF08 renders it
 // into RT[9] and blits that texture again. Resolve the shared input once
 // when both shader and texture have been bound, in either order.
 // Only accept the full-sized single-mip LDR RT just left for BackBuffer.
 static void sourceBound(Device* d,IDirect3DBaseTexture9* value){
-    if(frame.device!=d || frame.done || !frame.combine || !frame.simple || !frame.sceneColor ||
+    if(frame.device!=d || frame.done || !frame.sceneColor || (frame.combine && !frame.simple) ||
        !usable(d) || value->GetType()!=D3DRTYPE_TEXTURE)return;
     auto* texture=static_cast<IDirect3DTexture9*>(value);
     ComPtr<Surface> src;
     if(texture->GetLevelCount()!=1 || FAILED(texture->GetSurfaceLevel(0,&src)) ||
        src.Get()!=frame.sceneColor)return;
+    // A simpleQuad may already be bound on the offscreen target. D3D9
+    // preserves it across SetRenderTarget and the game can elide the
+    // second SetPixelShader. Verify the actual pair, including the target.
     ComPtr<Shader> shader;
-    if(FAILED(d->GetPixelShader(&shader)) || shader.Get()!=frame.combine)return;
+    ComPtr<Surface> target;
+    if(FAILED(d->GetRenderTarget(0,&target)) || target.Get()!=frame.back ||
+       FAILED(d->GetPixelShader(&shader)))return;
+    if(frame.combine){
+        if(shader.Get()!=frame.combine)return;
+    }else{
+        bool simple=false;
+        if(!combinePass(d,shader.Get(),simple) || !simple)return;
+    }
     frame.combine=nullptr;
     frame.done=city_vk::finish(d,true,cityChord(VK_F8),frame.depth,true,src.Get());
 }
@@ -127,8 +152,11 @@ static void leavingDepth(Device* d,Surface* next){
 }
 static void leavingTarget(Device* d,Surface* next){
     if(frame.device!=d || frame.done)return;
-    if(frame.sceneColor){frame.sceneColor->Release();frame.sceneColor=nullptr;}
     const bool toBack=next && frame.back==next;
+    ComPtr<Surface> old;
+    // A redundant BackBuffer bind does not replace the last LDR source.
+    if(toBack && SUCCEEDED(d->GetRenderTarget(0,&old)) && old.Get()==next)return;
+    if(frame.sceneColor){frame.sceneColor->Release();frame.sceneColor=nullptr;}
     if(frame.useDepth && !frame.mainDepth){
         ComPtr<Surface> cur;
         d->GetDepthStencilSurface(&cur);
@@ -136,9 +164,7 @@ static void leavingTarget(Device* d,Surface* next){
     }
     if(toBack && full(d)){
         D3DSURFACE_DESC desc{};
-        ComPtr<Surface> old;
-        if(SUCCEEDED(d->GetRenderTarget(0,&old)) && old.Get()!=next &&
-           SUCCEEDED(old->GetDesc(&desc)) && desc.Format==D3DFMT_A8R8G8B8 &&
+        if(old && SUCCEEDED(old->GetDesc(&desc)) && desc.Format==D3DFMT_A8R8G8B8 &&
            desc.Width==frame.width && desc.Height==frame.height &&
            desc.MultiSampleType==D3DMULTISAMPLE_NONE && (desc.Usage&D3DUSAGE_RENDERTARGET))
             frame.sceneColor=old.Detach();
@@ -160,21 +186,11 @@ static void beforeShader(Device* d,Shader* shader){
         frame.done=city_vk::finish(d,true,cityChord(VK_F8),frame.depth,true);
         return;
     }
-    if(!shader || !variantIndex.mayCombine(shader))return;
     // Look up the original key even when compilation of its twin was deferred.
     // Retail applyBloom targets offscreen HDRColor across all 4 quality tiers;
     // retail simpleQuad blits LDRColor -> BackBuffer directly before HUD UI.
-    AcquireSRWLockShared(&variantLock);
-    bool match=false,simple=false;
-    for(unsigned link=variantIndex.first(shader);link;link=variantIndex.next[link-1]){
-        const auto& v=variants[link-1];
-        if(v.key==shader && (!v.device || v.device==d) &&
-           (v.mode==VariantMode::SimpleQuad || v.mode==VariantMode::ClearBloom)){
-            match=true;simple=v.mode==VariantMode::SimpleQuad;break;
-        }
-    }
-    ReleaseSRWLockShared(&variantLock);
-    if(match && full(d)){
+    bool simple=false;
+    if(combinePass(d,shader,simple) && full(d)){
         ComPtr<Surface> target;
         if(SUCCEEDED(d->GetRenderTarget(0,&target)) && frame.back==target.Get()){
             rememberDepth(d,false);

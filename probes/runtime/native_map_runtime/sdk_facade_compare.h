@@ -1,8 +1,8 @@
 #pragma once
-// EA-only hold-to-compare. The 108 and 109 programs use identical relief,
+// EA-only hold-to-compare. Retail and enhanced programs use identical relief,
 // sun and room inputs. The normal path binds the actual game-owned shader.
 // The general terrain cache has 896-word slots; do not resize or evict it
-// for the 16 larger building passes. Retain only bytecode until requested.
+// for the 24 building color passes. Retain only bytecode until requested.
 namespace facadeCompare {
 using Shader=IDirect3DPixelShader9;
 using Device=IDirect3DDevice9;

@@ -107,6 +107,10 @@ static bool eligible(Device* d){
     if(!current && !disabled)invalidate();
     return false;
 }
+// An uncached write (for example packed constants) revokes numeric
+// reuse for the frame. It does not end the device's scene. Effects
+// which revalidate actual bindings must not depend on that cache.
+static bool activeScene(Device* d){return current==d && !disabled && !recording;}
 static bool bindingCurrent(Device* d){
     return boundPixel.known && boundPixel.epoch==ReadAcquire(&shaderEpoch) &&
            current==d && stamp==generation && !disabled && !recording;
@@ -137,10 +141,10 @@ static HRESULT submitShader(Device* d,IDirect3DPixelShader9* value,SetShader met
     return hr;
 }
 #if defined(OPENSCP_SCENE73) || defined(OPENSCP_SCENE74)
-static bool scenePass(Device* d){return eligible(d);}
+static bool scenePass(Device* d){return activeScene(d);}
 #endif
 #ifdef OPENSCP_OCEAN_PHASE
-static bool weatherPass(Device* d){return current==d && !recording && !disabled;}
+static bool weatherPass(Device* d){return activeScene(d);}
 // VS c255 is outside all four stock vertex banks (highest constant 248).
 // Restore the previous value only if no intervening client changed it.
 struct Canopy {Device* device;float saved[4],value[4];};
@@ -176,7 +180,7 @@ static HRESULT WINAPI begin(Device* d){
 #ifdef OPENSCP_FACADE_COMPARE
     const bool compareCity=inCity && !disabled && !recording && sdkFacadeTier()==3 && cityChord(VK_F6);
 #if defined(OPENSCP_SCENE109) || !defined(OPENSCP_SCENE107)
-    // Compare the previous wall and glass finish while retaining relief.
+    // Compare retail walls and glass while retaining relief.
     facadeCompare::held=compareCity;
 #endif
 #ifdef OPENSCP_SCENE107
@@ -553,7 +557,7 @@ static void restoreCubeBias(Device* d){
 // key and restore path as explicit sampler writes.
 static HRESULT WINAPI setSampler(Device*,DWORD,D3DSAMPLERSTATETYPE,DWORD);
 static void applyCubeBias(Device* d,DWORD bits){
-    if(cubeBias.device || !eligible(d) ||
+    if(cubeBias.device || !activeScene(d) ||
        (*reinterpret_cast<void***>(d))[69]!=reinterpret_cast<void*>(setSampler))return;
     DWORD requested=0;
     if(d->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&requested)!=D3D_OK || requested==bits)return;
@@ -608,11 +612,11 @@ static HRESULT WINAPI setSampler(Device* d,DWORD i,D3DSAMPLERSTATETYPE k,DWORD v
     const bool scoped=i==6 && k==D3DSAMP_MIPMAPLODBIAS && !recording;
     const DWORD requested=v;
     DWORD biasBits=0;
-    if(scoped && eligible(d) && cubeLodBiasConfig(biasBits) &&
+    if(scoped && activeScene(d) && cubeLodBiasConfig(biasBits) &&
        (*reinterpret_cast<void***>(d))[65]==reinterpret_cast<void*>(setTexture)){
         // Remember only the resource type in the same validated scene as
         // scalar writes. Never retain a COM address or cache a failed read.
-        if(reflection.type==ReflectionType::Unknown || drawCacheOff()){
+        if(reflection.type==ReflectionType::Unknown || !eligible(d) || drawCacheOff()){
             IDirect3DBaseTexture9* tex=nullptr;
             if(d->GetTexture(6,&tex)==D3D_OK){
                 reflection.type=tex && tex->GetType()==D3DRTYPE_CUBETEXTURE?
@@ -760,7 +764,7 @@ static HRESULT WINAPI setRect(Device* d,const RECT* p){
 }
 static HRESULT WINAPI setTarget(Device* d,DWORD slot,IDirect3DSurface9* surface){
 #ifdef OPENSCP_SCENE74
-    if(!slot && eligible(d))composite::leavingTarget(d,surface);
+    if(!slot && scenePass(d))composite::leavingTarget(d,surface);
 #endif
     // A target switch can implicitly reset viewport and scissor.
     if(!slot && eligible(d))raster={};
@@ -770,7 +774,7 @@ static HRESULT WINAPI setTarget(Device* d,DWORD slot,IDirect3DSurface9* surface)
 }
 #ifdef OPENSCP_SCENE74
 static HRESULT WINAPI setDepth(Device* d,IDirect3DSurface9* surface){
-    if(eligible(d))composite::leavingDepth(d,surface);
+    if(scenePass(d))composite::leavingDepth(d,surface);
     return depths.get(d)(d,surface);
 }
 #endif

@@ -56,34 +56,33 @@ static void checkFacadeRelief(IDirect3DDevice9* device,bool viaDevice=false){
             }
             selectedMaterials=0;
 #ifdef OPENSCP_FACADE_COMPARE
-            if(n>=1107){
+            if(size){
                 selectedTier=3;
                 DWORD stage[2048];
-                const auto used=contour::facadeLighting(data,stage,3,true);
-                assert(used);
-                const auto reference=relief::build(data,stage,used,result);
-                assert(reference);
+                const auto reference=relief::build(data,nullptr,0,result);
+                assert(reference && reference==n+1+180);
                 // These programs can have identical lengths. Validate both
                 // byte streams, including the restored binding after trim.
                 const auto active=contour::facadeLighting(data,stage,3);
                 assert(active && active<=1800);
                 const auto expected=relief::build(data,stage,active,lit);
                 assert(expected && (expected!=reference || memcmp(lit,result,expected*4)));
-                // Check all instructions from the loop-count declarations
-                // through the final outside-tile test. Skip lighting defs.
-                assert(active+180==expected && used+180==reference);
+                // The stock reference has no r18 lighting capture. Compare
+                // the complete common march and outside-tile block directly.
+                assert(active+180==expected);
                 assert(!memcmp(lit,result,19*4));
                 auto march=[](const DWORD* code,unsigned len,unsigned& start){
                     start=0;
                     for(unsigned i=1;i+2<len;i+=1+((code[i]>>24)&15)){
-                        if(code[i]==0x05000030 && code[i+1]==0xf00f0000)start=i;
-                        if(code[i]==0x02000001 && code[i+1]==0x80180011 && start)return i-start;
+                        if(code[i]==0x02040029 && i>=20)start=i-20;
+                        if(start && code[i]==0x04000058 && i+4<len && code[i+2]==0x80000019 &&
+                           code[i+3]==0x80e40018 && code[i+4]==0xa15500d2)return i+5-start;
                     }
                     return 0u;
                 };
                 unsigned first=0,other=0;
                 const auto words=march(lit,expected,first);
-                assert(words>300 && march(result,reference,other)==words);
+                assert(words>=262+20 && march(result,reference,other)==words);
                 assert(!memcmp(lit+first,result+other,words*4));
                 IDirect3DPixelShader9* current=nullptr;
                 assert(SUCCEEDED(device->CreatePixelShader(data,&current)) && current);
@@ -160,9 +159,9 @@ static void checkFacadeRelief(IDirect3DDevice9* device,bool viaDevice=false){
     fclose(file);
     if(viaDevice){
 #ifdef OPENSCP_FACADE_COMPARE
-        assert(compared==16);
+        assert(compared==24);
         for(const auto& slot:contour::facadeCompare::entries)assert(!slot.key && !slot.compiled);
-        puts("PASS 16 reflective facades: 109 -> 108 -> 109, trim, rebind and release");
+        puts("PASS 24 facade colors: Ultra -> retail with relief -> Ultra, trim, rebind and release");
 #endif
         assert(count==total);
         printf("PASS facade device: %u retail programs, repeated creation\n",count);

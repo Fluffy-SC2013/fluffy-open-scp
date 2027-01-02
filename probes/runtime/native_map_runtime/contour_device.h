@@ -700,8 +700,9 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
 #endif
         auto created=create(device,program,result);
 #ifdef OPENSCP_FACADE_COMPARE
-        const bool compareFacade=SUCCEEDED(created) && program==stable && tier==3 &&
-            !selective && headroom>=128;
+        // Saving bytecode uses the fixed table, not a second GPU program.
+        // Low creation-time headroom must not permanently remove comparison.
+        const bool compareFacade=SUCCEEDED(created) && program==stable && tier==3 && !selective;
 #endif
 #ifdef OPENSCP_SCENE74
         if(program==stable && FAILED(created))created=create(device,material,result);
@@ -719,12 +720,11 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
             if((*reinterpret_cast<void***>(*result))[2]==reinterpret_cast<void*>(releaseShader)){
 #ifdef OPENSCP_FACADE_COMPARE
                 if(compareFacade){
-                    DWORD reference[2048];
-                    const auto used=facadeLighting(code,reference,3,true);
-                    if(used && (used!=count || memcmp(reference,material,count*4))){
-                        const auto len=facadeRelief::build(code,reference,used,stable);
-                        if(len)facadeCompare::remember(device,*result,stable,len);
-                    }
+                    // Use retail color + the same relief as the enhanced
+                    // program. Comparing two lit finishes masked shared edits
+                    // and excluded the eight non-reflective color passes.
+                    const auto len=facadeRelief::build(code,nullptr,0,stable);
+                    if(len)facadeCompare::remember(device,*result,stable,len);
                 }
 #endif
                 bool registered=false;

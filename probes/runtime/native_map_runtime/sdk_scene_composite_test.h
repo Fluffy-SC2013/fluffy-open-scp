@@ -84,6 +84,15 @@ static void checkSelectionHints(IDirect3DDevice9* dev){
     check(0x3f000000u,false);
     assert(block->Apply()==S_OK);
     check(0,true);
+    // Loss of numeric cache coherence must not disable s6 processing.
+    alignas(4) BYTE constants[17]{};
+    assert(dev->SetPixelShaderConstantF(5,reinterpret_cast<const float*>(constants+1),1)==S_OK);
+    assert(!g::eligible(dev) && g::scenePass(dev));
+    assert(dev->SetTexture(6,flat.Get())==S_OK);
+    check(0,false);
+    assert(dev->SetTexture(6,cube.Get())==S_OK);
+    verifyBias(g::cubeLodBiasOverrideBits);
+    check(0x3f000000u,true);
     assert(dev->SetTexture(6,nullptr)==S_OK);
     check(0x3f000000u,false);
     assert(dev->EndScene()==S_OK && saved->Apply()==S_OK);
@@ -548,7 +557,8 @@ static void sceneTrial(IDirect3DDevice9* dev){
             D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&ldr,nullptr)==S_OK);
         assert(ldr->GetSurfaceLevel(0,&color)==S_OK);
         DWORD bounce=0;
-        for(bool reference:{false,true,false}){
+        for(unsigned order:{0u,1u,2u,3u,4u,5u}){
+            const bool reference=order==1;
             assert(dev->BeginScene()==S_OK && city_vk::illuminate);
             if(reference){
                 // Replay the held chord's scene state without sending OS input.
@@ -563,14 +573,23 @@ static void sceneTrial(IDirect3DDevice9* dev){
             D3DRECT wall{0,0,49,64},lamp{0,24,49,38};
             assert(dev->Clear(1,&wall,D3DCLEAR_ZBUFFER,0,.89f,0)==S_OK);
             assert(dev->Clear(1,&lamp,D3DCLEAR_TARGET,0xff2020ff,1,0)==S_OK);
+            if(order==2 || order==5){
+                alignas(4) BYTE constants[17]{};
+                assert(dev->SetPixelShaderConstantF(5,reinterpret_cast<const float*>(constants+1),1)==S_OK);
+                assert(!contour::draw::eligible(dev));
+            }
+            if(order==3 || order==5)
+                assert(dev->SetPixelShader(blit.Get())==S_OK && !frame.done);
             assert(dev->SetRenderTarget(0,back.Get())==S_OK);
+            if(order==4 || order==5)assert(dev->SetRenderTarget(0,back.Get())==S_OK);
             assert(dev->SetDepthStencilSurface(nullptr)==S_OK);
-            assert(dev->SetPixelShader(blit.Get())==S_OK);
+            if(order!=3 && order!=5)assert(dev->SetPixelShader(blit.Get())==S_OK);
+            const unsigned before=map->index;
             assert(dev->SetTexture(0,ldr.Get())==S_OK && frame.done);
             assert(city_vk::active==map && map->frameMode==(reference?2u:12u));
             assert(dev->SetTexture(0,nullptr)==S_OK && dev->SetPixelShader(nullptr)==S_OK);
             assert(dev->StretchRect(color.Get(),nullptr,back.Get(),nullptr,D3DTEXF_NONE)==S_OK);
-            assert(dev->EndScene()==S_OK);
+            assert(dev->EndScene()==S_OK && map->index==before+1);
             assert(dev->GetRenderTargetData(back.Get(),read.Get())==S_OK);
             D3DLOCKED_RECT rect{};
             assert(read->LockRect(&rect,nullptr,D3DLOCK_READONLY)==S_OK);
@@ -586,7 +605,7 @@ static void sceneTrial(IDirect3DDevice9* dev){
             }
             assert(read->UnlockRect()==S_OK);
         }
-        puts("PASS authored Ultra LDR re-blit, D24 shadow and blue bounce, 106 reference and resume");
+        puts("PASS authored Ultra D24 shadow and bounce, reference, packed constants, prebound blit and repeated target");
     }
     city=authored=false;
     assert(dev->BeginScene()==S_OK && dev->EndScene()==S_OK && !city_vk::active);
