@@ -170,7 +170,8 @@ static unsigned replaceLoops(const DWORD* loop,DWORD* output){
     return sizeof(code)/4;
 }
 
-static unsigned build(const DWORD* original,const DWORD* lit,unsigned count,DWORD (&out)[2048]){
+static unsigned build(const DWORD* original,const DWORD* lit,unsigned count,DWORD (&out)[2048],
+                      bool balanced=false){
     __try {
         auto body=reinterpret_cast<const BYTE*>(original);
         const unsigned words=match(body);
@@ -210,8 +211,14 @@ static unsigned build(const DWORD* original,const DWORD* lit,unsigned count,DWOR
         out[0]=*lit;
         memcpy(out+1,defs,sizeof(defs));
         memcpy(out+1+added,lit+1,(branch-1)*4);
-        out[i0+2+added]=97;
-        out[i1+2+added]=4;
+        // Balanced halves the ray density and cap together. Include t=1
+        // and preserve the wall-plane and atlas tests at both budgets.
+        if(balanced){
+            out[5]=0x3caaaaab;  // c210.z = 1/48
+            out[11]=0x43000000; // c211.z = 128
+        }
+        out[i0+2+added]=balanced?49:97;
+        out[i1+2+added]=balanced?3:4;
         // Mild detail bias (0.75 footprint at close range, 1 at the
         // existing distance cutoff). Leave base, interior and sky alone.
         const DWORD gradients[]={

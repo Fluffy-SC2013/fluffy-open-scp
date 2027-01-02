@@ -68,7 +68,8 @@ static void checkDynamicUpload(IDirect3DDevice9* dev){
 }
 
 static bool city;
-static unsigned selectedMaterials,selectedSwell;
+static unsigned selectedMaterials,selectedSwell,selectedTier=4;
+extern "C" unsigned sdkFacadeTier(){return selectedMaterials && !(selectedMaterials&8)?0:selectedTier;}
 extern "C" bool sdkMaterialsEnabled(){return !selectedMaterials;}
 extern "C" unsigned sdkSelectedMaterials(){return selectedMaterials;}
 extern "C" unsigned sdkSwellPercent(){return selectedSwell;}

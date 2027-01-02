@@ -145,6 +145,9 @@ pub extern "C" fn openscp_native_selection() -> u32 {
             | (u32::from(plan.swell_percent.unwrap_or(0)) << 10)
             | ((plan.clouds as u32) << 18)
             | ((plan.require_clouds as u32) << 19)
+            | ((plan.facade_tier.is_some() as u32) << 20)
+            | ((plan.require_facade as u32) << 21)
+            | (u32::from(plan.facade_tier.unwrap_or(0)) << 22)
     })
     .unwrap_or(2)
 }

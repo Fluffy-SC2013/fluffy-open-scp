@@ -862,20 +862,22 @@ static int verifyNativeProfile(Byte* data,const wchar_t* mode){
         else return 14;
     }
     --mode;
-    if(mask>31)return 14;
+    if(mask>63)return 14;
     const bool sky=(mask&16)!=0;
     const bool routes=(mask&1)!=0,solar=(mask&2)!=0;
     bool damagedSun=false;
     if(mode[2]==L'r')data[0x49f020]^=1; // final route entry
     else if(mode[2]==L'd'){damagedSun=true;data[0x2827ef]^=1;}
-    else if(mode[2] && mode[2]!=L'p')return 15;
+    else if(mode[2] && mode[2]!=L'p' && mode[2]!=L'q')return 15;
+    const unsigned tier=mode[2]==L'q'?unsigned(wcstoul(mode+3,nullptr,10)):2u;
     const unsigned gain=mode[2]==L'p'?unsigned(wcstoul(mode+3,nullptr,10)):100u;
     nativeProfile::configure(L"OpenSCP-map-runtime.ini");
     assert(!nativeProfile::legacy() && !trafficMode::assisted);
     prepare(data);
-    assert(!sdkMaterialsEnabled() && !sdkCityActive() && needsContour()==(!stock || (mask&28)!=0));
-    assert(nativeProfile::accepted==((mask&3)*4+((mask&12)>>2)*64+(sky?1u<<18:0)));
+    assert(!sdkMaterialsEnabled() && !sdkCityActive() && needsContour()==(!stock || (mask&60)!=0));
+    assert(nativeProfile::accepted==((mask&3)*4+((mask&12)>>2)*64+(sky?1u<<18:0)+((mask&32)?1u<<20:0)));
     assert(sdkSelectedMaterials()==(mask>>2));
+    assert(sdkFacadeTier()==((mask&32)?tier:0u));
     assert(sdkSwellPercent()==((mask&4)?gain:0u));
     assert(!load42::enabled && !city12::road_edit::transport);
 #ifdef OPENSCP_TRAFFIC64

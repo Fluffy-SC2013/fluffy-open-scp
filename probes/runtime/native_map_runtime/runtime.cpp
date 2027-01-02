@@ -452,6 +452,7 @@ static bool sdkReady;
 extern "C" bool sdkMaterialsEnabled(){return sdkReady;}
 extern "C" bool sdkCloudCity(){return inSdkCity();}
 extern "C" unsigned sdkSelectedMaterials(){return nativeProfile::materials();}
+extern "C" unsigned sdkFacadeTier(){return nativeProfile::facadeTier();}
 extern "C" unsigned sdkSwellPercent(){return nativeProfile::swellPercent();}
 extern "C" bool sdkCityActive(){return sdkReady && inSdkCity();}
 #ifdef OPENSCP_SKYLINE_VULKAN

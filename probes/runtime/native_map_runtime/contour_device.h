@@ -227,6 +227,8 @@ namespace draw {static bool weatherPass(IDirect3DDevice9*);}
 extern "C" unsigned sdkSelectedMaterials();
 extern "C" bool sdkCloudCity();
 extern "C" unsigned sdkSwellPercent();
+extern "C" unsigned sdkFacadeTier();
+extern "C" unsigned sdk_facade_material(const DWORD*,unsigned,DWORD*,unsigned);
 extern "C" bool sdk_selected_material(const DWORD*,unsigned,unsigned);
 #include "sdk_weather_material.h"
 #endif
@@ -510,6 +512,31 @@ static unsigned tryMaterial(const DWORD* code,DWORD (&out)[2048],bool compact=co
 #include "sdk_atlas_gradient.h"
 #include "sdk_tree_relief.h"
 #include "sdk_facade_relief.h"
+#ifdef OPENSCP_OCEAN_PHASE
+// Packed streams can be unaligned. Copy only bounded candidate bodies to
+// aligned storage before calling Rust, which verifies the complete hash.
+static unsigned facadeLighting(const DWORD* code,DWORD (&out)[2048],unsigned tier){
+    __try {
+        auto p=reinterpret_cast<const BYTE*>(code);
+        if(!p || facadeRelief::read(p)!=0xffff0300)return 0;
+        p+=4;
+        while((facadeRelief::read(p)&65535)==D3DSIO_COMMENT){
+            p+=4*(1+((facadeRelief::read(p)>>16)&32767));
+            if(p-reinterpret_cast<const BYTE*>(code)>65536*4)return 0;
+        }
+        unsigned n=0;
+        for(;n<1496;){
+            const auto op=facadeRelief::read(p+4*n);
+            if(op==D3DSIO_END)break;
+            n+=1+((op>>24)&15);
+        }
+        if(n>=1496 || !sdk_material_candidate(n+1))return 0;
+        DWORD body[1496];
+        memcpy(body,p,(n+1)*4);
+        return sdk_facade_material(body,n+1,out,tier);
+    }__except(EXCEPTION_EXECUTE_HANDLER){return 0;}
+}
+#endif
 // Exact retail simpleQuad (0x708020c8) PS body identical across all 4 quality
 // tiers (T0..T3): dcl_texcoord_pp v0.xy; dcl_2d s0; texld_pp oC0, v0, s0; end.
 static bool isSimpleQuadCode(const DWORD* code){
@@ -546,6 +573,11 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
     unsigned count=0,headroom=0;
 #ifdef OPENSCP_SCENE74
     bool reliefOnly=false;
+#ifdef OPENSCP_OCEAN_PHASE
+    const unsigned tier=sdkFacadeTier();
+#else
+    constexpr unsigned tier=4; // legacy relief only
+#endif
 #endif
 #ifdef OPENSCP_OCEAN_PHASE
     const bool selective=sdkSelectedMaterials()!=0;
@@ -554,11 +586,14 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
 #endif
     if(result && (selective || sdkMaterialsEnabled())){
         headroom=availableMB();
-        count=tryMaterial(code,material,compactWater(),headroom,alt);
+#if defined(OPENSCP_SCENE74) && defined(OPENSCP_OCEAN_PHASE)
+        if(tier>=1 && tier<=3)count=facadeLighting(code,material,tier);
+#endif
+        if(!count)count=tryMaterial(code,material,compactWater(),headroom,alt);
 #ifdef OPENSCP_SCENE74
         if(!selective)count=treeRelief::protect(code,material,count);
-        if(!selective && !count){
-            count=facadeRelief::build(code,nullptr,0,material);
+        if(tier>=2 && !count){
+            count=facadeRelief::build(code,nullptr,0,material,tier==2);
             reliefOnly=count!=0;
         }
 #endif
@@ -594,8 +629,8 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
         const DWORD* program=optical?alt->focus:material;
 #ifdef OPENSCP_SCENE74
         DWORD stable[2048];
-        if(!selective && !optical && !reliefOnly && (atlas::gradient(material,count,stable) ||
-           facadeRelief::build(code,material,count,stable)))program=stable;
+        if(!optical && !reliefOnly && ((!selective && atlas::gradient(material,count,stable)) ||
+           (tier>=2 && facadeRelief::build(code,material,count,stable,tier==2))))program=stable;
 #endif
         auto created=create(device,program,result);
 #ifdef OPENSCP_SCENE74

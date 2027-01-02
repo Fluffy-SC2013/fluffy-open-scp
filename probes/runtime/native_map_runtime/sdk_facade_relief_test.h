@@ -26,6 +26,34 @@ static void checkFacadeRelief(IDirect3DDevice9* device,bool viaDevice=false){
         ++count;
         const auto size=contour::tryMaterial(data,lit,false);
         if(viaDevice){
+#ifdef OPENSCP_OCEAN_PHASE
+            // Exercise actual device creation with each explicit tier, then
+            // return to legacy. A missing/disabled tier must bypass relief.
+            for(unsigned tier:{0u,1u,2u,3u}){
+                selectedTier=tier;
+                selectedMaterials=tier?8:0;
+                IDirect3DPixelShader9* shader=nullptr;
+                assert(SUCCEEDED(device->CreatePixelShader(data,&shader)) && shader);
+                UINT length=sizeof(packed);
+                assert(SUCCEEDED(shader->GetFunction(packed,&length)));
+                shader->Release();
+                const bool traced=packed[1]==0x05000051 && packed[2]==0xa00f00d2;
+                assert(traced==(tier>=2));
+                if(traced){
+                    assert(packed[5]==(tier==2?0x3caaaaabu:0x3c2aaaabu));
+                    assert(packed[11]==(tier==2?0x43000000u:0x43800000u));
+                }
+                if(size && tier){
+                    DWORD stage[2048];
+                    auto used=contour::facadeLighting(data,stage,tier);
+                    assert(used && (used!=size || memcmp(stage,lit,used*4)));
+                    if(tier>=2)used=relief::build(data,stage,used,result,tier==2);
+                    assert(used && length==used*4 && !memcmp(packed,tier>=2?result:stage,length));
+                }
+            }
+            selectedTier=4;
+            selectedMaterials=0;
+#endif
             // Verify both the initial creation and a possible warm lookup.
             // A different material pass may otherwise take priority.
             for(int i=0;i<2;++i){
@@ -46,6 +74,16 @@ static void checkFacadeRelief(IDirect3DDevice9* device,bool viaDevice=false){
             shader->Release();
         };
         if(size){
+#ifdef OPENSCP_OCEAN_PHASE
+            for(unsigned tier:{1u,2u,3u}){
+                DWORD stage[2048];
+                const auto used=contour::facadeLighting(data,stage,tier);
+                assert(used);
+                if(tier==1)memcpy(result,stage,used*4);
+                compile(tier==1?used:relief::build(data,stage,used,result,tier==2));
+                if(n==1107)checkBuildingPixels(device,data,result);
+            }
+#endif
             ++lightCount;
             compile(relief::build(data,lit,size,result));
             if(n==1107)checkBuildingPixels(device,data,result);
@@ -59,6 +97,9 @@ static void checkFacadeRelief(IDirect3DDevice9* device,bool viaDevice=false){
             assert(len && len<=2048 && !memcmp(result,other,len*4));
         }
         data[bytes/4-2]^=1;
+#ifdef OPENSCP_OCEAN_PHASE
+        assert(!contour::facadeLighting(data,result,3));
+#endif
         assert(!relief::build(data,lit,size,result));
     }
     fclose(file);

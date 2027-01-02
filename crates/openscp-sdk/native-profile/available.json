@@ -4,6 +4,7 @@
     "traffic.pathfinding": { "major": 1 },
     "render.sun-motion": { "major": 1 },
     "render.water": { "major": 1, "options": { "swellPercent": 100 } },
+    "render.facade": { "major": 1, "options": { "tier": 2 } },
     "render.glass": { "major": 1 },
     "weather.clouds": { "major": 1 }
   }

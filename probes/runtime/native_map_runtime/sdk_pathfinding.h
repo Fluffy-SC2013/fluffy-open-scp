@@ -83,9 +83,13 @@ static void prepareSelected(const IMAGE_NT_HEADERS32* nt){
     // Water and glass use the device adapter alone. Clouds also use the
     // existing terrain lifetime guard. No draw worker or traffic preset.
     accepted|=flags&(water|glass|clouds);
+#ifdef OPENSCP_SCENE74
+    accepted|=flags&facade;
+#endif
 #endif
     if(((flags&requirePath) && !(accepted&path)) || ((flags&requireSun) && !(accepted&sun)) ||
        ((flags&requireWater) && !(accepted&water)) || ((flags&requireGlass) && !(accepted&glass)) ||
+       ((flags&requireFacade) && !(accepted&facade)) ||
        ((flags&requireClouds) && !(accepted&clouds))){
         patches.resize(count);
         codeUsed=bytes;

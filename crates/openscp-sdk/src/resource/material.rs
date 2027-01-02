@@ -109,6 +109,23 @@ pub fn material_profile(body: &[u32], out: &mut [u32], compact: bool) -> usize {
     p.len
 }
 
+/// Apply only the registered building passes. Keep the legacy shader cache
+/// independent of the per-launch tier and never admit other material classes.
+#[cfg(feature = "skyline-photo")]
+pub fn facade_material(body: &[u32], out: &mut [u32], tier: u8) -> usize {
+    if !(1..=3).contains(&tier) || !profiles::candidate(body.len()) {
+        return 0;
+    }
+    let Some(pass @ Pass::Building(..)) = identify(body) else {
+        return 0;
+    };
+    let mut p = Patch::new(body, out);
+    if apply_tier(&mut p, pass, body.len(), false, tier).is_none() {
+        return 0;
+    }
+    p.len
+}
+
 fn identify(body: &[u32]) -> Option<Pass> {
     let hash = body_hash(body);
     #[cfg(feature = "skyline-nature")]
@@ -211,23 +228,41 @@ fn shallow_finish(p: &mut Patch) -> Option<()> {
 }
 
 fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<()> {
+    apply_tier(p, pass, n, compact, 0)
+}
+
+fn apply_tier(p: &mut Patch, pass: Pass, n: usize, compact: bool, tier: u8) -> Option<()> {
     use Pass::*;
     p.put(&[0xffff0300])?;
     match pass {
         #[cfg(feature = "skyline-nature")]
         Nature(surface) => nature::apply(p, surface)?,
         Building(tint, gloss, sun, normal, eye) => {
+            // Keep the old coefficients for callers without a facade request.
+            // Each tuple controls albedo slope, bias and tangent normal gain.
+            let (contrast, bias, normal_gain) = match tier {
+                1 => (0.16, 0.085, 1.14),
+                2 => (0.24, 0.12, 1.20),
+                3 => (0.34, 0.17, 1.26),
+                _ => (0.12, 0.075, 1.09),
+            };
             if eye != NONE {
                 // c218: glass spec boost, cubemap saturation lift, envMapStrength ceiling, zero floor.
                 // c219: glass Fresnel reflection boost (base, slope), glass backing attenuation (base, slope).
-                p.def(218, [0.18, 0.10, 1.40, 0.])?;
-                p.def(219, [0.55, 1.10, 0.14, 0.52])?;
+                let (coat, backing) = match tier {
+                    1 => ([0.20, 0.12, 1.40, 0.], [0.64, 1.15, 0.12, 0.54]),
+                    2 => ([0.22, 0.15, 1.40, 0.], [0.74, 1.24, 0.10, 0.57]),
+                    3 => ([0.24, 0.18, 1.40, 0.], [0.84, 1.32, 0.08, 0.60]),
+                    _ => ([0.18, 0.10, 1.40, 0.], [0.55, 1.10, 0.14, 0.52]),
+                };
+                p.def(218, coat)?;
+                p.def(219, backing)?;
             }
-            p.def(220, [1., 0.957, 0.043, 0.12])?;
+            p.def(220, [1., 0.957, 0.043, contrast])?;
             p.def(221, [1.45, 0.55, 0.79, 0.21])?;
             // The color passes with AO have no tangent normal adjustment.
             // Share c222.w without adding another constant to the SM3 pass.
-            let response = 1.09;
+            let response = normal_gain;
             #[cfg(feature = "skyline-photo")]
             let response = match (gloss, normal) {
                 (NONE, _) => response,
@@ -235,7 +270,7 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
                 _ => return None,
             };
             p.def(222, [1.004, 1., 0.997, response])?;
-            p.def(223, [0.2126, 0.7152, 0.0722, 0.075])?;
+            p.def(223, [0.2126, 0.7152, 0.0722, bias])?;
             // A mild contrast curve on the wall palette before emissives
             // and interior compositing. Do not touch mixed alpha channels.
             p.at(tint.0)?;
@@ -246,12 +281,20 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
                 Some("xzw") => ("xzw", "xzww"),
                 _ => ("xyz", "xyzw"),
             };
-            p.asm(&format!(
-                "dp3_sat r31.x {name}.{src} c223
-                mul r31.x r31.x c220.w
-                add r31.x r31.x -c223.w
-                mad {name}.{rgb} {name} r31.x {name}"
-            ))?;
+            p.asm(&format!("dp3_sat r31.x {name}.{src} c223"))?;
+            if tier >= 2 {
+                // Limit the contrast gain by remaining headroom. White trim
+                // stays white while the midtone slope separates brick joints.
+                p.asm("add r31.y c220.x -r31.x")?;
+            }
+            p.asm(
+                "mul r31.x r31.x c220.w
+                   add r31.x r31.x -c223.w",
+            )?;
+            if tier >= 2 {
+                p.asm("mul r31.x r31.x r31.y")?;
+            }
+            p.asm(&format!("mad {name}.{rgb} {name} r31.x {name}"))?;
             if normal != NONE {
                 p.at(normal.0)?;
                 let xy = if normal.1 == "r0.yzw" {
@@ -363,6 +406,21 @@ fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<(
                      mul r29.x r29.x r27.x
                      mad r2.xyz r2 r29.x r2",
                 )?;
+                if tier == 3 {
+                    // Reflected contrast, using the existing cube sample.
+                    // Fade the extra response out on bright sky. The slope
+                    // follows Fresnel and the original wall mask vetoes it.
+                    p.asm(
+                        "mov_sat r29.x r31.x
+                           add r29.y c220.x -r29.x
+                           add r29.x r29.x -c221.y
+                           mul r29.x r29.x r29.y
+                           mad r29.y r30.y c221.y c221.y
+                           mul r29.x r29.x r29.y
+                           mul r29.x r29.x r27.x
+                           mad r2.xyz r2 r29.x r2",
+                    )?;
+                }
             }
         }
         Glass => {

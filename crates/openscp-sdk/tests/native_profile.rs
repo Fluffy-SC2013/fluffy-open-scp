@@ -4,7 +4,7 @@ use openscp_sdk::{extensions::NativeProfile, launch::*};
 use std::{ffi::OsString, path::PathBuf};
 
 fn profile(mask: u8, required: bool) -> NativeProfile {
-    let items = [PATHFINDING, SUN_MOTION, WATER, GLASS, CLOUDS]
+    let items = [PATHFINDING, SUN_MOTION, WATER, GLASS, CLOUDS, FACADE]
         .into_iter()
         .enumerate()
         .filter(|(i, _)| mask & (1 << i) != 0)
@@ -31,11 +31,11 @@ fn fixture(exe: PathBuf, args: Vec<OsString>) -> (LaunchIntent, RuntimeEvidence,
     facts
         .libraries
         .insert(NATIVE_INTERFACE.into(), NATIVE_ADAPTER.into());
-    for id in [PATHFINDING, SUN_MOTION, WATER, GLASS, CLOUDS] {
+    for id in [PATHFINDING, SUN_MOTION, WATER, GLASS, CLOUDS, FACADE] {
         facts.set_adapter_revision(id, NATIVE_ADAPTER);
     }
     let mut planner = NativePlanner::new(intent.inspect(facts.clone())).unwrap();
-    for id in [PATHFINDING, SUN_MOTION, WATER, GLASS, CLOUDS] {
+    for id in [PATHFINDING, SUN_MOTION, WATER, GLASS, CLOUDS, FACADE] {
         planner.grant("player", id);
     }
     (intent, facts, planner)
@@ -44,7 +44,7 @@ fn fixture(exe: PathBuf, args: Vec<OsString>) -> (LaunchIntent, RuntimeEvidence,
 #[test]
 fn native_profiles() {
     let (intent, facts, mut planner) = fixture(std::env::current_exe().unwrap(), vec![]);
-    assert_eq!(planner.catalog().count(), 5);
+    assert_eq!(planner.catalog().count(), 6);
     let available =
         NativeProfile::parse(include_bytes!("../native-profile/available.json")).unwrap();
     let example = planner.preview(&[("player", &available)]);
@@ -55,7 +55,7 @@ fn native_profiles() {
     assert_eq!(entry["label"]["zh-CN"], "连续日照与投影");
     assert_eq!(entry["label"]["en-US"], "Continuous sunlight and shadows");
     assert_eq!(entry["optionsSchema"]["additionalProperties"], false);
-    for mask in 0..32 {
+    for mask in 0..64 {
         let p = profile(mask, true);
         let preview = planner.preview(&[("player", &p)]);
         assert!(preview.ready() && preview.issues().is_empty());
@@ -67,6 +67,7 @@ fn native_profiles() {
         assert_eq!(preview.selected().any(|id| id == SUN_MOTION), mask & 2 != 0);
         assert_eq!(preview.selected().any(|id| id == WATER), mask & 4 != 0);
         assert_eq!(preview.selected().any(|id| id == GLASS), mask & 8 != 0);
+        assert_eq!(preview.selected().any(|id| id == FACADE), mask & 32 != 0);
         assert_eq!(preview.selected().any(|id| id == CLOUDS), mask & 16 != 0);
         let prepare = |route| planner.prepare(intent.clone(), route, facts.clone(), &preview);
         assert!(prepare(Route::IsolatedChild).is_ok());
@@ -171,6 +172,10 @@ fn native_adapter_matrix() {
         let (intent, facts, planner) = fixture(exe.clone(), args);
         let req = match expected.split_once('p') {
             Some((_, gain)) => wave(&format!(r#"{{"swellPercent":{gain}}}"#), required),
+            None if expected.contains('q') => {
+                let tier = expected.split_once('q').unwrap().1;
+                facade(&format!(r#"{{"tier":{tier}}}"#), required)
+            }
             None => profile(mask, required),
         };
         let preview = planner.preview(&[("player", &req)]);
@@ -193,13 +198,17 @@ fn native_adapter_matrix() {
         );
     };
     for map in ["s", "m"] {
-        for mask in 0..32 {
+        for mask in 0..64 {
             run(map, mask, true, &format!("{mask:02x}"));
         }
         run(map, 31, false, "1er");
         run(map, 31, false, "1dd");
         run(map, 31, true, "00r");
         run(map, 31, true, "00d");
+        run(map, 32, true, "20q1");
+        run(map, 32, false, "20q3");
+        run(map, 63, true, "00r");
+        run(map, 63, false, "3dd");
         run(map, 4, true, "04p0");
         run(map, 4, false, "04p150");
         run(map, 15, false, "0er");
@@ -236,6 +245,60 @@ fn native_adapter_matrix() {
             assert!(status.success());
         }
     }
+}
+
+fn facade(options: &str, required: bool) -> NativeProfile {
+    NativeProfile::parse(format!(r#"{{"format":"openscp.native/1","capabilities":{{"render.facade":{{"major":1,"required":{required},"options":{options}}}}}}}"#).as_bytes()).unwrap()
+}
+
+#[test]
+fn facade_quality_requires_explicit_selection_and_a_valid_tier() {
+    let (intent, mut facts, mut planner) = fixture(std::env::current_exe().unwrap(), vec![]);
+    facts.libraries.remove("openscp.adapter:render.facade");
+    let mut older = NativePlanner::new(intent.inspect(facts)).unwrap();
+    older.grant("player", FACADE);
+    assert_eq!(
+        older.preview(&[("player", &facade("{}", true))]).issues()[0].code,
+        "unverified_target"
+    );
+    planner.grant("mod", FACADE);
+    let ultra = facade(r#"{"tier":3}"#, false);
+    let lite = facade(r#"{"tier":1}"#, false);
+    for [a, b] in [
+        [("player", &lite), ("mod", &ultra)],
+        [("mod", &ultra), ("player", &lite)],
+    ] {
+        let preview = planner.preview(&[a, b]);
+        assert!(preview.ready());
+        assert_eq!(preview.selected().collect::<Vec<_>>(), [FACADE]);
+        assert_eq!(
+            serde_json::to_value(preview).unwrap()["selected"][FACADE]["options"]["tier"],
+            1
+        );
+    }
+    for bad in [
+        r#"{"tier":0}"#,
+        r#"{"tier":4}"#,
+        r#"{"tier":2.5}"#,
+        r#"{"tier":"3"}"#,
+        r#"{"tier":2,"extra":1}"#,
+    ] {
+        let p = planner.preview(&[("player", &facade(bad, true))]);
+        assert!(!p.ready() && p.issues()[0].code == "invalid_option");
+    }
+    for (selected, tail) in [
+        (r#"{"render.facade":1}"#, ""),
+        ("{}", r#","facadeTier":2"#),
+        (r#"{"render.facade":1}"#, r#","facadeTier":0"#),
+        (r#"{"render.facade":1}"#, r#","facadeTier":4"#),
+    ] {
+        let raw = format!(
+            r#"{{"session":"t","build":"{NATIVE_BUILD}","adapter":"{NATIVE_ADAPTER}","selected":{selected},"required":[]{tail}}}"#
+        );
+        assert!(NativeSelection::decode(&raw).is_none());
+    }
+    planner.deny(FACADE);
+    assert_eq!(planner.preview(&[("player", &ultra)]).selected().count(), 0);
 }
 
 fn wave(options: &str, required: bool) -> NativeProfile {
