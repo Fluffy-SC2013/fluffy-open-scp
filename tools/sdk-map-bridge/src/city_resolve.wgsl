@@ -124,10 +124,14 @@ fn trace_city(x:u32,y:u32,z:f32,base:vec3f,left:u32) -> vec3f {
             let sample_z=z_at(u32(q.x),u32(q.y));
             if (!(sample_z>0. && sample_z<.9999998)) { break; }
             let plane=inv_z+dot(tangent,vec2f(offset));
+            if(plane<=0.) { continue; }
             let gap=1.-sample_z-plane;
             let span=dist*inv_z/f32(frame.height);
-            if(plane<=0. || abs(gap)>inv_z*.24+span*3.) { break; }
-            let facing=max(0.,gap-eps);
+            // Smooth thickness falloff instead of a hard break avoids sudden
+            // AO cliffs on close zoom-in and oblique facade viewing angles.
+            let thick=1.-smoothstep(inv_z*.18+span*2.5,inv_z*.55+span*6.,abs(gap));
+            if(thick<=0.) { continue; }
+            let facing=max(0.,gap-eps)*thick;
             let falloff=1.-distances[k]/56.;
             horizon=max(horizon,falloff*facing/(facing+span*.95+eps));
             let delta=vec2f(gap-eps)-vec2f(.32,1.6)*span;
@@ -135,7 +139,7 @@ fn trace_city(x:u32,y:u32,z:f32,base:vec3f,left:u32) -> vec3f {
                           select(vec2f(0),vec2f(1),delta>=vec2f(0))*(1.-hit);
             if(any(crossed>vec2f(0))) {
                 let emitter=read_rgb(u32(q.x),u32(q.y));
-                let weight=dot(crossed,vec2f(.62,.38))*falloff;
+                let weight=dot(crossed,vec2f(.62,.38))*falloff*thick;
                 incoming+=emitter*emitter*weight;
                 hit+=crossed;
             }

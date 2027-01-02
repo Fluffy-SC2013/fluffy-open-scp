@@ -9,9 +9,9 @@
 #endif
 #include "sdk_device_generation.h"
 #include "sdk_storm.h"
-#include "sdk_sun.h"
 #include "sdk_wind.h"
 #include "sdk_retail.h"
+#include "sdk_sun.h"
 #include "sdk_files.h"
 #include "sdk_jobs.h"
 #include "sdk_load_accel.h"
@@ -220,6 +220,7 @@ static void prepareRetail(const IMAGE_NT_HEADERS32* nt) {
         publish=reinterpret_cast<decltype(publish)>(image+0x25160);
         shadowMatrix=image+0xbe27f0;
         if(shadowLayout(image))bindEntry(0x39eb40,{0x81,0xec,0x94,1,0,0},shadowStock,shadow);
+        shadowTune::prepare(image);
         bindEntry(0x3ec250,{0x56,0x57,0x8d,0x71,0x10},particleStock,batch);
         if(!trafficMode::bypass){
             if(!destinations35::matches(image) || target(image+0x3291cc)!=image+0x3275a0)

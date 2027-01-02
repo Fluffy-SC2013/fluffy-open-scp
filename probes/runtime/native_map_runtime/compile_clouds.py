@@ -42,7 +42,7 @@ def link(words):
         if kind == 1 and number in (0, 1):
             return token if number == 0 else (token & 0x8fff0000)
         if kind == 2:
-            if number in (1, 13, 15, 215):
+            if number in (1, 13, 14, 15, 215):
                 return token
             if number in constants:
                 return token - number + constants[number]
@@ -71,9 +71,9 @@ def link(words):
 def generate(source, output, directional):
     prefix = b"#define DIRECTIONAL_SKY 1\n" if directional else b""
     parts = link(compile_shader(prefix + source.read_bytes()))
-    # SM3 assembly includes the native atmosphere body, two extra MULs,
-    # the output MAD, version and END. Never truncate a program to fit.
-    words = 1 + 318 + 8 + 6 + sum(map(len, parts))
+    # SM3 assembly includes the native atmosphere body, the r1.y NaN guard,
+    # two extra MULs, the output MAD, version and END. Never truncate to fit.
+    words = 1 + 318 + 4 + 8 + 6 + sum(map(len, parts))
     if words > 2048:
         raise ValueError(f"{output.name} needs {words} words, limit 2048")
     lines = ["// Generated from sdk_clouds.hlsl by compile_clouds.py. Do not edit."]

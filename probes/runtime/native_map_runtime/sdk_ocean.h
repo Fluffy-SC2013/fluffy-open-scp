@@ -36,7 +36,45 @@ struct Phase {
     Device* device;
     float saved[4],value[4];
 };
-static thread_local Phase phase;
+static SRWLOCK phaseLock=SRWLOCK_INIT;
+static Phase phase;
+static bool boundTo(Device* d){
+    AcquireSRWLockShared(&phaseLock);
+    const bool hit=d && phase.device==d;
+    ReleaseSRWLockShared(&phaseLock);
+    return hit;
+}
+static Phase snapshot(Device* d){
+    AcquireSRWLockShared(&phaseLock);
+    const Phase copy=phase.device==d?phase:Phase{};
+    ReleaseSRWLockShared(&phaseLock);
+    return copy;
+}
+static void clearDevice(Device* d){
+    AcquireSRWLockExclusive(&phaseLock);
+    if(phase.device==d)phase={};
+    ReleaseSRWLockExclusive(&phaseLock);
+}
+static void reapply(Device* d,const Phase& wave){
+    if(wave.device==d && SUCCEEDED(d->SetPixelShaderConstantF(215,wave.value,1))){
+        AcquireSRWLockExclusive(&phaseLock);
+        phase=wave;
+        ReleaseSRWLockExclusive(&phaseLock);
+    }
+}
+static bool maskConstant(Device* d,UINT first,UINT n,const float* p,float* scratch){
+    AcquireSRWLockExclusive(&phaseLock);
+    if(phase.device!=d){
+        ReleaseSRWLockExclusive(&phaseLock);
+        return false;
+    }
+    const unsigned offset=4*(215u-first);
+    memcpy(scratch,p,n*16);
+    memcpy(phase.saved,p+offset,16);
+    memcpy(scratch+offset,phase.value,16);
+    ReleaseSRWLockExclusive(&phaseLock);
+    return true;
+}
 // Travel is reduced in double precision before it reaches the GPU.
 // The integer lattice repeats after 1024 cells, never at a frame boundary.
 static void cycles(double seconds,float* out){
@@ -48,48 +86,67 @@ static void cycles(double seconds,float* out){
     out[3]=1;
 }
 static void restore(Device* d){
-    if(phase.device!=d)return;
+    if(!d)return;
+    Phase copy{};
+    AcquireSRWLockExclusive(&phaseLock);
+    if(phase.device==d){
+        copy=phase;
+        phase.device=nullptr;
+    }
+    ReleaseSRWLockExclusive(&phaseLock);
+    if(!copy.device)return;
     float value[4]{};
-    phase.device=nullptr;
     // Do not undo a newer game write or an applied state block.
     if(SUCCEEDED(d->GetPixelShaderConstantF(215,value,1)) &&
-       !memcmp(value,phase.value,sizeof(value)))
-        d->SetPixelShaderConstantF(215,phase.saved,1);
+       !memcmp(value,copy.value,sizeof(value)))
+        d->SetPixelShaderConstantF(215,copy.saved,1);
 }
 // V2 has no rain or wind worker. Drive just the sky shader, on its own
 // monotonic clock. Never import fog, flash or wetness from another profile.
 static void cloudOnly(Device* d,bool inCity,bool skyOnly=false){
-    if(FAILED(d->GetPixelShaderConstantF(215,phase.saved,1)))return;
-    static thread_local ULONGLONG origin=GetTickCount64();
+    Phase next{};
+    if(FAILED(d->GetPixelShaderConstantF(215,next.saved,1)))return;
+    static const ULONGLONG origin=GetTickCount64();
     const float time=float(GetTickCount64()-origin)*.001f;
-    phase.value[0]=time*.74f;
-    phase.value[1]=time*.31f;
-    phase.value[2]=0;
-    phase.value[3]=inCity?(skyOnly?-2.f:-1.f):0.f;
-    if(SUCCEEDED(d->SetPixelShaderConstantF(215,phase.value,1)))phase.device=d;
+    next.value[0]=time*.74f;
+    next.value[1]=time*.31f;
+    next.value[2]=0;
+    next.value[3]=inCity?(skyOnly?-2.f:-1.f):0.f;
+    if(SUCCEEDED(d->SetPixelShaderConstantF(215,next.value,1))){
+        next.device=d;
+        AcquireSRWLockExclusive(&phaseLock);
+        phase=next;
+        ReleaseSRWLockExclusive(&phaseLock);
+    }
 }
 static void update(Device* d,Shader* shader,unsigned swellPercent=100){
     const unsigned type=kind(shader);
-    if(!type || FAILED(d->GetPixelShaderConstantF(215,phase.saved,1)))return;
+    Phase next{};
+    if(!type || FAILED(d->GetPixelShaderConstantF(215,next.saved,1)))return;
     if(type==3){
         // Dawn uses the shader's own c13 solar direction, including
         // split uploads. Distance is derived from the native depth map.
-        phase.value[0]=cityWind::active?float(cityWind::motion.driftX):0;
-        phase.value[1]=cityWind::active?float(cityWind::motion.driftY):0;
-        phase.value[2]=enabledSky?.29f*flash:0;
-        phase.value[3]=enabledSky?1.f+mist:0;
+        next.value[0]=cityWind::active?float(cityWind::motion.driftX):0;
+        next.value[1]=cityWind::active?float(cityWind::motion.driftY):0;
+        next.value[2]=enabledSky?.29f*flash:0;
+        next.value[3]=enabledSky?1.f+mist:0;
     }else if(type==2){
-        phase.value[0]=-.39f*wet;
-        phase.value[1]=1.35f*wet;
-        phase.value[2]=.8f*wet;
-        phase.value[3]=.18f*wet;
+        next.value[0]=-.39f*wet;
+        next.value[1]=1.35f*wet;
+        next.value[2]=.8f*wet;
+        next.value[3]=.18f*wet;
     }else{
         LARGE_INTEGER now{},rate{};
         if(!QueryPerformanceFrequency(&rate) || !QueryPerformanceCounter(&now))return;
-        cycles(double(now.QuadPart)/double(rate.QuadPart),phase.value);
-        if(cityWind::active)cityWind::motion.waves(phase.value);
-        phase.value[3]=float(swellPercent)*.01f;
+        cycles(double(now.QuadPart)/double(rate.QuadPart),next.value);
+        if(cityWind::active)cityWind::motion.waves(next.value);
+        next.value[3]=float(swellPercent)*.01f;
     }
-    if(SUCCEEDED(d->SetPixelShaderConstantF(215,phase.value,1)))phase.device=d;
+    if(SUCCEEDED(d->SetPixelShaderConstantF(215,next.value,1))){
+        next.device=d;
+        AcquireSRWLockExclusive(&phaseLock);
+        phase=next;
+        ReleaseSRWLockExclusive(&phaseLock);
+    }
 }
 }

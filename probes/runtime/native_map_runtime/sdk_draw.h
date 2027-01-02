@@ -22,7 +22,19 @@ static SlotTable<Sampler> sampler;
 using TextureWrite=HRESULT(WINAPI*)(Device*,DWORD,IDirect3DBaseTexture9*);
 static SlotTable<TextureWrite> textures;
 struct CubeBias { Device* device; DWORD requested; };
-static thread_local CubeBias cubeBias;
+static SRWLOCK cubeBiasLock=SRWLOCK_INIT;
+static CubeBias cubeBias;
+static CubeBias snapshotCubeBias(Device* d){
+    AcquireSRWLockShared(&cubeBiasLock);
+    const CubeBias copy=cubeBias.device==d?cubeBias:CubeBias{};
+    ReleaseSRWLockShared(&cubeBiasLock);
+    return copy;
+}
+static void clearCubeBias(Device* d){
+    AcquireSRWLockExclusive(&cubeBiasLock);
+    if(cubeBias.device==d)cubeBias={};
+    ReleaseSRWLockExclusive(&cubeBiasLock);
+}
 enum class ReflectionType { Unknown, Other, Cube };
 struct Reflection { ReflectionType type; };
 static thread_local Reflection reflection;
@@ -88,6 +100,38 @@ static thread_local bool skyReady;
 static thread_local Device* current;
 static thread_local LONG stamp;
 static volatile LONG generation,disabled,recording;
+// BeginScene runs on SimCity's main thread while RenderCmdQueue::Play replays
+// shader/constant/rasterizer/EndScene calls on a render worker thread.
+// Carry per-frame scene inputs across threads via an atomic serial + snapshot
+// without turning on cross-thread numeric state deduplication.
+static std::atomic<Device*> sceneOwner{nullptr};
+static std::atomic<LONG> sceneSerial{0};
+static SRWLOCK sceneLock=SRWLOCK_INIT;
+struct SceneSnapshot {
+    Device* device=nullptr;
+    bool active=false;
+#ifdef OPENSCP_SKYLINE_COMPARE
+    bool showReference=false;
+#endif
+#if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
+    rainSky::Weights weather{};
+    bool skyReady=false;
+#endif
+#ifdef OPENSCP_OCEAN_PHASE
+    float wet=0,mist=0,flash=0;
+    bool enabledSky=false;
+    bool windActive=false;
+    cityWind::Motion windMotion{};
+#endif
+#ifdef OPENSCP_FACADE_COMPARE
+    bool facadeHeld=false;
+#endif
+#ifdef OPENSCP_SCENE107
+    bool illuminate=false;
+#endif
+};
+static SceneSnapshot publishedScene;
+static thread_local LONG adoptedSerial=0;
 static bool drawCacheOff(){
     static const bool off=[](){
         char buf[16]={};
@@ -96,6 +140,16 @@ static bool drawCacheOff(){
     }();
     return off;
 }
+#ifdef OPENSCP_SCENE111
+static bool shadowTuningOff(){
+    static const bool off=[](){
+        char buf[16]={};
+        DWORD n=GetEnvironmentVariableA("OPENSCP_DISABLE_SHADOW_TUNING",buf,sizeof(buf));
+        return n>0 && n<sizeof(buf) && (buf[0]=='1' || buf[0]=='y' || buf[0]=='Y' || buf[0]=='t' || buf[0]=='T');
+    }();
+    return off;
+}
+#endif
 // Compare the effective binding after contour selection, never the
 // caller's shader. Keep only the numeric identity for the current scene.
 struct PixelBinding {uintptr_t address;LONG epoch;bool known;Request request;};
@@ -110,7 +164,94 @@ static bool eligible(Device* d){
 // An uncached write (for example packed constants) revokes numeric
 // reuse for the frame. It does not end the device's scene. Effects
 // which revalidate actual bindings must not depend on that cache.
-static bool activeScene(Device* d){return current==d && !disabled && !recording;}
+// Cross-thread RCQ playback still belongs to the active scene of device d.
+static bool activeScene(Device* d){
+    return d && !disabled && !recording &&
+           (current==d || sceneOwner.load(std::memory_order_acquire)==d);
+}
+static Device* activeDevice(){
+    return current?current:sceneOwner.load(std::memory_order_acquire);
+}
+static void publishScene(Device* d,bool active){
+    SceneSnapshot snap{};
+    snap.device=active?d:nullptr;
+    snap.active=active;
+#ifdef OPENSCP_SKYLINE_COMPARE
+    snap.showReference=showReference;
+#endif
+#if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
+    snap.weather=weather;
+    snap.skyReady=skyReady;
+#endif
+#ifdef OPENSCP_OCEAN_PHASE
+    snap.wet=ocean::wet;
+    snap.mist=ocean::mist;
+    snap.flash=ocean::flash;
+    snap.enabledSky=ocean::enabledSky;
+    snap.windActive=cityWind::active;
+    snap.windMotion=cityWind::motion;
+#endif
+#ifdef OPENSCP_FACADE_COMPARE
+    snap.facadeHeld=facadeCompare::held;
+#endif
+#ifdef OPENSCP_SCENE107
+    snap.illuminate=city_vk::illuminate;
+#endif
+    AcquireSRWLockExclusive(&sceneLock);
+    publishedScene=snap;
+    const LONG next=sceneSerial.fetch_add(1,std::memory_order_acq_rel)+1;
+    sceneOwner.store(active?d:nullptr,std::memory_order_release);
+    ReleaseSRWLockExclusive(&sceneLock);
+    adoptedSerial=next;
+}
+static void clearScene(Device* d){
+    AcquireSRWLockExclusive(&sceneLock);
+    if(!d || publishedScene.device==d){
+        publishedScene={};
+        sceneOwner.store(nullptr,std::memory_order_release);
+    }
+    const LONG next=sceneSerial.fetch_add(1,std::memory_order_acq_rel)+1;
+    ReleaseSRWLockExclusive(&sceneLock);
+    adoptedSerial=next;
+}
+#ifdef OPENSCP_OCEAN_PHASE
+static void bindWind(Device*);
+#endif
+static void syncSceneThread(Device* d){
+    const LONG cur=sceneSerial.load(std::memory_order_acquire);
+    if(adoptedSerial==cur)return;
+    SceneSnapshot snap{};
+    AcquireSRWLockShared(&sceneLock);
+    snap=publishedScene;
+    const LONG synced=sceneSerial.load(std::memory_order_acquire);
+    ReleaseSRWLockShared(&sceneLock);
+    adoptedSerial=synced;
+    const bool match=d && snap.active && snap.device==d;
+#ifdef OPENSCP_SKYLINE_COMPARE
+    showReference=match?snap.showReference:false;
+#endif
+#if defined(OPENSCP_SKYLINE_VULKAN) && defined(OPENSCP_SKYLINE_UNIFIED)
+    weather=match?snap.weather:rainSky::Weights{};
+    skyReady=match?snap.skyReady:false;
+#endif
+#ifdef OPENSCP_OCEAN_PHASE
+    ocean::wet=match?snap.wet:0;
+    ocean::mist=match?snap.mist:0;
+    ocean::flash=match?snap.flash:0;
+    ocean::enabledSky=match?snap.enabledSky:false;
+    cityWind::active=match?snap.windActive:false;
+    if(match && snap.windActive){
+        cityWind::motion=snap.windMotion;
+        bindWind(d);
+    }
+#endif
+#ifdef OPENSCP_FACADE_COMPARE
+    facadeCompare::held=match?snap.facadeHeld:false;
+#endif
+#ifdef OPENSCP_SCENE107
+    city_vk::illuminate=match?snap.illuminate:false;
+#endif
+}
 static bool bindingCurrent(Device* d){
     return boundPixel.known && boundPixel.epoch==ReadAcquire(&shaderEpoch) &&
            current==d && stamp==generation && !disabled && !recording;
@@ -156,7 +297,7 @@ struct SideGuard {
     SideGuard(){AcquireSRWLockExclusive(&sideLock);}
     ~SideGuard(){ReleaseSRWLockExclusive(&sideLock);}
 };
-struct FacadeCull {Device* device;DWORD requested;bool applied;};
+struct FacadeCull {Device* device;DWORD requested;bool applied;bool building;bool shadowBias;};
 static FacadeCull facadeCull;
 static bool writeCull(Device* d,DWORD mode){
     const auto set=render.get(d);
@@ -173,14 +314,26 @@ static void restoreCull(Device* d,bool finishScene=false){
     if(!d)return;
     SideGuard guard;
     if(finishScene && facadeScene==d)facadeScene=nullptr;
+    if(finishScene && facadeCull.device==d){
+        facadeCull.building=false;
+        facadeCull.shadowBias=false;
+    }
     restoreLocked(d);
+}
+static bool wantsShadowTwoSided(Device* d){
+    return !shadowTuningOff() && facadeCull.shadowBias &&
+           facadeCull.device==d && facadeCull.requested==D3DCULL_CW;
 }
 static void facadeSides(Device* d,IDirect3DPixelShader9* shader){
     if(facadeScene!=d || recording)return;
     const bool building=facadeCompare::building(d,shader);
     SideGuard guard;
     if(facadeScene!=d || recording)return;
-    if(!building){restoreLocked(d);return;}
+    if(facadeCull.device==d)facadeCull.building=building;
+    if(!building){
+        if(!wantsShadowTwoSided(d))restoreLocked(d);
+        return;
+    }
     if(facadeCull.applied)return;
     DWORD mode=0;
     if(FAILED(d->GetRenderState(D3DRS_CULLMODE,&mode))){
@@ -189,7 +342,8 @@ static void facadeSides(Device* d,IDirect3DPixelShader9* shader){
         if(facadeCull.device!=d)return;
         mode=facadeCull.requested;
     }
-    if(mode==D3DCULL_NONE || writeCull(d,D3DCULL_NONE))facadeCull={d,mode,true};
+    if(mode==D3DCULL_NONE || writeCull(d,D3DCULL_NONE))
+        facadeCull={d,mode,true,true,facadeCull.device==d && facadeCull.shadowBias};
 }
 static void inheritCull(Device* d){
     if(!d || facadeScene!=d || recording)return;
@@ -202,19 +356,68 @@ static bool weatherPass(Device* d){return activeScene(d);}
 // VS c255 is outside all four stock vertex banks (highest constant 248).
 // Restore the previous value only if no intervening client changed it.
 struct Canopy {Device* device;float saved[4],value[4];};
-static thread_local Canopy canopy;
+static SRWLOCK canopyLock=SRWLOCK_INIT;
+static Canopy canopy;
+static void clearCanopy(Device* d){
+    AcquireSRWLockExclusive(&canopyLock);
+    if(canopy.device==d)canopy={};
+    ReleaseSRWLockExclusive(&canopyLock);
+}
+static bool maskCanopy(Device* d,UINT first,UINT n,const float* p,float* scratch){
+    AcquireSRWLockExclusive(&canopyLock);
+    if(canopy.device!=d){
+        ReleaseSRWLockExclusive(&canopyLock);
+        return false;
+    }
+    const unsigned offset=4*(255u-first);
+    memcpy(scratch,p,n*16);
+    memcpy(canopy.saved,p+offset,16);
+    memcpy(scratch+offset,canopy.value,16);
+    ReleaseSRWLockExclusive(&canopyLock);
+    return true;
+}
 static void restoreWind(Device* d){
-    if(!d || canopy.device!=d)return;
-    canopy.device=nullptr;
+    if(!d)return;
+    Canopy copy{};
+    AcquireSRWLockExclusive(&canopyLock);
+    if(canopy.device==d){
+        copy=canopy;
+        canopy.device=nullptr;
+    }
+    ReleaseSRWLockExclusive(&canopyLock);
+    if(!copy.device)return;
     float actual[4];
     if(SUCCEEDED(d->GetVertexShaderConstantF(255,actual,1)) &&
-       !memcmp(actual,canopy.value,sizeof(actual)))d->SetVertexShaderConstantF(255,canopy.saved,1);
+       !memcmp(actual,copy.value,sizeof(actual)))d->SetVertexShaderConstantF(255,copy.saved,1);
 }
 static void bindWind(Device* d){
-    if(!cityWind::active || canopy.device)return;
-    if(FAILED(d->GetVertexShaderConstantF(255,canopy.saved,1)))return;
-    cityWind::motion.trees(canopy.value);
-    if(SUCCEEDED(d->SetVertexShaderConstantF(255,canopy.value,1)))canopy.device=d;
+    if(!d || !cityWind::active)return;
+    AcquireSRWLockShared(&canopyLock);
+    const bool already=canopy.device!=nullptr;
+    ReleaseSRWLockShared(&canopyLock);
+    if(already)return;
+    Canopy next{};
+    if(FAILED(d->GetVertexShaderConstantF(255,next.saved,1)))return;
+    cityWind::motion.trees(next.value);
+    if(SUCCEEDED(d->SetVertexShaderConstantF(255,next.value,1))){
+        next.device=d;
+        AcquireSRWLockExclusive(&canopyLock);
+        canopy=next;
+        ReleaseSRWLockExclusive(&canopyLock);
+    }
+}
+static void inheritOcean(Device* d){
+    if(!d || !weatherPass(d) || ocean::boundTo(d))return;
+    Microsoft::WRL::ComPtr<IDirect3DPixelShader9> shader;
+    if(d->GetPixelShader(&shader)!=D3D_OK || !shader)return;
+    const unsigned type=ocean::kind(shader.Get());
+    if(!type)return;
+#ifdef OPENSCP_SKYLINE_COMPARE
+    if(!ocean::enabledSky && !showReference && type==3 && sdkCloudCity())
+        ocean::cloudOnly(d,true,true);
+    else
+#endif
+        ocean::update(d,shader.Get());
 }
 #endif
 static HRESULT WINAPI begin(Device* d){
@@ -294,14 +497,18 @@ static HRESULT WINAPI begin(Device* d){
         reflection={};
         stamp=generation;
         current=d;
+        publishScene(d,true);
         inheritCubeBias(d);
 #ifdef OPENSCP_OCEAN_PHASE
         bindWind(d);
 #endif
+    }else{
+        publishScene(d,false);
     }
     return hr;
 }
 static HRESULT WINAPI end(Device* d){
+    syncSceneThread(d);
 #ifdef OPENSCP_SCENE111
     restoreCull(d,true);
 #endif
@@ -334,8 +541,7 @@ static HRESULT WINAPI end(Device* d){
 #ifdef OPENSCP_FACADE_COMPARE
 #ifdef OPENSCP_SCENE111
     const bool split=sdkCityActive() && comparisonAtResolve();
-    const auto comparison=facadeCompare::feedback;
-    facadeCompare::feedback=facadeCompare::Feedback::Off;
+    const facadeCompare::Feedback comparison=facadeCompare::feedback.exchange(facadeCompare::Feedback::Off);
 #endif
     facadeCompare::held=false;
 #ifdef OPENSCP_SCENE107
@@ -345,6 +551,7 @@ static HRESULT WINAPI end(Device* d){
 #endif
     resident::drop();
     current=nullptr;
+    clearScene(d);
     invalidate();
     HRESULT hr=stop.get(d)(d);
 #if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
@@ -431,15 +638,17 @@ static void resume(){
     }
 }
 static HRESULT WINAPI apply(Block* b){
+    Device* const active=activeDevice();
+    syncSceneThread(active);
 #ifdef OPENSCP_SCENE111
     const auto scene=facadeScene.load();
     restoreCull(scene);
 #endif
 #ifdef OPENSCP_OCEAN_PHASE
-    if(current)ocean::restore(current);
-    restoreWind(current);
+    if(active)ocean::restore(active);
+    restoreWind(active);
 #endif
-    if(current)restoreCubeBias(current);
+    if(active)restoreCubeBias(active);
     invalidate();
     HRESULT hr=replay.get(b)(b);
     resume();
@@ -447,7 +656,10 @@ static HRESULT WINAPI apply(Block* b){
     inheritCull(scene);
 #endif
 #ifdef OPENSCP_OCEAN_PHASE
-    if(current && !recording && !disabled)bindWind(current);
+    if(active && !recording && !disabled){
+        bindWind(active);
+        inheritOcean(active);
+    }
 #endif
     return hr;
 }
@@ -459,28 +671,28 @@ static void watch(Block** out){
     if(!out || !*out || !attach(*out,5,apply,replay))InterlockedExchange(&disabled,1);
 }
 static HRESULT WINAPI create(Device* d,D3DSTATEBLOCKTYPE kind,Block** out){
+    syncSceneThread(d);
 #ifdef OPENSCP_SCENE111
     restoreCull(d);
 #endif
 #ifdef OPENSCP_OCEAN_PHASE
-    const auto wave=ocean::phase;
+    const auto wave=ocean::snapshot(d);
     restoreWind(d);
     ocean::restore(d);
 #endif
     // Captured state must describe the game's request, not the transient
     // reflection adjustment. Keep the current draw unchanged after capture.
-    const auto prior=cubeBias;
+    const auto prior=snapshotCubeBias(d);
     restoreCubeBias(d);
     HRESULT hr=make.get(d)(d,kind,out);
 #ifdef OPENSCP_SCENE111
     inheritCull(d);
 #endif
 #ifdef OPENSCP_OCEAN_PHASE
-    if(current==d && !recording)bindWind(d);
-    if(wave.device==d && SUCCEEDED(d->SetPixelShaderConstantF(215,wave.value,1)))
-        ocean::phase=wave;
+    if(activeScene(d))bindWind(d);
+    ocean::reapply(d,wave);
 #endif
-    if(prior.device==d && !recording && !cubeBias.device)
+    if(prior.device==d && !recording && !snapshotCubeBias(d).device)
         d->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,prior.requested);
     if(SUCCEEDED(hr))watch(out);
     return hr;
@@ -501,8 +713,8 @@ static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
     {SideGuard guard;if(facadeCull.device==d)facadeCull={};}
 #endif
 #ifdef OPENSCP_OCEAN_PHASE
-    if(ocean::phase.device==d)ocean::phase={};
-    if(canopy.device==d)canopy={};
+    ocean::clearDevice(d);
+    clearCanopy(d);
 #endif
 #ifdef OPENSCP_SCENE74
     composite::end(d);
@@ -510,12 +722,13 @@ static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
 #ifdef OPENSCP_SCENE73
     {live73::Guard lock(true);live73::close();}
 #endif
-    if(cubeBias.device==d)cubeBias={};
+    clearCubeBias(d);
 #ifdef OPENSCP_SKYLINE_VULKAN
     city_vk::reset();
 #endif
     resident::drop();
     current=nullptr;
+    clearScene(d);
     invalidate();
     sceneDevice::lost();
     trimCompiled(d,0);
@@ -587,17 +800,59 @@ template<class F> static HRESULT scalar(Device* d,unsigned key,DWORD value,F sen
     return hr;
 }
 static HRESULT WINAPI setRender(Device* d,D3DRENDERSTATETYPE k,DWORD v){
+    syncSceneThread(d);
     auto send=[&](){return render.get(d)(d,k,v);};
 #ifdef OPENSCP_SCENE111
     if(k==D3DRS_CULLMODE && !recording && city_vk::ultraProfile() &&
        (v==D3DCULL_NONE || v==D3DCULL_CW || v==D3DCULL_CCW)){
         SideGuard guard;
+        const bool biasOn=facadeScene==d && !shadowTuningOff() &&
+                          facadeCull.device==d && facadeCull.shadowBias;
         if(facadeCull.device==d && facadeCull.applied){
             facadeCull.requested=v;
-            return D3D_OK;
+            // Keep D3DCULL_NONE for matched building shaders or CW casters in
+            // shadow passes; restore explicit CCW (terrain) during shadow bias.
+            if(facadeCull.building || (biasOn && v==D3DCULL_CW))return D3D_OK;
+            const auto hr=scalar(d,unsigned(k),v,send);
+            if(hr==D3D_OK)facadeCull.applied=false;
+            return hr;
+        }
+        if(biasOn && v==D3DCULL_CW){
+            if(writeCull(d,D3DCULL_NONE)){
+                facadeCull={d,v,true,facadeCull.building,true};
+                return D3D_OK;
+            }
         }
         const auto hr=scalar(d,unsigned(k),v,send);
-        if(hr==D3D_OK && !facadeCull.applied)facadeCull={d,v,false};
+        if(hr==D3D_OK && !facadeCull.applied)
+            facadeCull={d,v,false,facadeCull.device==d && facadeCull.building,
+                        facadeCull.device==d && facadeCull.shadowBias};
+        return hr;
+    }
+    if(k==D3DRS_DEPTHBIAS && !recording && facadeScene==d && !shadowTuningOff()){
+        const auto hr=scalar(d,unsigned(k),v,send);
+        if(hr==D3D_OK){
+            // Retail CSM sets a float depth bias (e.g. 0.00025..0.001f); ignore
+            // synthetic sub-1e-7 integer test words. Only suspend D3DCULL_CW
+            // (thin balcony/eave casters), never terrain's D3DCULL_CCW.
+            const bool biasOn=(v&0x7fffffffu)>=0x34000000u;
+            SideGuard guard;
+            if(facadeScene==d && !recording){
+                if(facadeCull.device!=d){
+                    DWORD mode=0;
+                    if(SUCCEEDED(d->GetRenderState(D3DRS_CULLMODE,&mode)))
+                        facadeCull={d,mode,false,false,false};
+                }
+                if(facadeCull.device==d){
+                    facadeCull.shadowBias=biasOn;
+                    if(biasOn && facadeCull.requested==D3DCULL_CW && !facadeCull.applied){
+                        if(writeCull(d,D3DCULL_NONE))facadeCull.applied=true;
+                    }else if(!biasOn && !facadeCull.building && facadeCull.applied){
+                        restoreLocked(d);
+                    }
+                }
+            }
+        }
         return hr;
     }
 #endif
@@ -669,11 +924,18 @@ static bool cubeLodBiasConfig(DWORD& outBits){
 }
 static constexpr unsigned cubeBiasKey=256+6*16+D3DSAMP_MIPMAPLODBIAS;
 static void restoreCubeBias(Device* d){
-    if(cubeBias.device!=d || recording)return;
-    const DWORD requested=cubeBias.requested;
+    if(!d || recording)return;
+    CubeBias copy{};
+    AcquireSRWLockExclusive(&cubeBiasLock);
+    if(cubeBias.device==d){
+        copy=cubeBias;
+        cubeBias={};
+    }
+    ReleaseSRWLockExclusive(&cubeBiasLock);
+    if(!copy.device)return;
+    const DWORD requested=copy.requested;
     const HRESULT hr=sampler.get(d)(d,6,D3DSAMP_MIPMAPLODBIAS,requested);
     if(hr==D3D_OK){
-        cubeBias={};
         if(eligible(d))sdk_draw_scalar(&state,cubeBiasKey,requested,true);
     }else invalidate();
 }
@@ -682,12 +944,20 @@ static void restoreCubeBias(Device* d){
 // key and restore path as explicit sampler writes.
 static HRESULT WINAPI setSampler(Device*,DWORD,D3DSAMPLERSTATETYPE,DWORD);
 static void applyCubeBias(Device* d,DWORD bits){
-    if(cubeBias.device || !activeScene(d) ||
+    if(!activeScene(d) ||
        (*reinterpret_cast<void***>(d))[69]!=reinterpret_cast<void*>(setSampler))return;
+    AcquireSRWLockShared(&cubeBiasLock);
+    const bool already=cubeBias.device!=nullptr;
+    ReleaseSRWLockShared(&cubeBiasLock);
+    if(already)return;
     DWORD requested=0;
     if(d->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&requested)!=D3D_OK || requested==bits)return;
     auto send=[&](){return sampler.get(d)(d,6,D3DSAMP_MIPMAPLODBIAS,bits);};
-    if(scalar(d,cubeBiasKey,bits,send)==D3D_OK)cubeBias={d,requested};
+    if(scalar(d,cubeBiasKey,bits,send)==D3D_OK){
+        AcquireSRWLockExclusive(&cubeBiasLock);
+        cubeBias={d,requested};
+        ReleaseSRWLockExclusive(&cubeBiasLock);
+    }
 }
 // EndScene restores the application bias but D3D9 retains texture bindings.
 static void inheritCubeBias(Device* d){
@@ -708,8 +978,8 @@ static void reflectionBound(Device* d,IDirect3DBaseTexture9* value){
     // A foreign thread must revoke the render thread's cached type.
     if(!current && !disabled)invalidate();
     DWORD bits=0;
-    const bool enabled=current==d && cubeLodBiasConfig(bits);
-    if(cubeBias.device!=d && !enabled){
+    const bool enabled=activeScene(d) && cubeLodBiasConfig(bits);
+    if(snapshotCubeBias(d).device!=d && !enabled){
         reflection={};
         return;
     }
@@ -719,6 +989,7 @@ static void reflectionBound(Device* d,IDirect3DBaseTexture9* value){
     else if(enabled)applyCubeBias(d,bits);
 }
 static HRESULT WINAPI setTexture(Device* d,DWORD i,IDirect3DBaseTexture9* value){
+    syncSceneThread(d);
 #if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
     if(auto page=managed::asPage(value)){
         const HRESULT status=page->bindTo(d,i,textures.get(d));
@@ -734,6 +1005,7 @@ static HRESULT WINAPI setTexture(Device* d,DWORD i,IDirect3DBaseTexture9* value)
     return hr;
 }
 static HRESULT WINAPI setSampler(Device* d,DWORD i,D3DSAMPLERSTATETYPE k,DWORD v){
+    syncSceneThread(d);
     const bool scoped=i==6 && k==D3DSAMP_MIPMAPLODBIAS && !recording;
     const DWORD requested=v;
     DWORD biasBits=0;
@@ -754,8 +1026,11 @@ static HRESULT WINAPI setSampler(Device* d,DWORD i,D3DSAMPLERSTATETYPE k,DWORD v
     auto send=[&](){return sampler.get(d)(d,i,k,v);};
     const HRESULT hr=i<16 && unsigned(k)<16?scalar(d,256+i*16+unsigned(k),v,send):send();
     if(scoped && hr==D3D_OK){
-        if(v!=requested)cubeBias={d,requested};
-        else if(cubeBias.device==d)cubeBias={};
+        if(v!=requested){
+            AcquireSRWLockExclusive(&cubeBiasLock);
+            cubeBias={d,requested};
+            ReleaseSRWLockExclusive(&cubeBiasLock);
+        }else clearCubeBias(d);
     }
     return hr;
 }
@@ -767,6 +1042,7 @@ static HRESULT WINAPI setStage(Device* d,DWORD i,D3DTEXTURESTAGESTATETYPE k,DWOR
     return i<8 && unsigned(k)<32?scalar(d,512+i*32+unsigned(k),v,send):send();
 }
 template<bool ps> static HRESULT WINAPI setConstants(Device* d,UINT first,const float* p,UINT n){
+    syncSceneThread(d);
     auto send=[&](){return (ps?pixel:vertex).get(d)(d,first,p,n);};
     if(!p || (unsigned(p)&3) || first>=256 || !n || n>256-first){
         invalidate();
@@ -780,17 +1056,10 @@ template<bool ps> static HRESULT WINAPI setConstants(Device* d,UINT first,const 
     if(weatherPass(d) && n>1){
         constexpr unsigned slot=ps?215:255;
         if(first<=slot && slot-first<n){
-            auto keep=[&](auto& binding){
-                if(binding.device!=d)return;
-                static thread_local float weatherBank[256*4];
-                const unsigned offset=4*(slot-first);
-                memcpy(weatherBank,p,n*16);
-                memcpy(binding.saved,p+offset,16);
-                memcpy(weatherBank+offset,binding.value,16);
-                p=weatherBank;
-            };
-            if constexpr(ps)keep(ocean::phase);
-            else keep(canopy);
+            static thread_local float weatherBank[256*4];
+            const bool masked=ps?ocean::maskConstant(d,first,n,p,weatherBank)
+                                :maskCanopy(d,first,n,p,weatherBank);
+            if(masked)p=weatherBank;
         }
     }
 #endif
@@ -803,7 +1072,7 @@ template<bool ps> static HRESULT WINAPI setConstants(Device* d,UINT first,const 
 #else
     constexpr bool directional=false;
 #endif
-    if(current==d && !recording && !disabled && skyReady &&
+    if(activeScene(d) && skyReady &&
        (n>=5 || directional || weather.cover || weather.mist || weather.clearing)){
         static thread_local float adjusted[256*4];
         p=rainSky::adjust(p,n,weather,adjusted,directional);
@@ -895,6 +1164,7 @@ static HRESULT WINAPI setRect(Device* d,const RECT* p){
     });
 }
 static HRESULT WINAPI setTarget(Device* d,DWORD slot,IDirect3DSurface9* surface){
+    syncSceneThread(d);
 #ifdef OPENSCP_SCENE74
     if(!slot && scenePass(d))composite::leavingTarget(d,surface);
 #endif
@@ -906,6 +1176,7 @@ static HRESULT WINAPI setTarget(Device* d,DWORD slot,IDirect3DSurface9* surface)
 }
 #ifdef OPENSCP_SCENE74
 static HRESULT WINAPI setDepth(Device* d,IDirect3DSurface9* surface){
+    syncSceneThread(d);
     if(scenePass(d))composite::leavingDepth(d,surface);
     return depths.get(d)(d,surface);
 }

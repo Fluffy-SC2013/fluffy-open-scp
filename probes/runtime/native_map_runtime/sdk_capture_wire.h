@@ -38,6 +38,7 @@ inline UINT pitchFor(UINT w){return ((w+63u)&~63u)*4;}
 #ifndef _WIN64
 // UI and render entry points are in separate translation units.
 inline volatile LONG installed=0,available=0,recording=0,nextSession=0;
+inline volatile LONG captureDenied=0,firstFrameFailed=0;
 inline volatile LONG photoHud=0,photoScene=0;
 inline volatile LONG received=0;
 // Borrowed only until the GPU copy is submitted, never retained across frames.
@@ -56,13 +57,20 @@ inline wchar_t notice[512]{};
 inline bool photo(bool scene){
     if(!ReadAcquire(&available))return false;
     auto& count=scene?photoScene:photoHud;
-    if(ReadAcquire(&count)<4)InterlockedIncrement(&count);
-    return true;
+    for(;;){
+        const LONG current=ReadAcquire(&count);
+        if(current>=4)return false;
+        if(InterlockedCompareExchange(&count,current+1,current)==current)return true;
+    }
 }
 inline bool toggle(bool scene){
     if(InterlockedExchange(&recording,0))return true;
     if(!ReadAcquire(&available))return false;
-    const LONG token=InterlockedIncrement(&nextSession);
+    LONG token=InterlockedIncrement(&nextSession);
+    if(token<=0 || token>=0x3fffffffL){
+        InterlockedCompareExchange(&nextSession,1,token);
+        token=1;
+    }
     InterlockedExchange(&recording,scene?-token:token);
     return true;
 }

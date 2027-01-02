@@ -195,6 +195,7 @@ static unsigned nextVariant;
 #ifdef OPENSCP_SDK_PRELOAD
 static volatile LONG shaderEpoch;
 namespace draw {
+static void syncSceneThread(IDirect3DDevice9*);
 #if defined(OPENSCP_SCENE73) || defined(OPENSCP_SCENE74)
 extern "C" bool sdkCityFrameReady();
 static bool scenePass(IDirect3DDevice9*);
@@ -530,13 +531,15 @@ static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,u
     if(auto words=lotAtlas::protect(body,n+1,out))return words;
 #endif
 #ifdef OPENSCP_OCEAN_PHASE
-    if(alt && ((alt->fog=weatherMaterial::fog(body,n+1,alt->ocean)) ||
-               weatherMaterial::road(body,n+1,alt->ocean))){
-        // The stock body remains the fallback if variant creation fails.
-        alt->road=!alt->fog;
-        out[0]=0xffff0300;
-        memcpy(out+1,body,(n+1)*4);
-        return n+2;
+    if(alt){
+        alt->fog=weatherMaterial::fog(body,n+1,alt->ocean);
+        if(alt->fog || weatherMaterial::road(body,n+1,alt->ocean)){
+            // The stock body remains the fallback if variant creation fails.
+            alt->road=!alt->fog;
+            out[0]=0xffff0300;
+            memcpy(out+1,body,(n+1)*4);
+            return n+2;
+        }
     }
 #endif
     if(!depth && !sdk_material_candidate(n+1))return 0;
@@ -995,6 +998,9 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
 #include "sdk_scene_composite.h"
 #endif
 static HRESULT WINAPI setShader(IDirect3DDevice9* device, IDirect3DPixelShader9* shader) {
+#ifdef OPENSCP_SDK_PRELOAD
+    draw::syncSceneThread(device);
+#endif
 #ifdef OPENSCP_OCEAN_PHASE
     ocean::restore(device);
     if(sdkSelectedMaterials()){

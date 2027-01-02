@@ -59,9 +59,13 @@ struct Photo {
             try{
                 png(temp,buf.data(),w,h);
                 if(!MoveFileW(temp.c_str(),path.c_str()))throw E_FAIL;
-                if(!ReadAcquire(&wire.saved) && path.size()<_countof(wire.filename)){
-                    wcscpy_s(wire.filename,path.c_str());
-                    InterlockedExchange(&wire.saved,1);
+                if(!ReadAcquire(&wire.saved)){
+                    if(path.size()<_countof(wire.filename)){
+                        wcscpy_s(wire.filename,path.c_str());
+                        InterlockedExchange(&wire.saved,1);
+                    }else{
+                        warning(L"截图路径过长，无法发送保存通知。",L"Screenshot saved, but path exceeded notification limit.");
+                    }
                 }
             }catch(...){
                 DeleteFileW(temp.c_str());
@@ -79,7 +83,7 @@ struct Reader {
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> list;
     Handle event;
-    UINT width=0,height=0,pitch=0;
+    UINT width=0,height=0,pitch=0,vendorId=0x10de;
     UINT64 plane=0;
     void init(const Wire& c,HANDLE surface,HANDLE signal){
         width=c.width;height=c.height;pitch=c.pitch;
@@ -89,6 +93,8 @@ struct Reader {
         ComPtr<IDXGIAdapter1> adapter;
         check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
         check(factory->EnumAdapterByLuid(c.adapter,IID_PPV_ARGS(&adapter)));
+        DXGI_ADAPTER_DESC1 adesc{};
+        if(SUCCEEDED(adapter->GetDesc1(&adesc)))vendorId=adesc.VendorId;
         ComPtr<ID3D12Device> dev;
         check(D3D12CreateDevice(adapter.Get(),D3D_FEATURE_LEVEL_11_0,IID_PPV_ARGS(&dev)));
         check(dev->OpenSharedHandle(surface,IID_PPV_ARGS(&buffer)));
@@ -108,19 +114,31 @@ struct Reader {
         event.h=CreateEventW(nullptr,FALSE,FALSE,nullptr);
         if(!event)throw E_FAIL;
     }
-    void wait(ID3D12Fence* fence,UINT64 serial){
+    void wait(ID3D12Fence* fence,UINT64 serial,const Wire& c,HANDLE parent){
+        const auto completed=fence->GetCompletedValue();
+        if(completed==UINT64_MAX)throw E_FAIL;
+        if(completed>=serial)return;
         check(fence->SetEventOnCompletion(serial,event.h));
-        if(WaitForSingleObject(event.h,3000)!=WAIT_OBJECT_0 || fence->GetCompletedValue()==UINT64_MAX)throw E_FAIL;
+        // Slice waits so a 3+ s large-city GPU/sim hitch does not kill the
+        // capture worker, while device removal or parent exit aborts quickly.
+        for(unsigned slice=0;slice<30;++slice){
+            const DWORD res=WaitForSingleObject(event.h,1000);
+            const auto now=fence->GetCompletedValue();
+            if(now==UINT64_MAX)throw E_FAIL;
+            if(res==WAIT_OBJECT_0 || now>=serial)return;
+            if(ReadAcquire(&c.quit)!=0 || WaitForSingleObject(parent,0)!=WAIT_TIMEOUT)throw E_FAIL;
+        }
+        throw E_FAIL;
     }
-    void read(unsigned index,LONG serial,std::vector<BYTE>& destination){
-        wait(pending.Get(),serial);
+    void read(unsigned index,LONG serial,std::vector<BYTE>& destination,const Wire& c,HANDLE parent){
+        wait(pending.Get(),serial,c,parent);
         check(allocator->Reset());check(list->Reset(allocator.Get(),nullptr));
         list->CopyBufferRegion(stage.Get(),0,buffer.Get(),plane*index,plane);
         check(list->Close());
         ID3D12CommandList* batch=list.Get();
         queue->ExecuteCommandLists(1,&batch);
         check(queue->Signal(done.Get(),serial));
-        wait(done.Get(),serial);
+        wait(done.Get(),serial,c,parent);
         const unsigned row=4*width;
         destination.resize(row*height);
         void* map=nullptr;
@@ -162,22 +180,32 @@ class VideoPump {
     std::deque<Job> jobs;
     std::vector<std::vector<BYTE>> spare;
     bool quitting=false;
+    Video* activeMovie=nullptr;
     std::thread thread;
     Wire& wire;
     const wstring folder;
     const DWORD game;
     const bool test,enabled;
-    const UINT w,h,limit;
+    const UINT w,h,vendorId,limit;
     void run(){
         Video movie;movie.pid=game;
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            activeMovie=&movie;
+        }
+        struct Detach {
+            std::mutex& m; Video*& slot;
+            ~Detach(){std::lock_guard<std::mutex> g(m); slot=nullptr;}
+        } detach{lock,activeMovie};
         LONG bad=0;
         std::vector<BYTE> previous;
         auto fail=[&](LONG token){
             bad=token;
             InterlockedExchange(&wire.failed,token);
             movie.finish();
-            if(!test)warning(L"录像未完成，请检查编码器和磁盘空间。截图仍可使用。",
-                             L"Video recording failed. Check the encoder and free space. Screenshots are still available.");
+            if(!test && !movie.cancelled.load(std::memory_order_acquire))
+                warning(L"录像未完成，请检查编码器和磁盘空间。截图仍可使用。",
+                        L"Video recording failed. Check the encoder and free space. Screenshots are still available.");
         };
         auto position=[&](UINT64 t){return t>movie.began?((t-movie.began)*60+500)/1000:0;};
         auto close=[&](UINT64 stopped){
@@ -206,7 +234,7 @@ class VideoPump {
             if(token==bad)continue;
             if(token!=movie.session){
                 close(job.stamp);
-                if(!enabled || !movie.begin(folder,token,job.stamp,w,h)){fail(token);continue;}
+                if(!enabled || !movie.begin(folder,token,job.stamp,w,h,vendorId)){fail(token);continue;}
             }
             const auto due=position(job.stamp);
             if(movie.count && due>movie.count+120)movie.began=job.stamp-movie.count*1000/60;
@@ -221,8 +249,8 @@ class VideoPump {
         close(0);
     }
 public:
-    VideoPump(Wire& c,const wstring& dir,DWORD pid,bool fixture,bool codec,UINT width,UINT height)
-        :wire(c),folder(dir),game(pid),test(fixture),enabled(codec),w(width),h(height),
+    VideoPump(Wire& c,const wstring& dir,DWORD pid,bool fixture,bool codec,UINT width,UINT height,UINT vendor)
+        :wire(c),folder(dir),game(pid),test(fixture),enabled(codec),w(width),h(height),vendorId(vendor),
          limit((std::max)(2u,(std::min)(24u,(160u<<20)/(w*h*4)))){
         thread=std::thread([this]{
             try{run();}catch(...){
@@ -232,9 +260,20 @@ public:
             }
         });
     }
-    void push(LONG session,UINT64 stamp,std::vector<BYTE>& data){
+    void push(LONG session,UINT64 stamp,std::vector<BYTE>& data,HANDLE parent=nullptr){
         std::unique_lock<std::mutex> guard(lock);
-        ready.wait(guard,[&]{return quitting || jobs.size()<limit;});
+        while(!quitting && jobs.size()>=limit){
+            if(ready.wait_for(guard,std::chrono::milliseconds(500),
+                              [&]{return quitting || jobs.size()<limit;}))break;
+            if(parent && WaitForSingleObject(parent,0)!=WAIT_TIMEOUT){
+                quitting=true;
+                Video* active=activeMovie;
+                ready.notify_all();
+                guard.unlock();
+                if(active)active->cancel();
+                throw E_FAIL;
+            }
+        }
         if(quitting)throw E_FAIL;
         jobs.push_back({session,stamp,std::move(data)});
         if(session && !spare.empty()){
@@ -243,8 +282,27 @@ public:
         ready.notify_one();
     }
     ~VideoPump(){
-        {std::lock_guard<std::mutex> guard(lock);quitting=true;ready.notify_all();}
+        Video* active=nullptr;
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            quitting=true;
+            active=activeMovie;
+            ready.notify_all();
+        }
+        // Only cancel a blocked codec pipe if parent actually exited abnormally;
+        // normal shutdown drains queued frames and lets Video::finish() mux cleanly.
+        if(active && ReadAcquire(&wire.ready)<0)active->cancel();
         if(thread.joinable())thread.join();
+    }
+    void abortBlocked(){
+        Video* active=nullptr;
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            quitting=true;
+            active=activeMovie;
+            ready.notify_all();
+        }
+        if(active)active->cancel();
     }
 };
 static int consume(Wire& c,HANDLE pixels,HANDLE fence,HANDLE parent,HANDLE wake){
@@ -259,22 +317,24 @@ static int consume(Wire& c,HANDLE pixels,HANDLE fence,HANDLE parent,HANDLE wake)
     Handle codec;
     codec.h=CreateFileW(OPENSCP_CAPTURE_CODEC,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_SEQUENTIAL_SCAN,nullptr);
     bool canRecord=encoderMatches(codec.h);
-    VideoPump pump(c,movies,GetProcessId(parent),test,canRecord,source.width,source.height);
+    VideoPump pump(c,movies,GetProcessId(parent),test,canRecord,source.width,source.height,source.vendorId);
     LONG next=1,session=0;
     auto close=[&](){
         std::vector<BYTE> empty;
-        pump.push(0,UINT64(InterlockedCompareExchange64(&c.stoppedAt,0,0)),empty);
+        pump.push(0,UINT64(InterlockedCompareExchange64(&c.stoppedAt,0,0)),empty,parent);
         session=0;
     };
     HANDLE events[]={parent,wake};
     InterlockedExchange(&c.ready,1);
     for(;;){
-        const bool leaving=ReadAcquire(&c.quit)!=0 || WaitForSingleObject(parent,0)!=WAIT_TIMEOUT;
+        const bool parentDead=WaitForSingleObject(parent,0)!=WAIT_TIMEOUT;
+        const bool leaving=ReadAcquire(&c.quit)!=0 || parentDead;
         const LONG requested=ReadAcquire(&c.movie);
         unsigned index=0;
         while(index<slots && ReadAcquire(&c.ring[index].sequence)!=next)++index;
         if(index==slots){
-            if(session && (requested!=session || leaving))close();
+            if(parentDead)pump.abortBlocked();
+            else if(session && (requested!=session || leaving))close();
             if(leaving)break;
             if(WaitForMultipleObjects(2,events,FALSE,500)==WAIT_FAILED)break;
             continue;
@@ -283,10 +343,10 @@ static int consume(Wire& c,HANDLE pixels,HANDLE fence,HANDLE parent,HANDLE wake)
         const auto token=packet.session;
         const auto t=packet.timeMs;
         if(token && session && token!=session)close();
-        source.read(index,next++,token?video:still);
+        source.read(index,next++,token?video:still,c,parent);
         InterlockedExchange(&packet.sequence,0);
         if(!token)photo.submit(c,filename(pictures,L".png"),still,source.width,source.height);
-        else{session=token;pump.push(token,t,video);}
+        else{session=token;pump.push(token,t,video,parent);}
     }
     return 0;
 }
