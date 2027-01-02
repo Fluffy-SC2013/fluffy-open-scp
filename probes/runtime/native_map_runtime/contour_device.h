@@ -465,7 +465,7 @@ static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,u
         if(mask && !(mask&4))return 0;
 #if defined(OPENSCP_SCENE107) && defined(OPENSCP_SDK_PRELOAD)
         // Packed streams can have an unaligned shader after the preceding
-        // record. Copy only a complete, bounded combiner. The Rust adapter
+        // record. Copy only a complete combiner or shadow receiver. The Rust adapter
         // still checks its exact retail identity. Leave all other passes alone.
         auto src=reinterpret_cast<const BYTE*>(code);
         if(!mask && sdkFacadeTier()==3 && facadeRelief::read(src)==0xffff0300){
@@ -478,7 +478,7 @@ static unsigned materialCode(const DWORD* code,DWORD (&out)[2048],bool compact,u
             for(unsigned n=0;n<184;){
                 const auto op=facadeRelief::read(p+4*n);
                 if(op==D3DSIO_END){
-                    if(n==39 || n==183){
+                    if(n==39 || n==183 || n==120){
                         memcpy(aligned+1,p,4*(n+1));
                         return materialCode(aligned,out,compact,available,alt);
                     }
@@ -658,6 +658,9 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
     unsigned count=0,headroom=0;
 #ifdef OPENSCP_SCENE74
     bool reliefOnly=false;
+#ifdef OPENSCP_SCENE111
+    bool building=false;
+#endif
 #ifdef OPENSCP_OCEAN_PHASE
     const unsigned tier=sdkFacadeTier();
 #else
@@ -674,12 +677,18 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
 #if defined(OPENSCP_SCENE74) && defined(OPENSCP_OCEAN_PHASE)
         if(tier>=1 && tier<=3)count=facadeLighting(code,material,tier);
 #endif
+#ifdef OPENSCP_SCENE111
+        building=count!=0 && tier==3 && !selective;
+#endif
         if(!count)count=tryMaterial(code,material,compactWater(),headroom,alt);
 #ifdef OPENSCP_SCENE74
         if(!selective)count=treeRelief::protect(code,material,count);
         if(tier>=2 && !count){
             count=facadeRelief::build(code,nullptr,0,material,tier==2);
             reliefOnly=count!=0;
+#ifdef OPENSCP_SCENE111
+            if(reliefOnly && tier==3 && !selective)facadeRelief::orientNormal(material,count);
+#endif
         }
 #endif
     }
@@ -746,10 +755,8 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
                     if(len)facadeCompare::remember(device,*result,stable,len);
                 }
 #ifdef OPENSCP_SCENE111
-                // The normal-only variants need the same coverage as the
-                // color pass for the depth-equal path on one-sided slabs.
-                if(reliefOnly && tier==3 && !selective)
-                    facadeCompare::remember(device,*result,nullptr,0);
+                if(building || (reliefOnly && tier==3 && !selective))
+                    facadeCompare::trackSurface(device,*result);
 #endif
 #endif
                 bool registered=false;

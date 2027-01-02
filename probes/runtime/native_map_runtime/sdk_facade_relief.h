@@ -170,6 +170,22 @@ static unsigned replaceLoops(const DWORD* loop,DWORD* output){
     return sizeof(code)/4;
 }
 
+#ifdef OPENSCP_SCENE111
+// Only called on the hash-matched relief-only programs. Both normal
+// layouts pack r0.xyz into MRT1. v1.z is signed tangent-space eye depth.
+// Reverse the normal for the underside without changing MRT0 or coverage.
+static void orientNormal(DWORD (&out)[2048],unsigned& count){
+    if(count<9 || count>2043)return;
+    auto tail=out+count-9;
+    if(tail[0]!=0x04000004 || tail[1]!=0x80070801 || tail[2]!=0x80e40000 ||
+       tail[5]!=0x02000001 || tail[6]!=0x80080801 || tail[8]!=D3DSIO_END)return;
+    const DWORD face[]={0x04000058,0x80070000,0x90aa0001,0x80e40000,0x81e40000};
+    memmove(tail+5,tail,9*sizeof(DWORD));
+    memcpy(tail,face,sizeof(face));
+    count+=5;
+}
+#endif
+
 static unsigned build(const DWORD* original,const DWORD* lit,unsigned count,DWORD (&out)[2048],
                       bool balanced=false){
     __try {

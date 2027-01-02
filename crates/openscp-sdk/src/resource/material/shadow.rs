@@ -6,6 +6,33 @@ const CORE: f32 = 0.5;
 const RING: f32 = (1.0 - CORE) / 8.0;
 const LIFT: f32 = 0.25;
 
+// Measure slope per shadow texel, not per camera pixel. The old projected
+// depth derivative grew with distance even on the same planar receiver.
+// Normalize both axes by the light-space footprint, with a one-texel
+// lower bound for magnification and a hard bias limit at silhouettes.
+#[cfg(feature = "skyline-photo")]
+pub(super) fn receiver_bias(p: &mut Patch<'_>) -> Option<()> {
+    p.asm(
+        "max r28.x r1.w c220.w
+         rcp r28.x r28.x
+         mul r28.xyz r28.x r1
+         dsx r29.xyz r28
+         dsy r30.xyz r28
+         abs r29.xyz r29
+         abs r30.xyz r30
+         max r29.xy r29 r30
+         max r29.z r29.z r30.z
+         mul r29.xy r29 c7
+         max r29.x r29.x r29.y
+         max r29.x r29.x c2.y
+         rcp r29.x r29.x
+         mul r29.x r29.x r29.z
+         mul r29.x r29.x c220.z
+         min r29.x r29.x c220.w
+         mad r1.z -r29.x r1.w r1.z",
+    )
+}
+
 pub(super) fn constants(p: &mut Patch<'_>) -> Option<()> {
     p.def(221, [1.5, 0.5, -0.5, 0.0])?;
     p.def(222, [CORE, RING, LIFT, 1.0 + LIFT])

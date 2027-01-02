@@ -21,15 +21,30 @@ static thread_local bool held;
 // A city without a matching facade must never show the green confirmation.
 enum class Feedback { Off, Unavailable, Requested, Applied };
 static thread_local Feedback feedback;
-// The same retail profile match covers the depth/normal passes. Keep a
-// key for those passes without manufacturing a comparison shader.
+// Streaming duplicate programs can evict the 32 comparison slots while
+// the actual shader is still alive. Keep lightweight coverage identities
+// separately, including normal/depth programs with no reference color.
+struct Surface {Device* owner;Shader* key;};
+static Surface surfaces[256];
+static unsigned surfaceHand;
+static void trackSurface(Device* device,Shader* shader){
+    AcquireSRWLockExclusive(&lock);
+    Surface* dest=nullptr;
+    for(auto& item:surfaces){
+        if(item.key==shader){dest=&item;break;}
+        if(!item.key && !dest)dest=&item;
+    }
+    if(!dest)dest=&surfaces[surfaceHand++%_countof(surfaces)];
+    *dest={device,shader};
+    ReleaseSRWLockExclusive(&lock);
+}
 static bool building(Device* device,Shader* shader){
     if(!shader)return false;
     AcquireSRWLockShared(&lock);
     bool found=false;
-    for(const auto& e:entries){
-        if(e.owner==device && (e.key==shader || e.compiled==shader)){found=true;break;}
-    }
+    for(const auto& s:surfaces)if(s.key==shader && s.owner==device){found=true;break;}
+    if(!found)for(const auto& e:entries)
+        if(e.owner==device && e.compiled==shader){found=true;break;}
     ReleaseSRWLockShared(&lock);
     return found;
 }
@@ -93,6 +108,9 @@ static void discard(Shader* key,Device* trim=nullptr){
     Shader* drop[_countof(entries)];
     unsigned n=0;
     AcquireSRWLockExclusive(&lock);
+#ifdef OPENSCP_SCENE111
+    if(!trim)for(auto& s:surfaces)if(!key || key==s.key)s={};
+#endif
     for(auto& e:entries){
         if(!e.key || (key && key!=e.key) || (trim && trim!=e.owner))continue;
         if(e.compiled)drop[n++]=e.compiled;

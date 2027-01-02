@@ -318,9 +318,12 @@ fn apply_tier(
             #[cfg(feature = "skyline-photo")]
             if detailed {
                 building::surface(p, gloss.0, tint.0, tint.1, _finish)?;
+                if mineral {
+                    building::pane_view(p, gloss.0)?;
+                }
             }
-            p.at(tint.0)?;
             if !mineral {
+                p.at(tint.0)?;
                 let reg = tint.1;
                 let name = reg.split('.').next()?;
                 let (rgb, src) = match reg.split_once('.').map(|t| t.1) {
@@ -352,7 +355,7 @@ fn apply_tier(
                 };
                 p.asm(&format!("mul {xy} {xy} c222.w"))?;
             }
-            if gloss != NONE {
+            if gloss != NONE && !mineral {
                 p.at(gloss.0)?;
                 let g = gloss.1;
                 p.asm(&format!(
@@ -543,7 +546,10 @@ fn apply_tier(
         }
         Shadow => {
             // Preserve the existing receiver correction for both filters.
+            #[cfg(not(feature = "skyline-photo"))]
             p.def(220, [0.10, 0.90, 0.65, 0.00016])?;
+            #[cfg(feature = "skyline-photo")]
+            p.def(220, [0.10, 0.90, 0.45, 0.00008])?;
             #[cfg(feature = "skyline-shadows")]
             shadow::constants(p)?;
             #[cfg(feature = "skyline-contact")]
@@ -551,6 +557,9 @@ fn apply_tier(
             // Receiver slope in projected depth, bounded at silhouettes.
             // Guard degenerate r1.w <= 0 before rcp and apply to all four comparison coordinates.
             p.at(64)?;
+            #[cfg(feature = "skyline-photo")]
+            shadow::receiver_bias(p)?;
+            #[cfg(not(feature = "skyline-photo"))]
             p.asm(
                 "max r28.x r1.w c220.w
                 rcp r28.x r28.x

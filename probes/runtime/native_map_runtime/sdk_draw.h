@@ -147,31 +147,52 @@ static bool scenePass(Device* d){return activeScene(d);}
 // Thin balcony decks and eaves can have a single set of triangles. Only
 // suspend culling while a matched building program is bound. Keep the
 // application's last request, including state writes after SetPixelShader.
-struct FacadeCull {Device* device;DWORD requested;};
-static thread_local FacadeCull facadeCull;
+// A device can play back shader and rasterizer writes on a different
+// thread than BeginScene. The numeric cache is thread-local, culling is
+// a device state. Carry it across playback and state block boundaries.
+static std::atomic<Device*> facadeScene;
+static SRWLOCK sideLock=SRWLOCK_INIT;
+struct SideGuard {
+    SideGuard(){AcquireSRWLockExclusive(&sideLock);}
+    ~SideGuard(){ReleaseSRWLockExclusive(&sideLock);}
+};
+struct FacadeCull {Device* device;DWORD requested;bool applied;};
+static FacadeCull facadeCull;
 static bool writeCull(Device* d,DWORD mode){
     const auto set=render.get(d);
     if(!set || set(d,D3DRS_CULLMODE,mode)!=D3D_OK){invalidate();return false;}
     if(eligible(d))sdk_draw_scalar(&state,D3DRS_CULLMODE,mode,true);
     return true;
 }
-static void restoreCull(Device* d){
-    if(d && facadeCull.device==d && !recording){
-        const auto mode=facadeCull.requested;
-        facadeCull={};
-        if(mode!=D3DCULL_NONE)writeCull(d,mode);
-    }
+static void restoreLocked(Device* d){
+    if(facadeCull.device!=d || !facadeCull.applied || recording)return;
+    if(facadeCull.requested==D3DCULL_NONE || writeCull(d,facadeCull.requested))
+        facadeCull.applied=false;
+}
+static void restoreCull(Device* d,bool finishScene=false){
+    if(!d)return;
+    SideGuard guard;
+    if(finishScene && facadeScene==d)facadeScene=nullptr;
+    restoreLocked(d);
 }
 static void facadeSides(Device* d,IDirect3DPixelShader9* shader){
-    if(!activeScene(d))return;
-    if(!facadeCompare::building(d,shader)){restoreCull(d);return;}
-    if(facadeCull.device)return;
+    if(facadeScene!=d || recording)return;
+    const bool building=facadeCompare::building(d,shader);
+    SideGuard guard;
+    if(facadeScene!=d || recording)return;
+    if(!building){restoreLocked(d);return;}
+    if(facadeCull.applied)return;
     DWORD mode=0;
-    if(d->GetRenderState(D3DRS_CULLMODE,&mode)==D3D_OK &&
-       (mode==D3DCULL_NONE || writeCull(d,D3DCULL_NONE)))facadeCull={d,mode};
+    if(FAILED(d->GetRenderState(D3DRS_CULLMODE,&mode))){
+        // Pure devices can refuse state readback. Use a confirmed request
+        // for this device only, never guess the game's winding order.
+        if(facadeCull.device!=d)return;
+        mode=facadeCull.requested;
+    }
+    if(mode==D3DCULL_NONE || writeCull(d,D3DCULL_NONE))facadeCull={d,mode,true};
 }
 static void inheritCull(Device* d){
-    if(!activeScene(d) || !city_vk::ultraProfile())return;
+    if(!d || facadeScene!=d || recording)return;
     Microsoft::WRL::ComPtr<IDirect3DPixelShader9> shader;
     if(d->GetPixelShader(&shader)==D3D_OK)facadeSides(d,shader.Get());
 }
@@ -209,6 +230,12 @@ static HRESULT WINAPI begin(Device* d){
 #ifdef OPENSCP_SKYLINE_COMPARE
     // Read the chord once per scene, outside the shader cache lock.
     const bool inCity=hr==D3D_OK && sdkCityActive();
+#ifdef OPENSCP_SCENE111
+    if(inCity && city_vk::ultraProfile() && !recording && render.get(d)){
+        facadeScene=d;
+        inheritCull(d);
+    }
+#endif
     showReference=inCity && cityChord(VK_F9);
 #ifdef OPENSCP_FACADE_COMPARE
 #ifdef OPENSCP_SCENE111
@@ -267,9 +294,6 @@ static HRESULT WINAPI begin(Device* d){
         reflection={};
         stamp=generation;
         current=d;
-#ifdef OPENSCP_SCENE111
-        inheritCull(d);
-#endif
         inheritCubeBias(d);
 #ifdef OPENSCP_OCEAN_PHASE
         bindWind(d);
@@ -279,7 +303,7 @@ static HRESULT WINAPI begin(Device* d){
 }
 static HRESULT WINAPI end(Device* d){
 #ifdef OPENSCP_SCENE111
-    restoreCull(d);
+    restoreCull(d,true);
 #endif
 #ifdef OPENSCP_OCEAN_PHASE
     ocean::restore(d);
@@ -408,7 +432,8 @@ static void resume(){
 }
 static HRESULT WINAPI apply(Block* b){
 #ifdef OPENSCP_SCENE111
-    restoreCull(current);
+    const auto scene=facadeScene.load();
+    restoreCull(scene);
 #endif
 #ifdef OPENSCP_OCEAN_PHASE
     if(current)ocean::restore(current);
@@ -419,7 +444,7 @@ static HRESULT WINAPI apply(Block* b){
     HRESULT hr=replay.get(b)(b);
     resume();
 #ifdef OPENSCP_SCENE111
-    if(current)inheritCull(current);
+    inheritCull(scene);
 #endif
 #ifdef OPENSCP_OCEAN_PHASE
     if(current && !recording && !disabled)bindWind(current);
@@ -472,7 +497,8 @@ using Reset=HRESULT(WINAPI*)(Device*,D3DPRESENT_PARAMETERS*);
 static SlotTable<Reset> resets;
 static HRESULT WINAPI resetDevice(Device* d,D3DPRESENT_PARAMETERS* params){
 #ifdef OPENSCP_SCENE111
-    restoreCull(d);
+    restoreCull(d,true);
+    {SideGuard guard;if(facadeCull.device==d)facadeCull={};}
 #endif
 #ifdef OPENSCP_OCEAN_PHASE
     if(ocean::phase.device==d)ocean::phase={};
@@ -561,14 +587,20 @@ template<class F> static HRESULT scalar(Device* d,unsigned key,DWORD value,F sen
     return hr;
 }
 static HRESULT WINAPI setRender(Device* d,D3DRENDERSTATETYPE k,DWORD v){
+    auto send=[&](){return render.get(d)(d,k,v);};
 #ifdef OPENSCP_SCENE111
-    if(k==D3DRS_CULLMODE && facadeCull.device==d && !recording &&
+    if(k==D3DRS_CULLMODE && !recording && city_vk::ultraProfile() &&
        (v==D3DCULL_NONE || v==D3DCULL_CW || v==D3DCULL_CCW)){
-        facadeCull.requested=v;
-        return D3D_OK;
+        SideGuard guard;
+        if(facadeCull.device==d && facadeCull.applied){
+            facadeCull.requested=v;
+            return D3D_OK;
+        }
+        const auto hr=scalar(d,unsigned(k),v,send);
+        if(hr==D3D_OK && !facadeCull.applied)facadeCull={d,v,false};
+        return hr;
     }
 #endif
-    auto send=[&](){return render.get(d)(d,k,v);};
     // Leave vendor command channels (RESZ, A2M, etc.) untouched.
     switch(k){
         case D3DRS_FILLMODE: case D3DRS_SHADEMODE: case D3DRS_DITHERENABLE:

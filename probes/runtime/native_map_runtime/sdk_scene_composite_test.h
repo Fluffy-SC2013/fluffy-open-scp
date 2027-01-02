@@ -344,6 +344,18 @@ static void checkFacadeSides(IDirect3DDevice9* dev,IDirect3DPixelShader9* facade
     assert(part->Apply()==S_OK && mode()==D3DCULL_NONE);
     assert(dev->EndScene()==S_OK && mode()==D3DCULL_CW);
     assert(dev->SetPixelShader(nullptr)==S_OK);
+    DWORD program[2048];UINT len=sizeof(program);
+    assert(normals->GetFunction(program,&len)==S_OK && len>=56 &&
+           program[len/4-14]==0x04000058 && program[len/4-12]==0x90aa0001);
+    assert(dev->BeginScene()==S_OK);
+    std::thread playback([&]{
+        assert(dev->SetPixelShader(normals)==S_OK && mode()==D3DCULL_NONE);
+        assert(dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_CCW)==S_OK && mode()==D3DCULL_NONE);
+    });
+    playback.join();
+    assert(dev->SetPixelShader(facade)==S_OK && mode()==D3DCULL_NONE);
+    assert(dev->SetPixelShader(nullptr)==S_OK && mode()==D3DCULL_CCW);
+    assert(dev->EndScene()==S_OK);
     assert(dev->SetRenderState(D3DRS_CULLMODE,prior)==S_OK);
     city=false;
     puts("PASS facade two-sided normal and color, inherited binding, late cull, capture, replay, menu and restoration");

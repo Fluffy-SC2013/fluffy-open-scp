@@ -91,11 +91,11 @@ pub(super) fn surface(
     p.def(214, [0.0, 0.7548777, 0.5698403, 1.324718])?;
     if mineral {
         p.def(215, [235., 235., 18., 9.])?;
-        p.def(208, [0.68, 0.23, -0.22, 0.25])?;
+        p.def(208, [0.57, 0.22, -0.17, 0.075])?;
         p.def(207, [-0.49, -0.16, 0.38, 0.65])?;
         // Diffuse backing attenuation, native specular gains and grain seed.
-        p.def(206, [0.58, 0.88, 0.68, 71.])?;
-        p.def(205, [0.027, 0.048, 0.074, 0.34])?;
+        p.def(206, [0.78, 0.51, 1.01, 71.])?;
+        p.def(205, [0.024, 0.041, 0.064, 0.30])?;
     } else if weathered {
         p.def(215, [420., 420., 97., 9.])?;
         p.def(208, [0.68, 0.23, -0.22, 0.081])?;
@@ -111,7 +111,7 @@ pub(super) fn surface(
     }
     if mineral {
         // Facing reflection, Schlick gain, opening gradient, broad wall sheen.
-        p.def(217, [0.47, 0.62, 0.21, 0.125])?;
+        p.def(217, [0.40, 0.60, 0.18, 0.078])?;
         p.def(209, [0.41, 0.38, 0.48, 0.12])?;
     } else if weathered {
         p.def(217, [0.83, 0.61, 20., 0.32])?;
@@ -133,7 +133,7 @@ pub(super) fn surface(
     p.at(blend)?;
     p.asm(&format!(
         "lrp r17.xyz r0.w r9 {base}
-         lrp r16.xy r0.w r3.xw {ctrl}.xw
+         lrp r16.xyw r0.w r3.xwwz {ctrl}.xwwz
          mov r16.z r0.w"
     ))?;
     // At the palette site r16.x = recess depth and r16.y = opaque
@@ -243,14 +243,17 @@ fn runoff(p: &mut Patch<'_>, tint: &str, mineral: bool) -> Option<()> {
          mul r19.xy r19 r15.yz",
     )?;
     if mineral {
-        // The coarse field survives minification. Anchor it before the
-        // repeating atlas transform, and use the actual tangent normal
-        // for signed light along mortar joints. No screen-space grain.
+        // The retail shader map stores specular strength in B and opacity
+        // in A. Smoothly suppress the masonry finish on glossy opaque
+        // panels. This is a finish estimate, not a material ID. Preserve
+        // the palette RGB instead of uniformly mixing in gray.
         return p.asm(&format!(
-            "mul r28.x r19.y c209.x
+            "mul_sat r16.w r16.w c215.w
+             mul r16.w r16.w r16.w
+             mul r16.w r16.w r16.y
+             mul r28.x r19.y c209.x
              mad r28.x r19.x c209.y r28.x
-             mul r28.w r16.z c206.z
-             mad r28.x -r28.w r28.x r28.x
+             mad r28.x -r16.z r28.x r28.x
              add r17.xy r17 -c213.w
              mul r17.xy r17 c216
              add r17.x r17.x r17.y
@@ -262,10 +265,8 @@ fn runoff(p: &mut Patch<'_>, tint: &str, mineral: bool) -> Option<()> {
              add r28.x r28.x -c209.w
              mul r28.x r28.x r16.y
              max r28.x r28.x -c207.w
-             dp3 r28.y {tint} c223
-             mul r28.z r16.y c208.w
-             lrp r26.xyz r28.z r28.y {tint}
-             mad {tint}.xyz r26 r28.x r26"
+             mad r28.x -r16.w r28.x r28.x
+             mad {tint}.xyz {tint} r28.x {tint}"
         ));
     }
     p.asm(&format!(
@@ -312,6 +313,20 @@ pub(super) fn daylight(p: &mut Patch<'_>, gloss: usize) -> Option<()> {
     ))
 }
 
+// The retail shader bends downward views upwards before the s6 fetch.
+// Scale only that offset by opacity, leaving the real view ray on glass.
+pub(super) fn pane_view(p: &mut Patch<'_>, gloss: usize) -> Option<()> {
+    let (site, bend) = match gloss {
+        839 | 877 => (gloss - 53, "r3.x"),
+        790 | 828 | 834 => (gloss - 20, "r3.x"),
+        831 | 869 => (gloss - 53, "r1.x"),
+        804 | 842 => (gloss - 20, "r3.y"),
+        _ => return None,
+    };
+    p.at(site)?;
+    p.asm(&format!("mul {bend} {bend} r16.y"))
+}
+
 // Keep the retail sharp sun lobe, with higher gain on coated glass.
 pub(super) fn clear_coat(p: &mut Patch<'_>, mask: &str, spec: &str) -> Option<()> {
     p.asm(&format!(
@@ -340,21 +355,26 @@ pub(super) fn reflection(p: &mut Patch<'_>, n: usize, gloss: usize) -> Option<()
         "dp3_sat r26.x {ray} {sun}
          mul r26.x r26.x r26.x
          mul r26.x r26.x r26.x
-         mad r26.x -r27.x r26.x r26.x
+         mul r26.y r26.x r26.x
+         mul r26.y r26.y r26.y
+         lrp r28.x r16.w r26.y r26.x
+         mul r26.x r28.x r16.y
          mul r26.x r26.x c217.w
-         mad r0.xyz {direct} r26.x r0"
+         mad r0.xyz {direct} r26.x r0
+         mov r29.xyz {ray}
+         mov r29.w r16.y
+         texldl r2 r29 s6"
     ))?;
-    // Use the actual scene cube for contrast. The daylight mix falls off
-    // over lit rooms. A small skylight residual covers empty black cubes.
-    // Preserve the retail output MAD, alpha, night weight and wall mask.
+    // Replace the single implicit cube read. Discontinuous window normals
+    // would otherwise select coarse mips even with negative sampler bias.
+    // Mip 0 on glass, mip 1 on opaque surfaces. Keep the stock coefficient
+    // calculation and night compositing, including emissive rooms.
+    p.skip(4)?;
     p.at(n - 6)?;
     p.asm(
         "mul r0.w r0.w r30.z
          min r0.w r0.w c218.z
-         dp3_sat r28.y r0 c223
-         add r28.y c220.x -r28.y
-         mul r28.y r28.y r27.x
-         mul r28.y r28.y r15.w
+         mul r28.y r27.x r15.w
          mad r28.x r30.y c217.y c217.x
          mad_sat r28.x -r17.w c217.z r28.x
          mad r28.x r30.x c218.x r28.x
@@ -363,10 +383,9 @@ pub(super) fn reflection(p: &mut Patch<'_>, n: usize, gloss: usize) -> Option<()
          mov r0.w r26.z
          mul r28.z r28.y c206.x
          mad r0.xyz r0 -r28.z r0
-         dp3_sat r28.w r2 c223
-         mad r28.w r28.w c218.z -c218.y
-         mul r28.w r28.w r28.y
-         mad r2.xyz r2 r28.w r2
+         mul r26.xyz r2 r2
+         lrp r29.xyz r28.y r26 r2
+         mov r2.xyz r29
          mad r0.xyz r28.y c205 r0",
     )
 }

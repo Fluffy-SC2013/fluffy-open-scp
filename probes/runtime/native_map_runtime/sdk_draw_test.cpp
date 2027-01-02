@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <cassert>
+#include <thread>
 #include <initializer_list>
 #include <cstdio>
 #include <cstring>
@@ -257,6 +258,19 @@ static void checkMaterials(IDirect3DDevice9* dev,bool nature=false){
         assert(size && size<=2048);
 #ifdef OPENSCP_SKYLINE_PHOTO
         if(!nature && n==1107)checkBuildingPixels(dev,data,baseline);
+#if defined(OPENSCP_SCENE111) && defined(OPENSCP_OCEAN_PHASE)
+        if(!nature && n==121){
+            const auto tier=selectedTier;
+            selectedTier=3;
+            alignas(4) BYTE packed[4*122+1];
+            memcpy(packed+1,data,4);
+            memcpy(packed+5,body,4*n);
+            contour::Alternatives alt{};
+            assert(contour::tryMaterial(reinterpret_cast<const DWORD*>(packed+1),output,false,512,&alt)==size);
+            assert(!memcmp(output,baseline,size*4));
+            selectedTier=tier;
+        }
+#endif
         if(nature && (n==583 || n==609)){
             assert(size<n+128);
             checkGrassPixels(dev,data,baseline,n);
