@@ -172,6 +172,9 @@ static HRESULT WINAPI begin(Device* d){
     // Read the chord once per scene, outside the shader cache lock.
     const bool inCity=hr==D3D_OK && sdkCityActive();
     showReference=inCity && cityChord(VK_F9);
+#ifdef OPENSCP_FACADE_COMPARE
+    facadeCompare::held=inCity && !disabled && !recording && sdkFacadeTier()==3 && cityChord(VK_F6);
+#endif
 #ifdef OPENSCP_SCENE74
     composite::begin(d,inCity && !recording && !disabled && sdkCityFrameReady(),
                      inCity && cityChord(VK_F7));
@@ -246,6 +249,9 @@ static HRESULT WINAPI end(Device* d){
     restoreCubeBias(d);
 #ifdef OPENSCP_SKYLINE_COMPARE
     showReference=false;
+#ifdef OPENSCP_FACADE_COMPARE
+    facadeCompare::held=false;
+#endif
 #endif
     resident::drop();
     current=nullptr;

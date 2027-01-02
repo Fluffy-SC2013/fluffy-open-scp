@@ -113,6 +113,18 @@ pub fn material_profile(body: &[u32], out: &mut [u32], compact: bool) -> usize {
 /// independent of the per-launch tier and never admit other material classes.
 #[cfg(feature = "skyline-photo")]
 pub fn facade_material(body: &[u32], out: &mut [u32], tier: u8) -> usize {
+    facade_profile(body, out, tier, true)
+}
+
+/// EA104 ultra reference for same-view comparison. Includes the same
+/// material class and the same relief budget as the new high tier.
+#[cfg(feature = "skyline-photo")]
+pub fn facade_reference(body: &[u32], out: &mut [u32]) -> usize {
+    facade_profile(body, out, 3, false)
+}
+
+#[cfg(feature = "skyline-photo")]
+fn facade_profile(body: &[u32], out: &mut [u32], tier: u8, enhanced: bool) -> usize {
     if !(1..=3).contains(&tier) || !profiles::candidate(body.len()) {
         return 0;
     }
@@ -120,7 +132,7 @@ pub fn facade_material(body: &[u32], out: &mut [u32], tier: u8) -> usize {
         return 0;
     };
     let mut p = Patch::new(body, out);
-    if apply_tier(&mut p, pass, body.len(), false, tier).is_none() {
+    if apply_tier(&mut p, pass, body.len(), false, tier, enhanced).is_none() {
         return 0;
     }
     p.len
@@ -228,10 +240,17 @@ fn shallow_finish(p: &mut Patch) -> Option<()> {
 }
 
 fn apply_profile(p: &mut Patch, pass: Pass, n: usize, compact: bool) -> Option<()> {
-    apply_tier(p, pass, n, compact, 0)
+    apply_tier(p, pass, n, compact, 0, false)
 }
 
-fn apply_tier(p: &mut Patch, pass: Pass, n: usize, compact: bool, tier: u8) -> Option<()> {
+fn apply_tier(
+    p: &mut Patch,
+    pass: Pass,
+    n: usize,
+    compact: bool,
+    tier: u8,
+    _enhanced: bool,
+) -> Option<()> {
     use Pass::*;
     p.put(&[0xffff0300])?;
     match pass {
@@ -273,6 +292,12 @@ fn apply_tier(p: &mut Patch, pass: Pass, n: usize, compact: bool, tier: u8) -> O
             p.def(223, [0.2126, 0.7152, 0.0722, bias])?;
             // A mild contrast curve on the wall palette before emissives
             // and interior compositing. Do not touch mixed alpha channels.
+            #[cfg(feature = "skyline-photo")]
+            let detailed = _enhanced && tier == 3 && eye != NONE;
+            #[cfg(feature = "skyline-photo")]
+            if detailed {
+                building::surface(p, gloss.0, tint.0, tint.1)?;
+            }
             p.at(tint.0)?;
             let reg = tint.1;
             let name = reg.split('.').next()?;
@@ -384,8 +409,14 @@ fn apply_tier(p: &mut Patch, pass: Pass, n: usize, compact: bool, tier: u8) -> O
                 // on walls), conserve energy by deepening glass backing as
                 // Fresnel rises, and keep the reflected cubemap vivid.
                 p.at(n - 6)?;
-                p.asm(
-                    "mul r0.w r0.w r30.z
+                #[cfg(not(feature = "skyline-photo"))]
+                let detailed = false;
+                if detailed {
+                    #[cfg(feature = "skyline-photo")]
+                    building::glazing(p)?;
+                } else {
+                    p.asm(
+                        "mul r0.w r0.w r30.z
                     min r0.w r0.w c218.z
                     mad_sat r30.w r30.y c219.w c219.z
                     mul r30.w r30.w r27.x
@@ -395,23 +426,23 @@ fn apply_tier(p: &mut Patch, pass: Pass, n: usize, compact: bool, tier: u8) -> O
                     mad r29.xyz r29 r31.y r2
                     max r2.xyz r29 c218.w
                     mad r0.xyz r0 -r30.w r0",
-                )?;
-                // Reuse the cubemap luma in r31.x after the color adjustment.
-                // Scale only the glass portion, never its alpha.
-                #[cfg(feature = "skyline-compare")]
-                p.asm(
-                    "mov_sat r29.x r31.x
+                    )?;
+                    // Reuse the cubemap luma in r31.x after the color adjustment.
+                    // Scale only the glass portion, never its alpha.
+                    #[cfg(feature = "skyline-compare")]
+                    p.asm(
+                        "mov_sat r29.x r31.x
                      mad r29.x r29.x c219.w -c219.z
                      mul r29.x r29.x c221.y
                      mul r29.x r29.x r27.x
                      mad r2.xyz r2 r29.x r2",
-                )?;
-                if tier == 3 {
-                    // Reflected contrast, using the existing cube sample.
-                    // Fade the extra response out on bright sky. The slope
-                    // follows Fresnel and the original wall mask vetoes it.
-                    p.asm(
-                        "mov_sat r29.x r31.x
+                    )?;
+                    if tier == 3 {
+                        // Reflected contrast, using the existing cube sample.
+                        // Fade the extra response out on bright sky. The slope
+                        // follows Fresnel and the original wall mask vetoes it.
+                        p.asm(
+                            "mov_sat r29.x r31.x
                            add r29.y c220.x -r29.x
                            add r29.x r29.x -c221.y
                            mul r29.x r29.x r29.y
@@ -419,7 +450,8 @@ fn apply_tier(p: &mut Patch, pass: Pass, n: usize, compact: bool, tier: u8) -> O
                            mul r29.x r29.x r29.y
                            mul r29.x r29.x r27.x
                            mad r2.xyz r2 r29.x r2",
-                    )?;
+                        )?;
+                    }
                 }
             }
         }

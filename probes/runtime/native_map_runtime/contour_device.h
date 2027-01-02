@@ -229,6 +229,11 @@ extern "C" bool sdkCloudCity();
 extern "C" unsigned sdkSwellPercent();
 extern "C" unsigned sdkFacadeTier();
 extern "C" unsigned sdk_facade_material(const DWORD*,unsigned,DWORD*,unsigned);
+#if defined(OPENSCP_SCENE74) && defined(OPENSCP_SKYLINE_FOCUS)
+#define OPENSCP_FACADE_COMPARE 1
+extern "C" unsigned sdk_facade_reference(const DWORD*,unsigned,DWORD*);
+#include "sdk_facade_compare.h"
+#endif
 extern "C" bool sdk_selected_material(const DWORD*,unsigned,unsigned);
 #include "sdk_weather_material.h"
 #endif
@@ -237,6 +242,9 @@ static ULONG WINAPI releaseShader(IDirect3DPixelShader9* shader) {
     if (remaining != 0 || !shader) return remaining;
 #ifdef OPENSCP_OCEAN_PHASE
     ocean::forget(shader);
+#ifdef OPENSCP_FACADE_COMPARE
+    facadeCompare::discard(shader);
+#endif
 #endif
 #ifdef OPENSCP_SDK_PRELOAD
     InterlockedIncrement(&shaderEpoch);
@@ -310,6 +318,9 @@ static void remember(IDirect3DPixelShader9* shader, const DWORD* candidate,
 }
 
 inline void evictCreationCache() {
+#ifdef OPENSCP_FACADE_COMPARE
+    facadeCompare::discard(nullptr);
+#endif
     IDirect3DPixelShader9* toRelease[64] = {};
     unsigned relCount = 0;
     AcquireSRWLockExclusive(&variantLock);
@@ -372,6 +383,9 @@ static IDirect3DPixelShader9* warmVariant(IDirect3DDevice9* device,const DWORD* 
 // Evict older twins first. Their exact source-specific bytecode remains
 // available for lazy compilation. Never call Release under variantLock.
 static void trimCompiled(IDirect3DDevice9* device,unsigned keep){
+#ifdef OPENSCP_FACADE_COMPARE
+    facadeCompare::discard(nullptr,device);
+#endif
     IDirect3DPixelShader9* release[64];
     unsigned count=0;
     AcquireSRWLockExclusive(&variantLock);
@@ -515,7 +529,7 @@ static unsigned tryMaterial(const DWORD* code,DWORD (&out)[2048],bool compact=co
 #ifdef OPENSCP_OCEAN_PHASE
 // Packed streams can be unaligned. Copy only bounded candidate bodies to
 // aligned storage before calling Rust, which verifies the complete hash.
-static unsigned facadeLighting(const DWORD* code,DWORD (&out)[2048],unsigned tier){
+static unsigned facadeLighting(const DWORD* code,DWORD (&out)[2048],unsigned tier,bool reference=false){
     __try {
         auto p=reinterpret_cast<const BYTE*>(code);
         if(!p || facadeRelief::read(p)!=0xffff0300)return 0;
@@ -533,6 +547,11 @@ static unsigned facadeLighting(const DWORD* code,DWORD (&out)[2048],unsigned tie
         if(n>=1496 || !sdk_material_candidate(n+1))return 0;
         DWORD body[1496];
         memcpy(body,p,(n+1)*4);
+#ifdef OPENSCP_FACADE_COMPARE
+        if(reference && tier==3)return sdk_facade_reference(body,n+1,out);
+#else
+        (void)reference;
+#endif
         return sdk_facade_material(body,n+1,out,tier);
     }__except(EXCEPTION_EXECUTE_HANDLER){return 0;}
 }
@@ -633,6 +652,10 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
            (tier>=2 && facadeRelief::build(code,material,count,stable,tier==2))))program=stable;
 #endif
         auto created=create(device,program,result);
+#ifdef OPENSCP_FACADE_COMPARE
+        const bool compareFacade=SUCCEEDED(created) && program==stable && tier==3 &&
+            !selective && headroom>=128;
+#endif
 #ifdef OPENSCP_SCENE74
         if(program==stable && FAILED(created))created=create(device,material,result);
 #endif
@@ -647,6 +670,16 @@ static HRESULT WINAPI createShader(IDirect3DDevice9* device, const DWORD* code,
             bind(*result,2,releaseShader,originalShaderRelease);
 #ifdef OPENSCP_SKYLINE_COMPARE
             if((*reinterpret_cast<void***>(*result))[2]==reinterpret_cast<void*>(releaseShader)){
+#ifdef OPENSCP_FACADE_COMPARE
+                if(compareFacade){
+                    DWORD reference[2048];
+                    const auto used=facadeLighting(code,reference,3,true);
+                    if(used && (used!=count || memcmp(reference,material,count*4))){
+                        const auto len=facadeRelief::build(code,reference,used,stable);
+                        if(len)facadeCompare::remember(device,*result,stable,len);
+                    }
+                }
+#endif
                 bool registered=false;
                 auto add=[&](const DWORD* words,VariantMode mode){
                     if(words[0]!=0xffff0300)return;
@@ -742,6 +775,15 @@ static HRESULT selectShader(IDirect3DDevice9* device, IDirect3DPixelShader9* sha
 #endif
     };
     if (!shader) return origSet(device,shader);
+#ifdef OPENSCP_FACADE_COMPARE
+    if(facadeCompare::held){
+        if(auto reference=facadeCompare::reference(device,shader)){
+            const auto hr=origSet(device,reference);
+            reference->Release();
+            if(SUCCEEDED(hr))return hr;
+        }
+    }
+#endif
     const bool authored=authoredMapActive();
 #if defined(OPENSCP_SKYLINE_FOCUS) && defined(OPENSCP_SDK_PRELOAD)
     if (!authored && !compare && focus) return origSet(device,shader);

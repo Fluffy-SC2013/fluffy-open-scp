@@ -11,6 +11,9 @@ static void checkFacadeRelief(IDirect3DDevice9* device,bool viaDevice=false){
     bool seen[total]{};
     DWORD data[8192],lit[2048],result[2048],packed[8193],bytes=0;
     unsigned count=0,lightCount=0;
+#ifdef OPENSCP_FACADE_COMPARE
+    unsigned compared=0;
+#endif
     while(fread(&bytes,4,1,file)==1){
         assert(bytes>=8 && bytes<=sizeof(data) && bytes%4==0);
         assert(fread(data,1,bytes,file)==bytes);
@@ -51,8 +54,38 @@ static void checkFacadeRelief(IDirect3DDevice9* device,bool viaDevice=false){
                     assert(used && length==used*4 && !memcmp(packed,tier>=2?result:stage,length));
                 }
             }
-            selectedTier=4;
             selectedMaterials=0;
+#ifdef OPENSCP_FACADE_COMPARE
+            if(n>=1107){
+                selectedTier=3;
+                DWORD stage[2048];
+                const auto used=contour::facadeLighting(data,stage,3,true);
+                assert(used);
+                const auto reference=relief::build(data,stage,used,result);
+                assert(reference);
+                IDirect3DPixelShader9* current=nullptr;
+                assert(SUCCEEDED(device->CreatePixelShader(data,&current)) && current);
+                for(int pass=0;pass<5;++pass){
+                    if(pass==3)contour::trimCompiled(device,0);
+                    contour::facadeCompare::held=(pass&1)!=0;
+                    assert(SUCCEEDED(device->SetPixelShader(current)));
+                    IDirect3DPixelShader9* bound=nullptr;
+                    assert(SUCCEEDED(device->GetPixelShader(&bound)) && bound);
+                    UINT length=sizeof(packed);
+                    assert(SUCCEEDED(bound->GetFunction(packed,&length)));
+                    if(pass&1){
+                        assert(bound!=current && length==reference*4 && !memcmp(packed,result,length));
+                    }else{
+                        assert(bound==current && length>reference*4);
+                    }
+                    bound->Release();
+                }
+                assert(SUCCEEDED(device->SetPixelShader(nullptr)));
+                current->Release();
+                ++compared;
+            }
+#endif
+            selectedTier=4;
 #endif
             // Verify both the initial creation and a possible warm lookup.
             // A different material pass may otherwise take priority.
@@ -104,6 +137,11 @@ static void checkFacadeRelief(IDirect3DDevice9* device,bool viaDevice=false){
     }
     fclose(file);
     if(viaDevice){
+#ifdef OPENSCP_FACADE_COMPARE
+        assert(compared==16);
+        for(const auto& slot:contour::facadeCompare::entries)assert(!slot.key && !slot.compiled);
+        puts("PASS 16 reflective facades: 105 -> 104 -> 105, trim, rebind and release");
+#endif
         assert(count==total);
         printf("PASS facade device: %u retail programs, repeated creation\n",count);
         return;

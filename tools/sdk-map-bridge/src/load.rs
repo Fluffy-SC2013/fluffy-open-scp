@@ -340,6 +340,18 @@ unsafe extern "C" fn sdk_facade_material(body: *const u32, n: u32, out: *mut u32
 
 #[cfg(feature = "skyline-photo")]
 #[unsafe(no_mangle)]
+unsafe extern "C" fn sdk_facade_reference(body: *const u32, n: u32, out: *mut u32) -> u32 {
+    if body.is_null() || out.is_null() || !(1..=1496).contains(&n) {
+        return 0;
+    }
+    openscp_sdk::resource::material::facade_reference(
+        unsafe { slice::from_raw_parts(body, n as usize) },
+        unsafe { slice::from_raw_parts_mut(out, 2048) },
+    ) as u32
+}
+
+#[cfg(feature = "skyline-photo")]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn sdk_selected_material(body: *const u32, n: u32, mask: u32) -> bool {
     if body.is_null() || !matches!(n, 190 | 353 | 653 | 688) {
         return false;
