@@ -308,7 +308,18 @@ static void checkResidency(IDirect3DDevice9* dev){
     unsigned entries=0,evictions=0;
     while(fread(&bytes,4,1,file)==1){
         assert(bytes<=sizeof(data) && fread(data,1,bytes,file)==bytes);
+        // Use the same source key as createShader. In a comparison
+        // build the presence of alternatives selects different programs
+        // (including the stock road/fog body paired with a weather pass).
+#ifdef OPENSCP_SKYLINE_COMPARE
+        contour::Alternatives alt{};
+        auto count=contour::tryMaterial(data,body,contour::compactWater(),contour::availableMB(),&alt);
+#else
         auto count=contour::tryMaterial(data,body);
+#endif
+#ifdef OPENSCP_SCENE74
+        count=contour::treeRelief::protect(data,body,count);
+#endif
         assert(count && count<=2048);
         auto existing=cache::lookup(dev,body,count,512);
         if(existing)existing->Release();

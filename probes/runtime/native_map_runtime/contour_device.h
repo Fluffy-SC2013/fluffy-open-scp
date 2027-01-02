@@ -601,11 +601,16 @@ static unsigned facadeLighting(const DWORD* code,DWORD (&out)[2048],unsigned tie
 // Exact retail simpleQuad (0x708020c8) PS body identical across all 4 quality
 // tiers (T0..T3): dcl_texcoord_pp v0.xy; dcl_2d s0; texld_pp oC0, v0, s0; end.
 static bool isSimpleQuadCode(const DWORD* code){
-    if(!code || (uintptr_t(code)&3) || *code!=0xffff0300)return false;
-    const DWORD* body=code+1;
-    while((*body&65535)==65534){
-        body+=1+((*body>>16)&32767);
-        if(body-code>65536)return false;
+    // Packed 40212004 contains this same blit at different byte
+    // alignments. A missed key here skips the pre-HUD lighting resolve.
+    const auto start=reinterpret_cast<const BYTE*>(code);
+    if(!start || facadeRelief::read(start)!=0xffff0300)return false;
+    auto body=start+4;
+    for(;;){
+        const auto op=facadeRelief::read(body);
+        if((op&65535)!=D3DSIO_COMMENT)break;
+        body+=4*(1+((op>>16)&32767));
+        if(body-start>65536*4)return false;
     }
     static constexpr DWORD kSimpleQuad[11]={
         0x0200001fu,0x80000005u,0x90230000u,

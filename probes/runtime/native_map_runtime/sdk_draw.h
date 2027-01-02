@@ -24,9 +24,10 @@ static SlotTable<TextureWrite> textures;
 struct CubeBias { Device* device; DWORD requested; };
 static thread_local CubeBias cubeBias;
 enum class ReflectionType { Unknown, Other, Cube };
-struct Reflection { ReflectionType type; bool queried; };
+struct Reflection { ReflectionType type; };
 static thread_local Reflection reflection;
 static void restoreCubeBias(Device*);
+static void inheritCubeBias(Device*);
 static SlotTable<Constants> vertex,pixel;
 using DiscreteSend=HRESULT(WINAPI*)(Device*,UINT,const int*,UINT);
 static SlotTable<DiscreteSend> bank[4];
@@ -223,6 +224,7 @@ static HRESULT WINAPI begin(Device* d){
         reflection={};
         stamp=generation;
         current=d;
+        inheritCubeBias(d);
 #ifdef OPENSCP_OCEAN_PHASE
         bindWind(d);
 #endif
@@ -546,6 +548,29 @@ static void restoreCubeBias(Device* d){
         if(eligible(d))sdk_draw_scalar(&state,cubeBiasKey,requested,true);
     }else invalidate();
 }
+// A material can write its sampler first or omit an unchanged write.
+// Capture the requested value before overriding it, using the same cache
+// key and restore path as explicit sampler writes.
+static HRESULT WINAPI setSampler(Device*,DWORD,D3DSAMPLERSTATETYPE,DWORD);
+static void applyCubeBias(Device* d,DWORD bits){
+    if(cubeBias.device || !eligible(d) ||
+       (*reinterpret_cast<void***>(d))[69]!=reinterpret_cast<void*>(setSampler))return;
+    DWORD requested=0;
+    if(d->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&requested)!=D3D_OK || requested==bits)return;
+    auto send=[&](){return sampler.get(d)(d,6,D3DSAMP_MIPMAPLODBIAS,bits);};
+    if(scalar(d,cubeBiasKey,bits,send)==D3D_OK)cubeBias={d,requested};
+}
+// EndScene restores the application bias but D3D9 retains texture bindings.
+static void inheritCubeBias(Device* d){
+    DWORD bits=0;
+    if(!cubeLodBiasConfig(bits) ||
+       (*reinterpret_cast<void***>(d))[65]!=reinterpret_cast<void*>(setTexture))return;
+    IDirect3DBaseTexture9* value=nullptr;
+    if(d->GetTexture(6,&value)!=D3D_OK || !value)return;
+    const bool cube=value->GetType()==D3DRTYPE_CUBETEXTURE;
+    value->Release();
+    if(cube)applyCubeBias(d,bits);
+}
 // A texture change does not reset sampler state. Restore the requested
 // value on a successful unbind or type change even if EA elides its next
 // SetSamplerState. No texture references or extra reads on other stages.
@@ -553,15 +578,16 @@ static void reflectionBound(Device* d,IDirect3DBaseTexture9* value){
     if(recording)return;
     // A foreign thread must revoke the render thread's cached type.
     if(!current && !disabled)invalidate();
-    // If the previous binding needed a bias, inspect its successor here.
-    // A second bind without a bias request returns to lazy inspection.
-    if(cubeBias.device!=d && !reflection.queried){
-        reflection.type=ReflectionType::Unknown;
+    DWORD bits=0;
+    const bool enabled=current==d && cubeLodBiasConfig(bits);
+    if(cubeBias.device!=d && !enabled){
+        reflection={};
         return;
     }
     const bool cube=value && value->GetType()==D3DRTYPE_CUBETEXTURE;
-    if(current==d)reflection={cube?ReflectionType::Cube:ReflectionType::Other,false};
+    if(current==d)reflection={cube?ReflectionType::Cube:ReflectionType::Other};
     if(!cube)restoreCubeBias(d);
+    else if(enabled)applyCubeBias(d,bits);
 }
 static HRESULT WINAPI setTexture(Device* d,DWORD i,IDirect3DBaseTexture9* value){
 #if defined(OPENSCP_SKYLINE_MEMORY) && defined(OPENSCP_SKYLINE_VULKAN)
@@ -586,8 +612,7 @@ static HRESULT WINAPI setSampler(Device* d,DWORD i,D3DSAMPLERSTATETYPE k,DWORD v
        (*reinterpret_cast<void***>(d))[65]==reinterpret_cast<void*>(setTexture)){
         // Remember only the resource type in the same validated scene as
         // scalar writes. Never retain a COM address or cache a failed read.
-        reflection.queried=!drawCacheOff();
-        if(reflection.type==ReflectionType::Unknown || !reflection.queried){
+        if(reflection.type==ReflectionType::Unknown || drawCacheOff()){
             IDirect3DBaseTexture9* tex=nullptr;
             if(d->GetTexture(6,&tex)==D3D_OK){
                 reflection.type=tex && tex->GetType()==D3DRTYPE_CUBETEXTURE?

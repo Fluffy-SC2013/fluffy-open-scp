@@ -38,6 +38,24 @@ static void checkSelectionHints(IDirect3DDevice9* dev){
     const bool priorCity=city;
     city=true;
     assert(dev->BeginScene()==S_OK && g::eligible(dev));
+    auto verifyBias=[&](DWORD expected){
+        DWORD actual=0;
+        assert(dev->GetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,&actual)==S_OK);
+        assert(actual==expected);
+    };
+    verifyBias(g::cubeLodBiasOverrideBits); // already bound before BeginScene
+    assert(dev->SetTexture(6,flat.Get())==S_OK);
+    assert(dev->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,0x3f000000u)==S_OK);
+    assert(dev->SetTexture(6,cube.Get())==S_OK);
+    verifyBias(g::cubeLodBiasOverrideBits); // sampler first
+    assert(dev->SetTexture(6,nullptr)==S_OK);
+    verifyBias(0x3f000000u);
+    assert(dev->SetTexture(6,cube.Get())==S_OK);
+    verifyBias(g::cubeLodBiasOverrideBits); // no second sampler write
+    assert(dev->EndScene()==S_OK);
+    verifyBias(0x3f000000u);
+    assert(dev->BeginScene()==S_OK);
+    verifyBias(g::cubeLodBiasOverrideBits);
     auto check=[&](DWORD requested,bool isCube){
         DWORD actual=0;
         assert(dev->SetSamplerState(6,D3DSAMP_MIPMAPLODBIAS,requested)==S_OK);
@@ -361,6 +379,20 @@ static void sceneTrial(IDirect3DDevice9* dev){
         0x03000042u,0x802f0800u,0x90e40000u,0xa0e40800u,
         0x0000ffffu
     };
+    // Real packed streams can start with unaligned shader words and
+    // multiple comment records. Only the exact blit can arm a resolve.
+    alignas(4) BYTE packed[sizeof(kSimpleQuadFull)+16+3]{};
+    const DWORD comments[]={0x0001fffe,0x12345678,0x0001fffe,0x87654321};
+    for(unsigned offset=0;offset<4;++offset){
+        BYTE* p=packed+offset;
+        memcpy(p,kSimpleQuadFull,4);
+        memcpy(p+4,comments,sizeof(comments));
+        memcpy(p+20,kSimpleQuadFull+1,sizeof(kSimpleQuadFull)-4);
+        auto program=reinterpret_cast<const DWORD*>(p);
+        assert(contour::trySimpleQuad(program));
+        p[20]^=1;
+        assert(!contour::trySimpleQuad(program));
+    }
     // Verify retail HDRColor -> offscreen ClearBloom -> selectionDepth switch -> BackBuffer simpleQuad boundary.
     {
         ComPtr<IDirect3DPixelShader9> simpleQuad;
@@ -508,7 +540,8 @@ static void sceneTrial(IDirect3DDevice9* dev){
         assert(map && map->sceneStorage);
         waitWorker(*map);
         ComPtr<IDirect3DPixelShader9> blit;
-        assert(dev->CreatePixelShader(kSimpleQuadFull,&blit)==S_OK);
+        memcpy(packed+3,kSimpleQuadFull,sizeof(kSimpleQuadFull));
+        assert(dev->CreatePixelShader(reinterpret_cast<const DWORD*>(packed+3),&blit)==S_OK);
         ComPtr<IDirect3DTexture9> ldr;
         ComPtr<Surface> color;
         assert(dev->CreateTexture(desc.Width,desc.Height,1,D3DUSAGE_RENDERTARGET,
